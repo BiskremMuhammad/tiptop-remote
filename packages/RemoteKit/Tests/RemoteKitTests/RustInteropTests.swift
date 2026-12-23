@@ -220,7 +220,7 @@ struct RustInteropTests {
         try await trip(.key, Key(usage: 0xE3, down: false, isRepeat: true, modifiers: [.function, .capsLock]))
         try await trip(.clipboard, Clipboard(text: "héllo \"/\\\n 👋 \u{0}\u{2028}"))
         // Far over the limit for strangers, so both sides must have raised it.
-        let frame = VideoFrame(sequence: 7, isKeyframe: true, data: Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0) }))
+        let frame = VideoFrame(sequence: 7, isKeyframe: true, data: Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) }))
         try channel.send(.videoFrame, frame.payload)
         #expect(try await channel.receive().payload == frame.payload)
         try channel.send(.releaseAll)

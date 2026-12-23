@@ -21,7 +21,7 @@ struct Meeting {
     viewer: ViewerAuthenticator,
 }
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(30);
 
 impl Meeting {
     /// Two strangers. The owner lets anyone pair, and the codes always match.

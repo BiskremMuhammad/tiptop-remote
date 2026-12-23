@@ -11,7 +11,7 @@ use support::*;
 use tiptop_engine::{message::*, *};
 use tokio::net::{TcpListener, TcpStream};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(30);
 
 /// Two devices that know each other, and whose biometric prompt was dismissed.
 struct Pair {

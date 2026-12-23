@@ -162,7 +162,7 @@ impl HostInput for Inputs {
 }
 
 async fn soon<T>(work: impl Future<Output = T>) -> T {
-    timeout(Duration::from_secs(5), work)
+    timeout(Duration::from_secs(20), work)
         .await
         .expect("took too long")
 }

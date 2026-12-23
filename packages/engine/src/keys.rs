@@ -88,3 +88,61 @@ pub fn public_key_from_spki(der: Vec<u8>) -> Option<Vec<u8>> {
         .ok()
         .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::{
+        ecdsa::{SigningKey, signature::Signer},
+        pkcs8::EncodePublicKey,
+    };
+
+    fn signed() -> (SigningKey, Signature) {
+        let key = SigningKey::from_slice(&[7; 32]).unwrap();
+        let signature = key.sign(b"open");
+        (key, signature)
+    }
+
+    #[test]
+    fn what_java_and_openssl_write_becomes_what_the_protocol_wants() {
+        let (key, signature) = signed();
+        let public = public_key_from_spki(
+            key.verifying_key()
+                .to_public_key_der()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        let raw = signature_from_der(signature.to_der().as_bytes().to_vec()).unwrap();
+        assert_eq!((public.len(), public[0], raw.len()), (65, 4, 64));
+        assert!(is_valid(&raw, b"open", &public) && !is_valid(&raw, b"other", &public));
+        assert!(signature_from_der(raw).is_none() && public_key_from_spki(public).is_none());
+    }
+
+    /// Hardware doesn't care which of the two equivalent signatures it makes, and Apple's code takes both.
+    #[test]
+    fn both_forms_of_a_signature_are_valid() {
+        let (key, signature) = signed();
+        let twin = Signature::from_scalars(signature.r(), -signature.s()).unwrap();
+        let public = key.verifying_key().to_sec1_point(false);
+        assert_ne!(signature, twin);
+        for signature in [signature, twin] {
+            assert!(is_valid(&signature.to_bytes(), b"open", public.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn only_uncompressed_keys_are_in_the_protocol() {
+        let (key, signature) = signed();
+        assert!(!is_valid(
+            &signature.to_bytes(),
+            b"open",
+            key.verifying_key().to_sec1_point(true).as_bytes()
+        ));
+        assert!(
+            !is_valid(&signature.to_bytes(), b"open", &[4; 65])
+                && !is_valid(&[0; 64], b"open", &[])
+        );
+    }
+}
