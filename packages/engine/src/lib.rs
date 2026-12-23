@@ -30,6 +30,8 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+#[cfg(all(windows, feature = "uniffi"))]
+pub mod windows;
 
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};

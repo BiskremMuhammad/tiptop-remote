@@ -1,0 +1,143 @@
+//! Pictures of this PC's main screen, through Desktop Duplication: no border around the screen, no pointer in the picture (the
+//! viewer's own moves without delay), and only when something changed.
+
+use std::{
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use windows::{
+    Win32::Graphics::{Direct3D11::*, Dxgi::*},
+    core::{Interface, Result},
+};
+
+use super::{encode::Screenshot, gpu::Gpu};
+
+/// The main screen: the one whose top left corner is at 0, 0.
+pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let mut first = None;
+        for adapter in (0..).map_while(|i| factory.EnumAdapters1(i).ok()) {
+            for output in (0..).map_while(|i| adapter.EnumOutputs(i).ok()) {
+                let place = output.GetDesc()?;
+                if !place.AttachedToDesktop.as_bool() {
+                    continue;
+                }
+                let found = (adapter.clone(), output.cast()?);
+                if (place.DesktopCoordinates.left, place.DesktopCoordinates.top) == (0, 0) {
+                    return Ok(found);
+                }
+                first.get_or_insert(found);
+            }
+        }
+        first.ok_or(DXGI_ERROR_NOT_FOUND.into())
+    }
+}
+
+/// Takes pictures until it is dropped.
+pub struct Capture {
+    over: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Capture {
+    /// `gpu` must be made for the adapter of `main_screen`.
+    pub fn start(
+        gpu: Arc<Gpu>,
+        output: IDXGIOutput1,
+        submit: impl Fn(Screenshot) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        struct Screen(IDXGIOutput1);
+        unsafe impl Send for Screen {}
+        impl Screen {
+            fn duplicate(&self, gpu: &Gpu) -> Result<IDXGIOutputDuplication> {
+                unsafe { self.0.DuplicateOutput(&gpu.device) }
+            }
+        }
+        let (over, screen) = (Arc::new(AtomicBool::new(false)), Screen(output));
+        let ended = over.clone();
+        let thread = thread::Builder::new()
+            .name("tiptop-capture".into())
+            .spawn(move || {
+                let pool = Arc::new(Mutex::new(Vec::new()));
+                while !ended.load(Relaxed) {
+                    // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
+                    if let Ok(copies) = screen.duplicate(&gpu) {
+                        let _ = watch(&gpu, &copies, &pool, &ended, &submit);
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            })?;
+        Ok(Self {
+            over,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.over.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn watch(
+    gpu: &Gpu,
+    copies: &IDXGIOutputDuplication,
+    pool: &Arc<Mutex<Vec<ID3D11Texture2D>>>,
+    ended: &AtomicBool,
+    submit: &impl Fn(Screenshot),
+) -> Result<()> {
+    let mut started = false;
+    while !ended.load(Relaxed) {
+        let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+        match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
+            Ok(()) => {}
+            Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+            Err(error) => return Err(error),
+        }
+        // Only the pointer moved: nothing to show.
+        if (info.LastPresentTime != 0 || !started)
+            && let Some(picture) = picture
+        {
+            submit(copy(gpu, &picture.cast()?, pool)?);
+            started = true;
+        }
+        unsafe { copies.ReleaseFrame()? };
+    }
+    Ok(())
+}
+
+pub fn copy(
+    gpu: &Gpu,
+    screen: &ID3D11Texture2D,
+    pool: &Arc<Mutex<Vec<ID3D11Texture2D>>>,
+) -> Result<Screenshot> {
+    let same = |texture: &ID3D11Texture2D, wanted: &D3D11_TEXTURE2D_DESC| {
+        let mut own = D3D11_TEXTURE2D_DESC::default();
+        unsafe { texture.GetDesc(&mut own) };
+        (own.Width, own.Height, own.Format) == (wanted.Width, wanted.Height, wanted.Format)
+    };
+    let mut wanted = D3D11_TEXTURE2D_DESC::default();
+    unsafe { screen.GetDesc(&mut wanted) };
+    let size = (wanted.Width, wanted.Height);
+    let free = pool.lock().unwrap_or_else(PoisonError::into_inner).pop();
+    let texture = match free.filter(|texture| same(texture, &wanted)) {
+        Some(texture) => texture,
+        None => gpu.texture(size, wanted.Format, D3D11_BIND_SHADER_RESOURCE)?,
+    };
+    unsafe { gpu.context.CopyResource(&texture, screen) };
+    Ok(Screenshot {
+        texture,
+        size,
+        pool: pool.clone(),
+    })
+}
