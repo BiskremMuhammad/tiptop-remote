@@ -1,9 +1,6 @@
 use std::{env, net::SocketAddr, path::Path, process::ExitCode};
 use tiptop_server::{Config, Store, database, serve};
-use tokio::{
-    net::TcpListener,
-    signal::unix::{SignalKind, signal},
-};
+use tokio::{net::TcpListener, signal::ctrl_c};
 
 const HELP: &str = "\
 tiptop-server                   run, with settings from TIPTOP_* (see README.md)
@@ -41,12 +38,19 @@ async fn run(test_provider: bool) -> Result<(), String> {
     let listener = TcpListener::bind(address)
         .await
         .map_err(|error| format!("Can't listen on {address}: {error}"))?;
-    let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
-    let stop = async move {
+    serve(listener, config, asked_to_stop()).await
+}
+
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    if let Ok(mut terminate) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
+            _ = ctrl_c() => {}
             _ = terminate.recv() => {}
         }
-    };
-    serve(listener, config, stop).await
+        return;
+    }
+    let _ = ctrl_c().await;
 }

@@ -235,24 +235,12 @@ pub async fn entries(
 ) -> Result<Json<Entries>> {
     let Query(After { after }) = after.map_err(|_| Fail::MALFORMED)?;
     let entries = app.signed_in(token, move |db, caller| {
-        if !is_answered(db, caller)? {
-            caller.active()?;
-        }
+        caller.active()?;
         store::entries(db, caller.account, after.unwrap_or(-1))
     });
     Ok(Json(Entries {
         entries: entries.await?,
     }))
-}
-
-/// Whether this device's request to join is open and someone on the list chose to look at it.
-fn is_answered(db: &Transaction, caller: Caller) -> Result<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM joins WHERE account = ?1 AND device = ?2 AND expires > ?3
-            AND answer_nonce IS NOT NULL AND NOT declined)",
-        params![caller.account.0, caller.device.0, now()],
-        |row| row.get(0),
-    )?)
 }
 
 pub async fn add_entry(

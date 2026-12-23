@@ -168,17 +168,12 @@ async fn joining_goes_in_order_and_only_once() {
     );
     // An expired one is gone, for both.
     assert_eq!(mac.answer(&server, &again, &random()).await.0, OK);
-    assert_eq!(phone.get(&server, "entries").await.0, OK);
     server.sql("UPDATE joins SET expires = 1");
     assert_eq!(
         phone.reveal(&server, &again, &nonce).await,
         (404, error("noJoin"))
     );
     assert_eq!(phone.join(&server, &again).await, Value::Null);
-    assert_eq!(
-        phone.get(&server, "entries").await,
-        (403, error("notOnList"))
-    );
     assert_eq!(
         mac.post(&server, "joins", json!({ "commit": base64([0; 32]) }))
             .await,
@@ -596,12 +591,13 @@ async fn a_waiting_device_sees_only_its_own_request() {
         ids(&mac.get(&server, "devices").await.1),
         [mac.id().to_string()]
     );
-    // Its own request, once someone looks at it, does let it read the list.
+    // Not even once someone looks at its own request.
     let own = thief.ask_to_join(&server, &random()).await;
-    assert_eq!(thief.get(&server, "entries").await.0, 403);
     assert_eq!(mac.answer(&server, &own, &random()).await.0, OK);
-    assert_eq!(thief.get(&server, "entries").await.0, OK);
-    assert_eq!(thief.get(&server, "devices").await.0, 403);
+    assert!(thief.join(&server, &own).await["answer"].is_object());
+    for path in ["entries", "devices"] {
+        assert_eq!(thief.get(&server, path).await, (403, error("notOnList")));
+    }
 }
 
 #[tokio::test]
