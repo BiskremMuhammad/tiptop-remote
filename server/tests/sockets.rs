@@ -329,9 +329,11 @@ async fn limits_hold() {
     // Nor connections: listed devices always find room.
     let mut sockets = vec![];
     for device in &waiting[1..] {
-        sockets.push(device.live(&server).await);
+        let mut live = device.live(&server).await;
+        // The first ping comes once the server has let it in.
+        assert!(matches!(live.0.next().await, Some(Ok(Message::Ping(_)))));
+        sockets.push(live);
     }
-    server.sql("DELETE FROM devices WHERE platform = 'linux'");
     let mut one_more = App::new("X", Platform::Linux);
     one_more.sign_in(&server, "sam").await;
     assert_eq!(one_more.live(&server).await.closed().await.1, 1013);
