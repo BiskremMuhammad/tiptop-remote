@@ -9,7 +9,9 @@ use p256::ecdsa::{Signature, SigningKey as Secret, signature::Signer};
 use tokio::net::TcpListener;
 use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 
-use super::{capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media};
+use super::{
+    AskingKey, Told, capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media,
+};
 use crate::{
     Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer,
     PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
@@ -26,7 +28,7 @@ impl Demo {
         self.0.clone()
     }
 
-    pub fn start(uses_pin: bool) -> Result<(Arc<Tiptop>, Self), Error> {
+    pub fn start(uses_pin: bool, told: Told) -> Result<(Arc<Tiptop>, Self), Error> {
         let (me, mine) = (SoftKey::new(!uses_pin)?, SoftKey::new(true)?);
         let storage = Arc::new(Memory::default());
         PinStore::open(storage.clone())?.set("246810")?;
@@ -85,6 +87,7 @@ impl Demo {
                 }
             });
         }
+        let me = Arc::new(AskingKey { key: me, told });
         let tiptop = Tiptop::new("This PC".into(), me, mine, storage)?;
         Ok((Arc::new(tiptop), Self(nearby)))
     }

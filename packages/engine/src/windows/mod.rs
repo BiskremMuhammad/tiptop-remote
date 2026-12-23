@@ -42,7 +42,7 @@ pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 
 use crate::{
-    Error, PlatformError, SessionEvents, ViewerPrompts,
+    Error, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     peers::Storage,
 };
@@ -146,12 +146,57 @@ pub trait NearbyEvents: Send + Sync {
     fn found(&self, computers: Vec<Nearby>) -> Result<(), PlatformError>;
 }
 
+/// Hears about Windows Hello, so that the app can say why it is there. Return quickly.
+#[uniffi::export(foreign)]
+pub trait HelloEvents: Send + Sync {
+    /// It is on the screen now, or it is gone.
+    fn asking(&self, is_asking: bool) -> Result<(), PlatformError>;
+}
+
+type Told = Arc<Mutex<Option<Arc<dyn HelloEvents>>>>;
+
+/// The key that needs a person, saying so when it does.
+struct AskingKey {
+    key: Arc<dyn SigningKey>,
+    told: Told,
+}
+
+#[async_trait::async_trait]
+impl SigningKey for AskingKey {
+    fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
+        self.key.public_key()
+    }
+
+    async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
+        /// Says that it is gone, also when nobody waits for the signature any more.
+        struct Asking(Option<Arc<dyn HelloEvents>>);
+        impl Drop for Asking {
+            fn drop(&mut self) {
+                if let Some(events) = &self.0 {
+                    let _ = events.asking(false);
+                }
+            }
+        }
+        let events = self
+            .told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(events) = &events {
+            let _ = events.asking(true);
+        }
+        let _asking = Asking(events);
+        self.key.sign(message, reason).await
+    }
+}
+
 /// This PC, with its keys. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct WindowsPc {
     tiptop: Arc<Tiptop>,
     /// `None` in the demo.
     key: Option<Arc<ViewerKey>>,
+    told: Told,
     browser: Mutex<Option<Browser>>,
     #[cfg(feature = "demo")]
     demo: Option<demo::Demo>,
@@ -169,9 +214,15 @@ impl WindowsPc {
         )?);
         let key = Arc::new(ViewerKey::new(&format!("{KEYS} viewer"), storage.clone())?);
         let device_key = Arc::new(DeviceKey::open(&format!("{KEYS} device"))?);
+        let told = Told::default();
+        let asking = Arc::new(AskingKey {
+            key: key.clone(),
+            told: told.clone(),
+        });
         Ok(Self {
-            tiptop: Arc::new(Tiptop::new(name, key.clone(), device_key, storage)?),
+            tiptop: Arc::new(Tiptop::new(name, asking, device_key, storage)?),
             key: Some(key),
+            told,
             browser: Mutex::default(),
             #[cfg(feature = "demo")]
             demo: None,
@@ -192,6 +243,10 @@ impl WindowsPc {
         if let Some(key) = &self.key {
             key.set_window(window as isize);
         }
+    }
+
+    pub fn watch_hello(&self, events: Arc<dyn HelloEvents>) {
+        *self.told.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
     }
 
     /// Makes the key that opens other computers if there is none yet, which asks for Windows Hello.
@@ -254,10 +309,12 @@ impl WindowsPc {
     /// and the picture are pretend. `uses_pin`: as if Windows Hello was dismissed. The PIN is 246810.
     #[uniffi::constructor]
     pub fn demo(uses_pin: bool) -> Result<Self, Error> {
-        let (tiptop, demo) = demo::Demo::start(uses_pin)?;
+        let told = Told::default();
+        let (tiptop, demo) = demo::Demo::start(uses_pin, told.clone())?;
         Ok(Self {
             tiptop,
             key: None,
+            told,
             browser: Mutex::default(),
             demo: Some(demo),
         })
