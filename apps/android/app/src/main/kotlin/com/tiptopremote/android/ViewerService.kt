@@ -93,7 +93,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
                 session.start(opener.open(near.address, near.port, expected, prompts, session))
-                this@ViewerService.session = session
+                if (session.isOver) problem = session.reason else this@ViewerService.session = session
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 if (error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE) opener.hosts.find { it.id == device.id }?.let(opener::forget)

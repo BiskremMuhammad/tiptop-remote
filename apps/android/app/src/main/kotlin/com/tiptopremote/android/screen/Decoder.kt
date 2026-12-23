@@ -52,17 +52,18 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
         return null
     }
 
-    /** `read` writes the picture into the decoder's own memory. */
-    fun feed(index: Int, size: Int, read: (ByteBuffer) -> Boolean): Boolean {
-        val space = codec.getInputBuffer(index) ?: return false
-        if (!read(space)) { room.put(index); return false }
-        codec.queueInputBuffer(index, 0, size, System.nanoTime() / 1000, 0)
+    /** False if it doesn't fit. */
+    fun feed(index: Int, picture: ByteArray): Boolean {
+        val space = codec.getInputBuffer(index)?.takeIf { it.remaining() >= picture.size }
+        if (space == null) { room.put(index); return false }
+        space.put(picture)
+        codec.queueInputBuffer(index, 0, picture.size, System.nanoTime() / 1000, 0)
         return true
     }
 
     override fun close() {
         hasFailed = true
-        runCatching { codec.release() }
+        try { codec.release() } catch (_: IllegalStateException) {}
         thread.quitSafely()
     }
 

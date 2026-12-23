@@ -29,11 +29,12 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as TiptopApp
     private var screen: RemoteScreenView? = null
     private var isOnScreen = false
+    private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { app.model?.cameBack(this) }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.asker.attach(this)
         setContent {
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
             val dark = isDark((start as? TiptopApp.Start.Ready)?.model?.settings?.appearance ?: "auto")
             TiptopTheme(dark) {
                 SideEffect {
+                    isDark = dark
                     val clear = androidx.compose.ui.graphics.Color.Transparent.toArgb()
                     val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
                     enableEdgeToEdge(style, style)
@@ -92,9 +94,11 @@ class MainActivity : ComponentActivity() {
         window.decorView.filterTouchesWhenObscured = on
     }
 
+    /** The buttons for home and back stay: hiding them too makes Android cover the first picture with a lesson about it. */
     private fun fillScreen(on: Boolean) = WindowCompat.getInsetsController(window, window.decorView).run {
         systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        isAppearanceLightNavigationBars = !on && !isDark
+        if (on) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
     }
 
     /** Inside a computer, keys belong to that computer. */

@@ -34,7 +34,8 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
 | `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, finding and opening devices. |
 | `apps/mac` | One app that opens other devices and can be opened. |
-| `apps/windows`, `apps/ios`, `apps/android` | Not started. Each README says what goes there. |
+| `apps/android` | Opens other devices from Android phones and tablets. Kotlin on top of `packages/engine`. |
+| `apps/windows`, `apps/ios` | Not started. Each README says what goes there. |
 
 ## How opening a device works
 

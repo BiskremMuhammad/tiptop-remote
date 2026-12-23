@@ -33,7 +33,7 @@ class Asker {
     /** Cancelling takes the prompt off the screen. `other`: what the button says where the device's own PIN isn't in the prompt. */
     suspend fun ask(signature: Signature, title: String, other: String): Answer = withContext(Dispatchers.Main) {
         val screen = activity.get() ?: return@withContext Answer.No()
-        suspendCancellableCoroutine { waiting ->
+        suspendCancellableCoroutine<Answer> { waiting ->
             fun answer(answer: Answer) { if (waiting.isActive) waiting.resume(answer) }
             val prompt = BiometricPrompt.Builder(screen).setTitle(title).setSubtitle("Tiptop Remote").apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setAllowedAuthenticators(ALLOWED)

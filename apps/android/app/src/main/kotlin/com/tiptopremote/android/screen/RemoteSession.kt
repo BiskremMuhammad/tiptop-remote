@@ -29,11 +29,14 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     @Volatile private var roundTrip: Double? = null
     private var touched = SystemClock.elapsedRealtime()
     private var clock: Job? = null
-    private var isOver = false
+    var isOver = false; private set
+    /** Why it ended, when it wasn't the person. */
+    var reason: String? = null; private set
 
     /** Not in the constructor: the engine wants to know whom to tell before there is a computer. */
     fun start(computer: Computer) {
         this.computer = computer
+        if (isOver) return computer.leave()   // it ended before it began
         keys = KeySender(computer) { settings.altIsCommand }
         touch()
         clock = scope.launch {
@@ -55,8 +58,8 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
         if (isOver) return
         isOver = true
         clock?.cancel()
-        keys.releaseAll()
-        computer.leave()
+        if (::keys.isInitialized) { keys.releaseAll(); computer.leave() }
+        reason = why
         onEnd(this, why)
     }
 

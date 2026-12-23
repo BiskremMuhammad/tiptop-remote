@@ -31,10 +31,13 @@ class Finder(private val context: Context, private val found: (List<Nearby>) -> 
         fun start() = manager.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, this)
 
         fun stop() {
-            runCatching { manager.stopServiceDiscovery(this) }
-            if (Build.VERSION.SDK_INT >= 34) for (callback in watching.values) runCatching { manager.unregisterServiceInfoCallback(callback) }
+            quietly { manager.stopServiceDiscovery(this) }
+            if (Build.VERSION.SDK_INT >= 34) for (callback in watching.values) quietly { manager.unregisterServiceInfoCallback(callback) }
             watching.clear()
         }
+
+        /** Android throws when something was already stopped. */
+        private fun quietly(work: () -> Unit) { try { work() } catch (_: IllegalArgumentException) {} }
 
         private val isCurrent get() = search === this
 
@@ -42,7 +45,7 @@ class Finder(private val context: Context, private val found: (List<Nearby>) -> 
 
         override fun onServiceLost(service: NsdServiceInfo) = main.execute {
             if (!isCurrent) return@execute
-            if (Build.VERSION.SDK_INT >= 34) watching.remove(service.serviceName)?.let { runCatching { manager.unregisterServiceInfoCallback(it) } }
+            if (Build.VERSION.SDK_INT >= 34) watching.remove(service.serviceName)?.let { quietly { manager.unregisterServiceInfoCallback(it) } }
             waiting.removeAll { it.serviceName == service.serviceName }
             if (computers.remove(service.serviceName) != null) report()
         }

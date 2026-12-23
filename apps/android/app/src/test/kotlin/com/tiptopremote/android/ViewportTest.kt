@@ -21,7 +21,7 @@ class ViewportTest {
     @Test fun `zooming keeps what is between the fingers there`() = viewport().run {
         val finger = Point(300f, 1000f)
         val before = fraction(finger)
-        zoomBy(3f, finger)
+        zoomBy(5f, finger)
         val after = fraction(finger)
         assertEquals(before.x, after.x, 0.001f); assertEquals(before.y, after.y, 0.001f)
     }

@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -16,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -46,7 +46,7 @@ class DeviceArt(context: Context) {
         all.keys().asSequence().associateWith { key ->
             val box = all.getJSONObject(key)
             fun part(name: String) = box.getDouble(name).toFloat()
-            Rect(Offset(part("x"), part("y")), androidx.compose.ui.geometry.Size(part("w"), part("h")))
+            Rect(Offset(part("x"), part("y")), Size(part("w"), part("h")))
         }
     }
     fun screen(look: DeviceLook) = screens[look.hint] ?: Rect(0.35f, 0.35f, 0.65f, 0.65f)
@@ -68,11 +68,12 @@ class DeviceArt(context: Context) {
     companion object { const val FRAMES = 16 }
 }
 
-/** The pictures on their soft shadow. */
+/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. */
 @Composable
 fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier) {
     val shadow = Theme.colors.shadow
-    Canvas(modifier.aspectRatio(1.25f)) {
+    Canvas(modifier) {
+        val size = Size(size.width, size.width * 0.8f)
         // Faded and wide, under where the computer stands.
         val center = Offset(size.width / 2, size.height * 0.895f)
         val radius = size.width * 0.47f

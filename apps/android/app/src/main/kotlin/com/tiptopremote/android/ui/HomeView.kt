@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -101,6 +103,8 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
         picture = Rect(screen.center.x - 8 * fit, screen.center.y - 5 * fit, screen.center.x + 8 * fit, screen.center.y + 5 * fit)
     }
 }
+
+private const val TALLER = 1.12f
 
 /** One computer centre stage, its name and one button. Swipe for the next one. */
 @Composable
@@ -191,7 +195,13 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
                 translationY = (plan.picture.center.y - target.y) * far * unit
             },
         ) {
-            val place = Modifier.offset((plan.center.x - plan.box.width / 2).dp, (plan.center.y - plan.box.height / 2).dp).size(plan.box.width.dp, plan.box.height.dp)
+            // The pictures may be wider than the window, which `size` doesn't allow. And a little taller, because a layer cuts off a shadow that reaches out of it.
+            val place = Modifier.layout { picture, _ ->
+                val wide = (plan.box.width * unit).roundToInt()
+                val high = (plan.box.height * unit).roundToInt()
+                val placed = picture.measure(Constraints.fixed(wide, (high * TALLER).roundToInt()))
+                layout(0, 0) { placed.place((plan.center.x * unit).roundToInt() - wide / 2, (plan.center.y * unit).roundToInt() - high / 2) }
+            }
             devices.forEachIndexed { i, item ->
                 if (abs(i - index) > 2) return@forEachIndexed
                 val image = stillOf(art, item.look)
@@ -200,6 +210,7 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
                     val near = max(0f, 1 - abs(at))
                     val size = 0.36f + 0.64f * near
                     scaleX = size; scaleY = size
+                    transformOrigin = TransformOrigin(0.5f, 0.5f / TALLER)
                     translationX = at * plan.step * unit
                     translationY = plan.box.height * 0.1f * (1 - near) * unit
                     val shown = 0.62f * (2 - abs(at)).coerceIn(0f, 1f) + 0.38f * near

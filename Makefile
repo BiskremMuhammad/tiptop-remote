@@ -2,7 +2,7 @@
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: demo test mac run install package version server test-accounts
+.PHONY: demo test mac run install package version server test-accounts android
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -29,6 +29,10 @@ test-accounts:
 mac:
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
+
+# The Android app with the engine inside. See apps/android/README.md for what it needs.
+android:
+	cd apps/android && ./gradlew :app:assembleDebug
 
 # The real app with pretend computers: see every screen on one Mac. The PIN is 246810; DEMO=pin skips to it.
 DEMO ?= 1

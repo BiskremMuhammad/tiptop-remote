@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,17 +73,20 @@ fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScree
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
+        val isWide = maxWidth > 600.dp
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { view = it } }, Modifier.fillMaxSize())
-        Column(Modifier.fillMaxSize()) {
-            if (!onSide) Bar(session, wide = maxWidth > 600.dp, isTyping) { type(!isTyping) }
+        // Android's three buttons, for those who have them. The thin line may lie over the picture.
+        val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        Column(Modifier.fillMaxSize().then(buttons)) {
+            if (!onSide) Bar(session, isWide, isTyping) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() })
         }
-        Column(Modifier.fillMaxSize().imePadding()) {
+        Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
             if (isTyping || isUp) KeyRow(session) { type(false) }
         }
         if (onSide && !isUp) {
-            val edges = Modifier.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
+            val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
             RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
         }

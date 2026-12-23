@@ -51,7 +51,8 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
                         return@withLock
                     }
                     val place = index ?: decoder.awaitRoom(500)
-                    if (place == null || !decoder.feed(place, picture.size.toInt(), session::readPicture)) session.restartVideo()
+                    val bytes = session.readPicture()
+                    if (place == null || bytes == null || !decoder.feed(place, bytes)) session.restartVideo()
                 }
             }
         } catch (_: Exception) {
