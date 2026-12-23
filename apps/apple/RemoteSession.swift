@@ -11,6 +11,7 @@ final class RemoteSession {
     /// Draws the picture and turns the person's hands into messages. Each platform has its own.
     let screen: RemoteScreenView
     let clipboard: ClipboardSync
+    let files: SharedFiles
 
     @ObservationIgnored var onEnd: ((String?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
@@ -24,8 +25,13 @@ final class RemoteSession {
         self.channel = channel; self.name = name
         screen = RemoteScreenView(channel: channel)
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
+        files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)
-        idle = IdleClose { [weak self] reason in self?.end(reason) }
+        idle = IdleClose { [weak self] reason in
+            // A big file may take longer than the person stays. It asks again in a few seconds.
+            guard let self, reason == nil || files.moving.isEmpty else { return }
+            end(reason)
+        }
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -40,6 +46,7 @@ final class RemoteSession {
         ticker?.invalidate()
         idle?.stop()
         clipboard.stop()
+        files.transfers.close()
         screen.stop()
         channel.close()
         reader?.cancel()
@@ -47,7 +54,7 @@ final class RemoteSession {
     }
 
     private func read() {
-        let renderer = screen.renderer
+        let renderer = screen.renderer, transfers = files.transfers
         reader = Task.detached(priority: .userInitiated) { [channel, meter, weak self] in
             var assembler = VideoAssembler()
             var shown = false
@@ -73,7 +80,7 @@ final class RemoteSession {
                         meter.countFrame()
                     case .pong: meter.countPong(payload)
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
-                    default: throw ChannelError.unexpected(type)
+                    default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }
                     }
                 }
             } catch {

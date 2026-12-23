@@ -11,6 +11,8 @@ final class RemoteScreenView: NSView {
     private var heldModifiers: Set<UInt16> = []
     private var keys: Any?
     private var lookedAway: Any?
+    /// Takes what is dropped on the picture.
+    weak var files: SharedFiles?
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
@@ -21,6 +23,7 @@ final class RemoteScreenView: NSView {
         video.videoGravity = .resizeAspect
         video.backgroundColor = .black
         layer?.addSublayer(video)
+        registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -71,6 +74,25 @@ final class RemoteScreenView: NSView {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    // MARK: Files
+
+    private func dragged(_ drag: NSDraggingInfo) -> [URL] {
+        drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let files, !dragged(sender).isEmpty else { return [] }
+        files.isDropping = true
+        return .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { files?.isDropping = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { files?.isDropping = false }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = dragged(sender)
+        files?.isDropping = false
+        files?.send(urls)
+        return !urls.isEmpty
     }
 
     // MARK: Mouse

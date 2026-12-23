@@ -251,8 +251,15 @@ private struct SessionView: View {
         ZStack(alignment: .top) {
             Color.black
             RemoteScreen(session: session).padding(.top, isFull ? 0 : 40)
+            if session.files.isDropping { dropHint.transition(.opacity) }
+            // In full screen there is no bar to say it in.
+            if isFull, !showsBar, !session.files.isQuiet {
+                FileStatus(files: session.files).padding(.horizontal, 14).frame(height: 34).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
+                    .padding(.top, 12).transition(.opacity.combined(with: .offset(y: -8)))
+            }
             if !isFull || showsBar { bar.transition(.move(edge: .top)) }
         }
+        .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .onContinuousHover { phase in
             guard isFull, case .active(let point) = phase else { return }
             // Pushing against the top edge shows the bar, so the other computer's own menu bar stays reachable.
@@ -261,12 +268,24 @@ private struct SessionView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = true; showsBar = false } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { if $0.object as? NSWindow === session.screen.window { isFull = false } }
-        .onAppear { isFull = session.screen.window?.styleMask.contains(.fullScreen) ?? false }
+        .onAppear { isFull = session.screen.window?.styleMask.contains(.fullScreen) ?? false; session.screen.files = session.files }
         .ignoresSafeArea()
+    }
+
+    private var dropHint: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "arrow.down.circle").font(.system(size: 34, weight: .thin)).foregroundStyle(Theme.accent)
+            Text("Drop to send").font(.system(size: 17, weight: .semibold))
+            Text("Goes to Downloads on \(session.name)").font(.system(size: 13)).foregroundStyle(Theme.soft)
+        }
+        .padding(.horizontal, 36).padding(.vertical, 26).background(Theme.panel, in: .rect(cornerRadius: 22)).shadow(color: Theme.shadow, radius: 40, y: 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
     }
 
     private var bar: some View {
         ZStack {
+            // Next to the window's own buttons.
+            FileStatus(files: session.files).frame(maxWidth: 300, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 84)
             Text(session.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             HStack(spacing: 4) {
                 Spacer()

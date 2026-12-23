@@ -1,14 +1,18 @@
-import Foundation
+import AppKit
 
 /// Where files from another computer go.
 enum Inbox {
+    static let name = "Downloads", canShow = true
     static var folder: URL {
         #if DEBUG
-        if let folder = SecondCopy.ifAsked?.folder.appending(path: "Downloads", directoryHint: .isDirectory) {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            return folder
+        // Never the real Downloads when trying things out.
+        if let folder = SecondCopy.ifAsked?.folder ?? Demo.folder {
+            let downloads = folder.appending(path: "Downloads", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+            return downloads
         }
         #endif
         return .downloadsDirectory
     }
+    @MainActor static func show(_ places: [URL]) { NSWorkspace.shared.activateFileViewerSelecting(places) }
 }

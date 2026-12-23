@@ -62,6 +62,12 @@ enum DemoComputers {
             }
         }
         defer { painter.cancel() }
+        let folder = URL.temporaryDirectory.appending(path: "tiptop-pretend-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = FileTransfers(channel: channel, isHost: true, inbox: folder) { _ in }
+        defer { files.close() }
+        // As if somebody had copied a file there.
+        if let copied = ProcessInfo.processInfo.environment["TIPTOP_COPIED"] { files.copied([URL(filePath: copied)]) }
         @Sendable func inside(_ value: Double) -> Double { value.isFinite ? max(0, min(1, value)) : 0 }
         while true {
             let (type, payload) = try await channel.receive()
@@ -76,7 +82,7 @@ enum DemoComputers {
             case .button:
                 let press = try JSONDecoder().decode(Button.self, from: payload)
                 pointer.withLock { $0 = (inside(press.x), inside(press.y), press.down) }
-            default: break
+            default: _ = try files.receive(type, payload)
             }
             heard(type, payload)
         }

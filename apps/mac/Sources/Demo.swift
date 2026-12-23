@@ -10,6 +10,8 @@ struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
 
     private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
+    /// Where the demo saves files.
+    nonisolated static let folder: URL? = ProcessInfo.processInfo.environment["TIPTOP_DEMO"].map { _ in .temporaryDirectory.appending(path: "tiptop-demo-files") }
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
 
     private init() throws {
@@ -30,6 +32,10 @@ struct Demo {
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
         let viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
+    }
+
+    private static func screen(in view: NSView?) -> RemoteScreenView? {
+        view as? RemoteScreenView ?? view?.subviews.lazy.compactMap { screen(in: $0) }.first
     }
 
     /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
@@ -54,6 +60,9 @@ struct Demo {
                     NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: String(digit), charactersIgnoringModifiers: String(digit), isARepeat: false, keyCode: 18)!)
                     try? await Task.sleep(for: .milliseconds(50))
                 }
+            // Files dropped on the picture.
+            case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
+            case "hold": screen(in: window.contentView)?.files?.isDropping = part[1] == "1"
             case "wait": try? await Task.sleep(for: .milliseconds(Int(part[1]) ?? 0))
             case "shot":
                 print("shot \(part[1]) \(window.windowNumber)"); fflush(stdout)

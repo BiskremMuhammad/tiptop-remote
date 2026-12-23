@@ -36,6 +36,9 @@ targets:
         NSFaceIDUsageDescription: Tiptop Remote asks for Face ID every time you open a computer.
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your computers on this network.
         NSBonjourServices: [_tiptop._tcp]
+        # Files saved from a computer show up in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: { UIColorName: LaunchBackground }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
