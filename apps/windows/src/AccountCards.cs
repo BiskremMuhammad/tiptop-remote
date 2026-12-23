@@ -33,7 +33,7 @@ static class AccountCards
         {
             Kind.SignIn => Ui.Card("Sign in", "Use the same account on all your devices. They find each other by themselves.", problem,
                 shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13))
-                    : account.HasTestSignIn ? Ui.Main("Continue with a test account", async () => await account.SignInForTesting()).With(new Thickness(0, 6, 0, 0))
+                    : account.HasTestSignIn ? Ui.Primary("Continue with a test account", async () => await account.SignInForTesting()).With(new Thickness(0, 6, 0, 0))
                     : Ui.Text("Signing in with Apple or Google isn’t ready on Windows yet.", 13, Theme.Accent),
                 Ui.Link("Not now", close).On(VirtualKey.Escape)),
             Kind.Code => Code(account, shown.Code!),
@@ -52,7 +52,7 @@ static class AccountCards
     {
         var both = new Grid();
         both.Children.Add(Ui.Card("Does your other device show this code?", "", Ui.Code(code),
-            Ui.Main("Yes, they match", () =>
+            Ui.Primary("Yes, they match", () =>
             {
                 account.CodesMatch();
                 both.Children.Clear();
@@ -76,7 +76,7 @@ static class AccountCards
         foreach (var name in (string[])["TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused"]) box.Resources[name] = Theme.Soft;
         box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
         Button? go = null;
-        go = Ui.Main("Continue", async () =>
+        go = Ui.Primary("Continue", async () =>
         {
             go!.IsEnabled = false;
             await account.Recover(box.Text);
@@ -97,7 +97,7 @@ static class AccountCards
         Button? copy = null;
         copy = Ui.Link("Copy", () => { if (ClipboardText.Write(code, isSecret: true)) copy!.Content = "Copied"; });
         return Ui.Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this PC.",
-            text.With(new Thickness(0, 6, 0, 10)), Ui.Main("I saved it", account.CodeSaved), copy);
+            text.With(new Thickness(0, 6, 0, 10)), Ui.Primary("I saved it", account.CodeSaved), copy);
     }
 
     /// Another device is new, and this one can let it in.
@@ -107,7 +107,7 @@ static class AccountCards
         Button Go(string text, Func<Task> work)
         {
             Button? own = null;
-            return own = Ui.Main(text, async () => { own!.IsEnabled = false; await work(); own.IsEnabled = true; });
+            return own = Ui.Primary(text, async () => { own!.IsEnabled = false; await work(); own.IsEnabled = true; });
         }
         if (shown.Code is { } code)
             return Ui.Card($"Does {(parts[2] == "" ? "it" : parts[2])} show this code?", "Approve only if both codes are the same.", problem, Ui.Code(code), Go("Approve", account.Approve), Ui.Link("No, they’re different", account.Decline));

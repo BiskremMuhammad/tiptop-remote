@@ -84,7 +84,7 @@ static class Ui
         return button;
     }
 
-    public static Button Main(string text, Action pressed)
+    public static Button Primary(string text, Action pressed)
     {
         var button = Bare(text, pressed, 22);
         (button.Background, button.Foreground, button.FontSize, button.FontWeight) = (Theme.Button, Theme.ButtonText, 15, FontWeights.SemiBold);

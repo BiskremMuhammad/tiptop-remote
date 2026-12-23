@@ -118,7 +118,7 @@ sealed partial class MainWindow : Window
             : Ui.Across(4, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
 
         var (viewer, host) = (model.Viewer, model.Host);
-        if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Main(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
+        if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
         else if (viewer.CodeCheck is { } check)
             cards.Show(check, () => Pairing($"Does {check.Host} show this code?", "", check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
         else if (host.State.Request is { } request)
@@ -132,7 +132,7 @@ sealed partial class MainWindow : Window
     }
 
     static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>
-        Ui.Card(title, note, Ui.Code(code), Ui.Main(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+        Ui.Card(title, note, Ui.Code(code), Ui.Primary(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
 
     /// Brings it up from wherever it is.
     public void ComeForward()

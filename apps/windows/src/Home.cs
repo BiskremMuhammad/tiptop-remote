@@ -209,7 +209,7 @@ sealed partial class Home : Grid
     UIElement Label(Device device)
     {
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
-        var open = Ui.Main(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
+        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
         var name = Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
@@ -227,7 +227,7 @@ sealed partial class Home : Grid
             : !account.IsActive ? "Sign in on each of your devices. They find each other by themselves."
             : isOn ? "This PC is ready. Sign in on your other devices to open it from there."
                 : "On the computer you want to open, sign in and turn on\n“Let my devices open this computer” in Settings.";
-        var button = account is { IsActive: false } ? Ui.Main("Sign in", window.SignIn) : !isOn ? Ui.Main("Settings", () => window.Go(Page.Settings)) : null;
+        var button = account is { IsActive: false } ? Ui.Primary("Sign in", window.SignIn) : !isOn ? Ui.Primary("Settings", () => window.Go(Page.Settings)) : null;
         return Ui.Column(0, Explain(), Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
     }
 
