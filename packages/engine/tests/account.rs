@@ -107,7 +107,7 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
             count = app.read(&mut from_app) => {
                 let Ok(count @ 1..) = count else { return };
                 if from_app[..count].starts_with(b"POST /v1/entries") {
-                    let lose = network.lose_replies.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+                    let lose = network.lose_replies.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
                     is_lost = lose.is_ok();
                 }
                 if server.write_all(&from_app[..count]).await.is_err() { return }
@@ -799,25 +799,42 @@ async fn changes_at_the_same_time_all_arrive() {
     }
 }
 
-/// The server hands each device something else than the other one sent.
+/// The server hands the new device something else than the other one sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dishonest_server_is_caught() {
     let server = Server::start().await;
     let (mac, _) = first(&server, "Studio").await;
     let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    // It answers in the Mac's place.
     laptop.sign_in("me").await;
     until("the request arrives", || mac.state().request.is_some()).await;
-    // It answers in the Mac's place, with a list of its own.
     server.sql("UPDATE joins SET answer_nonce = zeroblob(32), answer_head = zeroblob(32)");
     until("the laptop shows a code", || laptop.phase() != WAITING).await;
-    until("the Mac sees that someone else answered", || {
+    until("the Mac leaves it to whoever answered", || {
         mac.state().request.is_none()
     })
     .await;
-    // Even if the person doesn't compare anything, the list must go on from that answer.
+    laptop.account.cancel_joining();
+
+    // It passes on the Mac's answer, but claims another list.
+    laptop.sign_in("me").await;
+    laptop.account.pause();
+    until("the request arrives", || mac.state().request.is_some()).await;
+    mac.account.look(mac.state().request.unwrap().id).await;
+    server.sql("UPDATE joins SET answer_head = zeroblob(32)");
+    laptop.account.resume();
+    until("both show a code", || {
+        laptop.phase() != WAITING && mac.state().request.is_some_and(|new| new.code.is_some())
+    })
+    .await;
+    let code = mac.state().request.unwrap().code;
+    assert_ne!(laptop.phase(), AccountPhase::Waiting { code });
+    // Even if the person doesn't compare anything, the list must go on from what the other device showed.
+    mac.account.approve().await;
     laptop.account.codes_match();
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(laptop.hosts.all().is_empty() && laptop.phase() != AccountPhase::Active);
+    until("the laptop refuses", || laptop.is_out()).await;
+    assert_eq!(laptop.state().problem, Some(AccountProblem::UntrustedList));
+    assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
