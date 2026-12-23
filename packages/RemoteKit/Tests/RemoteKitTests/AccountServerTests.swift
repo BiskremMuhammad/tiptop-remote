@@ -142,7 +142,7 @@ struct AccountServerTests {
         try await add(laptop, by: mac)
         #expect(laptop.hosts.all.map(\.name) == ["Studio"])
         await laptop.account.signOut()
-        #expect(laptop.account.phase == .signedOut)
+        #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
         try await until("the Mac notices") { mac.trusted.all.isEmpty }
     }
 
@@ -181,6 +181,6 @@ struct AccountServerTests {
         try await until("the laptop notices") { laptop.account.phase == .signedOut }
         // The same person can start again from nothing.
         await mac.account.signIn(SignIn.test(name: person))
-        #expect(mac.account.phase == .active && mac.account.devices.count == 1)
+        #expect(mac.account.phase == .active && mac.account.devices.count == 1, "\(mac.account.phase) \(mac.account.problem ?? "no problem") \(mac.account.devices.map(\.name))")
     }
 }
