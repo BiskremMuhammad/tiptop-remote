@@ -6,7 +6,7 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 fills the app with pretend computers, so every screen can be seen in the simulator, which has no Face ID for keys.
 /// TIPTOP_DEMO=pin acts as if the Face ID prompt was dismissed. The PIN is 246810. TIPTOP_ACCOUNT shows an account screen.
-/// TIPTOP_HOST=<port> adds a computer that listens on this Mac, to try a real connection from the simulator.
+/// TIPTOP_HOST=<port> shows only a computer that listens on this Mac, to try a real connection from the simulator.
 @MainActor
 struct Demo {
     let viewer: ViewerService, pin: PINStore, account: AccountService?
@@ -27,14 +27,14 @@ struct Demo {
         _ = try trusted.trust(key: me.publicKey, name: "iPhone", deviceKey: mine.publicKey)
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: ThisDevice.name, platform: .ios) }
 
-        var found = mode == "empty" ? [] : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
+        let found: [ViewerService.Nearby]
         if let port = Self.environment["TIPTOP_HOST"].flatMap(UInt16.init).flatMap(NWEndpoint.Port.init) {
             found = [.init(id: "test", name: "Test Mac", look: "laptop-pro") { .hostPort(host: "127.0.0.1", port: port) }]
-        }
+        } else { found = mode == "empty" ? [] : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts) }
         viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin"), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "")
         viewer.account = account
-        let viewer = viewer, nearby = found
-        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(nearby) }
+        let viewer = viewer
+        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found) }
     }
 }
 

@@ -12,6 +12,10 @@ final class TiptopUITests: XCTestCase {
         app.launchEnvironment = environment
         app.launch()
     }
+    private func press(_ button: String) {
+        XCTAssert(app.buttons[button].waitForExistence(timeout: 30), button)
+        app.buttons[button].tap()
+    }
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name; shot.lifetime = .keepAlways
@@ -22,15 +26,15 @@ final class TiptopUITests: XCTestCase {
 
     func testOpenAndLeave() {
         start(["TIPTOP_DEMO": "1"])
-        app.buttons["Open"].tap()
+        press("Open")
         XCTAssert(screen.waitForExistence(timeout: 30))
-        app.buttons["Leave"].tap()
+        press("Leave")
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
     func testPIN() {
         start(["TIPTOP_DEMO": "pin"])
-        app.buttons["Open"].tap()
+        press("Open")
         XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
         for digit in "111111" { app.buttons[String(digit)].tap() }
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
@@ -41,7 +45,7 @@ final class TiptopUITests: XCTestCase {
     /// Leaving the app closes the computer, and coming back asks again.
     func testBackgroundCloses() {
         start(["TIPTOP_DEMO": "1"])
-        app.buttons["Open"].tap()
+        press("Open")
         XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
         XCUIDevice.shared.press(.home)
         app.activate()
@@ -52,10 +56,10 @@ final class TiptopUITests: XCTestCase {
     private func openTestComputer() throws {
         guard let port = ProcessInfo.processInfo.environment["TIPTOP_HOST"] else { throw XCTSkip("needs TIPTOP_HOST") }
         start(["TIPTOP_DEMO": "1", "TIPTOP_HOST": port])
-        app.buttons["Pair"].tap()
+        press("Pair")
         XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
         picture("code")
-        app.buttons["Yes, pair"].tap()
+        press("Yes, pair")
         XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
         sleep(2)
     }
@@ -70,18 +74,20 @@ final class TiptopUITests: XCTestCase {
         screen.pinch(withScale: 2.5, velocity: 2)
         picture("zoomed")
         at(0.5, 0.5).tap()
-        app.buttons["Keyboard"].tap()
-        sleep(1)
+        press("Keyboard")
+        // iOS explains sliding over the letters the first time.
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        XCTAssert(app.keys["c"].waitForExistence(timeout: 10))
         picture("typing")
-        app.buttons["Escape"].tap()
-        app.buttons["Command"].tap()
+        press("Escape")
+        press("Command")
         picture("command")
         app.keys["c"].tap()
         app.keys["h"].tap()
         app.keys["i"].tap()
         app.keys["delete"].tap()
-        app.buttons["Hide keyboard"].tap()
-        app.buttons["Leave"].tap()
+        press("Hide keyboard")
+        press("Leave")
     }
 
     func testMouseAndKeyboard() throws {
@@ -89,11 +95,11 @@ final class TiptopUITests: XCTestCase {
         at(0.4, 0.5).hover()
         at(0.6, 0.5).rightClick()
         at(0.5, 0.5).scroll(byDeltaX: 0, deltaY: -60)
-        for key in ["a", "c", "v", "w", "q", "n", "z", "f", "p", ",", "h", "m", "t"] where key != "h" { screen.typeKey(key, modifierFlags: .command) }
+        for key in ["a", "c", "v", "w", "q", "n", "z", "f", "p", ",", "t", "s"] { screen.typeKey(key, modifierFlags: .command) }
         screen.typeKey(.leftArrow, modifierFlags: .option)
         screen.typeKey(.escape, modifierFlags: [])
         screen.typeKey("x", modifierFlags: [.control, .shift])
         picture("keys")
-        app.buttons["Leave"].tap()
+        press("Leave")
     }
 }
