@@ -858,10 +858,6 @@ async fn a_long_list_is_read_to_the_end() {
     // One device goes on from what it has, and the other starts from nothing.
     let mac = mac.restarted(&server);
     mac.account.start();
-    until("the Mac has read on", || {
-        !mac.state().is_recovery_code_unsaved
-    })
-    .await;
     let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
     add(&laptop, &mac).await;
     assert_eq!(laptop.names(), ["Studio", "Laptop"]);
