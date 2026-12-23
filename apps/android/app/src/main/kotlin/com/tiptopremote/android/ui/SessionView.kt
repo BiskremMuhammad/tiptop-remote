@@ -83,7 +83,7 @@ fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScree
         }
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
-            if (isTyping || isUp) KeyRow(session) { type(false) }
+            if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
         if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
@@ -116,7 +116,7 @@ private fun RoundButton(label: String, icon: Icon, modifier: Modifier, action: (
 // MARK: The keys an on-screen keyboard doesn't have
 
 @Composable
-private fun KeyRow(session: RemoteSession, hide: () -> Unit) = Box(Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout), Alignment.Center) {
+private fun KeyRow(session: RemoteSession, hide: (() -> Unit)?) = Box(Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)), Alignment.Center) {
     Row(Modifier.widthIn(max = 680.dp).padding(horizontal = 5.dp), Arrangement.spacedBy(4.dp)) {
         Tap(session, "Escape", Usages.ESCAPE) { Word("esc", it) }
         Tap(session, "Tab", Usages.TAB) { Word("tab", it) }
@@ -127,7 +127,7 @@ private fun KeyRow(session: RemoteSession, hide: () -> Unit) = Box(Modifier.fill
         Tap(session, "Down", Usages.DOWN) { Icon(Icon.Down, 17.dp, it) }
         Tap(session, "Up", Usages.UP) { Icon(Icon.Up, 17.dp, it) }
         Tap(session, "Right", Usages.RIGHT) { Icon(Icon.Right, 17.dp, it) }
-        Cap("Hide keyboard", action = hide) { Icon(Icon.KeyboardDown, 19.dp, Theme.colors.soft) }
+        if (hide != null) Cap("Hide keyboard", action = hide) { Icon(Icon.KeyboardDown, 19.dp, Theme.colors.soft) }
     }
 }
 

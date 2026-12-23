@@ -23,10 +23,12 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     suspend fun ownerIsHere(title: String) = isOwner(title)
 
     var isBlocked by mutableStateOf(false); private set
+    /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
+    var looksAround = true
 
     fun cameBack(context: Context) {
         isBlocked = finder != null && !Finder.isAllowed(context)
-        finder?.start()
+        if (looksAround) finder?.start()
         account?.resume()
     }
 
