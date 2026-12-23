@@ -1,0 +1,252 @@
+//! The account server from `packages/protocol/ACCOUNT.md`. It keeps signed lists of devices and passes messages
+//! between them. It can't add a device, open one, or read what they send each other.
+
+mod api;
+mod challenge;
+mod config;
+mod error;
+mod hub;
+mod idtoken;
+mod limits;
+mod live;
+mod relay;
+mod store;
+
+pub use config::{Config, ProviderConfig, database, is_private};
+pub use store::Store;
+
+use axum::{
+    Router,
+    body::Body,
+    extract::{DefaultBodyLimit, FromRequestParts, Request, State},
+    http::{
+        HeaderValue, StatusCode,
+        header::{AUTHORIZATION, CACHE_CONTROL},
+        request::Parts,
+    },
+    middleware::{Next, from_fn_with_state},
+    response::Response,
+    routing::{delete, get, post},
+};
+use error::{Fail, Result};
+use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use limits::{Rule, Who};
+use serde::Deserialize;
+use std::{net::IpAddr, pin::pin, sync::Arc, time::Duration};
+use tiptop_account::{Hash, Id, Nonce, base64_bytes, sha256};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    select,
+    sync::Semaphore,
+    time::{interval, sleep, timeout},
+};
+use tower::ServiceExt;
+
+/// The largest real request is a sign-in with its ID token, about 4 KiB.
+const LARGEST_BODY: usize = 16 * 1024;
+const CONNECTIONS: usize = 20_000;
+const LIVE_SOCKETS: usize = 20_000;
+const RELAYS: usize = 2_000;
+
+struct App {
+    config: Config,
+    store: Store,
+    providers: Vec<idtoken::Provider>,
+    challenges: challenge::Challenges,
+    limits: limits::Limits,
+    hub: hub::Hub,
+    live_slots: Arc<Semaphore>,
+    relay_slots: Arc<Semaphore>,
+}
+
+/// Serves until `stop` finishes. Plain HTTP: put a proxy with TLS in front.
+pub async fn serve(listener: TcpListener, config: Config, stop: impl Future<Output = ()>) -> Result<(), String> {
+    let address = listener.local_addr().map_err(|error| error.to_string())?;
+    if config.test_provider {
+        if !is_private(address.ip()) {
+            return Err(format!(
+                "The test provider lets anyone sign in as anyone, so it only runs on a private address, not {address}."
+            ));
+        }
+        tracing::warn!("TEST PROVIDER IS ON: anyone who can reach {address} can sign in as anyone. Never use real accounts here.");
+    }
+    if !is_private(address.ip()) && !config.behind_proxy {
+        tracing::warn!("Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit.");
+    }
+    let store = Store::open(&config.database)
+        .map_err(|error| format!("Can't open the database {}: {error}", config.database.display()))?;
+    let app = Arc::new(App {
+        providers: config.providers.iter().cloned().map(idtoken::Provider::new).collect(),
+        config,
+        store,
+        challenges: challenge::Challenges::new(),
+        limits: Default::default(),
+        hub: Default::default(),
+        live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
+        relay_slots: Arc::new(Semaphore::new(RELAYS)),
+    });
+    let cleaning = tokio::spawn(clean(app.clone()));
+    let router = router(app.clone());
+    let connections = Arc::new(Semaphore::new(CONNECTIONS));
+    tracing::info!(%address, "listening");
+
+    let mut stop = pin!(stop);
+    loop {
+        let accept = async {
+            let slot = connections.clone().acquire_owned().await;
+            (listener.accept().await, slot)
+        };
+        let (accepted, slot) = select! {
+            accepted = accept => accepted,
+            _ = &mut stop => break,
+        };
+        match accepted {
+            Ok((stream, peer)) => {
+                let connection = serve_connection(stream, peer.ip(), router.clone(), app.config.behind_proxy);
+                tokio::spawn(async move {
+                    let _slot = slot;
+                    connection.await;
+                });
+            }
+            Err(error) => {
+                // Usually too many open files. Trying again at once would only spin.
+                tracing::error!(%error, "can't accept a connection");
+                sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+
+    tracing::info!("stopping");
+    cleaning.abort();
+    app.hub.close_all();
+    let sockets = async {
+        let _ = app.live_slots.acquire_many(LIVE_SOCKETS as u32).await;
+        let _ = app.relay_slots.acquire_many(RELAYS as u32).await;
+    };
+    let _ = timeout(Duration::from_secs(5), sockets).await;
+    Ok(())
+}
+
+async fn serve_connection(stream: TcpStream, peer: IpAddr, router: Router, behind_proxy: bool) {
+    // The relay carries mouse movements: nothing may wait for a fuller packet.
+    let _ = stream.set_nodelay(true);
+    let service = service_fn(move |request: hyper::Request<Incoming>| {
+        let mut request = request.map(Body::new);
+        request.extensions_mut().insert(Peer(peer));
+        router.clone().oneshot(request)
+    });
+    // A proxy deals with slow callers itself, and keeps idle connections open to use again.
+    let patience = Duration::from_secs(if behind_proxy { 150 } else { 15 });
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new()).header_read_timeout(patience).max_buf_size(32 * 1024);
+    // Errors here are callers that left or don't speak HTTP.
+    let _ = http.serve_connection(TokioIo::new(stream), service).with_upgrades().await;
+}
+
+fn router(app: Arc<App>) -> Router {
+    let v1 = Router::new()
+        .route("/challenge", post(api::challenge))
+        .route("/signin", post(api::sign_in))
+        .route("/token", post(api::token))
+        .route("/head", get(api::head))
+        .route("/entries", get(api::entries).post(api::add_entry))
+        .route("/devices", get(api::devices))
+        .route("/joins", get(api::joins).post(api::ask))
+        .route("/joins/{id}/answer", post(api::answer))
+        .route("/joins/{id}/reveal", post(api::reveal))
+        .route("/joins/{id}/decline", post(api::decline))
+        .route("/account", delete(api::delete_account))
+        .route("/live", get(live::open))
+        .route("/relay", get(relay::open));
+    Router::new()
+        .nest("/v1", v1)
+        .fallback(async || Fail::missing("notFound"))
+        .method_not_allowed_fallback(async || Fail(StatusCode::METHOD_NOT_ALLOWED, "method"))
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
+        .layer(from_fn_with_state(app.clone(), front_door))
+        .with_state(app)
+}
+
+#[derive(Clone, Copy)]
+struct Peer(IpAddr);
+
+/// Every request passes here first.
+async fn front_door(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Result<Response> {
+    let Peer(peer) = *request.extensions().get::<Peer>().ok_or(Fail::BROKEN)?;
+    let who = limits::caller(peer, request.headers(), app.config.behind_proxy);
+    app.limits.check(Rule::Request, who)?;
+    request.extensions_mut().insert(who);
+    // WebSockets are answered at once and carry on outside of this.
+    let answer = timeout(Duration::from_secs(20), next.run(request)).await;
+    let mut answer = answer.map_err(|_| Fail(StatusCode::REQUEST_TIMEOUT, "timeout"))?;
+    answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(answer)
+}
+
+/// The hash of the token a request carries. The token itself goes no further.
+struct Token(Hash);
+
+impl Token {
+    fn make() -> (String, Hash) {
+        #[derive(serde::Serialize)]
+        struct Text(#[serde(with = "base64_bytes")] [u8; 32]);
+        let text = serde_json::to_value(Text(challenge::random())).ok();
+        let text = text.and_then(|text| Some(text.as_str()?.to_owned())).unwrap_or_default();
+        let hash = sha256(&[text.as_bytes()]);
+        (text, hash)
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Token {
+    type Rejection = Fail;
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
+        let header = parts.headers.get(AUTHORIZATION).ok_or(Fail::TOKEN)?;
+        let token = header.as_bytes().strip_prefix(b"Bearer ").ok_or(Fail::TOKEN)?;
+        Ok(Token(sha256(&[token])))
+    }
+}
+
+impl App {
+    /// Looks up who a token belongs to and does the work in the same transaction, so a device that was just
+    /// removed can't slip in between.
+    async fn signed_in<T: Send + 'static>(
+        self: &Arc<Self>,
+        token: Token,
+        work: impl FnOnce(&rusqlite::Transaction, store::Caller) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let app = self.clone();
+        let run = self.store.run(move |db| {
+            let caller = store::caller(db, &token.0)?;
+            app.limits.check(Rule::Account, Who::Account(caller.account))?;
+            work(db, caller)
+        });
+        run.await
+    }
+
+    /// Who this person is, according to the provider.
+    async fn subject(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<String> {
+        if provider == "test" && self.config.test_provider {
+            #[derive(Deserialize)]
+            struct TestToken {
+                sub: String,
+                #[serde(with = "base64_bytes")]
+                nonce: Nonce,
+            }
+            let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
+            return if token.nonce == *nonce { Ok(token.sub) } else { Err(Fail::SIGN_IN) };
+        }
+        let provider = self.providers.iter().find(|known| known.name() == provider);
+        provider.ok_or(Fail::bad("provider"))?.subject(id_token, &to_base64(nonce)?).await
+    }
+}
+
+async fn clean(app: Arc<App>) {
+    let mut minute = interval(Duration::from_secs(60));
+    loop {
+        minute.tick().await;
+        app.challenges.clean();
+        app.limits.clean();
+        let _ = app.store.run(store::clean).await;
+    }
+}
