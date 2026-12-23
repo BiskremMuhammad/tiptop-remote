@@ -5,5 +5,40 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = ["uniffi"]
+# The Kotlin bindings in src/bindings.rs.
+uniffi = ["dep:uniffi"]
+# Only for generate-kotlin.sh.
+bindgen = ["uniffi", "uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.23"
+bytes = "1"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["bytes", "zeroize"] }
+getrandom = "0.4"
+hkdf = "0.13"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
+pbkdf2 = { version = "0.13", features = ["sha2"] }
+serde = { version = "1", features = ["derive"] }
+# Without float_roundtrip the date in a PIN record would come back slightly different from the one Swift sent.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+socket2 = "0.6"
+thiserror = "2"
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+uniffi = { version = "0.33", optional = true }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = "1.9"
+
 [lints]
 workspace = true

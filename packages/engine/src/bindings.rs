@@ -1,0 +1,219 @@
+//! The small interface apps in other languages see, through UniFFI. Everything it does lives in the rest of the crate.
+//!
+//! The simple types and the traits the app implements (`SigningKey`, `Storage`, `ViewerPrompts`, `SessionEvents`) are
+//! exported where they are defined. A C interface would be a second module like this one.
+//!
+//! `generate-kotlin.sh` writes the Kotlin side. In short:
+//!
+//! ```kotlin
+//! val tiptop = Tiptop("Pixel", viewerKey, deviceKey, storage)
+//! val session = tiptop.open(address, PORT, expected = host.key, prompts, events) // suspends; cancelling it cancels the opening
+//!
+//! // On the decoder's own thread:
+//! while (true) {
+//!     val picture = session.nextPicture() ?: break
+//!     picture.format?.let { decoder.configure(it) }        // csd-0, width, height
+//!     val index = codec.dequeueInputBuffer(-1)
+//!     session.readPicture(codec.getInputBuffer(index)!!)   // decrypted bytes go straight into the decoder's memory
+//!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
+//! }
+//! ```
+
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+use tokio::runtime::{Builder, Handle, Runtime};
+
+use crate::{
+    Error, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    message::{Button, Key, Scroll},
+    tcp,
+};
+
+/// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
+static RUNTIME: LazyLock<Result<Runtime, String>> =
+    LazyLock::new(|| Builder::new_multi_thread().worker_threads(2).thread_name("tiptop").enable_all().build().map_err(|error| error.to_string()));
+
+fn runtime() -> Result<&'static Handle, Error> {
+    RUNTIME.as_ref().map(Runtime::handle).map_err(|why| Error::Platform { why: why.clone() })
+}
+
+/// Runs work on the runtime from whichever thread the app waits on. If the app stops waiting, the work is cancelled.
+async fn run<T: Send + 'static>(work: impl Future<Output = Result<T, Error>> + Send + 'static) -> Result<T, Error> {
+    struct CancelOnDrop(tokio::task::AbortHandle);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = runtime()?.spawn(work);
+    let _cancel = CancelOnDrop(task.abort_handle());
+    task.await.unwrap_or_else(|error| Err(Error::Platform { why: error.to_string() }))
+}
+
+/// This device. Make one and keep it.
+#[derive(uniffi::Object)]
+pub struct Tiptop {
+    name: String,
+    key: Arc<dyn SigningKey>,
+    device_key: Arc<dyn SigningKey>,
+    hosts: Arc<PeerStore>,
+    pin: Arc<PinStore>,
+}
+
+#[uniffi::export]
+impl Tiptop {
+    /// `key` must need a person for every signature. `device_key` signs unattended. Reads the storage, and fails if that fails.
+    #[uniffi::constructor]
+    pub fn new(name: String, key: Arc<dyn SigningKey>, device_key: Arc<dyn SigningKey>, storage: Arc<dyn Storage>) -> Result<Self, Error> {
+        Ok(Self { name, key, device_key, hosts: Arc::new(PeerStore::hosts(storage.clone())?), pin: Arc::new(PinStore::open(storage)?) })
+    }
+
+    /// The computers this device has paired with.
+    pub fn hosts(&self) -> Vec<Peer> {
+        self.hosts.all()
+    }
+
+    pub fn forget(&self, host: Vec<u8>) -> Result<(), Error> {
+        self.hosts.remove(&host)
+    }
+
+    pub fn has_pin(&self) -> bool {
+        self.pin.is_set()
+    }
+
+    /// Sets the owner's one PIN. It reaches each computer the next time that one is opened with the biometric.
+    /// Ask for the biometric before calling this.
+    pub async fn set_pin(&self, pin: String) -> Result<(), Error> {
+        let store = self.pin.clone();
+        run(async move { tokio::task::spawn_blocking(move || store.set(&pin)).await.map_err(|error| Error::Platform { why: error.to_string() })? }).await
+    }
+
+    /// Opens a computer, or pairs with a new one. `expected`: the stored key whenever the person picked a computer they
+    /// already paired, so that nothing else can answer in its place.
+    pub async fn open(
+        &self,
+        address: String,
+        port: u16,
+        expected: Option<Vec<u8>>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let authenticator = ViewerAuthenticator {
+            key: self.key.clone(),
+            device_key: self.device_key.clone(),
+            name: self.name.clone(),
+            hosts: self.hosts.clone(),
+            pin: self.pin.clone(),
+            prompts,
+            timeout: OPEN_TIMEOUT,
+        };
+        run(async move {
+            let stream = tcp::connect(&address, port).await?;
+            let opened = authenticator.authenticate(stream, expected.as_deref()).await?;
+            Ok(Session { inner: ViewerSession::start(opened, events), current: Mutex::default() })
+        })
+        .await
+    }
+}
+
+/// What a decoder needs to know before the picture itself.
+#[derive(uniffi::Record)]
+pub struct PictureInfo {
+    /// Bytes `read_picture` will write.
+    pub size: u32,
+    pub is_keyframe: bool,
+    /// Set when the decoder must be set up: on the first picture, when the size changes, and after `restart_video`.
+    pub format: Option<PictureFormat>,
+}
+
+/// HEVC, with start codes (Annex B).
+#[derive(uniffi::Record)]
+pub struct PictureFormat {
+    pub width: u32,
+    pub height: u32,
+    /// VPS, SPS and PPS: Android's `csd-0`.
+    pub parameter_sets: Vec<u8>,
+}
+
+/// One open computer. Letting go of it closes the connection; opening again asks again.
+#[derive(uniffi::Object)]
+pub struct Session {
+    inner: ViewerSession,
+    /// Announced by `next_picture`, not yet read.
+    current: Mutex<Option<Picture>>,
+}
+
+#[uniffi::export]
+impl Session {
+    pub fn host(&self) -> Peer {
+        self.inner.host.clone()
+    }
+
+    /// Waits for the next picture and blocks the thread meanwhile, so call it on the decoder's own thread, once the decoder
+    /// has room. Skipping `read_picture` skips that picture. `None`: the session is over.
+    pub fn next_picture(&self) -> Option<PictureInfo> {
+        let picture = runtime().ok()?.block_on(self.inner.next_picture())?;
+        let info = PictureInfo {
+            size: picture.data.len() as u32,
+            is_keyframe: picture.is_keyframe,
+            format: picture.config.as_ref().map(|config| PictureFormat {
+                width: config.width,
+                height: config.height,
+                parameter_sets: config.annex_b(),
+            }),
+        };
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(picture);
+        Some(info)
+    }
+
+    /// Writes the picture `next_picture` announced into the decoder's own buffer. `false` if it doesn't fit: call
+    /// `restart_video`, because the ones after it can't be decoded without it.
+    pub fn read_picture(&self, into: &mut [u8]) -> bool {
+        let picture = self.current.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(picture) = picture else { return false };
+        let Some(space) = into.get_mut(..picture.data.len()) else { return false };
+        space.copy_from_slice(&picture.data);
+        true
+    }
+
+    /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.
+    pub fn restart_video(&self) {
+        self.inner.restart_video();
+    }
+
+    /// Moves the pointer. Positions are fractions of the picture, from the top left.
+    pub fn pointer(&self, x: f64, y: f64) {
+        self.inner.pointer(x, y);
+    }
+
+    /// `button`: 0 left, 1 right, 2 middle. `clicks`: 2 for a double click.
+    /// `modifiers`: the sum of 1 shift, 2 control, 4 alt, 8 command or Windows, 16 caps lock, 32 fn.
+    pub fn button(&self, x: f64, y: f64, button: u8, down: bool, clicks: u32, modifiers: u8) {
+        self.inner.button(Button { x, y, button, down, clicks, modifiers });
+    }
+
+    /// `precise`: in pixels, as from a finger. Otherwise in lines, as from a wheel.
+    pub fn scroll(&self, dx: f64, dy: f64, precise: bool, modifiers: u8) {
+        self.inner.scroll(Scroll { dx, dy, precise, modifiers });
+    }
+
+    /// `usage`: USB HID keyboard page.
+    pub fn key(&self, usage: u16, down: bool, is_repeat: bool, modifiers: u8) {
+        self.inner.key(Key { usage, down, is_repeat, modifiers });
+    }
+
+    /// Lets go of every key and button. Call it when the app loses focus.
+    pub fn release_all(&self) {
+        self.inner.release_all();
+    }
+
+    /// Never call it for text marked as sensitive. `false` if it is empty or too long to send.
+    pub fn send_clipboard(&self, text: String) -> bool {
+        self.inner.send_clipboard(text)
+    }
+
+    /// Ends it at once. `next_picture` then returns `None`, and `ended` is not called.
+    pub fn leave(&self) {
+        self.inner.leave();
+    }
+}
