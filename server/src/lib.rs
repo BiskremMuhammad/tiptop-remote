@@ -96,10 +96,10 @@ pub async fn serve(
             .cloned()
             .map(idtoken::Provider::new)
             .collect(),
+        limits: limits::Limits::new(config.loose_limits),
         config,
         store,
         challenges: challenge::Challenges::new(),
-        limits: Default::default(),
         hub: Default::default(),
         live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
         relay_slots: Arc::new(Semaphore::new(RELAYS)),

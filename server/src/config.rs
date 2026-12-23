@@ -7,6 +7,8 @@ pub struct Config {
     pub providers: Vec<ProviderConfig>,
     /// Lets anyone sign in as anyone. For development, on a private address only.
     pub test_provider: bool,
+    /// Fifty times the usual rate limits. Only together with the test provider.
+    pub loose_limits: bool,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
@@ -55,6 +57,7 @@ impl Config {
             database,
             providers: vec![],
             test_provider: false,
+            loose_limits: false,
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
@@ -77,6 +80,8 @@ impl Config {
         }
         let mut config = Config::new(hosts, database());
         config.test_provider = test_provider;
+        config.loose_limits =
+            test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         for (name, provider) in [
             (

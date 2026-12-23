@@ -192,16 +192,15 @@ public final class AccountService {
             let code = try JoinCode.digits(account: account, commitment: mine.commit, answer: answer.nonce, head: answer.head, nonce: mine.nonce, record: record)
             phase = .waiting(code: code)
         }
-        guard joining?.agreed == true, let head = joining?.head else {
-            if mine.started.timeIntervalSinceNow < -600 { throw AccountError.expired }
-            return
-        }
-        let log = try AccountLog(account: account, entries: await server.entries(after: -1))
+        let isLate = mine.started.timeIntervalSinceNow < -600
+        guard joining?.agreed == true, let head = joining?.head else { if isLate { throw AccountError.expired }; return }
+        let entries: [AccountEntry]
+        do { entries = try await server.entries(after: -1) }
+        // Not approved yet: the server shows the list only to devices that are on it.
+        catch let refusal as AccountServer.Refusal where refusal.status == 403 { if isLate { throw AccountError.expired }; return }
         guard joining?.id == mine.id else { return }
-        guard log.devices.contains(where: { $0.id == id }) else {
-            if mine.started.timeIntervalSinceNow < -600 { throw AccountError.expired }
-            return   // not approved yet
-        }
+        let log = try AccountLog(account: account, entries: entries)
+        guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.untrustedList }
         guard log.continues(from: head, adding: record) else { throw AccountError.untrustedList }
         joining = nil
         try adopt(log)

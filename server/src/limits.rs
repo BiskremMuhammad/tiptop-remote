@@ -45,13 +45,25 @@ pub enum Who {
 
 /// Rate limits. For each key it keeps one moment: when everything used so far will be paid back.
 #[derive(Default)]
-pub struct Limits(Mutex<HashMap<(Rule, Who), Instant>>);
+pub struct Limits {
+    /// For testing the apps, where many pretend devices share one address.
+    loose: bool,
+    paid: Mutex<HashMap<(Rule, Who), Instant>>,
+}
 
 impl Limits {
+    pub fn new(loose: bool) -> Self {
+        Limits {
+            loose,
+            ..Limits::default()
+        }
+    }
+
     pub fn check(&self, rule: Rule, who: Who) -> Result<()> {
         let (most, each) = rule.rate();
+        let most = if self.loose { most * 50 } else { most };
         let now = Instant::now();
-        let mut limits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut limits = self.paid.lock().unwrap_or_else(PoisonError::into_inner);
         if limits.len() >= MOST_REMEMBERED {
             limits.retain(|_, paid| *paid > now);
             if limits.len() >= MOST_REMEMBERED {
@@ -69,7 +81,7 @@ impl Limits {
 
     pub fn clean(&self) {
         let now = Instant::now();
-        self.0
+        self.paid
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, paid| *paid > now);

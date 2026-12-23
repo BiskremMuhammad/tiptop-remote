@@ -1,0 +1,286 @@
+//! What happens after a device was opened.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use tokio::time::{MissedTickBehavior, interval};
+
+use crate::{
+    Opened,
+    channel::{Receiver, Sender, decode},
+    error::{Error, PlatformError},
+    message::{Button, Clipboard, Key, MessageType, Pointer, Scroll, VideoAck, VideoConfig},
+    peers::Peer,
+    video::{Picture, Pictures, VideoSender},
+};
+
+const PING_EVERY: Duration = Duration::from_secs(1);
+
+/// What a viewer hears about besides pictures. Return quickly: these run on the thread that reads from the network.
+#[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
+pub trait SessionEvents: Send + Sync {
+    /// Text was copied on the other device.
+    fn clipboard(&self, text: String) -> Result<(), PlatformError>;
+    /// Network round trip, about once a second.
+    fn round_trip(&self, milliseconds: f64) -> Result<(), PlatformError>;
+    /// The other device or the network ended it. Not called when this side left.
+    fn ended(&self) -> Result<(), PlatformError>;
+}
+
+/// One open device, seen from the viewer. Dropping it ends it; opening again asks again.
+pub struct ViewerSession {
+    pub host: Peer,
+    sender: Sender,
+    pictures: Arc<Pictures>,
+}
+
+impl ViewerSession {
+    /// Must run inside a tokio runtime.
+    pub fn start(opened: Opened, events: Arc<dyn SessionEvents>) -> Self {
+        let Opened { channel, peer } = opened;
+        let pictures = Arc::new(Pictures::new(channel.sender.clone()));
+        let session = Self {
+            host: peer,
+            sender: channel.sender.clone(),
+            pictures: pictures.clone(),
+        };
+        tokio::spawn(async move {
+            let _ = read(channel.receiver, &channel.sender, &pictures, &*events).await;
+            // Already over means that this side left.
+            if pictures.end() {
+                let _ = events.ended();
+            }
+        });
+        session
+    }
+
+    /// The next picture in order, waiting for it if needed. `None` when the session is over. One caller at a time.
+    /// Taking a picture confirms it, so ask for one only when the decoder has room.
+    pub async fn next_picture(&self) -> Option<Picture> {
+        self.pictures.next().await
+    }
+
+    /// For a decoder that lost its state. Skips everything until a keyframe, which comes with its `config` again.
+    pub fn restart_video(&self) {
+        self.pictures.restart();
+    }
+
+    pub fn pointer(&self, x: f64, y: f64) {
+        if let Some(pointer) = (Pointer { x, y }).bounded() {
+            self.post(MessageType::Pointer, &pointer);
+        }
+    }
+
+    pub fn button(&self, button: Button) {
+        if let Some(Pointer { x, y }) = (Pointer {
+            x: button.x,
+            y: button.y,
+        })
+        .bounded()
+        {
+            self.post(MessageType::Button, &Button { x, y, ..button });
+        }
+    }
+
+    pub fn scroll(&self, scroll: Scroll) {
+        if scroll.dx.is_finite() && scroll.dy.is_finite() {
+            self.post(MessageType::Scroll, &scroll);
+        }
+    }
+
+    pub fn key(&self, key: Key) {
+        self.post(MessageType::Key, &key);
+    }
+
+    /// Lets go of every key and button. Call it when the app loses focus.
+    pub fn release_all(&self) {
+        let _ = self.sender.send(MessageType::ReleaseAll, &[]);
+    }
+
+    /// Never call it for text a password manager marked as secret. `false` if it is empty or too long to send.
+    pub fn send_clipboard(&self, text: String) -> bool {
+        self.sender.send_clipboard(text)
+    }
+
+    /// Closes the connection at once.
+    pub fn leave(&self) {
+        self.pictures.end();
+        self.sender.close();
+    }
+
+    fn post(&self, kind: MessageType, message: &impl serde::Serialize) {
+        let _ = self.sender.send_json(kind, message);
+    }
+}
+
+impl Drop for ViewerSession {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+/// Reads until something ends it. A failure closes the connection.
+async fn read(
+    mut receiver: Receiver,
+    sender: &Sender,
+    pictures: &Pictures,
+    events: &dyn SessionEvents,
+) -> Result<(), Error> {
+    let started = Instant::now();
+    let mut ticks = interval(PING_EVERY);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        let (kind, payload) = tokio::select! {
+            message = receiver.receive() => message?,
+            _ = ticks.tick() => {
+                sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
+                continue;
+            }
+        };
+        // The platform's own errors have nowhere to go, and must not end the session.
+        let _ = match kind {
+            MessageType::VideoConfig => {
+                pictures.configure(decode::<VideoConfig>(&payload)?.check()?);
+                Ok(())
+            }
+            MessageType::VideoFrame => {
+                pictures.put(Picture::parse(payload)?).await;
+                Ok(())
+            }
+            MessageType::Pong => match payload[..].try_into().map(u64::from_be_bytes) {
+                Ok(sent) if sent <= started.elapsed().as_nanos() as u64 => events
+                    .round_trip((started.elapsed().as_nanos() as u64 - sent) as f64 / 1_000_000.0),
+                _ => Ok(()),
+            },
+            MessageType::Clipboard => {
+                let Clipboard { text } = decode(&payload)?;
+                if text.len() <= Clipboard::LIMIT {
+                    events.clipboard(text)
+                } else {
+                    Ok(())
+                }
+            }
+            _ => return Err(Error::unexpected(kind)),
+        };
+    }
+}
+
+/// What the viewer's person does. Everything here comes from an authenticated device, and is still only as good as that device.
+pub trait HostInput: Send {
+    fn pointer(&mut self, pointer: Pointer);
+    fn button(&mut self, button: Button);
+    fn scroll(&mut self, scroll: Scroll);
+    fn key(&mut self, key: Key);
+    /// Let go of every held key and button. Also called when the session ends, however it ends.
+    fn release_all(&mut self);
+    fn clipboard(&mut self, text: String);
+}
+
+/// One authenticated viewer, seen from the computer it opened.
+pub struct HostSession {
+    pub viewer: Peer,
+    sender: Sender,
+    receiver: Receiver,
+}
+
+impl HostSession {
+    pub fn new(opened: Opened) -> Self {
+        let Opened { channel, peer } = opened;
+        Self {
+            viewer: peer,
+            sender: channel.sender,
+            receiver: channel.receiver,
+        }
+    }
+
+    /// For [`VideoSender::start`], and to end the session from elsewhere: `close` takes effect at once.
+    pub fn sender(&self) -> Sender {
+        self.sender.clone()
+    }
+
+    /// Applies input until the viewer leaves or something breaks, and returns why it ended.
+    pub async fn run<P: Send + Sync + 'static>(
+        mut self,
+        video: &VideoSender<P>,
+        input: &mut dyn HostInput,
+    ) -> Error {
+        let input = ReleaseWhenDone(input);
+        loop {
+            let message = self.receiver.receive().await;
+            if let Err(error) = message
+                .and_then(|(kind, payload)| apply(kind, &payload, &self.sender, video, input.0))
+            {
+                return error;
+            }
+        }
+    }
+}
+
+/// Also when the future of `run` is dropped.
+struct ReleaseWhenDone<'a>(&'a mut dyn HostInput);
+
+impl Drop for ReleaseWhenDone<'_> {
+    fn drop(&mut self) {
+        self.0.release_all();
+    }
+}
+
+fn apply<P: Send + Sync + 'static>(
+    kind: MessageType,
+    payload: &[u8],
+    sender: &Sender,
+    video: &VideoSender<P>,
+    input: &mut dyn HostInput,
+) -> Result<(), Error> {
+    let outside = || Error::broken("position outside the screen");
+    match kind {
+        MessageType::VideoAck => video.confirm(decode::<VideoAck>(payload)?.sequence),
+        MessageType::KeyframeRequest => video.request_keyframe(),
+        MessageType::Pointer => {
+            input.pointer(decode::<Pointer>(payload)?.bounded().ok_or_else(outside)?)
+        }
+        MessageType::Button => {
+            let button: Button = decode(payload)?;
+            let Pointer { x, y } = (Pointer {
+                x: button.x,
+                y: button.y,
+            })
+            .bounded()
+            .ok_or_else(outside)?;
+            input.button(Button { x, y, ..button });
+        }
+        MessageType::Scroll => input.scroll(decode(payload)?),
+        MessageType::Key => input.key(decode(payload)?),
+        MessageType::ReleaseAll => input.release_all(),
+        MessageType::Clipboard => {
+            let clipboard: Clipboard = decode(payload)?;
+            if clipboard.text.len() <= Clipboard::LIMIT {
+                input.clipboard(clipboard.text);
+            }
+        }
+        MessageType::Ping => sender.send(MessageType::Pong, payload)?,
+        _ => return Err(Error::unexpected(kind)),
+    }
+    Ok(())
+}
+
+impl Pointer {
+    fn bounded(self) -> Option<Self> {
+        (self.x.is_finite() && self.y.is_finite()).then(|| Self {
+            x: self.x.clamp(0.0, 1.0),
+            y: self.y.clamp(0.0, 1.0),
+        })
+    }
+}
+
+impl Sender {
+    /// Never call it for text a password manager marked as secret. `false` if it is empty or too long to send.
+    pub fn send_clipboard(&self, text: String) -> bool {
+        let fits = !text.is_empty() && text.len() <= Clipboard::LIMIT;
+        fits && self
+            .send_json(MessageType::Clipboard, &Clipboard { text })
+            .is_ok()
+    }
+}
