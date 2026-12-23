@@ -13,6 +13,7 @@ use std::{
 };
 
 use support::*;
+use tiptop_account::{AccountLog, Change, Entry, entry_message};
 use tiptop_engine::{message::MessageType, *};
 use tiptop_server::{Config, serve};
 use tokio::{
@@ -417,6 +418,27 @@ async fn devices_find_each_other_and_open_through_the_relay() {
     assert!(phone.news.0.load(Ordering::SeqCst) > 0);
 }
 
+/// The person may take a while to say that the codes match, and by then the server has nothing new to tell.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_sees_at_once_who_is_online() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    mac.account.set_hosting(true);
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    compare(&phone, &mac).await;
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    phone.account.codes_match();
+    until("it is added", || phone.phase() == AccountPhase::Active).await;
+    let added = Instant::now();
+    until("it sees that the Mac is on", || {
+        phone.sees(&mac).is_some_and(|mac| mac.is_hosting)
+    })
+    .await;
+    // Without asking, the next look would be a minute after the last one.
+    assert!(added.elapsed() < Duration::from_secs(20));
+}
+
 /// What an app does: this network first, else the relay.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_nearest_way_is_taken() {
@@ -796,6 +818,55 @@ async fn a_recovery_code_outlives_a_bad_connection() {
     assert_eq!(last.phase(), AccountPhase::Active);
 }
 
+/// The server sends about 64 KiB of entries at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_is_read_to_the_end() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let saved = mac.storage.0.lock().unwrap()["account"].clone();
+    let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let account = saved["account"].as_str().unwrap().parse().unwrap();
+    let entries: Vec<Entry> = serde_json::from_value(saved["entries"].clone()).unwrap();
+    let mut log = AccountLog::read(account, entries).unwrap();
+    let (mut size, mut sql) = (0, String::new());
+    for number in 1..=300 {
+        let recovery_key = SoftwareKey::new().public().try_into().unwrap();
+        let change = Change::Recovery {
+            recovery_key: &recovery_key,
+        };
+        let body = log.write(&change, 0);
+        let entry = Entry {
+            signer: mac.viewer_key.public().try_into().unwrap(),
+            signature: (mac.viewer_key.signature(&entry_message(&body)))
+                .try_into()
+                .unwrap(),
+            body,
+        };
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        sql += &format!(
+            "INSERT INTO entries VALUES (X'{account}', {number}, X'{}', X'{}', X'{}');",
+            hex(&entry.body),
+            hex(&entry.signer),
+            hex(&entry.signature),
+        );
+        size += entry.body.len();
+        log.append(entry).unwrap();
+    }
+    assert!(size > 64 * 1024, "{size} bytes are only one page");
+    server.sql(&sql);
+
+    // One device goes on from what it has, and the other starts from nothing.
+    let mac = mac.restarted(&server);
+    mac.account.start();
+    until("the Mac has read on", || {
+        !mac.state().is_recovery_code_unsaved
+    })
+    .await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    assert_eq!(laptop.names(), ["Studio", "Laptop"]);
+}
+
 /// A wrong proxy setting must not take every device of every owner off their account.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_server_itself_can_say_that_a_device_is_out() {
@@ -1039,9 +1110,9 @@ async fn a_computer_on_the_account_opens_from_far_away() {
     assert_eq!(hosting.state().viewer.as_deref(), Some("Phone"));
 
     // Taken off the account while it is looking: that is the end of it.
-    let id = at_pc.state().devices.into_iter();
-    let id = id.filter(|device| !device.is_this).next().unwrap().id;
-    at_pc.remove(id).await;
+    let mut devices = at_pc.state().devices.into_iter();
+    let other = devices.find(|device| !device.is_this).unwrap();
+    at_pc.remove(other.id).await;
     while watch(session.clone()).await.unwrap().is_some() {}
     assert!(open().await.is_err());
 

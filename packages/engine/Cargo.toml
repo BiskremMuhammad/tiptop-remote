@@ -22,6 +22,10 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
+[[example]]
+name = "member"
+required-features = ["uniffi"]
+
 [dependencies]
 async-trait = "0.1"
 # Does the TLS for rustls. It needs a C compiler; with this feature Windows doesn't need NASM as well.
@@ -85,7 +89,7 @@ windows = { version = "0.101", features = [
 [dev-dependencies]
 rusqlite = "0.44"
 tiptop-server = { path = "../../server" }
-tokio = { version = "1", features = ["test-util"] }
+tokio = { version = "1", features = ["io-std", "test-util"] }
 
 [lints]
 workspace = true
