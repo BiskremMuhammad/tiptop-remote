@@ -36,14 +36,15 @@ An **entry** is `body` (JSON bytes), `signer` (public key) and `signature` over 
 |---|---|---|
 | `start` | the new device's own viewer key. Only as entry 0 | first device and first recovery key |
 | `add` | viewer key of a device on the list | adds a device |
-| `remove` | viewer key of a device on the list, or the removed device's own device key | removes it for good |
+| `remove` | viewer key of a device on the list, or the removed device's own device key | removes it. It can come back only through a new `add` |
 | `recovery` | viewer key of a device on the list | replaces the recovery key |
-| `recover` | the current recovery key | the new device becomes the only one; `recoveryKey` must be new |
+| `recover` | the current recovery key | the new device becomes the only one, with a new recovery key |
 
 Refuse an entry, and everything after it, when:
 
 - `version`, `account`, `sequence` or `previous` is not exactly as expected, or the signature or signer is wrong
-- a viewer key or device key was ever in the log before, even on a removed device, or a record's two keys are the same
+- a new record's viewer key or device key is already on the list, in either role, or its two keys are the same, or its `platform` is unknown
+- a new `recoveryKey` is the current one
 - a body is over 4 KiB, or there would be more than 32 devices
 - the action is unknown. Never skip one: ask the user to update instead
 
@@ -79,7 +80,7 @@ Recovering needs a sign-in **and** the code. It removes every other device and m
 
 ## Server
 
-HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `host` in the signatures below is the server's name as the app knows it, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list) or `active`.
+HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
 
 | | Who | |
 |---|---|---|
@@ -106,4 +107,4 @@ A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. T
 
 The server keeps: the provider's subject id, the log, when each device was last online. Not the email address, not the name of the person, nothing about sessions.
 
-`test` is a third provider for development. It exists only when the server is started with it, and is never on in production.
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, and is never on in production.
