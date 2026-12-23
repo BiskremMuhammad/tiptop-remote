@@ -328,7 +328,7 @@ public final class AccountService {
                     live = socket
                     socket.resume()
                     sayHosting()
-                    try await ping(socket)
+                    try await answer(from: socket)
                     isConnected = true
                     wait = 1
                     await sync()
@@ -353,10 +353,19 @@ public final class AccountService {
         isConnected = false
     }
 
+    /// Closes the connection when it stays silent for 10 seconds.
+    private func answer(from socket: URLSessionWebSocketTask) async throws {
+        let limit = Task { do { try await Task.sleep(for: .seconds(10)) } catch { return }; socket.cancel(with: .goingAway, reason: nil) }
+        defer { limit.cancel() }
+        try await ping(socket)
+    }
+
     private func ping(_ socket: URLSessionWebSocketTask) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            socket.sendPing { error in if let error { done.resume(throwing: error) } else { done.resume() } }
-        }
+        // A stream, not a continuation: when a connection breaks, the system may answer one ping twice, or never.
+        let (answers, feed) = AsyncThrowingStream.makeStream(of: Never.self)
+        socket.sendPing { error in feed.finish(throwing: error) }
+        for try await _ in answers {}
+        try Task.checkCancellation()
     }
 
     private func listen(to socket: URLSessionWebSocketTask) async throws {
@@ -364,10 +373,7 @@ public final class AccountService {
         let pulse = Task { [weak self] in
             while !Task.isCancelled {
                 try await Task.sleep(for: .seconds(25))
-                let answered = Task { try await self?.ping(socket) ?? () }
-                let limit = Task { do { try await Task.sleep(for: .seconds(10)) } catch { return }; socket.cancel(with: .goingAway, reason: nil) }
-                _ = try? await answered.value
-                limit.cancel()
+                try await self?.answer(from: socket)
             }
         }
         // Hints can get lost, and while someone waits for a code every second counts.
