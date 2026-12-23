@@ -65,8 +65,13 @@ public final class AccountService {
     @ObservationIgnored private var live: URLSessionWebSocketTask?
     @ObservationIgnored private var connection: Task<Void, Never>?
     @ObservationIgnored private var dismissed: Set<String> = []
+    @ObservationIgnored private var retryDelay = 1.0
+    /// Goes up with every sign-out. Work that began before it has no say after it.
+    @ObservationIgnored private var era = 0
     @ObservationIgnored private var isSyncing = false
     @ObservationIgnored private var syncAgain = false
+    /// The last look at the server didn't succeed.
+    @ObservationIgnored private var isBehind = false
 
     /// Nil when `server` isn't a safe address.
     public init?(server: URL, file: URL, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform, look: String?) throws {
@@ -179,21 +184,23 @@ public final class AccountService {
         guard joining?.id == mine.id else { return }
         if join?.declined == true { throw AccountError.declined }
         if let answer = join?.answer, mine.head == nil {
+            // Refused with 409 when it already got there but we never heard.
+            do { try await server.reveal(mine.id, .init(nonce: mine.nonce, device: record)) } catch let refusal as AccountServer.Refusal where refusal.status == 409 {}
+            guard joining?.id == mine.id else { return }
             mine.head = answer.head
             joining?.head = answer.head
-            try await server.reveal(mine.id, .init(nonce: mine.nonce, device: record))
             let code = try JoinCode.digits(account: account, commitment: mine.commit, answer: answer.nonce, head: answer.head, nonce: mine.nonce, record: record)
             phase = .waiting(code: code)
         }
-        guard joining?.agreed == true, let head = joining?.head else {
-            if mine.started.timeIntervalSinceNow < -600 { throw AccountError.expired }
-            return
-        }
-        let log = try AccountLog(account: account, entries: await server.entries(after: -1))
-        guard log.devices.contains(where: { $0.id == id }) else {
-            if mine.started.timeIntervalSinceNow < -600 { throw AccountError.expired }
-            return   // not approved yet
-        }
+        let isLate = mine.started.timeIntervalSinceNow < -600
+        guard joining?.agreed == true, let head = joining?.head else { if isLate { throw AccountError.expired }; return }
+        let entries: [AccountEntry]
+        do { entries = try await server.entries(after: -1) }
+        // Not approved yet: the server shows the list only to devices that are on it.
+        catch let refusal as AccountServer.Refusal where refusal.status == 403 { if isLate { throw AccountError.expired }; return }
+        guard joining?.id == mine.id else { return }
+        let log = try AccountLog(account: account, entries: entries)
+        guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.untrustedList }
         guard log.continues(from: head, adding: record) else { throw AccountError.untrustedList }
         joining = nil
         try adopt(log)
@@ -203,15 +210,16 @@ public final class AccountService {
 
     /// The person here wants to see the request. Only now does this device commit to an answer.
     public func look(at id: String) async {
-        guard var request, request.id == id, request.code == nil, let log else { return }
+        guard let asked = request, asked.id == id, asked.code == nil, let log else { return }
+        // Known here before it is sent: the other device may answer before this call returns.
+        if asked.nonce.isEmpty { request?.nonce = .random(32); request?.head = log.head }
+        guard let mine = request else { return }
         do {
-            request.nonce = .random(32)
-            request.head = log.head
-            try await server.answer(id, .init(nonce: request.nonce, head: request.head))
-            self.request = request
+            try await authorized { try await server.answer(id, .init(nonce: mine.nonce, head: mine.head)) }
         } catch let refusal as AccountServer.Refusal where refusal.status == 409 {
-            self.request = nil   // another device is already on it
+            // Another device is already on it, or our own answer did arrive. The next look at the list tells.
         } catch { problem = Self.text(error) }
+        await sync()
     }
 
     /// The person here says both codes match.
@@ -233,7 +241,8 @@ public final class AccountService {
 
     private func checkRequests() async throws {
         guard let account, phase == .active else { return }
-        let joins = try await server.joins()
+        let era = era, joins = try await server.joins()
+        guard era == self.era else { return }
         if var current = request {
             guard let join = joins.first(where: { $0.id == current.id }), join.declined != true else { request = nil; return }
             if let answer = join.answer, current.nonce != answer.nonce { request = nil; return }
@@ -268,10 +277,11 @@ public final class AccountService {
     public func signOut() async {
         guard let log else { forget(); return }
         if log.devices.count == 1 { await deleteAccount(); return }
-        await sync()
         do {
-            if let log = self.log { try await server.post(log.entry(.remove, deviceID: id, signedBy: deviceKey)) }
+            _ = try await send(.remove, deviceID: id, signedBy: deviceKey, reason: "")
             forget()
+            problem = nil
+        } catch AccountError.notOnAccount { forget()
         } catch { problem = Self.text(error) }
     }
 
@@ -291,18 +301,24 @@ public final class AccountService {
         do { try await work(); return true } catch { if !Self.isCancel(error) { problem = Self.text(error) }; return false }
     }
 
-    /// Signs one change and sends it. If another device was quicker, asks once more on top of its change.
     private func change(_ action: AccountLog.Action, device: Data? = nil, deviceID: String? = nil, recoveryKey: Data? = nil, reason: String) async throws {
-        try await fetchEntries()
-        for attempt in 0..<2 {
-            guard var log else { throw AccountError.notOnAccount }
-            let entry = try await log.entry(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: viewerKey, reason: reason)
+        try adopt(await send(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: viewerKey, reason: reason))
+    }
+
+    /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new list.
+    private func send(_ action: AccountLog.Action, device: Data? = nil, deviceID: String? = nil, recoveryKey: Data? = nil, signedBy key: any SigningKey, reason: String) async throws -> AccountLog {
+        let era = era
+        var tries = 0
+        while true {
+            try await fetchEntries()
+            guard var log, era == self.era else { throw AccountError.notOnAccount }
+            let entry = try await log.entry(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: key, reason: reason)
             try log.append(entry)
             do {
                 try await authorized { try await server.post(entry) }
-                try adopt(log)
-                return
-            } catch let refusal as AccountServer.Refusal where refusal.status == 409 && attempt == 0 { try await fetchEntries() }
+                guard era == self.era else { throw CancellationError() }
+                return log
+            } catch let refusal as AccountServer.Refusal where refusal.status == 409 && tries < 2 { tries += 1 }
         }
     }
 
@@ -319,7 +335,6 @@ public final class AccountService {
     private func connect() {
         guard connection == nil else { return }
         connection = Task { [weak self] in
-            var wait = 1.0
             while !Task.isCancelled {
                 do {
                     guard let self else { return }
@@ -328,19 +343,24 @@ public final class AccountService {
                     live = socket
                     socket.resume()
                     sayHosting()
-                    try await ping(socket)
-                    isConnected = true
-                    wait = 1
-                    await sync()
+                    // Beside the reading, never before it: the system only sees the answer to a ping while something reads.
+                    let greeting = Task {
+                        try await self.answer(from: socket)
+                        guard self.live === socket else { return }
+                        self.isConnected = true
+                        self.retryDelay = 1
+                        await self.sync()
+                    }
+                    defer { greeting.cancel() }
                     try await listen(to: socket)
-                } catch is CancellationError { return
-                } catch AccountError.notOnAccount { self?.fail(AccountError.notOnAccount); return
+                } catch AccountError.notOnAccount where !Task.isCancelled { self?.fail(AccountError.notOnAccount); return
                 } catch {}
-                self?.isConnected = false
-                self?.live = nil
+                guard let self, !Task.isCancelled else { return }
+                isConnected = false
+                live = nil
                 // Spread out, so a restarted server isn't hit by everyone at once.
-                try? await Task.sleep(for: .seconds(wait * .random(in: 0.7...1.3)))
-                wait = min(wait * 2, 60)
+                try? await Task.sleep(for: .seconds(retryDelay * .random(in: 0.7...1.3)))
+                retryDelay = min(retryDelay * 2, 60)
             }
         }
     }
@@ -353,10 +373,19 @@ public final class AccountService {
         isConnected = false
     }
 
+    /// Closes the connection when it stays silent for 10 seconds.
+    private func answer(from socket: URLSessionWebSocketTask) async throws {
+        let limit = Task { do { try await Task.sleep(for: .seconds(10)) } catch { return }; socket.cancel(with: .goingAway, reason: nil) }
+        defer { limit.cancel() }
+        try await ping(socket)
+    }
+
     private func ping(_ socket: URLSessionWebSocketTask) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            socket.sendPing { error in if let error { done.resume(throwing: error) } else { done.resume() } }
-        }
+        // A stream, not a continuation: when a connection breaks, the system may answer one ping twice, or never.
+        let (answers, feed) = AsyncThrowingStream.makeStream(of: Never.self)
+        socket.sendPing { error in feed.finish(throwing: error) }
+        for try await _ in answers {}
+        try Task.checkCancellation()
     }
 
     private func listen(to socket: URLSessionWebSocketTask) async throws {
@@ -364,18 +393,15 @@ public final class AccountService {
         let pulse = Task { [weak self] in
             while !Task.isCancelled {
                 try await Task.sleep(for: .seconds(25))
-                let answered = Task { try await self?.ping(socket) ?? () }
-                let limit = Task { do { try await Task.sleep(for: .seconds(10)) } catch { return }; socket.cancel(with: .goingAway, reason: nil) }
-                _ = try? await answered.value
-                limit.cancel()
+                try await self?.answer(from: socket)
             }
         }
         // Hints can get lost, and while someone waits for a code every second counts.
         let backup = Task { [weak self] in
-            while !Task.isCancelled {
-                let soon = self?.joining != nil || self?.request != nil
-                try await Task.sleep(for: .seconds(soon ? 2 : 60))
-                await self?.sync()
+            for tick in 1... {
+                try await Task.sleep(for: .seconds(2))
+                guard let self else { return }
+                if isBehind || joining != nil || request != nil || tick % 30 == 0 { await sync() }
             }
         }
         defer { pulse.cancel(); backup.cancel() }
@@ -384,7 +410,8 @@ public final class AccountService {
             if let call = hint.call, hosting, call.count <= 64, call.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) {
                 called?(RelayStream(server.socket("relay?call=\(call)")))
             }
-            if hint.changed != nil { await sync() }
+            // Not awaited, so this keeps reading.
+            if hint.changed != nil { Task { await sync() } }
         }
     }
 
@@ -398,25 +425,30 @@ public final class AccountService {
     private func sync() async {
         guard !isSyncing else { syncAgain = true; return }
         isSyncing = true
+        isBehind = true
         defer { isSyncing = false }
         repeat {
             syncAgain = false
+            let era = era
             do {
                 switch phase {
                 case .waiting: try await checkJoin()
                 case .active:
                     try await fetchEntries()
-                    presence = try await server.devices()
+                    let now = try await server.devices()
+                    guard era == self.era else { continue }
+                    presence = now
                     lastChecked = .now
                     showDevices()
                     try await checkRequests()
                 default: break
                 }
+                isBehind = false
             } catch let refusal as AccountServer.Refusal where refusal.status == 401 { _ = try? await renew()
-            } catch AccountError.offline {
+            } catch AccountError.offline, AccountError.busy {   // the next round will do
             } catch is AccountServer.Refusal {
             } catch is CancellationError {
-            } catch { fail(error) }
+            } catch { if era == self.era { fail(error) } }
         } while syncAgain
     }
 
@@ -440,8 +472,11 @@ public final class AccountService {
 
     @discardableResult
     private func renew() async throws -> AccountServer.Standing {
-        let nonce = try await server.challenge()
-        return try await server.renew(device: id, nonce: nonce, signature: deviceKey.sign(server.message("tiptop token v1", nonce), reason: ""))
+        let era = era, nonce = try await server.challenge()
+        let reply = try await server.renew(device: id, nonce: nonce, signature: deviceKey.sign(server.message("tiptop token v1", nonce), reason: ""))
+        guard era == self.era else { throw CancellationError() }
+        server.use(reply.token)
+        return reply.state
     }
 
     private func renewAndCheckStanding() async throws {
@@ -478,6 +513,7 @@ public final class AccountService {
     }
 
     private func forget() {
+        era += 1
         disconnect()
         server.use(nil)
         try? FileManager.default.removeItem(at: file)

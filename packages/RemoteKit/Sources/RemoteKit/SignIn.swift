@@ -63,17 +63,20 @@ private final class Sheet: NSObject, ASWebAuthenticationPresentationContextProvi
         for try await answer in answers { return answer }
         throw AccountError.signInFailed
     }
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        #if os(macOS)
-        NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? .init()
-        #else
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? .init()
-        #endif
-    }
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { frontWindow }
 }
 
 @MainActor
-private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate {
+private var frontWindow: ASPresentationAnchor {
+    #if os(macOS)
+    NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? .init()
+    #else
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? .init()
+    #endif
+}
+
+@MainActor
+private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
     private var continuation: CheckedContinuation<String, Error>?
     private var controller: ASAuthorizationController?
 
@@ -85,10 +88,12 @@ private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate {
             request.nonce = nonce
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
+            controller.presentationContextProvider = self
             self.controller = controller
             controller.performRequests()
         }
     }
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { frontWindow }
     private func finish(_ result: Result<String, Error>) { continuation?.resume(with: result); continuation = nil }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {

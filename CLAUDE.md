@@ -8,6 +8,7 @@ Monorepo for Tiptop Remote. In the owner's workspace, `../CLAUDE.md` holds the o
 
 ```bash
 make test      # RemoteKit tests: security, video round trip, protocol vectors. No permissions needed.
+make server    # a development account server for this network; make test-accounts tests the apps' account code against one
 make mac       # generate the Xcode project and build the Mac app
 make run       # build and open it
 make demo      # the real app with pretend computers, to see every screen on one Mac (DEMO=pin for the PIN; it is 246810)

@@ -18,7 +18,7 @@ Hosts advertise `_tiptop._tcp` over Bonjour. TXT `id` is the first 16 bytes of S
 | 2 `answer` | host | `"TTOP"` `\|` `01` `\|` X25519 public key (32) `\|` nonce (32) |
 | 3 `reveal` | viewer | X25519 public key (32) `\|` nonce (32) |
 
-The host must check `reveal` against the commitment. Keys and nonces are fresh for every connection.
+The host must check `reveal` against the commitment. Keys and nonces are fresh for every connection. Refuse an X25519 shared secret that is all zeros.
 
 - `transcript` = SHA-256(`"tiptop handshake v1"` `|` hello `|` answer `|` reveal)
 - Keys: HKDF-SHA256, input = X25519 shared secret, salt = `transcript`, 32 bytes, info = `"tiptop viewer-to-host v1"` or `"tiptop host-to-viewer v1"`
@@ -28,9 +28,9 @@ The commitment is why six digits are enough: someone in the middle must choose k
 
 ## Frames
 
-`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit is 64 KiB before `accepted`, 32 MiB after. Unknown types are ignored.
+`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit on `length` is 64 KiB before `accepted`, 32 MiB after. Unknown types are ignored. A known type at the wrong moment, or a payload that doesn't fit its type, closes the connection.
 
-Payloads are JSON unless noted. Bytes in JSON are standard base64.
+Payloads are JSON unless noted. Bytes in JSON are standard base64 with padding. Optional fields are left out when empty, and unknown fields are ignored.
 
 ## Opening
 
@@ -47,7 +47,9 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 7 pinRequest | viewer | `key` (the viewer key), `signature` by the device key over `"tiptop pin request v1"` `\|` transcript `\|` host key |
 | 8 pinChallenge | host | `salt` (16), `rounds` |
 | 9 pinProof | viewer | `proof` = signature by the PIN key over `"tiptop pin v1"` `\|` transcript `\|` host key |
-| 10 pinWrong | host | `left`, tries left. The viewer may send another `pinProof`, or `unlock` |
+| 10 pinWrong | host | `left`, tries left, never 0: the last wrong try gets `denied`. The viewer may send another `pinProof`, or `unlock` |
+
+Names from the other side lose control and format characters and are cut to 48 characters before anyone sees them.
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
 2. Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
@@ -60,9 +62,9 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 The fallback when the biometric prompt is dismissed or can't be used. Six digits, the same on all of the owner's devices. Typed every time, never saved or pre-filled.
 
 - PIN key = a P-256 private key, whose 32 bytes are PBKDF2-HMAC-SHA256(PIN, `salt`, `rounds`). New PINs use a random salt and 600,000 rounds.
-- `pin` in the messages above is `salt`, `rounds`, `publicKey`, `changed`. It can check a PIN but not replace one. Six digits can still be guessed from it with enough computing, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than 5 minutes in the future is refused, and a new PIN is always dated after the one it replaces.
+- `pin` in the messages above is `salt`, `rounds`, `publicKey`, `changed`. `changed` is a number: seconds since 2001-01-01 00:00 UTC, with a fraction. Read and write it without losing a digit, because the newest wins. A record is ignored unless `salt` is 16 bytes and `rounds` is 1,000 to 5,000,000. It can check a PIN but not replace one. Six digits can still be guessed from it with enough computing, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than 5 minutes in the future is refused, and a new PIN is always dated after the one it replaces.
 - When pairing, the viewer refuses `accepted` until its user has confirmed the code.
-- The viewer sends a proof only if the challenge matches its own `salt` and `rounds`. Otherwise it asks for the biometric, which also matches the PINs.
+- The viewer sends a proof only if the challenge matches its own `salt` and `rounds`. Otherwise it stops and tells its user to open once with the biometric, which also matches the PINs.
 - The PIN is never enough alone. `pinRequest` must be signed by the device key learned when that device paired or last used the biometric.
 - The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives.
 - Stored encrypted with a key bound to the device's own hardware.
@@ -77,10 +79,11 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 
 | Type | From | Payload |
 |---|---|---|
-| 16 videoConfig | host | `codec` (`hevc`), `width`, `height`, `parameterSets` (VPS, SPS, PPS). Sent before every keyframe |
+| 16 videoConfig | host | `codec` (`hevc` or `h264`), `width`, `height`, `parameterSets` (VPS, SPS, PPS; without the VPS for `h264`). Sent before every keyframe |
 | 17 videoFrame | host | binary: `sequence u32 \| flags u8` (bit 0 keyframe) `\|` NAL units, each with a u32 length |
 | 18 videoAck | viewer | `sequence`. The host keeps at most 3 unconfirmed |
-| 19 keyframeRequest | viewer | empty |
+| 19 keyframeRequest | viewer | empty. The host answers even if its screen is still |
+| 20 videoRequest | viewer | `codecs`: what the viewer can show, best first. See below |
 | 32 pointer | viewer | `x`, `y` from 0 to 1, top left origin |
 | 33 button | viewer | `x`, `y`, `button` (0 left, 1 right, 2 middle), `down`, `clicks`, `modifiers` |
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers` |
@@ -89,4 +92,8 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 
-`modifiers`: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
+`modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
+
+**Choosing the codec.** Every host can make `h264` and every viewer can show it. `hevc` looks better at the same size, so a host sends it unless told otherwise. A viewer that can't show `hevc`, such as a Windows PC without Microsoft's HEVC extension, sends `videoRequest` as its first message after opening. The host then uses the first codec on the list that it can make, starting with a new videoConfig and a keyframe, and ends the session if there is none. Pictures sent before that are still `hevc`: the viewer confirms them without showing them. Hosts up to 0.26.1223 ignore the message and keep sending `hevc`, so a viewer that still gets it after 5 seconds says that Tiptop on that computer needs an update.
+
+H.264 pictures are at most 4096 x 2304. Hosts scale bigger screens down for it.

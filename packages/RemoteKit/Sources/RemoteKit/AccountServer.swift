@@ -55,11 +55,10 @@ final class AccountServer: @unchecked Sendable {
         use(reply.token)
         return reply
     }
-    func renew(device: String, nonce: Data, signature: Data) async throws -> Standing {
+    /// Call `use` with the token if it is still wanted.
+    func renew(device: String, nonce: Data, signature: Data) async throws -> Token {
         struct Body: Encodable { var deviceId: String; var nonce, signature: Data }
-        let reply = try await call("POST", "token", Body(deviceId: device, nonce: nonce, signature: signature), as: Token.self)
-        use(reply.token)
-        return reply.state
+        return try await call("POST", "token", Body(deviceId: device, nonce: nonce, signature: signature), as: Token.self)
     }
     func entries(after sequence: Int) async throws -> [AccountEntry] {
         struct Reply: Decodable { var entries: [AccountEntry] }

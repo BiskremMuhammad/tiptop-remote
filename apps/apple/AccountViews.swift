@@ -114,7 +114,7 @@ private struct WaitingCard: View {
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else {
-                Card(matched ? "Now approve it there" : "One more step", matched ? "Approve it on your other device." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
+                Card(matched ? "Now approve it there" : "One more step", matched ? "This screen goes on by itself." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
                     Problem(text: account.problem)
                     ProgressView().controlSize(.small).padding(.vertical, 10)
                     if !matched { Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()) }

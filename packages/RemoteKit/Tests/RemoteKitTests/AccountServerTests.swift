@@ -1,0 +1,186 @@
+import Foundation
+import Testing
+@testable import RemoteKit
+
+/// The app's account code against the real server. Start one and name it:
+/// TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --filter AccountServerTests
+private let testServer = ProcessInfo.processInfo.environment["TIPTOP_TEST_SERVER"].flatMap(URL.init)
+
+@MainActor @Suite(.enabled(if: testServer != nil), .timeLimit(.minutes(2)))
+struct AccountServerTests {
+    /// One pretend device with everything an app has.
+    @MainActor final class Machine {
+        let viewerKey = SoftwareKey(), deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
+        private(set) var account: AccountService
+        var calls: [RelayStream] = []
+
+        init(_ name: String, _ platform: DeviceRecord.Platform = .mac) throws {
+            self.name = name; self.platform = platform
+            hosts = try temporaryStore(); trusted = try temporaryStore()
+            file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
+            account = try #require(try AccountService(server: testServer!, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            wire()
+        }
+        var id: String { Peer.id(of: deviceKey.publicKey) }
+
+        /// As if the app was quit and opened again.
+        func restart() throws {
+            account.pause()
+            account = try #require(try AccountService(server: testServer!, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            wire()
+            account.start()
+        }
+        private func wire() {
+            account.trust = { [hosts, trusted] records in
+                try? trusted.matchAccount(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
+                try? hosts.matchAccount(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name) })
+            }
+            account.called = { [weak self] in self?.calls.append($0) }
+        }
+    }
+
+    let person = "person-\(UUID().uuidString)"
+
+    private func until(_ what: String, seconds: Double = 15, _ check: () -> Bool) async throws {
+        let end = Date.now + seconds
+        while !check() {
+            guard Date.now < end else { Issue.record("never happened: \(what)"); throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func first(_ name: String) async throws -> (Machine, RecoveryCode) {
+        let machine = try Machine(name)
+        await machine.account.signIn(SignIn.test(name: person))
+        try #require(machine.account.phase == .active, "\(machine.account.problem ?? "")")
+        let code = try #require(machine.account.recoveryCode)
+        machine.account.recoveryCodeSaved()
+        try await until("first device connects") { machine.account.isConnected }
+        return (machine, code)
+    }
+
+    /// Everything two people-sides do: sign in, look, compare, approve, agree.
+    private func add(_ new: Machine, by old: Machine) async throws {
+        await new.account.signIn(SignIn.test(name: person))
+        try #require(new.account.phase == .waiting(code: nil), "\(new.account.problem ?? "")")
+        try await until("the request arrives") { old.account.request != nil }
+        #expect(old.account.request?.name == nil && old.account.request?.code == nil, "Nothing is shown before the person chose to look")
+        await old.account.look(at: old.account.request!.id)
+        try await until("the old device shows a code") { old.account.request?.code != nil }
+        try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
+        #expect(new.account.phase == .waiting(code: old.account.request?.code) && old.account.request?.name == new.name)
+        await old.account.approve()
+        // Approved there, but the person here hasn't said the codes match, so this device believes nothing yet.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase != .active && new.hosts.all.isEmpty)
+        new.account.codesMatch()
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    @Test func devicesFindEachOtherAndOpenThroughTheRelay() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        let asked = mac.viewerKey.used.value
+        try await add(phone, by: mac)
+        #expect(mac.viewerKey.used.value == asked + 1, "Approving takes one biometric")
+        try await until("the Mac trusts the phone") { mac.trusted.peer(withKey: phone.viewerKey.publicKey) != nil }
+        #expect(phone.hosts.peer(withKey: mac.deviceKey.publicKey)?.name == "Studio", "The Mac shows up by itself")
+        #expect(mac.hosts.all.isEmpty, "A phone can't be opened")
+
+        // Remote access is off, then on.
+        #expect(phone.account.devices.first { $0.id == mac.id }?.isHosting == false)
+        mac.account.setHosting(true)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+
+        for attempt in 1...2 {
+            let before = phone.viewerKey.used.value
+            let near = try await phone.account.relay(to: mac.id)
+            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+                .authenticate(near, expected: mac.deviceKey.publicKey)
+            try await until("the Mac is called") { mac.calls.count == attempt }
+            let host = HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }
+            let (far, peer) = try await host.authenticate(mac.calls[attempt - 1])
+            let viewer = try await v.0
+            #expect(peer.name == "Phone" && phone.viewerKey.used.value == before + 1, "Every open asks again")
+            // Bigger than one relay message, both ways, in order.
+            let picture = Data.random(300_000)
+            for _ in 0..<5 { try far.send(.videoFrame, picture) }
+            for _ in 0..<5 { #expect(try await viewer.receive().payload == picture) }
+            try viewer.send(.ping, Data("tap".utf8))
+            #expect(try await far.receive().payload == Data("tap".utf8))
+            viewer.close()
+            await #expect(throws: (any Error).self) { try await far.receive() }
+        }
+    }
+
+    @Test func aStrangerOnTheRelayGetsNowhere() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        try await add(phone, by: mac)
+        mac.account.setHosting(true)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }?.isHosting == true }
+        let near = try await phone.account.relay(to: mac.id), thief = SoftwareKey()
+        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+            .authenticate(near, expected: mac.deviceKey.publicKey)
+        try await until("the Mac is called") { mac.calls.count == 1 }
+        await #expect(throws: (any Error).self) { try await HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }.authenticate(mac.calls[0]) }
+        do { _ = try await v; Issue.record("The thief got in") } catch {}
+
+        // Someone else's account can't even call.
+        let other = try Machine("Other")
+        await other.account.signIn(SignIn.test(name: "someone-else-\(UUID().uuidString)"))
+        let stream = try await other.account.relay(to: mac.id)
+        await #expect(throws: (any Error).self) { try await stream.receive(exactly: 1) }
+        #expect(mac.calls.count == 1)
+    }
+
+    @Test func aRemovedDeviceIsOutAtOnceAndCanComeBack() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        await mac.account.remove(try #require(mac.account.devices.first { $0.id == laptop.id }))
+        #expect(mac.trusted.all.isEmpty && mac.hosts.all.isEmpty)
+        try await until("the laptop notices") { laptop.account.phase == .signedOut }
+        #expect(laptop.hosts.all.isEmpty && laptop.trusted.all.isEmpty && !FileManager.default.fileExists(atPath: laptop.file.path))
+        try await add(laptop, by: mac)
+        #expect(laptop.hosts.all.map(\.name) == ["Studio"])
+        await laptop.account.signOut()
+        #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
+        try await until("the Mac notices") { mac.trusted.all.isEmpty }
+    }
+
+    @Test func theRecoveryCodeWorksOnceAndRemovesEverythingElse() async throws {
+        let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.recover(with: RecoveryCode())
+        #expect(new.account.phase == .waiting(code: nil) && new.account.problem == AccountError.wrongRecoveryCode.localizedDescription)
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.devices.map(\.name) == ["New Mac"])
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+        let thief = try Machine("Thief")
+        await thief.account.signIn(SignIn.test(name: person))
+        await thief.account.recover(with: code)
+        #expect(thief.account.phase != .active)
+    }
+
+    @Test func sayingNoStopsTheNewDevice() async throws {
+        let (mac, _) = try await first("Studio"), stranger = try Machine("Stranger")
+        await stranger.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { mac.account.request != nil }
+        mac.account.decline()
+        try await until("the stranger is told") { stranger.account.phase == .signedOut }
+        #expect(stranger.account.problem == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
+    }
+
+    @Test func aRestartKeepsTheAccountAndDeletingForgetsIt() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        try mac.restart()
+        #expect(mac.account.phase == .active && mac.hosts.all.map(\.name) == ["Laptop"], "Known before the server is reached")
+        try await until("it connects again") { mac.account.isConnected }
+        await mac.account.deleteAccount()
+        #expect(mac.account.phase == .signedOut && mac.hosts.all.isEmpty)
+        try await until("the laptop notices") { laptop.account.phase == .signedOut }
+        // The same person can start again from nothing.
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .active && mac.account.devices.count == 1, "\(mac.account.phase) \(mac.account.problem ?? "no problem") \(mac.account.devices.map(\.name))")
+    }
+}

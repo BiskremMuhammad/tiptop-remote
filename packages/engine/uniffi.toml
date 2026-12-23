@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "com.tiptopremote.engine"
+cdylib_name = "tiptop_engine"
+generate_immutable_records = true
+android = true

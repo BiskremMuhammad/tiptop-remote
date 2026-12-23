@@ -1,1 +1,62 @@
 //! `packages/protocol/PROTOCOL.md` in Rust, for the apps that are not written in Swift.
+//!
+//! The Swift version is `packages/RemoteKit`. Both must behave the same: `packages/protocol/vectors` pins the bytes, and
+//! `RustInteropTests` in RemoteKit opens one from the other.
+//!
+//! How a viewer opens a host:
+//!
+//! 1. [`Channel`] gives an encrypted pipe to an unknown party.
+//! 2. [`ViewerAuthenticator`] and [`HostAuthenticator`] settle who that is. Only they can make an [`Opened`].
+//! 3. [`ViewerSession`] and [`HostSession`] need an [`Opened`], so no screen is ever sent before that.
+//!
+//! The platform supplies what Rust can't do itself: [`SigningKey`] (hardware keys and their system prompt), [`Storage`]
+//! (sealed files), and the questions in [`ViewerPrompts`] and [`HostPrompts`].
+
+#[cfg(feature = "uniffi")]
+uniffi::setup_scaffolding!("tiptop");
+
+#[cfg(feature = "uniffi")]
+pub mod bindings;
+
+mod b64;
+mod channel;
+mod error;
+mod host;
+mod keys;
+pub mod message;
+mod peers;
+mod pin;
+mod session;
+pub mod tcp;
+mod video;
+mod viewer;
+
+pub use channel::{Channel, Receiver, Sender};
+pub use error::{EngineError, Error, PlatformError};
+pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
+pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
+pub use peers::{Peer, PeerStore, Storage};
+pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
+pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
+pub use video::{EncodedPicture, Encoder, Picture, VideoSender};
+pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
+
+use std::time::Duration;
+
+/// Where hosts listen.
+pub const PORT: u16 = 47110;
+
+/// How long opening may take in all, people included.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Proof that the other side was let in. Only [`ViewerAuthenticator`] and [`HostAuthenticator`] make one.
+pub struct Opened {
+    channel: Channel,
+    pub peer: Peer,
+}
+
+impl Opened {
+    pub fn into_channel(self) -> Channel {
+        self.channel
+    }
+}
