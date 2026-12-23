@@ -67,8 +67,8 @@ static class DeviceArt
     {
         var path = Path.Combine(folder, name + ".webp");
         if (await Task.Run(() => EngineTools.ReadWebp(path)) is not { } picture) return null;
-        var bitmap = new WriteableBitmap((int)picture.width, (int)picture.height);
-        picture.pixels.CopyTo(bitmap.PixelBuffer);
+        var bitmap = new WriteableBitmap((int)picture.Width, (int)picture.Height);
+        picture.Pixels.CopyTo(bitmap.PixelBuffer);
         bitmap.Invalidate();
         return bitmap;
     }

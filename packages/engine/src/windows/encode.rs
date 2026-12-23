@@ -19,7 +19,10 @@ use super::{
     decode::{find, format, pair},
     gpu::Gpu,
 };
-use crate::{message::VideoConfig, video::EncodedPicture, video::Encoder};
+use crate::{
+    message::VideoConfig,
+    video::{EncodedPicture, Encoder, H264, HEVC},
+};
 
 /// The same as the Mac.
 const BITS_PER_SECOND: u32 = 40_000_000;
@@ -82,6 +85,19 @@ impl ScreenEncoder {
 
 impl Encoder for ScreenEncoder {
     type Picture = Screenshot;
+
+    fn use_codec(&mut self, codec: &str) -> bool {
+        let Some(codec) = [HEVC, H264].into_iter().find(|known| *known == codec) else {
+            return false;
+        };
+        if codec != self.codec {
+            if !can_make(codec) {
+                return false;
+            }
+            (self.codec, self.running) = (codec, None);
+        }
+        true
+    }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         if self

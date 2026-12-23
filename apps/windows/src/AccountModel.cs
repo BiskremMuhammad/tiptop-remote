@@ -8,7 +8,7 @@ namespace Tiptop;
 /// The owner's account, as the engine sees it. It decides which devices are the owner's; opening one still asks, every time.
 sealed class AccountModel : Observable, AccountEvents
 {
-    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, null, null, false, null, null);
+    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, null, false, null, false, null, null);
     public AccountState State { get; private set; } = nothing;
     public bool IsActive => State.Phase is AccountPhase.Active;
     public bool IsOnlyDevice => State.Devices.Length <= 1;

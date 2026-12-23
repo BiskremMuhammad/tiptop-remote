@@ -96,7 +96,8 @@ static class ClipboardText
         {
             if (!Native.EmptyClipboard()) return false;
             var done = Put(Unicode, MemoryMarshal.AsBytes((text.ReplaceLineEndings("\r\n") + '\0').AsSpan()));
-            if (isSecret) foreach (var format in (uint[])[hidden, inHistory, inCloud]) done &= Put(format, stackalloc byte[4]);
+            ReadOnlySpan<byte> zero = [0, 0, 0, 0];
+            if (isSecret) foreach (var format in (uint[])[hidden, inHistory, inCloud]) done &= Put(format, zero);
             return done;
         }
         finally { Native.CloseClipboard(); }

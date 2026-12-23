@@ -143,7 +143,7 @@ sealed partial class SettingsView : UserControl
             rows.Children.Add(Ui.SmallRow(device.Name, seen, device.IsThis ? null : "Remove",
                 () => window.Confirm($"Remove {device.Name}?", "It stops working with your other devices right away.", "Remove", async () => await account.Remove(device.Id))));
         }
-        rows.Children.Add(Ui.SmallRow("Recovery code", "", "Make a new one", async () => await account.NewRecoveryCode()));
+        rows.Children.Add(Ui.SmallRow("Recovery code", state.IsRecoveryCodeUnsaved ? "Not saved yet" : "", "Make a new one", async () => await account.NewRecoveryCode()));
         if (!account.IsOnlyDevice) rows.Children.Add(Ui.SmallRow("", "", "Delete account…", AskDelete));
         rows.Padding = new Thickness(0, 0, 0, 10);
         return rows;

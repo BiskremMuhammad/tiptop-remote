@@ -1,18 +1,7 @@
-//! Lets the owner's devices open this PC. Off until the owner turns it on. The same as `HostService` and `HostSession` on the Mac.
+//! Lets the owner's devices open this PC: what Windows does its own way. Everything else is in `hosting.rs`.
 
-use std::{
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use socket2::{Domain, Protocol, Socket, Type};
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    net::TcpListener,
-    sync::oneshot,
-    task::AbortHandle,
-};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
     System::{
@@ -31,15 +20,9 @@ use super::{
     start_media,
 };
 use crate::{
-    Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer, Peer,
-    PlatformError, Sender, VideoSender,
-    bindings::{Tiptop, runtime},
-    tcp,
+    Error, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer, PlatformError,
+    Sender, VideoSender, bindings::Tiptop,
 };
-
-/// Connections that haven't proved anything yet, from one address and in all.
-const STRANGERS: (usize, usize) = (3, 16);
-const PAIRING_TIME: Duration = Duration::from_secs(120);
 
 #[uniffi::export(foreign)]
 pub trait HostEvents: Send + Sync {
@@ -70,316 +53,112 @@ pub struct PairingRequest {
 }
 
 #[derive(uniffi::Object)]
-pub struct Host(Arc<Inner>);
-
-struct Inner {
-    tiptop: Arc<Tiptop>,
-    look: String,
-    events: Arc<dyn HostEvents>,
-    state: Mutex<State>,
-}
-
-#[derive(Default)]
-struct State {
-    listening: Option<Listening>,
-    problem: Option<String>,
-    pairing_ends: Option<Instant>,
-    asked: Option<Asked>,
-    /// Oldest first.
-    strangers: Vec<Stranger>,
-    viewer: Option<Viewer>,
-    count: u64,
-}
-
-struct Listening {
-    task: AbortHandle,
-    port: u16,
-    _announcement: Option<Announcement>,
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-struct Asked {
-    id: u64,
-    request: PairingRequest,
-    answer: oneshot::Sender<PairingAnswer>,
-}
-
-struct Stranger {
-    id: u64,
-    address: String,
-    task: AbortHandle,
-}
-
-struct Viewer {
-    id: u64,
-    name: String,
-    sender: Sender,
-}
-
-impl State {
-    fn is_pairing(&self) -> bool {
-        self.pairing_ends.is_some_and(|ends| ends > Instant::now())
-    }
-
-    fn next(&mut self) -> u64 {
-        self.count += 1;
-        self.count
-    }
-}
+pub struct Host(Hosting);
 
 #[uniffi::export]
 impl Host {
     /// `look`: such as `laptop-pro`, so that others can draw this PC.
     #[uniffi::constructor]
-    pub fn new(tiptop: Arc<Tiptop>, look: String, events: Arc<dyn HostEvents>) -> Self {
-        let inner = Arc::new(Inner {
-            tiptop,
-            look,
+    pub fn new(
+        tiptop: Arc<Tiptop>,
+        look: String,
+        events: Arc<dyn HostEvents>,
+    ) -> Result<Self, Error> {
+        let pc = Arc::new(Pc {
+            name: tiptop.name.clone(),
+            id: crate::peers::id(&tiptop.device_key.public_key()?),
+            look: look.clone(),
             events,
-            state: Mutex::default(),
+            announcement: Mutex::default(),
         });
-        // Through the account's relay, from far away.
-        let relayed = Arc::downgrade(&inner);
-        inner.tiptop.on_call(move |stream| {
-            if let Some(inner) = relayed.upgrade() {
-                inner.welcome(stream, "relay".into());
-            }
-        });
-        Self(inner)
+        Ok(Self(tiptop.hosting(Some(look), pc)?))
     }
 
     pub fn state(&self) -> HostState {
-        let state = self.0.lock();
+        let state = self.0.state();
         HostState {
-            is_on: state.listening.is_some(),
-            problem: state.problem.clone(),
-            viewer: state.viewer.as_ref().map(|viewer| viewer.name.clone()),
-            devices: self.0.tiptop.devices.all(),
-            is_pairing: state.is_pairing(),
-            request: state.asked.as_ref().map(|asked| asked.request.clone()),
+            is_on: state.is_on,
+            problem: state.problem,
+            viewer: state.viewer,
+            devices: state.devices,
+            is_pairing: state.is_pairing,
+            request: state
+                .request
+                .map(|(device, code)| PairingRequest { device, code }),
         }
     }
 
     /// Ask for Windows Hello before the owner turns it on. `port`: the usual one, or 0 for any.
     pub fn start(&self, port: u16) {
-        let inner = &self.0;
-        {
-            let mut state = inner.lock();
-            if state.listening.is_some() {
-                return;
-            }
-            state.problem = None;
-            match inner.listen(port) {
-                Ok(listening) => state.listening = Some(listening),
-                Err(error) => state.problem = Some(error.to_string()),
-            }
-        }
-        inner.changed();
+        self.0.start(port);
     }
 
     /// Where it listens, once it does.
     pub fn port(&self) -> Option<u16> {
-        self.0.lock().listening.as_ref().map(|own| own.port)
+        self.0.port()
     }
 
     pub fn stop(&self) {
-        {
-            let mut state = self.0.lock();
-            state.listening = None;
-            state.pairing_ends = None;
-            state.asked = None;
-            for stranger in state.strangers.drain(..) {
-                stranger.task.abort();
-            }
-        }
-        self.disconnect();
-        self.0.changed();
+        self.0.stop();
     }
 
     /// Sends the viewer away.
     pub fn disconnect(&self) {
-        if let Some(viewer) = &self.0.lock().viewer {
-            viewer.sender.close();
-        }
+        self.0.disconnect();
     }
 
     /// Lets one new device ask, for two minutes.
     pub fn open_pairing(&self) {
-        self.0.lock().pairing_ends = Some(Instant::now() + PAIRING_TIME);
-        self.0.changed();
+        self.0.open_pairing();
     }
 
     pub fn close_pairing(&self) {
-        self.answer(PairingAnswer::Closed);
+        self.0.close_pairing();
     }
 
     /// Ask for Windows Hello before `allow`: adding a device gives it lasting access.
     pub fn answer_request(&self, allow: bool) {
-        self.answer(if allow {
+        self.0.answer(if allow {
             PairingAnswer::Allow
         } else {
             PairingAnswer::Decline
         });
     }
 
+    /// If it is viewing this PC right now, that ends too.
     pub fn remove(&self, device: Vec<u8>) -> Result<(), Error> {
-        // Ends its session too.
-        self.0.tiptop.devices.remove(&device)?;
-        self.0.changed();
-        Ok(())
+        self.0.remove(&device)
     }
 
     /// Never call it for text marked as sensitive.
     pub fn send_clipboard(&self, text: String) {
-        if let Some(viewer) = &self.0.lock().viewer {
-            viewer.sender.send_clipboard(text);
-        }
+        self.0.send_clipboard(text);
     }
 }
 
-impl Host {
-    fn answer(&self, answer: PairingAnswer) {
-        {
-            let mut state = self.0.lock();
-            state.pairing_ends = None;
-            if let Some(asked) = state.asked.take() {
-                let _ = asked.answer.send(answer);
-            }
-        }
-        self.0.changed();
-    }
+struct Pc {
+    name: String,
+    id: String,
+    look: String,
+    events: Arc<dyn HostEvents>,
+    announcement: Mutex<Option<Announcement>>,
 }
 
-impl Drop for Host {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-impl Inner {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Never while the state is locked: the app looks at it straight away.
+#[async_trait::async_trait]
+impl HostPlatform for Pc {
     fn changed(&self) {
         let _ = self.events.changed();
     }
 
-    fn listen(self: &Arc<Self>, port: u16) -> Result<Listening, Error> {
-        let problem = |error: std::io::Error| Error::Platform {
-            why: format!("Couldn't start: {error}"),
-        };
-        let runtime = runtime()?;
-        let _inside = runtime.enter();
-        let listener = bind(port).map_err(problem)?;
-        let port = listener.local_addr().map_err(problem)?.port();
-        let own = Arc::downgrade(self);
-        let task = runtime.spawn(async move {
-            loop {
-                let Ok((stream, address)) = listener.accept().await else {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
-                };
-                let Some(own) = own.upgrade() else { return };
-                if tcp::prepare(&stream).is_ok() {
-                    own.welcome(stream, address.ip().to_string());
-                }
-            }
-        });
-        let id = crate::peers::id(&self.tiptop.device_key.public_key()?);
-        Ok(Listening {
-            task: task.abort_handle(),
-            port,
-            _announcement: Announcement::start(&self.tiptop.name, port, &id, &self.look),
-        })
+    fn listening(&self, port: Option<u16>) {
+        let mut own = self
+            .announcement
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *own = port.and_then(|port| Announcement::start(&self.name, port, &self.id, &self.look));
     }
 
-    /// Someone is at the door. Nobody gets further than `HostAuthenticator` without proof.
-    fn welcome<S>(self: &Arc<Self>, stream: S, address: String)
-    where
-        S: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        let Ok(runtime) = runtime() else { return };
-        let mut state = self.lock();
-        if state.listening.is_none() {
-            return;
-        }
-        // Bounds what someone on the network can tie up without proving anything.
-        // The oldest gives way, so idle connections can't lock the owner out.
-        let same = |stranger: &Stranger| stranger.address == address;
-        let too_many = if state.strangers.iter().filter(|one| same(one)).count() >= STRANGERS.0 {
-            state.strangers.iter().position(same)
-        } else {
-            (state.strangers.len() >= STRANGERS.1).then_some(0)
-        };
-        if let Some(oldest) = too_many {
-            state.strangers.remove(oldest).task.abort();
-        }
-        let (id, own) = (state.next(), self.clone());
-        // It can't run before it is on the list, because its first step needs the lock.
-        let task = runtime.spawn(async move {
-            let authenticator = HostAuthenticator {
-                key: own.tiptop.device_key.clone(),
-                name: own.tiptop.name.clone(),
-                look: Some(own.look.clone()),
-                devices: own.tiptop.devices.clone(),
-                pin: own.tiptop.pin.clone(),
-                prompts: own.clone(),
-                timeout: OPEN_TIMEOUT,
-            };
-            let result = authenticator.authenticate(stream).await;
-            own.lock().strangers.retain(|one| one.id != id);
-            if let Ok(opened) = result {
-                own.serve(opened).await;
-            }
-        });
-        state.strangers.push(Stranger {
-            id,
-            address,
-            task: task.abort_handle(),
-        });
-    }
-
-    async fn serve(self: &Arc<Self>, opened: Opened) {
-        let session = HostSession::new(opened);
-        let id = {
-            let mut state = self.lock();
-            // It may have been turned off, or the device removed, in the meantime.
-            if state.listening.is_none() || self.tiptop.devices.peer(&session.viewer.key).is_none()
-            {
-                return;
-            }
-            // One viewer at a time: the newest wins.
-            if let Some(old) = &state.viewer {
-                old.sender.close();
-            }
-            let id = state.next();
-            state.viewer = Some(Viewer {
-                id,
-                name: session.viewer.name.clone(),
-                sender: session.sender(),
-            });
-            id
-        };
-        self.changed();
-        self.show_screen(session).await;
-        {
-            let mut state = self.lock();
-            if state.viewer.as_ref().is_some_and(|viewer| viewer.id == id) {
-                state.viewer = None;
-            }
-        }
-        self.changed();
-    }
-
-    /// Until the viewer leaves or something breaks.
-    async fn show_screen(&self, session: HostSession) {
+    async fn show(&self, session: HostSession) {
         let sender = session.sender();
         let started = tokio::task::spawn_blocking(move || start_screen(sender)).await;
         let Ok(Ok((video, capture))) = started else {
@@ -402,67 +181,13 @@ fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + S
     start_media()?;
     let (adapter, output) = main_screen()?;
     let gpu = Arc::new(Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?);
-    let codec = if can_make("hevc") { "hevc" } else { "h264" };
-    let video = Arc::new(VideoSender::start(
-        ScreenEncoder::new(gpu.clone(), codec),
-        sender,
-    )?);
+    // Every viewer can show both, or asks for the other one.
+    let codec = if can_make(HEVC) { HEVC } else { H264 };
+    let encoder = ScreenEncoder::new(gpu.clone(), codec);
+    let video = Arc::new(VideoSender::start(encoder, sender)?);
     let newest = video.clone();
     let capture = Capture::start(gpu, output, move |picture| newest.submit(picture))?;
     Ok((video, capture))
-}
-
-/// IPv6 and IPv4 at once, or only IPv4 where the other is turned off.
-fn bind(port: u16) -> std::io::Result<TcpListener> {
-    let open = |domain, address: SocketAddr| {
-        let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
-        if domain == Domain::IPV6 {
-            socket.set_only_v6(false)?;
-        }
-        socket.set_nonblocking(true)?;
-        socket.bind(&address.into())?;
-        socket.listen(16)?;
-        TcpListener::from_std(socket.into())
-    };
-    open(Domain::IPV6, (Ipv6Addr::UNSPECIFIED, port).into())
-        .or_else(|_| open(Domain::IPV4, (Ipv4Addr::UNSPECIFIED, port).into()))
-}
-
-#[async_trait::async_trait]
-impl HostPrompts for Inner {
-    async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError> {
-        let (id, answer) = {
-            let mut state = self.lock();
-            if !state.is_pairing() || state.asked.is_some() {
-                return Ok(PairingAnswer::Closed);
-            }
-            let (id, (answer, answered)) = (state.next(), oneshot::channel());
-            let request = PairingRequest { device, code };
-            state.asked = Some(Asked {
-                id,
-                request,
-                answer,
-            });
-            (id, answered)
-        };
-        self.changed();
-        /// The viewer may give up first. Then the question goes away.
-        struct Question<'a>(&'a Inner, u64);
-        impl Drop for Question<'_> {
-            fn drop(&mut self) {
-                let gone = {
-                    let mut state = self.0.lock();
-                    let own = state.asked.as_ref().is_some_and(|asked| asked.id == self.1);
-                    own.then(|| state.asked.take()).is_some()
-                };
-                if gone {
-                    self.0.changed();
-                }
-            }
-        }
-        let _question = Question(self, id);
-        Ok(answer.await.unwrap_or(PairingAnswer::Closed))
-    }
 }
 
 /// A sleeping PC can't be opened.
@@ -504,12 +229,12 @@ impl Drop for Awake {
 
 #[cfg(all(test, feature = "demo"))]
 mod tests {
-    use std::sync::mpsc;
+    use std::{sync::mpsc, time::Duration};
 
     use super::*;
     use crate::{
         PinAnswer, PinQuestion, SessionEvents, ViewerPrompts,
-        bindings::Session,
+        bindings::{Session, runtime},
         windows::demo::{Memory, SoftKey},
     };
 
@@ -570,7 +295,7 @@ mod tests {
         }
         let (send, news) = mpsc::channel();
         let (pc, laptop) = (device("Office PC"), device("Laptop"));
-        let host = Host::new(pc, "tower-classic".into(), Arc::new(News(send)));
+        let host = Host::new(pc, "tower-classic".into(), Arc::new(News(send))).unwrap();
         host.start(0);
         let port = host.port().expect("it listens");
         // Nobody opened pairing.

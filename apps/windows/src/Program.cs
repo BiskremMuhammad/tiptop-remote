@@ -21,10 +21,10 @@ static class Program
             Task.Run(async () => await own.RedirectActivationToAsync(started)).Wait();
             return;
         }
-        Application.Start(_ =>
+        Application.Start(started =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            _ = new App(own);
+            new App(own);
         });
     }
 

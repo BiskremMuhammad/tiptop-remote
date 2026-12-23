@@ -26,6 +26,7 @@ static class Words
             DenialReason.PinLocked => "Too many wrong PINs. Open it with Windows Hello to turn the PIN back on.",
             _ => "The other device rejected this one's key.",
         },
+        EngineException.NeedsUpdate => "Tiptop on that computer needs an update before this PC can show it.",
         EngineException.TimedOut => "Took too long, so the connection was closed.",
         EngineException.Cancelled => "Not unlocked, so nothing was opened.",
         EngineException.Platform platform => platform.why,

@@ -43,9 +43,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     }
 
     void ScreenEvents.Sized(uint width, uint height) => Queue.TryEnqueue(() => { Size = (width, height); HasPicture = true; Notify(); });
-    void ScreenEvents.Failed(string why) => Queue.TryEnqueue(() => End(EngineTools.CanShowHevc()
-        ? $"This PC can't show that computer's screen. {why}"
-        : "This PC can't show that computer's kind of video. Update Tiptop there, or install Microsoft's HEVC extension here."));
+    void ScreenEvents.Failed(string why) => Queue.TryEnqueue(() => End($"This PC can't show that computer's screen. {why}"));
 
     void Tick()
     {
@@ -58,7 +56,7 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     public void Measured(double milliseconds) => roundTrip = milliseconds;
     public void Received(string text) => clipboard.Receive(text);
-    public void Lost() => End("The connection to that computer ended.");
+    public void Lost() => End(session.Problem() is EngineException.NeedsUpdate problem ? Words.For(problem) : "The connection to that computer ended.");
     public void Leave() => End(null);
 
     void End(string? reason)

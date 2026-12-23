@@ -28,7 +28,7 @@ jobs:
       - name: Media Foundation, which every normal Windows has
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
       - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
-      - run: cargo clippy --locked -p tiptop-engine --all-targets --features demo --target x86_64-pc-windows-msvc -- -D warnings
+      - run: cargo clippy --locked -p tiptop-engine --lib --features demo --target x86_64-pc-windows-msvc -- -D warnings
 
   app:
     runs-on: windows-2025

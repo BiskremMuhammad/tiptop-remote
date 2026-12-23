@@ -42,7 +42,7 @@ pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 
 use crate::{
-    Error, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
+    Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     peers::Storage,
 };
@@ -62,10 +62,10 @@ fn failed(what: &str, error: impl std::fmt::Display) -> Error {
     }
 }
 
-/// Whether this PC can show HEVC. If not, ask for H.264.
+/// Whether this PC can show HEVC. If not, other computers are asked for H.264.
 #[uniffi::export]
 pub fn can_show_hevc() -> bool {
-    start_media().is_ok() && decode::can_show("hevc")
+    start_media().is_ok() && decode::can_show(HEVC)
 }
 
 /// Whether it runs on mains power.
@@ -219,8 +219,12 @@ impl WindowsPc {
             key: key.clone(),
             told: told.clone(),
         });
+        let tiptop = Tiptop::new(name, asking, device_key, storage)?;
+        if !can_show_hevc() {
+            tiptop.set_codecs(vec![H264.into()]);
+        }
         Ok(Self {
-            tiptop: Arc::new(Tiptop::new(name, asking, device_key, storage)?),
+            tiptop: Arc::new(tiptop),
             key: Some(key),
             told,
             browser: Mutex::default(),

@@ -199,14 +199,14 @@ sealed partial class Home : Grid
         if (inside || page == Page.Settings) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
-        else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Name(device), from: -8);
+        else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
         else info.Show((Viewer.Problem, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
         if (page == Page.Look && device != null && !IsBusy) picker.Show(device, () => new LookPicker(device, look => Viewer.SetLook(device, look), () => window.Go(Page.Home)), from: 40, isStill: picker.Children.Count > 0);
         else picker.Show(null, () => null);
     }
 
-    UIElement Name(Device device)
+    UIElement Label(Device device)
     {
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
         var open = Ui.Main(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);

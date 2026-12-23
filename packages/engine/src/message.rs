@@ -23,7 +23,7 @@ macro_rules! message_types {
 message_types! {
     HostAuth = 1, PairRequest = 2, PairConfirm = 3, Unlock = 4, Accepted = 5, Denied = 6,
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
-    VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19,
+    VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19, VideoRequest = 20,
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
     Ping = 48, Pong = 49,
 }
@@ -127,7 +127,7 @@ pub struct VideoConfig {
     pub codec: String,
     pub width: u32,
     pub height: u32,
-    /// VPS, SPS, PPS, without start codes.
+    /// VPS (only for `hevc`), SPS, PPS, without start codes.
     #[serde(with = "b64::list")]
     pub parameter_sets: Vec<Vec<u8>>,
 }
@@ -135,6 +135,12 @@ pub struct VideoConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VideoAck {
     pub sequence: u32,
+}
+
+/// What the viewer can show, best first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoRequest {
+    pub codecs: Vec<String>,
 }
 
 /// Positions are fractions of the shared display, origin top left.

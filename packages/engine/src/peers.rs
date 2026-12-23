@@ -160,9 +160,13 @@ impl PeerStore {
         saved
     }
 
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
     /// Resolves once this device isn't trusted any more.
     pub(crate) async fn removal(&self, key: &[u8]) {
-        let mut changes = self.changed.subscribe();
+        let mut changes = self.changes();
         while self.peer(key).is_some() && changes.changed().await.is_ok() {}
     }
 
