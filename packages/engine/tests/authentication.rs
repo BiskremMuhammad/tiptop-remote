@@ -225,7 +225,9 @@ async fn pairing_needs_both_sides() {
     // The code didn't match on the viewer, so the host's open dialog must be dismissed too.
     let owner = Owner::new(PairingAnswer::Allow, Duration::from_secs(60));
     meeting.host.prompts = owner.clone();
-    meeting.viewer.prompts = Person::new(Some(false), []);
+    let mut person = Person::new(Some(false), []);
+    Arc::get_mut(&mut person).unwrap().thinks_for = Duration::from_millis(100);
+    meeting.viewer.prompts = person;
     let (host, viewer) = meeting.meet(None).await;
     assert_eq!(host, Err(Error::Closed));
     assert_eq!(viewer, Err(Error::CodeRejected));
@@ -369,7 +371,9 @@ async fn tampered_and_oversized_frames_are_rejected() {
             // Hello, reveal, and one frame with "hi".
             for size in [37, 64, 4 + 1 + 2 + 16] {
                 let mut good = vec![0; size];
-                tokio::io::AsyncReadExt::read_exact(&mut from_viewer, &mut good).await.unwrap();
+                tokio::io::AsyncReadExt::read_exact(&mut from_viewer, &mut good)
+                    .await
+                    .unwrap();
                 to_host.write_all(&good).await.unwrap();
             }
             to_host.write_all(&extra).await.unwrap();

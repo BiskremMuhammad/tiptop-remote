@@ -109,6 +109,7 @@ pub fn pins(record: PinRecord) -> Arc<PinStore> {
 /// Answers the viewer's questions, and remembers them.
 pub struct Person {
     pub codes_match: Option<bool>,
+    pub thinks_for: Duration,
     pub pins: Mutex<VecDeque<PinAnswer>>,
     pub questions: Mutex<Vec<PinQuestion>>,
     pub codes: Mutex<Vec<String>>,
@@ -119,6 +120,7 @@ impl Person {
     pub fn new(codes_match: Option<bool>, pins: impl IntoIterator<Item = PinAnswer>) -> Arc<Self> {
         Arc::new(Self {
             codes_match,
+            thinks_for: Duration::ZERO,
             pins: Mutex::new(pins.into_iter().collect()),
             questions: Mutex::default(),
             codes: Mutex::default(),
@@ -150,6 +152,7 @@ impl ViewerPrompts for Person {
     }
     async fn confirm_code(&self, _: String, code: String) -> Result<bool, PlatformError> {
         self.codes.lock().unwrap().push(code);
+        tokio::time::sleep(self.thinks_for).await;
         match self.codes_match {
             Some(answer) => Ok(answer),
             None => std::future::pending().await,
