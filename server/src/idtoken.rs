@@ -6,10 +6,7 @@ use crate::{
 use axum::http::StatusCode;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::Deserialize;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 const FRESH: Duration = Duration::from_secs(60 * 60);
@@ -52,12 +49,10 @@ impl Provider {
         validation.set_issuer(&config.issuers);
         validation.set_audience(&config.audiences);
         validation.validate_nbf = true;
-        let crypto = Arc::new(rustls::crypto::ring::default_provider());
         let http = ureq::Agent::config_builder()
             .https_only(config.keys_url.starts_with("https://"))
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(5)))
-            .tls_config(ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(crypto).build())
             .build()
             .new_agent();
         Provider { config, validation, http, keys: Mutex::default() }

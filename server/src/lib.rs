@@ -28,13 +28,14 @@ use axum::{
     response::Response,
     routing::{delete, get, post},
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use error::{Fail, Result};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use limits::{Rule, Who};
 use serde::Deserialize;
 use std::{net::IpAddr, pin::pin, sync::Arc, time::Duration};
-use tiptop_account::{Hash, Id, Nonce, base64_bytes, sha256};
+use tiptop_account::{Hash, Nonce, base64_bytes, sha256};
 use tokio::{
     net::{TcpListener, TcpStream},
     select,
@@ -189,10 +190,7 @@ struct Token(Hash);
 
 impl Token {
     fn make() -> (String, Hash) {
-        #[derive(serde::Serialize)]
-        struct Text(#[serde(with = "base64_bytes")] [u8; 32]);
-        let text = serde_json::to_value(Text(challenge::random())).ok();
-        let text = text.and_then(|text| Some(text.as_str()?.to_owned())).unwrap_or_default();
+        let text = BASE64_STANDARD.encode(challenge::random::<32>());
         let hash = sha256(&[text.as_bytes()]);
         (text, hash)
     }
@@ -237,7 +235,7 @@ impl App {
             return if token.nonce == *nonce { Ok(token.sub) } else { Err(Fail::SIGN_IN) };
         }
         let provider = self.providers.iter().find(|known| known.name() == provider);
-        provider.ok_or(Fail::bad("provider"))?.subject(id_token, &to_base64(nonce)?).await
+        provider.ok_or(Fail::bad("provider"))?.subject(id_token, &BASE64_STANDARD.encode(nonce)).await
     }
 }
 
