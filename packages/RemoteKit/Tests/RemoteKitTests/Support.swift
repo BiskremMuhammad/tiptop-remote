@@ -18,7 +18,14 @@ final class Counter: @unchecked Sendable {
 }
 
 func temporaryStore() throws -> PeerStore {
-    try PeerStore(file: FileManager.default.temporaryDirectory.appending(path: "remotedesk-tests/\(UUID().uuidString).json"))
+    try PeerStore(file: FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).json"))
+}
+
+func temporaryPINs(_ pin: String? = nil, key: SymmetricKey = SymmetricKey(size: .bits256), file: URL? = nil) throws -> PINStore {
+    let store = try PINStore(file: file ?? .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).pin"), sealingKey: key)
+    // Few rounds: tests check the logic, not the slowness.
+    if let pin { try store.adopt(PINRecord(pin: pin, rounds: 1000)) }
+    return store
 }
 
 /// A real TCP connection over loopback: (viewer end, host end).

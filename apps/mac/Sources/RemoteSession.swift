@@ -1,79 +1,69 @@
 import AVFoundation
 import AppKit
+import Observation
 import RemoteKit
+import SwiftUI
 
-/// A window showing one remote device. Closing it ends the session; opening again needs Touch ID again.
-@MainActor
-final class SessionWindow: NSObject, NSWindowDelegate {
-    var onEnd: ((String?) -> Void)?
+/// One open device. Leaving ends it; opening again asks again.
+@MainActor @Observable
+final class RemoteSession {
+    let name: String
+    private(set) var hasPicture = false
+    private(set) var status = ""
+    let screen: RemoteScreenView
 
-    private let window: NSWindow
-    private let screen: RemoteScreenView
-    private let channel: SecureChannel
-    private var reader: Task<Void, Never>?
-    private var ticker: Timer?
-    private var keys: Any?
-    private var ended = false
+    @ObservationIgnored var onEnd: ((String?) -> Void)?
+    @ObservationIgnored private let channel: SecureChannel
+    @ObservationIgnored private let clipboard: ClipboardSync
+    @ObservationIgnored private let meter = Meter()
+    @ObservationIgnored private var reader: Task<Void, Never>?
+    @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var keys: Any?
+    @ObservationIgnored private var lookedAway: Any?
+    @ObservationIgnored private var ended = false
 
-    init(channel: SecureChannel, title: String) {
-        self.channel = channel
+    init(channel: SecureChannel, name: String) {
+        self.channel = channel; self.name = name
         screen = RemoteScreenView(channel: channel)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
-        super.init()
-        window.title = title
-        window.subtitle = "Connecting…"
-        window.contentView = screen
-        window.backgroundColor = .black
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior = .fullScreenPrimary
-        window.acceptsMouseMovedEvents = true
-        window.delegate = self
-        window.center()
+        clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
 
         // Ahead of the menu bar, so ⌘Q and ⌘W go to the remote device, and ⌘-key releases aren't lost.
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            guard let self, window.isKeyWindow, event.window === window || event.window == nil else { return event }
+            guard let self, let window = screen.window, window.isKeyWindow, event.window === window || event.window == nil else { return event }
+            // So copy here, then paste there, works however fast you are.
+            if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
             screen.sendKey(event)
             return nil
         }
-        read()
+        lookedAway = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
+            let window = note.object as AnyObject?
+            MainActor.assumeIsolated { if let self, window === self.screen.window { self.screen.releaseAll() } }
+        }
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        read()
     }
 
-    func show() {
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(screen)
-        NSApp.activate()
-    }
+    func leave() { end(nil) }
 
-    func close() { end(nil) }
-
-    func windowWillClose(_ notification: Notification) { end(nil, alreadyClosing: true) }
-    func windowDidResignKey(_ notification: Notification) { screen.releaseAll() }
-
-    private func end(_ reason: String?, alreadyClosing: Bool = false) {
+    private func end(_ reason: String?) {
         guard !ended else { return }
         ended = true
         ticker?.invalidate()
+        clipboard.stop()
         if let keys { NSEvent.removeMonitor(keys) }
+        if let lookedAway { NotificationCenter.default.removeObserver(lookedAway) }
         channel.close()
         reader?.cancel()
-        window.delegate = nil
-        if !alreadyClosing { window.close() }
         onEnd?(reason)
     }
-
-    // MARK: Receiving
-
-    private let meter = Meter()
 
     private func read() {
         let renderer = screen.renderer
         reader = Task.detached(priority: .userInitiated) { [channel, meter, weak self] in
             var assembler = VideoAssembler()
+            var shown = false
             do {
                 while true {
                     let (type, payload) = try await channel.receive()
@@ -88,26 +78,32 @@ final class SessionWindow: NSObject, NSWindowDelegate {
                             renderer.flush()
                             try channel.send(.keyframeRequest)
                         }
-                        if let sample = try assembler.sample(frame) { renderer.enqueue(sample) }
+                        if let sample = try assembler.sample(frame) {
+                            renderer.enqueue(sample)
+                            if !shown { shown = true; await self?.pictureArrived() }
+                        }
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
                         meter.countFrame()
                     case .pong: meter.countPong(payload)
+                    case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: throw ChannelError.unexpected(type)
                     }
                 }
             } catch {
-                await self?.end("The connection to that device ended.")
+                await self?.end("The connection to that computer ended.")
             }
         }
     }
 
+    private func pictureArrived() { hasPicture = true }
+
     private func tick() {
         try? channel.send(.ping, Meter.stamp())
-        window.subtitle = meter.summary()
+        status = meter.summary()
     }
 }
 
-/// Frames per second and network round trip, for the title bar.
+/// Frames per second and network round trip, for the bar above the picture.
 private final class Meter: @unchecked Sendable {
     private let lock = NSLock()
     private var frames = 0
@@ -123,7 +119,7 @@ private final class Meter: @unchecked Sendable {
     func summary() -> String {
         lock.withLock {
             defer { frames = 0 }
-            return roundTrip.map { String(format: "%d fps · %.0f ms", frames, $0) } ?? "Connected"
+            return roundTrip.map { String(format: "%d fps · %.0f ms", frames, $0) } ?? ""
         }
     }
 }
@@ -162,9 +158,12 @@ final class RemoteScreenView: NSView {
     func setPictureSize(_ size: CGSize) {
         guard size != pictureSize, size.width > 0, size.height > 0 else { return }
         pictureSize = size
-        guard let window, !window.styleMask.contains(.fullScreen) else { return }
-        window.contentAspectRatio = size
-        window.setContentSize(NSSize(width: bounds.width, height: bounds.width * size.height / size.width))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents = true
+        window?.makeFirstResponder(self)
     }
 
     override func updateTrackingAreas() {
@@ -203,7 +202,7 @@ final class RemoteScreenView: NSView {
     // MARK: Keyboard
 
     func sendKey(_ event: NSEvent) {
-        guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode) else { return }
+        guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode).map({ KeySwap.isOn ? KeySwap.swap($0) : $0 }) else { return }
         func send(_ down: Bool, isRepeat: Bool = false) {
             try? channel.send(.key, json: Key(usage: usage, down: down, isRepeat: isRepeat, modifiers: modifiers(event)))
         }
@@ -230,10 +229,26 @@ final class RemoteScreenView: NSView {
         let flags = event.modifierFlags
         if flags.contains(.shift) { result.insert(.shift) }
         if flags.contains(.control) { result.insert(.control) }
-        if flags.contains(.option) { result.insert(.option) }
-        if flags.contains(.command) { result.insert(.command) }
+        let swap = KeySwap.isOn
+        if flags.contains(.option) { result.insert(swap ? .command : .option) }
+        if flags.contains(.command) { result.insert(swap ? .option : .command) }
         if flags.contains(.capsLock) { result.insert(.capsLock) }
         if flags.contains(.function) { result.insert(.function) }
         return result
     }
+}
+
+/// "Alt works as Command": on a Windows keyboard, Alt sits where Command does on a Mac.
+enum KeySwap {
+    static let setting = "altIsCommand"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: setting) }
+    static func swap(_ usage: UInt16) -> UInt16 {
+        switch usage { case 0xE2: 0xE3; case 0xE3: 0xE2; case 0xE6: 0xE7; case 0xE7: 0xE6; default: usage }
+    }
+}
+
+struct RemoteScreen: NSViewRepresentable {
+    let session: RemoteSession
+    func makeNSView(context: Context) -> RemoteScreenView { session.screen }
+    func updateNSView(_ view: RemoteScreenView, context: Context) {}
 }

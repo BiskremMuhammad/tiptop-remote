@@ -1,4 +1,4 @@
-# RemoteDesk protocol, version 1
+# Tiptop protocol, version 1
 
 TCP, port 47110. Integers are big endian. `|` joins bytes. Text labels are UTF-8 with no terminator. **Viewer**: the device in your hands. **Host**: the computer being opened.
 
@@ -6,21 +6,23 @@ TCP, port 47110. Integers are big endian. `|` joins bytes. Text labels are UTF-8
 
 ## Discovery
 
-Hosts advertise `_remotedesk._tcp` over Bonjour. TXT `id` is the first 16 bytes of SHA-256(host key), lowercase hex. It is a hint for matching a list entry, never proof.
+TXT `look` is a drawing hint, `kind-shape`, such as `laptop-pro`. Ignore it if unknown.
+
+Hosts advertise `_tiptop._tcp` over Bonjour. TXT `id` is the first 16 bytes of SHA-256(host key), lowercase hex. It is a hint for matching a list entry, never proof.
 
 ## Handshake
 
 | | From | Bytes |
 |---|---|---|
-| 1 `hello` | viewer | `"RDSK"` `\|` `01` `\|` SHA-256(`"remotedesk commit v1"` `\|` `reveal`) |
-| 2 `answer` | host | `"RDSK"` `\|` `01` `\|` X25519 public key (32) `\|` nonce (32) |
+| 1 `hello` | viewer | `"TTOP"` `\|` `01` `\|` SHA-256(`"tiptop commit v1"` `\|` `reveal`) |
+| 2 `answer` | host | `"TTOP"` `\|` `01` `\|` X25519 public key (32) `\|` nonce (32) |
 | 3 `reveal` | viewer | X25519 public key (32) `\|` nonce (32) |
 
 The host must check `reveal` against the commitment. Keys and nonces are fresh for every connection.
 
-- `transcript` = SHA-256(`"remotedesk handshake v1"` `|` hello `|` answer `|` reveal)
-- Keys: HKDF-SHA256, input = X25519 shared secret, salt = `transcript`, 32 bytes, info = `"remotedesk viewer-to-host v1"` or `"remotedesk host-to-viewer v1"`
-- Pairing code: the same HKDF, info `"remotedesk code v1"`, 8 bytes as an integer mod 1,000,000, shown as six digits
+- `transcript` = SHA-256(`"tiptop handshake v1"` `|` hello `|` answer `|` reveal)
+- Keys: HKDF-SHA256, input = X25519 shared secret, salt = `transcript`, 32 bytes, info = `"tiptop viewer-to-host v1"` or `"tiptop host-to-viewer v1"`
+- Pairing code: the same HKDF, info `"tiptop code v1"`, 8 bytes as an integer mod 1,000,000, shown as six digits
 
 The commitment is why six digits are enough: someone in the middle must choose keys before knowing the other side's, so they get one blind guess in a million.
 
@@ -36,18 +38,34 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 
 | Type | From | Payload |
 |---|---|---|
-| 1 hostAuth | host | `name`, `key`, `signature` over `"remotedesk host v1"` `\|` transcript |
+| 1 hostAuth | host | `name`, `key`, optional `look`, `signature` over `"tiptop host v1"` `\|` transcript |
 | 2 pairRequest | viewer | `name`, `key` |
-| 3 pairConfirm | viewer | `signature` over `"remotedesk pair v1"` `\|` transcript `\|` host key |
-| 4 unlock | viewer | `key`, `signature` over `"remotedesk unlock v1"` `\|` transcript `\|` host key |
-| 5 accepted | host | empty |
-| 6 denied | host | `reason`: `unknownDevice`, `pairingClosed`, `declined`, `badSignature` |
+| 3 pairConfirm | viewer | optional `deviceKey`, `pin`; `signature` over `"tiptop pair v1"` `\|` transcript `\|` host key |
+| 4 unlock | viewer | `key`, optional `deviceKey`, `pin`; `signature` over `"tiptop unlock v1"` `\|` transcript `\|` host key |
+| 5 accepted | host | optional `pin`, only after `unlock` or `pairConfirm` |
+| 6 denied | host | `reason`: `unknownDevice`, `pairingClosed`, `declined`, `badSignature`, `pinNotSet`, `pinLocked` |
+| 7 pinRequest | viewer | `key` (the viewer key), `signature` by the device key over `"tiptop pin request v1"` `\|` transcript `\|` host key |
+| 8 pinChallenge | host | `salt` (16), `rounds` |
+| 9 pinProof | viewer | `proof` = HMAC-SHA256(PIN key, `"tiptop pin v1"` `\|` transcript `\|` host key) |
+| 10 pinWrong | host | `left`, tries left. The viewer may send another `pinProof`, or `unlock` |
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
 2. Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
 3. The host sends `accepted`. Nothing about the screen may be captured or sent earlier.
 
 **Viewer key rule:** it must live in hardware that demands biometrics, or the device passcode as fallback, for every signature. Secure Enclave with user presence; Windows Hello; Android Keystore with per-use authentication. No caching.
+
+### The PIN
+
+The fallback when the biometric prompt is dismissed or can't be used. Six digits, the same on all of the owner's devices. Typed every time, never saved or pre-filled.
+
+- PIN key = PBKDF2-HMAC-SHA256(PIN, `salt`, `rounds`), 32 bytes. New PINs use a random salt and 600,000 rounds.
+- `pin` in the messages above is `salt`, `rounds`, `key`, `changed`. It is as good as the PIN, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than a day in the future is refused.
+- The PIN is never enough alone. `pinRequest` must be signed by the device key learned when that device paired or last used the biometric.
+- The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives.
+- Stored encrypted with a key bound to the device's own hardware.
+
+**Why not a PAKE:** the viewer proves who the host is before sending anything about the PIN, so a proof only ever reaches a computer that already holds the PIN key. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
 
 ## Session
 
@@ -62,6 +80,7 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers` |
 | 35 key | viewer | `usage` (USB HID page 7), `down`, `isRepeat`, `modifiers` |
 | 36 releaseAll | viewer | empty. Release every held key and button |
+| 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 
 `modifiers`: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.

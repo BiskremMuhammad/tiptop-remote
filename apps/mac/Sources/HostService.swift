@@ -5,13 +5,13 @@ import Observation
 import RemoteKit
 import os
 
-let log = Logger(subsystem: "app.remotedesk.mac", category: "app")
+let log = Logger(subsystem: "com.tiptopremote.mac", category: "app")
 
 /// Lets paired devices open this Mac. Off until the user turns it on.
 @MainActor @Observable
 final class HostService {
     static let port: NWEndpoint.Port = 47110
-    static let bonjourType = "_remotedesk._tcp"
+    static let bonjourType = "_tiptop._tcp"
 
     struct Request { let deviceName: String; let code: String }
 
@@ -27,14 +27,17 @@ final class HostService {
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
+    @ObservationIgnored private let pin: PINStore
+    /// Brings the window up so a pairing request is seen.
+    @ObservationIgnored var needsWindow: (() -> Void)?
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var session: HostSession?
     @ObservationIgnored private var strangers = 0
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore) {
-        self.key = key; self.name = name; store = devices
+    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore) {
+        self.key = key; self.name = name; store = devices; self.pin = pin
         self.devices = devices.all
     }
 
@@ -65,7 +68,7 @@ final class HostService {
         problem = nil
         do {
             let listener = try NWListener(using: NetworkStream.parameters, on: Self.port)
-            listener.service = NWListener.Service(name: name, type: Self.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey)]))
+            listener.service = NWListener.Service(name: name, type: Self.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in await self?.welcome(connection) }
             }
@@ -95,7 +98,7 @@ final class HostService {
         guard strangers < 8 else { connection.cancel(); return }
         strangers += 1
         let stream = NetworkStream(connection)
-        let authenticator = HostAuthenticator(key: key, name: name, devices: store) { prompt in await self.askToPair(prompt) }
+        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
         do {
             try await stream.start()
             let (channel, peer) = try await authenticator.authenticate(stream)
@@ -158,6 +161,7 @@ final class HostService {
                 answer = continuation
                 request = Request(deviceName: prompt.deviceName, code: prompt.code)
                 NSApp.requestUserAttention(.criticalRequest)
+                needsWindow?()
             }
         } onCancel: {
             Task { @MainActor in if self.answerID == id { self.reply(nil) } }

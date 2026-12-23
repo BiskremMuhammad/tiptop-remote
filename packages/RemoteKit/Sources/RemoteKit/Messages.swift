@@ -4,17 +4,32 @@ import Foundation
 /// change them only together with packages/protocol/PROTOCOL.md.
 public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
+    case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
     case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19
-    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36
+    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37
     case ping = 48, pong = 49
 }
 
-public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data }
+/// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
+public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String? }
 public struct PairRequest: Codable, Sendable { public var name: String; public var key: Data }
-public struct PairConfirm: Codable, Sendable { public var signature: Data }
-public struct Unlock: Codable, Sendable { public var key: Data; public var signature: Data }
+/// `deviceKey` signs PIN requests later. `pin` keeps the owner's one PIN the same on every device.
+public struct PairConfirm: Codable, Sendable { public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
+public struct Unlock: Codable, Sendable { public var key: Data; public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
+public struct Accepted: Codable, Sendable { public var pin: PINRecord? }
 
-public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature }
+public struct PINRequest: Codable, Sendable { public var key: Data; public var signature: Data }
+public struct PINChallenge: Codable, Sendable { public var salt: Data; public var rounds: Int }
+public struct PINProof: Codable, Sendable { public var proof: Data }
+public struct PINWrong: Codable, Sendable { public var left: Int }
+
+public struct Clipboard: Codable, Sendable {
+    public static let limit = 1_000_000
+    public var text: String
+    public init(text: String) { self.text = text }
+}
+
+public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature, pinNotSet, pinLocked }
 public struct Denied: Codable, Sendable { public var reason: DenialReason }
 
 public struct VideoConfig: Codable, Sendable, Equatable {

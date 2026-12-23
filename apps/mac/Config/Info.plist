@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>RemoteDesk</string>
+	<string>Tiptop Remote</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,9 +24,9 @@
 	<string>public.app-category.utilities</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_remotedesk._tcp</string>
+		<string>_tiptop._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>RemoteDesk finds and connects to your other devices on this network.</string>
+	<string>Tiptop Remote finds and connects to your other devices on this network.</string>
 </dict>
 </plist>

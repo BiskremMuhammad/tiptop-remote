@@ -5,6 +5,10 @@ public struct Peer: Codable, Sendable, Identifiable, Equatable {
     public var key: Data
     public var name: String
     public var added: Date
+    /// Signs this device's PIN requests. Learned when it paired or last opened with the biometric.
+    public var deviceKey: Data?
+    /// What it says it looks like, such as "laptop-pro". Only for drawing it.
+    public var look: String?
     /// Short public name for a key, advertised on the local network. Never proof of anything.
     public var id: String { Peer.id(of: key) }
 
@@ -27,10 +31,15 @@ public final class PeerStore: @unchecked Sendable {
     public var all: [Peer] { lock.withLock { peers } }
     public func peer(withKey key: Data) -> Peer? { all.first { $0.key == key } }
 
-    public func trust(key: Data, name: String) throws -> Peer {
-        let peer = Peer(key: key, name: name, added: .now)
+    public func trust(key: Data, name: String, deviceKey: Data? = nil, look: String? = nil) throws -> Peer {
+        let peer = Peer(key: key, name: name, added: .now, deviceKey: deviceKey, look: look)
         try update { $0.removeAll { $0.key == key }; $0.append(peer) }
         return peer
+    }
+
+    func learn(deviceKey: Data?, for key: Data) throws {
+        guard let deviceKey, peer(withKey: key)?.deviceKey != deviceKey else { return }
+        try update { peers in for i in peers.indices where peers[i].key == key { peers[i].deviceKey = deviceKey } }
     }
 
     public func remove(key: Data) throws { try update { $0.removeAll { $0.key == key } } }

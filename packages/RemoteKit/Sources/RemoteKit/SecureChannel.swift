@@ -2,12 +2,12 @@ import CryptoKit
 import Foundation
 
 public enum ChannelError: LocalizedError {
-    case notRemoteDesk, wrongVersion, commitmentMismatch, frameTooLarge, malformed, unexpected(MessageType)
+    case notTiptop, wrongVersion, commitmentMismatch, frameTooLarge, malformed, unexpected(MessageType)
 
     public var errorDescription: String? {
         switch self {
-        case .notRemoteDesk: "That address isn't running RemoteDesk."
-        case .wrongVersion: "The two devices run different versions of RemoteDesk. Update both."
+        case .notTiptop: "That address isn't running Tiptop."
+        case .wrongVersion: "The two devices run different versions of Tiptop. Update both."
         case .commitmentMismatch, .frameTooLarge, .malformed, .unexpected: "The connection was tampered with or broken, so it was closed."
         }
     }
@@ -33,12 +33,12 @@ public final class SecureChannel: @unchecked Sendable {
         func derive(_ label: String, _ count: Int = 32) -> SymmetricKey {
             secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: transcript, sharedInfo: Data(label.utf8), outputByteCount: count)
         }
-        let toHost = derive("remotedesk viewer-to-host v1"), toViewer = derive("remotedesk host-to-viewer v1")
+        let toHost = derive("tiptop viewer-to-host v1"), toViewer = derive("tiptop host-to-viewer v1")
         self.stream = stream
         self.transcript = transcript
         sendKey = isHost ? toViewer : toHost
         receiveKey = isHost ? toHost : toViewer
-        let digits = derive("remotedesk code v1", 8).withUnsafeBytes { $0.reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
+        let digits = derive("tiptop code v1", 8).withUnsafeBytes { $0.reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
         code = String(format: "%06d", Int(digits % 1_000_000))
     }
 
@@ -50,13 +50,13 @@ public final class SecureChannel: @unchecked Sendable {
         var reveal: Data { key.publicKey.rawRepresentation + nonce }
     }
 
-    private static let header = Data("RDSK".utf8) + [1]
-    private static func commitment(to reveal: Data) -> Data { Data(SHA256.hash(data: Data("remotedesk commit v1".utf8) + reveal)) }
+    private static let header = Data("TTOP".utf8) + [1]
+    private static func commitment(to reveal: Data) -> Data { Data(SHA256.hash(data: Data("tiptop commit v1".utf8) + reveal)) }
     private static func transcript(_ parts: Data...) -> Data {
-        Data(SHA256.hash(data: parts.reduce(Data("remotedesk handshake v1".utf8), +)))
+        Data(SHA256.hash(data: parts.reduce(Data("tiptop handshake v1".utf8), +)))
     }
     private static func body(of message: Data) throws -> Data {
-        guard message.prefix(4) == header.prefix(4) else { throw ChannelError.notRemoteDesk }
+        guard message.prefix(4) == header.prefix(4) else { throw ChannelError.notTiptop }
         guard message.prefix(5) == header else { throw ChannelError.wrongVersion }
         return Data(message.dropFirst(5))
     }

@@ -1,0 +1,122 @@
+import CommonCrypto
+import CryptoKit
+import Foundation
+
+/// What a device keeps instead of the PIN. Knowing it is enough to open by PIN, so it only travels between paired devices
+/// after a biometric unlock, and is stored encrypted.
+public struct PINRecord: Codable, Sendable, Equatable {
+    public static let digits = 6
+    static let newRounds = 600_000
+
+    var salt: Data
+    var rounds: Int
+    var key: Data
+    var changed: Date
+
+    public static func isAllowed(_ pin: String) -> Bool { pin.count == digits && pin.allSatisfy { $0.isASCII && $0.isNumber } }
+
+    init(pin: String, changed: Date = .now, rounds: Int = newRounds) throws {
+        salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        self.rounds = rounds
+        self.changed = changed
+        key = try Self.stretch(pin, salt: salt, rounds: rounds)
+    }
+
+    /// Slow on purpose: a PIN has few possibilities. PBKDF2-HMAC-SHA256, 32 bytes.
+    static func stretch(_ pin: String, salt: Data, rounds: Int) throws -> Data {
+        guard salt.count == 16, (1000...5_000_000).contains(rounds) else { throw ChannelError.malformed }
+        var out = Data(count: 32)
+        let status = out.withUnsafeMutableBytes { out in
+            salt.withUnsafeBytes { salt in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pin, pin.utf8.count, salt.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                                     CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds), out.bindMemory(to: UInt8.self).baseAddress, 32)
+            }
+        }
+        guard status == kCCSuccess else { throw ChannelError.malformed }
+        return out
+    }
+}
+
+/// The owner's one PIN, as this device knows it, and how many wrong tries it has seen.
+public final class PINStore: @unchecked Sendable {
+    public static let maxTries = 5
+    public enum Verdict: Equatable, Sendable { case right, wrong(left: Int), locked }
+
+    private struct State: Codable { var record: PINRecord?; var failures = 0 }
+    private let file: URL
+    private let sealingKey: SymmetricKey
+    private let lock = NSLock()
+    private var state: State
+
+    public init(file: URL, sealingKey: SymmetricKey) throws {
+        self.file = file
+        self.sealingKey = sealingKey
+        state = FileManager.default.fileExists(atPath: file.path)
+            ? try ChaChaPoly.open(.init(combined: Data(contentsOf: file)), using: sealingKey).decoded() : State()
+    }
+
+    public var isSet: Bool { record != nil }
+    public var isLocked: Bool { lock.withLock { state.failures >= Self.maxTries } }
+    var record: PINRecord? { lock.withLock { state.record } }
+
+    /// Ask for the biometric before calling this.
+    public func set(_ pin: String) throws {
+        let record = try PINRecord(pin: pin)
+        try update { $0 = State(record: record) }
+    }
+
+    /// The newest PIN wins. Only for a record from a paired device that just passed the biometric.
+    func adopt(_ other: PINRecord?) throws {
+        guard let other, other.salt.count == 16, other.key.count == 32, (1000...5_000_000).contains(other.rounds),
+              other.changed < .now.addingTimeInterval(86_400) else { return }
+        try update { if other.changed > $0.record?.changed ?? .distantPast { $0 = State(record: other) } }
+    }
+
+    /// A biometric unlock clears the wrong tries.
+    func forgive() throws { if lock.withLock({ state.failures > 0 }) { try update { $0.failures = 0 } } }
+
+    /// Counts the try on disk before checking it, so quitting the app can't win extra guesses.
+    func check(_ proof: Data, for message: Data) throws -> Verdict {
+        var verdict = Verdict.locked
+        try update { state in
+            guard let record = state.record, state.failures < Self.maxTries else { return }
+            state.failures += 1
+            verdict = .wrong(left: Self.maxTries - state.failures)
+        }
+        guard verdict != .locked, let record,
+              HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message, using: SymmetricKey(data: record.key)) else {
+            return verdict == .wrong(left: 0) ? .locked : verdict
+        }
+        try forgive()
+        return .right
+    }
+
+    private func update(_ change: (inout State) -> Void) throws {
+        try lock.withLock {
+            var next = state
+            change(&next)
+            try ChaChaPoly.seal(JSONEncoder().encode(next), using: sealingKey).combined.writePrivately(to: file)
+            state = next
+        }
+    }
+}
+
+public enum EnclaveSealer {
+    /// A secret only this chip can work out, so a copied file is useless elsewhere.
+    public static func key(file: URL) throws -> SymmetricKey {
+        guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
+        let key: SecureEnclave.P256.KeyAgreement.PrivateKey
+        if FileManager.default.fileExists(atPath: file.path) {
+            key = try .init(dataRepresentation: Data(contentsOf: file))
+        } else {
+            var error: Unmanaged<CFError>?
+            guard let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &error) else {
+                throw error!.takeRetainedValue()
+            }
+            key = try .init(accessControl: control)
+            try key.dataRepresentation.writePrivately(to: file)
+        }
+        return try key.sharedSecretFromKeyAgreement(with: key.publicKey)
+            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("tiptop storage v1".utf8), outputByteCount: 32)
+    }
+}

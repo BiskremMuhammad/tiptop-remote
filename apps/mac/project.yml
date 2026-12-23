@@ -1,23 +1,25 @@
-name: RemoteDesk
+name: Tiptop
 options:
-  bundleIdPrefix: app.remotedesk
+  bundleIdPrefix: com.tiptopremote
   deploymentTarget: { macOS: "14.0" }
   createIntermediateGroups: true
 packages:
   RemoteKit: { path: ../../packages/RemoteKit }
 targets:
-  RemoteDesk:
+  Tiptop:
     type: application
     platform: macOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - { path: Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist
       properties:
-        CFBundleDisplayName: RemoteDesk
+        CFBundleDisplayName: Tiptop Remote
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         LSApplicationCategoryType: public.app-category.utilities
-        NSLocalNetworkUsageDescription: RemoteDesk finds and connects to your other devices on this network.
-        NSBonjourServices: [_remotedesk._tcp]
+        NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your other devices on this network.
+        NSBonjourServices: [_tiptop._tcp]

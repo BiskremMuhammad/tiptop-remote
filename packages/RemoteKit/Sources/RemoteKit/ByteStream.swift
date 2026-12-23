@@ -23,7 +23,7 @@ public enum StreamError: LocalizedError {
 /// `ByteStream` over TCP.
 public final class NetworkStream: ByteStream, @unchecked Sendable {
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "remotedesk.stream", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "tiptop.stream", qos: .userInteractive)
 
     public init(_ connection: NWConnection) { self.connection = connection }
 
@@ -51,7 +51,7 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
                     // "Waiting" also covers the local-network permission prompt, so only a refusal is final.
                     attempt.lastError = error.localizedDescription
                     if case .posix(.ECONNREFUSED) = error {
-                        attempt.finish(.failure(StreamError.unreachable("RemoteDesk isn't open for connections there.")))
+                        attempt.finish(.failure(StreamError.unreachable("Tiptop isn't open for connections there.")))
                         connection.cancel()
                     }
                 case .failed(let error):

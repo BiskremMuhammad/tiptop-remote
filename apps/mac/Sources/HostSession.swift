@@ -6,7 +6,7 @@ import ScreenCaptureKit
 /// One authenticated viewer: sends this Mac's main display and applies its input.
 final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let channel: SecureChannel
-    private let captureQueue = DispatchQueue(label: "remotedesk.capture", qos: .userInteractive)
+    private let captureQueue = DispatchQueue(label: "tiptop.capture", qos: .userInteractive)
     private var sender: VideoSender?
 
     init(channel: SecureChannel) { self.channel = channel }
@@ -16,10 +16,11 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// Returns when the viewer leaves or something breaks.
     func run() async {
         var awake: IOPMAssertionID = 0, activity: IOPMAssertionID = 0
-        IOPMAssertionDeclareUserActivity("RemoteDesk viewer connected" as CFString, kIOPMUserActiveRemote, &activity)
+        IOPMAssertionDeclareUserActivity("Tiptop viewer connected" as CFString, kIOPMUserActiveRemote, &activity)
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "RemoteDesk viewer connected" as CFString, &awake)
+                                    "Tiptop viewer connected" as CFString, &awake)
         var stream: SCStream?
+        let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false)
         do {
             let started = try await startCapture()
             stream = started.stream
@@ -35,6 +36,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 case .scroll: input.scroll(try decode(payload))
                 case .key: input.key(try decode(payload))
                 case .releaseAll: input.releaseAll()
+                case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)
                 default: throw ChannelError.unexpected(type)
                 }
@@ -43,6 +45,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             log.info("Session ended: \(error.localizedDescription, privacy: .public)")
         }
         channel.close()
+        await clipboard.stop()
         try? await stream?.stopCapture()
         IOPMAssertionRelease(awake)
         IOPMAssertionRelease(activity)

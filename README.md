@@ -4,7 +4,7 @@ Tap a device, touch the sensor, you're in.
 
 A small, open source remote desktop that does one job well: use your own devices from any of your other devices, with **a biometric check every single time you open one**.
 
-> **Early development.** Today there is a working Mac-to-Mac version for the same network. The security design has not had an outside review yet, so don't expose it to the internet. The code still uses its old working name, RemoteDesk.
+> **Early development.** Today there is a working Mac-to-Mac version for the same network. The security design has not had an outside review yet, so don't expose it to the internet.
 
 ## What it will do
 

@@ -1,19 +1,28 @@
 import SwiftUI
 
 @main
-struct RemoteDeskApp: App {
+struct TiptopApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("RemoteDesk", id: "main") {
-            MainView().environment(model)
+        Window("Tiptop Remote", id: "main") {
+            MainWindow().environment(model)
         }
-        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1080, height: 700)
 
-        MenuBarExtra("RemoteDesk", systemImage: model.host.viewerName == nil ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle") {
+        MenuBarExtra("Tiptop Remote", systemImage: model.host.viewerName == nil ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle") {
             StatusMenu().environment(model)
         }
+    }
+}
+
+private struct MainWindow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        MainView().onAppear { model.showWindow = { openWindow(id: "main"); NSApp.activate() } }
     }
 }
 
@@ -34,7 +43,7 @@ private struct StatusMenu: View {
             Text(model.host.isOn ? "Your devices can open this Mac" : "This Mac can't be opened")
         }
         Divider()
-        Button("Open RemoteDesk") { openWindow(id: "main"); NSApp.activate() }
-        Button("Quit RemoteDesk") { NSApp.terminate(nil) }
+        Button("Open Tiptop Remote") { openWindow(id: "main"); NSApp.activate() }
+        Button("Quit Tiptop Remote") { NSApp.terminate(nil) }
     }
 }

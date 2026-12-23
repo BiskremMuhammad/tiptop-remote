@@ -6,7 +6,7 @@ import Foundation
 /// At most `window` frames may be unconfirmed by the viewer. While the window is full only the latest picture is kept,
 /// so a slow network costs frame rate instead of building up delay.
 public final class VideoSender: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "remotedesk.video", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "tiptop.video", qos: .userInteractive)
     private let encoder: VideoEncoder
     private let channel: SecureChannel
     private let window: Int
