@@ -1,0 +1,58 @@
+# Versioning
+
+**One release, one name, on every platform.** The identical version ships on Mac, Windows, Linux, iPhone and Android. If the name differs anywhere, the release is not done.
+
+## Shape: `MAJOR.YY.MDD`
+
+A date version, stamped with the day the release is cut.
+
+| Part | What it is | Example (2026-12-23) |
+|---|---|---|
+| `MAJOR` | The marketing version. `0` until the first public release. Moves only on the owner's explicit word | `0` |
+| `YY` | Two-digit year | `26` |
+| `MDD` | Month × 100 + day: no leading zero on the month, always two digits for the day | `1223` |
+
+So 2026-12-23 is `0.26.1223`, and 2027-01-05 is `0.27.105`.
+
+Three parts, because Apple rejects a fourth. Each new date compares higher than the last, which the stores require.
+
+## Rules
+
+- **A new version means today's date.** Run `make version`. Don't type it by hand.
+- **There is no hotfix number.** A hotfix is a new release with its own date.
+- **Two releases on one day keep the same name.** Only the build number goes up.
+- **Never reuse or rewind a name** once a copy carrying it has reached anyone, testers included. Always go forwards.
+
+## Where the number lives
+
+One place per app, never duplicated. Every target of an app takes it from there.
+
+| App | File | Field |
+|---|---|---|
+| Mac (iPhone later) | `apps/mac/project.yml` | `MARKETING_VERSION` |
+| Android, Windows, Linux | added with each app | must equal the Mac one |
+
+## Build numbers
+
+A separate count for each store. They never need to match across platforms.
+
+- **Apple:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
+- **Android:** `versionCode` is assigned by the release job: the highest code Play has accepted, plus one. Never by hand.
+
+## Tags
+
+Tag every store submission as `<platform>/v<version>+<build>`. Where the build number isn't known yet, use the first 8 characters of the commit.
+
+```
+mac/v0.26.1223+a66000d1    android/v0.27.105+12
+```
+
+The release jobs will create the tags. Nobody does it by hand.
+
+## The wire protocol
+
+Devices update at different times, so an old app must keep working with a new one. After the first public release, **never break the protocol for an app people already have**: only add fields, never remove one or give it a new meaning. A change that can't follow this needs a new protocol version, supported next to the old one.
+
+Security fixes are the exception: if an old version is unsafe, refuse it and tell the person to update.
+
+Stored data follows *expand, migrate, contract*: add the new shape, move to it, and remove the old one at least one release later.

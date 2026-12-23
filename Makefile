@@ -2,7 +2,14 @@
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: demo test mac run install package
+.PHONY: demo test mac run install package version
+# Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
+version:
+	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
+	v="$$major.$$(date +%y).$$(date +%-m%d)"; \
+	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml; \
+	echo "Version $$v"
+
 test:
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 

@@ -3,6 +3,12 @@ options:
   bundleIdPrefix: com.tiptopremote
   deploymentTarget: { macOS: "14.0" }
   createIntermediateGroups: true
+settings:
+  base:
+    # MAJOR.YY.MDD, today's date: run `make version`. The rules are in VERSIONING.md.
+    MARKETING_VERSION: "0.26.1223"
+    # Always 1: App Store Connect assigns the real build number.
+    CURRENT_PROJECT_VERSION: 1
 packages:
   RemoteKit: { path: ../../packages/RemoteKit }
 targets:
@@ -20,8 +26,8 @@ targets:
       path: Config/Info.plist
       properties:
         CFBundleDisplayName: Tiptop Remote
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.utilities
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your other devices on this network.
         NSBonjourServices: [_tiptop._tcp]

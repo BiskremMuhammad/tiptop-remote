@@ -13,6 +13,7 @@ make run       # build and open it
 make demo      # the real app with pretend computers, to see every screen on one Mac (DEMO=pin for the PIN; it is 246810)
 make install   # build and copy to ~/Applications
 make package   # dist/Tiptop-mac.zip, to copy to another Mac
+make version   # stamp today's date as the version; read VERSIONING.md before any release
 cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```
 
@@ -29,6 +30,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `packages/protocol` | `PROTOCOL.md` and test vectors. The contract between platforms; change it first. |
 | `packages/RemoteKit` | Swift package shared by Mac and iPhone: encrypted channel, authentication, keys, video, key codes. |
 | `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
+| `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
 | `apps/mac` | One app that opens other devices and can be opened. |
 | `apps/windows`, `apps/ios`, `apps/android` | Not started. Each README says what goes there. |
 
