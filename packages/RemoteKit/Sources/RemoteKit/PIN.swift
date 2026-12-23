@@ -2,15 +2,17 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-/// What a device keeps instead of the PIN. Knowing it is enough to open by PIN, so it only travels between paired devices
-/// after a biometric unlock, and is stored encrypted.
+/// What a device keeps instead of the PIN: the public half of a key made from it. It can check a PIN but can't stand in for one.
+/// Six digits can still be guessed from it with enough computing, so it only travels between paired devices after a biometric
+/// unlock, and is stored encrypted.
 public struct PINRecord: Codable, Sendable, Equatable {
     public static let digits = 6
     static let newRounds = 600_000
 
     var salt: Data
     var rounds: Int
-    var key: Data
+    /// P-256, X9.63.
+    var publicKey: Data
     var changed: Date
 
     public static func isAllowed(_ pin: String) -> Bool { pin.count == digits && pin.allSatisfy { $0.isASCII && $0.isNumber } }
@@ -19,7 +21,17 @@ public struct PINRecord: Codable, Sendable, Equatable {
         salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
         self.rounds = rounds
         self.changed = changed
-        key = try Self.stretch(pin, salt: salt, rounds: rounds)
+        publicKey = try Self.key(pin, salt: salt, rounds: rounds).publicKey.x963Representation
+    }
+
+    /// The stretched PIN is the private key. (One salt in four billion gives no valid key; setting the PIN then fails and can be repeated.)
+    static func key(_ pin: String, salt: Data, rounds: Int) throws -> P256.Signing.PrivateKey {
+        try P256.Signing.PrivateKey(rawRepresentation: stretch(pin, salt: salt, rounds: rounds))
+    }
+
+    /// Always made with this device's own salt, never one the other side picked.
+    func proof(_ pin: String, for message: Data) throws -> Data {
+        try Self.key(pin, salt: salt, rounds: rounds).signature(for: message).rawRepresentation
     }
 
     /// Slow on purpose: a PIN has few possibilities. PBKDF2-HMAC-SHA256, 32 bytes.
@@ -61,14 +73,15 @@ public final class PINStore: @unchecked Sendable {
 
     /// Ask for the biometric before calling this.
     public func set(_ pin: String) throws {
-        let record = try PINRecord(pin: pin)
+        // Later than the PIN it replaces, even if another device's clock runs ahead.
+        let record = try PINRecord(pin: pin, changed: max(.now, (self.record?.changed ?? .distantPast).addingTimeInterval(1)))
         try update { $0 = State(record: record) }
     }
 
     /// The newest PIN wins. Only for a record from a paired device that just passed the biometric.
     func adopt(_ other: PINRecord?) throws {
-        guard let other, other.salt.count == 16, other.key.count == 32, (1000...5_000_000).contains(other.rounds),
-              other.changed < .now.addingTimeInterval(86_400) else { return }
+        guard let other, other.salt.count == 16, other.publicKey.count == 65, (1000...5_000_000).contains(other.rounds),
+              other.changed < .now.addingTimeInterval(300) else { return }
         try update { if other.changed > $0.record?.changed ?? .distantPast { $0 = State(record: other) } }
     }
 
@@ -79,12 +92,11 @@ public final class PINStore: @unchecked Sendable {
     func check(_ proof: Data, for message: Data) throws -> Verdict {
         var verdict = Verdict.locked
         try update { state in
-            guard let record = state.record, state.failures < Self.maxTries else { return }
+            guard state.record != nil, state.failures < Self.maxTries else { return }
             state.failures += 1
             verdict = .wrong(left: Self.maxTries - state.failures)
         }
-        guard verdict != .locked, let record,
-              HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message, using: SymmetricKey(data: record.key)) else {
+        guard verdict != .locked, let record, isValid(proof, of: message, by: record.publicKey) else {
             return verdict == .wrong(left: 0) ? .locked : verdict
         }
         try forgive()

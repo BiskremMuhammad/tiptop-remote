@@ -2,6 +2,7 @@ import AppKit
 import IOKit.pwr_mgt
 import RemoteKit
 import ScreenCaptureKit
+import os
 
 /// One authenticated viewer: sends this Mac's main display and applies its input.
 final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -9,9 +10,13 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     private let captureQueue = DispatchQueue(label: "tiptop.capture", qos: .userInteractive)
     private var sender: VideoSender?
 
+    private let ended = OSAllocatedUnfairLock(initialState: false)
+
     init(channel: SecureChannel) { self.channel = channel }
 
-    func end() { channel.close() }
+    /// Takes effect at once: closing lets the last bytes out first, and nothing more may be shown or typed meanwhile.
+    func end() { ended.withLock { $0 = true }; channel.close() }
+    private var isOver: Bool { ended.withLock { $0 } }
 
     /// Returns when the viewer leaves or something breaks.
     func run() async {
@@ -28,6 +33,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             defer { input.releaseAll() }
             while true {
                 let (type, payload) = try await channel.receive()
+                if isOver { throw StreamError.closed }
                 switch type {
                 case .videoAck: sender?.confirm(try decode(payload, VideoAck.self).sequence)
                 case .keyframeRequest: sender?.requestKeyframe()
@@ -81,7 +87,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, let image = sample.imageBuffer,
+        guard !isOver, type == .screen, let image = sample.imageBuffer,
               let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
         sender?.submit(image)

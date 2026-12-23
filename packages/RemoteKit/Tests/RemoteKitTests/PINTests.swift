@@ -28,12 +28,14 @@ import Testing
         let (near, far) = try await connectedPair()
         let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: pin, timeout: .seconds(10)) { _ in nil }
         let viewer = ViewerAuthenticator(key: key ?? Dismissed(publicKey: viewerKey.publicKey), deviceKey: device ?? deviceKey, name: "Pro", hosts: hosts,
-                                         pin: try own ?? temporaryPINs(), timeout: .seconds(10), askPIN: { _, question in answers.next(question) }, confirmCode: { _, _ in false })
+                                         pin: try own ?? sameAs(pin), timeout: .seconds(10), askPIN: { _, question in answers.next(question) }, confirmCode: { _, _ in false })
         func failure(_ work: () async throws -> (SecureChannel, Peer)) async -> Error? { do { _ = try await work(); return nil } catch { return error } }
         async let h = failure { try await host.authenticate(far) }
         async let v = failure { try await viewer.authenticate(near, expected: hostKey.publicKey) }
         return await (h, v)
     }
+    /// After any biometric open, both sides hold the same record.
+    func sameAs(_ other: PINStore) throws -> PINStore { let store = try temporaryPINs(); try store.adopt(other.record); return store }
     func isDenied(_ error: Error?, _ reason: DenialReason) -> Bool { if case AuthError.denied(let actual)? = error { actual == reason } else { false } }
 
     @Test func theRightPINOpensAfterTheBiometricIsDismissed() async throws {
@@ -62,7 +64,7 @@ import Testing
         let pin = try temporaryPINs("246810"), answers = Answers([.pin("111111"), .pin("222222"), .pin("246810")])
         let result = try await open(host: pin, answers)
         #expect(result.host == nil && result.viewer == nil)
-        #expect(answers.questions == [.first, .wrong(left: 4, differs: false), .wrong(left: 3, differs: false)])
+        #expect(answers.questions == [.first, .wrong(left: 4), .wrong(left: 3)])
     }
 
     @Test func fiveWrongPINsTurnItOffUntilTheBiometric() async throws {
@@ -96,7 +98,7 @@ import Testing
     }
 
     @Test func withoutAPINThereIsNoPINDoor() async throws {
-        #expect(isDenied(try await open(host: temporaryPINs(), Answers([.pin("246810")])).viewer, .pinNotSet))
+        #expect(isDenied(try await open(host: temporaryPINs(), viewer: temporaryPINs("246810"), Answers([.pin("246810")])).viewer, .pinNotSet))
     }
 
     @Test func aBiometricOpenSpreadsTheNewestPINBothWays() async throws {
@@ -112,9 +114,61 @@ import Testing
     @Test func aPINOpenNeverSpreadsAPIN() async throws {
         let old = try temporaryPINs(), new = try temporaryPINs("222222")
         try old.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(-60), rounds: 1000))
-        let before = old.record, answers = Answers([.pin("222222"), .pin("111111")])
-        #expect(try await open(host: old, viewer: new, answers).host == nil)
-        #expect(old.record == before && answers.questions.last == .wrong(left: 4, differs: true))
+        let before = old.record, answers = Answers([.pin("222222")])
+        // The new PIN must not even be proved to a computer that only knows the old one.
+        let result = try await open(host: old, viewer: new, answers)
+        #expect { if let error = result.viewer { throw error } } throws: { if case AuthError.pinDiffers = $0 { true } else { false } }
+        #expect(old.record == before && answers.questions.isEmpty)
+    }
+
+    @Test func theStoredRecordCannotStandInForThePIN() throws {
+        let store = try temporaryPINs("246810"), record = store.record!, message = Data("open".utf8)
+        #expect((try? P256.Signing.PrivateKey(x963Representation: record.publicKey)) == nil)
+        #expect(try store.check(record.proof("246811", for: message), for: message) == .wrong(left: 4))
+        #expect(try store.check(record.proof("246810", for: Data("other".utf8)), for: message) == .wrong(left: 3))
+        #expect(try store.check(record.proof("246810", for: message), for: message) == .right)
+    }
+
+    @Test func aNewPINBeatsOneFromAClockThatRunsAhead() throws {
+        let store = try temporaryPINs(), ahead = try PINRecord(pin: "111111", changed: .now.addingTimeInterval(200), rounds: 1000)
+        try store.adopt(ahead)
+        try store.set("246810")
+        let mine = store.record
+        try store.adopt(ahead)
+        #expect(store.record == mine && mine != ahead)
+        try store.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(3600), rounds: 1000))
+        #expect(store.record == mine)
+    }
+
+    /// A fake computer on the network answers "accepted" with its own PIN before anyone compared codes.
+    @Test func aFakeComputerCannotPlantAPIN() async throws {
+        let (near, far) = try await connectedPair(), own = try temporaryPINs(), fake = SoftwareKey()
+        let attacker = Task {
+            let channel = try await SecureChannel.accept(over: far)
+            try channel.send(.hostAuth, json: HostAuth(name: "Air", key: fake.publicKey, signature: await fake.sign(Proof.host(channel), reason: "")))
+            _ = try await channel.receive()
+            try channel.send(.accepted, json: Accepted(pin: PINRecord(pin: "666666", rounds: 1000)))
+            _ = try await channel.receive()
+        }
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, timeout: .seconds(5),
+                                         askPIN: { _, _ in .cancel }, confirmCode: { _, _ in try? await Task.sleep(for: .seconds(4)); return false })
+        await #expect(throws: (any Error).self) { _ = try await viewer.authenticate(near, expected: nil) }
+        #expect(!own.isSet && hosts.peer(withKey: fake.publicKey) == nil && viewerKey.used.value == 0)
+        attacker.cancel()
+    }
+
+    @Test func allowingAfterTheTimeIsUpAddsNobody() async throws {
+        let (near, far) = try await connectedPair(), fresh = try temporaryStore(), dismissed = Counter()
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: fresh, pin: try temporaryPINs(), timeout: .milliseconds(600)) { _ in
+            do { try await Task.sleep(for: .seconds(3)) } catch { dismissed.increment() }
+            return true
+        }
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: try temporaryStore(), pin: try temporaryPINs(),
+                                         askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+        async let v: Void = { _ = try? await viewer.authenticate(near, expected: nil) }()
+        await #expect(throws: (any Error).self) { _ = try await host.authenticate(far) }
+        await v
+        #expect(fresh.all.isEmpty && dismissed.value == 1)
     }
 
     @Test func onlySixDigitsAreAllowed() {

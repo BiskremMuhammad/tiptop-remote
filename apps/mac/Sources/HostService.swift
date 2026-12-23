@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import LocalAuthentication
 import Network
 import Observation
 import RemoteKit
@@ -32,7 +33,8 @@ final class HostService {
     @ObservationIgnored var needsWindow: (() -> Void)?
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var session: HostSession?
-    @ObservationIgnored private var strangers = 0
+    /// Connections that haven't proved anything yet, oldest first.
+    @ObservationIgnored private var strangers: [(address: String, stream: NetworkStream)] = []
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
@@ -44,8 +46,19 @@ final class HostService {
     func startIfEnabled() { if UserDefaults.standard.bool(forKey: "hostEnabled") { start() } }
 
     func setOn(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "hostEnabled")
-        on ? start() : stop()
+        guard on else { UserDefaults.standard.set(false, forKey: "hostEnabled"); stop(); return }
+        Task {
+            guard await Self.ownerIsHere("let your devices open this Mac") else { return }
+            UserDefaults.standard.set(true, forKey: "hostEnabled")
+            start()
+        }
+    }
+
+    /// Someone at an unlocked Mac must not be able to give themselves a way back in.
+    static func ownerIsHere(_ reason: String) async -> Bool {
+        let context = LAContext()
+        defer { context.invalidate() }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
     }
 
     func refreshPermissions() {
@@ -95,18 +108,21 @@ final class HostService {
 
     private func welcome(_ connection: NWConnection) async {
         // Bounds what someone on the network can tie up without proving anything.
-        guard strangers < 8 else { connection.cancel(); return }
-        strangers += 1
+        // The oldest gives way, so idle connections can't lock the owner out.
+        let address = if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" }
+        if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
+        else if strangers.count >= 16 { strangers.removeFirst().stream.close() }
         let stream = NetworkStream(connection)
+        strangers.append((address, stream))
         let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
         do {
             try await stream.start()
             let (channel, peer) = try await authenticator.authenticate(stream)
-            strangers -= 1
+            strangers.removeAll { $0.stream === stream }
             devices = store.all
             await serve(peer, channel)
         } catch {
-            strangers -= 1
+            strangers.removeAll { $0.stream === stream }
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -149,6 +165,12 @@ final class HostService {
         answer = nil
         request = nil
         if allow != nil { pairingEnds = nil }
+    }
+
+    /// Adding a device gives lasting access, so "Allow" needs the owner, not just someone at the keyboard.
+    func allow() {
+        guard let code = request?.code else { return }
+        Task { if await Self.ownerIsHere("add \(request?.deviceName ?? "a device")"), request?.code == code { reply(true) } }
     }
 
     private func askToPair(_ prompt: HostAuthenticator.PairingPrompt) async -> Bool? {

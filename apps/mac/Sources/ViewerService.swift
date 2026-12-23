@@ -139,6 +139,7 @@ final class ViewerService {
     // MARK: PIN
 
     /// Takes the biometric prompt away; the authenticator then asks for the PIN.
+    var hasPIN: Bool { pin.isSet }
     func usePIN() { prompt.dismiss() }
 
     func answerPIN(_ reply: PINAnswer) {

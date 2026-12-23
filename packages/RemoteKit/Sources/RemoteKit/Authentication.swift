@@ -1,14 +1,14 @@
-import CryptoKit
 import Foundation
 
 public enum AuthError: LocalizedError {
-    case hostNotGenuine, hostChanged, codeRejected, denied(DenialReason), timedOut
+    case hostNotGenuine, hostChanged, codeRejected, pinDiffers, denied(DenialReason), timedOut
 
     public var errorDescription: String? {
         switch self {
         case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
         case .hostChanged: "This isn't the device you paired with, so it was not opened. If you reinstalled Tiptop there, remove it here and pair again."
         case .codeRejected: "Pairing cancelled."
+        case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with Touch ID to match them."
         case .denied(.unknownDevice): "That device no longer trusts this one. Remove it here and pair again."
         case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
         case .denied(.declined): "The other device declined."
@@ -32,6 +32,7 @@ enum Proof {
 private enum PairingStep: Sendable {
     case answered(Bool?)
     case message((type: MessageType, payload: Data))
+    case tooLate
 }
 
 /// Runs on the computer being opened. Returning a peer is the ONLY path to a session.
@@ -53,7 +54,8 @@ public struct HostAuthenticator: Sendable {
     }
 
     public func authenticate(_ stream: ByteStream) async throws -> (SecureChannel, Peer) {
-        try await closing(stream, after: timeout) {
+        let deadline = ContinuousClock.now + timeout
+        return try await closing(stream, after: timeout) {
             let channel = try await SecureChannel.accept(over: stream)
             let proof = try await key.sign(Proof.host(channel), reason: "prove this is \(name)")
             try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look))
@@ -71,7 +73,7 @@ public struct HostAuthenticator: Sendable {
                     try devices.learn(deviceKey: unlock.deviceKey, for: known.key)
                     return try accept(channel, known, theirs: unlock.pin)
                 case .pairRequest where asking == nil:
-                    let (peer, theirs) = try await pair(channel, payload.decoded())
+                    let (peer, theirs) = try await pair(channel, payload.decoded(), deadline)
                     return try accept(channel, peer, theirs: theirs)
                 case .pinRequest where asking == nil:
                     asking = try allowPIN(channel, payload.decoded())
@@ -111,25 +113,32 @@ public struct HostAuthenticator: Sendable {
         return known
     }
 
-    private func pair(_ channel: SecureChannel, _ request: PairRequest) async throws -> (Peer, PINRecord?) {
+    private func pair(_ channel: SecureChannel, _ request: PairRequest, _ deadline: ContinuousClock.Instant) async throws -> (Peer, PINRecord?) {
         let deviceName = request.name.asDeviceName
         let prompt = PairingPrompt(deviceName: deviceName, code: channel.code)
         // Both sides must agree, in either order. If one gives up, the other's dialog goes away.
         let confirm: PairConfirm = try await withThrowingTaskGroup(of: PairingStep.self) { group in
             group.addTask { .answered(await approve(prompt)) }
             group.addTask { try await .message(channel.receive()) }
+            // Without this the dialog would outlive the connection, and a late "Allow" would still add the device.
+            group.addTask { try await Task.sleep(until: deadline); return .tooLate }
+            defer { group.cancelAll() }
             var confirm: PairConfirm?
-            for try await step in group {
+            var allowed = false
+            while confirm == nil || !allowed {
+                guard let step = try await group.next() else { throw ChannelError.malformed }
                 switch step {
                 case .answered(nil): throw try deny(channel, .pairingClosed)
                 case .answered(false?): throw try deny(channel, .declined)
-                case .answered(true?): break
+                case .answered(true?): allowed = true
+                case .tooLate: throw AuthError.timedOut
                 case .message((.pairConfirm, let payload)): confirm = try payload.decoded()
                 case .message((let type, _)): throw ChannelError.unexpected(type)
                 }
             }
             return confirm!
         }
+        guard ContinuousClock.now < deadline else { throw AuthError.timedOut }
         guard isValid(confirm.signature, of: Proof.pair(channel, host: key.publicKey), by: request.key) else {
             throw try deny(channel, .badSignature)
         }
@@ -159,8 +168,7 @@ public final class BiometricPrompt: @unchecked Sendable {
 
 public enum PINQuestion: Sendable, Equatable {
     case first
-    /// `differs`: the PIN was changed on one side and the other hasn't heard yet.
-    case wrong(left: Int, differs: Bool)
+    case wrong(left: Int)
 }
 public enum PINAnswer: Sendable { case pin(String), biometric, cancel }
 
@@ -204,7 +212,8 @@ public struct ViewerAuthenticator: Sendable {
                 return (channel, known)
             } else {
                 try channel.send(.pairRequest, json: PairRequest(name: name, key: key.publicKey))
-                try await withThrowingTaskGroup(of: PairingStep.self) { group in
+                let theirs = try await withThrowingTaskGroup(of: PairingStep.self) { group in
+                    var confirmed = false, theirs: PINRecord?
                     group.addTask { .answered(await confirmCode(hostName, channel.code)) }
                     group.addTask { try await .message(channel.receive()) }
                     for try await step in group {
@@ -212,11 +221,18 @@ public struct ViewerAuthenticator: Sendable {
                         case .answered(true?):
                             let signature = try await key.sign(Proof.pair(channel, host: host.key), reason: "pair with \(hostName)")
                             try channel.send(.pairConfirm, json: PairConfirm(signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
+                            confirmed = true
                         case .answered: throw AuthError.codeRejected
-                        case .message(let message): try checkAccepted(message, byBiometric: true)
+                        case .message(let message):
+                            theirs = try checkAccepted(message)
+                            // Nobody may be accepted before the person here has compared the codes.
+                            guard confirmed else { throw ChannelError.unexpected(message.type) }
+                        case .tooLate: break
                         }
                     }
+                    return theirs
                 }
+                try pin.adopt(theirs)
                 channel.allowLargeFrames()
                 return (channel, try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }))
             }
@@ -225,7 +241,7 @@ public struct ViewerAuthenticator: Sendable {
 
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.
     private func unlock(_ channel: SecureChannel, _ host: Peer, _ hostName: String) async throws {
-        var challenge: PINChallenge?
+        var record: PINRecord?
         var question = PINQuestion.first
         var tryBiometric = true
         while true {
@@ -234,8 +250,21 @@ public struct ViewerAuthenticator: Sendable {
                 do {
                     let signature = try await prompt.sign(Proof.unlock(channel, host: host.key), with: key, reason: "open \(hostName)")
                     try channel.send(.unlock, json: Unlock(key: key.publicKey, signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
-                    return try checkAccepted(await channel.receive(), byBiometric: true)
+                    return try pin.adopt(checkAccepted(await channel.receive()))
                 } catch IdentityError.cancelled { try Task.checkCancellation() }
+            }
+            // No PIN to fall back on: dismissing the prompt simply means no.
+            guard pin.isSet else { throw IdentityError.cancelled }
+            if record == nil {
+                // Settled before asking, so nobody types a PIN that can't work.
+                let signature = try await deviceKey.sign(Proof.pinRequest(channel, host: host.key), reason: "")
+                try channel.send(.pinRequest, json: PINRequest(key: key.publicKey, signature: signature))
+                let message = try await channel.receive()
+                guard message.type == .pinChallenge else { _ = try checkAccepted(message); throw ChannelError.unexpected(message.type) }
+                let challenge: PINChallenge = try message.payload.decoded()
+                // A proof only goes to a computer that already holds this same PIN's record, so it teaches it nothing new.
+                guard let own = pin.record, own.salt == challenge.salt, own.rounds == challenge.rounds else { throw AuthError.pinDiffers }
+                record = own
             }
             let typed: String
             switch await askPIN(hostName, question) {
@@ -243,25 +272,18 @@ public struct ViewerAuthenticator: Sendable {
             case .biometric: tryBiometric = true; continue
             case .pin(let pin): typed = pin
             }
-            if challenge == nil {
-                let signature = try await deviceKey.sign(Proof.pinRequest(channel, host: host.key), reason: "")
-                try channel.send(.pinRequest, json: PINRequest(key: key.publicKey, signature: signature))
-                let message = try await channel.receive()
-                guard message.type == .pinChallenge else { try checkAccepted(message, byBiometric: false); throw ChannelError.unexpected(message.type) }
-                challenge = try message.payload.decoded()
-            }
-            let secret = try PINRecord.stretch(typed, salt: challenge!.salt, rounds: challenge!.rounds)
-            let proof = HMAC<SHA256>.authenticationCode(for: Proof.pin(channel, host: host.key), using: SymmetricKey(data: secret))
-            try channel.send(.pinProof, json: PINProof(proof: Data(proof)))
+            try channel.send(.pinProof, json: PINProof(proof: record!.proof(typed, for: Proof.pin(channel, host: host.key))))
             let message = try await channel.receive()
-            guard message.type == .pinWrong else { return try checkAccepted(message, byBiometric: false) }
-            question = .wrong(left: try message.payload.decoded(as: PINWrong.self).left, differs: pin.record.map { $0.salt != challenge!.salt } ?? false)
+            // A PIN that came along with a PIN open is ignored.
+            guard message.type == .pinWrong else { _ = try checkAccepted(message); return }
+            question = .wrong(left: try message.payload.decoded(as: PINWrong.self).left)
         }
     }
 
-    private func checkAccepted(_ message: (type: MessageType, payload: Data), byBiometric: Bool) throws {
+    /// The PIN record the host sent along, if any. Adopt it only after a biometric signature.
+    private func checkAccepted(_ message: (type: MessageType, payload: Data)) throws -> PINRecord? {
         switch message.type {
-        case .accepted: if byBiometric { try pin.adopt(try message.payload.decoded(as: Accepted.self).pin) }
+        case .accepted: return try message.payload.decoded(as: Accepted.self).pin
         case .denied: throw AuthError.denied(try message.payload.decoded(as: Denied.self).reason)
         default: throw ChannelError.unexpected(message.type)
         }

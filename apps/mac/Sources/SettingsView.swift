@@ -1,4 +1,3 @@
-import LocalAuthentication
 import RemoteKit
 import SwiftUI
 
@@ -107,9 +106,7 @@ private struct PINRow: View {
     /// Someone at an unlocked Mac must not be able to give themselves a PIN.
     private func start() async {
         note = ""
-        let context = LAContext()
-        defer { context.invalidate() }
-        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: pin.isSet ? "change your PIN" : "set your PIN")) == true { step = .new }
+        if await HostService.ownerIsHere(pin.isSet ? "change your PIN" : "set your PIN") { step = .new }
     }
 
     private func finish(_ first: String, _ second: String) {

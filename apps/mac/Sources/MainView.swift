@@ -238,7 +238,7 @@ private struct OpeningPanel: View {
                 Image(systemName: "touchid").font(.system(size: 46, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
                 Text("Touch ID to open \(name)").fontWeight(.semibold).padding(.top, 4)
                 HStack(spacing: 0) {
-                    Button("Use PIN instead") { viewer.usePIN() }
+                    if viewer.hasPIN { Button("Use PIN instead") { viewer.usePIN() } }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
                 }
             default:
@@ -253,8 +253,8 @@ private struct OpeningPanel: View {
     private func title(_ question: PINQuestion) -> String {
         switch question {
         case .first: "Enter your PIN"
-        case .wrong(let left, let differs):
-            (left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left.") + (differs ? "\nThis computer and \(name) have different PINs. Use Touch ID to match them." : "")
+        case .wrong(let left):
+            left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
         }
     }
 }
@@ -270,7 +270,7 @@ private struct PairingCards: View {
             if let check = viewer.codeCheck {
                 card("Does \(check.hostName) show this code?", check.code, no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
             } else if let request = host.request {
-                card("Let \(request.deviceName) open this Mac?", request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { host.reply($0) }
+                card("Let \(request.deviceName) open this Mac?", request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { $0 ? host.allow() : host.reply(false) }
             }
         }
         .animation(Theme.settle, value: viewer.codeCheck?.code).animation(Theme.settle, value: host.request?.code)

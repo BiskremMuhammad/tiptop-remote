@@ -46,7 +46,7 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 6 denied | host | `reason`: `unknownDevice`, `pairingClosed`, `declined`, `badSignature`, `pinNotSet`, `pinLocked` |
 | 7 pinRequest | viewer | `key` (the viewer key), `signature` by the device key over `"tiptop pin request v1"` `\|` transcript `\|` host key |
 | 8 pinChallenge | host | `salt` (16), `rounds` |
-| 9 pinProof | viewer | `proof` = HMAC-SHA256(PIN key, `"tiptop pin v1"` `\|` transcript `\|` host key) |
+| 9 pinProof | viewer | `proof` = signature by the PIN key over `"tiptop pin v1"` `\|` transcript `\|` host key |
 | 10 pinWrong | host | `left`, tries left. The viewer may send another `pinProof`, or `unlock` |
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
@@ -59,13 +59,19 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 
 The fallback when the biometric prompt is dismissed or can't be used. Six digits, the same on all of the owner's devices. Typed every time, never saved or pre-filled.
 
-- PIN key = PBKDF2-HMAC-SHA256(PIN, `salt`, `rounds`), 32 bytes. New PINs use a random salt and 600,000 rounds.
-- `pin` in the messages above is `salt`, `rounds`, `key`, `changed`. It is as good as the PIN, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than a day in the future is refused.
+- PIN key = a P-256 private key, whose 32 bytes are PBKDF2-HMAC-SHA256(PIN, `salt`, `rounds`). New PINs use a random salt and 600,000 rounds.
+- `pin` in the messages above is `salt`, `rounds`, `publicKey`, `changed`. It can check a PIN but not replace one. Six digits can still be guessed from it with enough computing, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than 5 minutes in the future is refused, and a new PIN is always dated after the one it replaces.
+- When pairing, the viewer refuses `accepted` until its user has confirmed the code.
+- The viewer sends a proof only if the challenge matches its own `salt` and `rounds`. Otherwise it asks for the biometric, which also matches the PINs.
 - The PIN is never enough alone. `pinRequest` must be signed by the device key learned when that device paired or last used the biometric.
 - The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives.
 - Stored encrypted with a key bound to the device's own hardware.
 
-**Why not a PAKE:** the viewer proves who the host is before sending anything about the PIN, so a proof only ever reaches a computer that already holds the PIN key. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
+**Why not a PAKE:** the viewer proves who the host is, and that it holds this same PIN's record, before sending a proof. So a proof only reaches a computer that could already check guesses. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
+
+**Known limit:** other software running as the same user on a trusted device can read what this app stores, use the device key, and guess the six digits from the record. That is slow, but possible. Moving the keys to the system keychain under the app's own access group closes it, and must happen before release.
+
+Adding a device, turning on hosting, and setting the PIN each need the owner's biometric or system password on that computer.
 
 ## Session
 
