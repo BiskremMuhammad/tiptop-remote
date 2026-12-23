@@ -17,7 +17,7 @@ final class AppModel {
         do {
             #if DEBUG
             if let demo = try Demo.ifAsked() {
-                (host, viewer, pin, account) = (demo.host, demo.viewer, demo.pin, nil)
+                (host, viewer, pin, account) = (demo.host, demo.viewer, demo.pin, demo.account)
                 return
             }
             #endif

@@ -21,7 +21,10 @@ targets:
       - Resources/Assets.xcassets
       - { path: Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]
-    settings: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
+    settings:
+      base: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
+      # Its own name to macOS, so trying things out never touches the settings of the real app.
+      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.mac.debug } }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist

@@ -23,7 +23,7 @@ struct SettingsView: View {
                 Line()
                 Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
                 Line()
-                Row("Close when I stop using it", "It also closes when this Mac locks or sleeps") {
+                Row("Close when I stop using it", "And when this Mac locks") {
                     Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
                 }
                 Line()
