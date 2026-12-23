@@ -18,6 +18,7 @@ struct RustAccountTests {
     @MainActor final class Rust {
         private(set) var state = Said(), opened: [String] = []
         private let process = Process(), input = Pipe()
+        private var reading: Task<Void, any Error>?
 
         init(person: String, name: String, _ kind: String) throws {
             let output = Pipe()
@@ -26,7 +27,7 @@ struct RustAccountTests {
             process.standardInput = input
             process.standardOutput = output
             try process.run()
-            Task { [weak self] in
+            reading = Task { [weak self] in
                 for try await line in output.fileHandleForReading.bytes.lines {
                     let said = try JSONDecoder().decode(Said.self, from: Data(line.utf8))
                     if said.phase != nil { self?.state = said }
