@@ -1,0 +1,268 @@
+//! How to reach the account server. Nothing it says is believed without a signature: see `packages/protocol/ACCOUNT.md`.
+
+use std::{
+    future::poll_fn,
+    net::IpAddr,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use bytes::{Bytes, BytesMut};
+use http_body_util::{BodyExt, Full};
+use hyper::{
+    Method, Request, Uri,
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
+};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder, MaybeHttpsStream};
+use hyper_util::{
+    client::legacy::{Client, connect::HttpConnector},
+    rt::{TokioExecutor, TokioIo},
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
+use tokio::{net::TcpStream, time::timeout};
+use tokio_tungstenite::{
+    WebSocketStream, client_async_with_config,
+    tungstenite::{Error as SocketError, client::IntoClientRequest, protocol::WebSocketConfig},
+};
+use tower_service::Service;
+
+use super::{AccountProblem, Fault};
+
+pub(super) type Socket = WebSocketStream<TokioIo<MaybeHttpsStream<TokioIo<TcpStream>>>>;
+
+/// The largest message either WebSocket carries.
+pub(super) const LARGEST_MESSAGE: usize = 64 * 1024;
+/// The list comes in pages of about 64 KiB.
+const LARGEST_REPLY: usize = 1024 * 1024;
+const PATIENCE: Duration = Duration::from_secs(15);
+/// Tokens last an hour.
+const TOKEN_LIFE: Duration = Duration::from_secs(45 * 60);
+
+pub(super) struct Server {
+    /// Such as `https://api.example.com`, without a slash at the end.
+    pub url: String,
+    /// Its name as signatures give it: without a port.
+    pub host: String,
+    connector: HttpsConnector<HttpConnector>,
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    token: Mutex<Option<(String, Instant)>>,
+}
+
+/// Whether this address can only be this device or its own network.
+pub(super) fn is_local(host: &str) -> bool {
+    match host.parse() {
+        Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private(),
+        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
+        Err(_) => host == "localhost" || host.ends_with(".local"),
+    }
+}
+
+/// The host in a server's address, if the address is one we may use: plain HTTP is only for development.
+pub(super) fn safe_host(url: &str) -> Option<String> {
+    let uri: Uri = url.parse().ok()?;
+    if uri.authority()?.as_str().contains('@') || uri.query().is_some() {
+        return None;
+    }
+    let host = uri.host()?.trim_matches(['[', ']']).to_owned();
+    match uri.scheme_str()? {
+        "https" => Some(host),
+        "http" if is_local(&host) => Some(host),
+        _ => None,
+    }
+}
+
+impl Server {
+    /// `None` if the address isn't safe to use.
+    pub fn new(url: &str) -> Option<Self> {
+        let url = url.trim_end_matches('/');
+        let host = safe_host(url)?;
+        let mut tcp = HttpConnector::new();
+        tcp.enforce_http(false);
+        tcp.set_nodelay(true);
+        tcp.set_connect_timeout(Some(Duration::from_secs(10)));
+        let tls = HttpsConnectorBuilder::new()
+            .with_provider_and_webpki_roots(rustls::crypto::aws_lc_rs::default_provider())
+            .ok()?;
+        let tls = if url.starts_with("https") {
+            tls.https_only()
+        } else {
+            tls.https_or_http()
+        };
+        let connector = tls.enable_http1().wrap_connector(tcp);
+        let client = Client::builder(TokioExecutor::new())
+            // Shorter than any network in between forgets a silent connection.
+            .pool_idle_timeout(Duration::from_secs(20))
+            .pool_timer(hyper_util::rt::TokioTimer::new())
+            .build(connector.clone());
+        Some(Self {
+            url: url.into(),
+            host,
+            connector,
+            client,
+            token: Mutex::new(None),
+        })
+    }
+
+    pub fn use_token(&self, token: Option<String>) {
+        *self.lock() = token.map(|token| (token, Instant::now()));
+    }
+
+    pub fn token(&self) -> Option<String> {
+        self.lock().as_ref().map(|(token, _)| token.clone())
+    }
+
+    pub fn token_is_fresh(&self) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|(_, since)| since.elapsed() < TOKEN_LIFE)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<(String, Instant)>> {
+        self.token.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One request. `path` is what follows `/v1/`.
+    pub async fn call<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        token: Option<String>,
+    ) -> Result<T, Fault> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("{}/v1/{path}", self.url));
+        if let Some(token) = token {
+            request = request.header(AUTHORIZATION, bearer(&token)?);
+        }
+        if body.is_some() {
+            request = request.header(CONTENT_TYPE, "application/json");
+        }
+        let body = body.map(Value::to_string).unwrap_or_default();
+        let request = request
+            .body(Full::new(body.into()))
+            .map_err(|_| Fault::server("request"))?;
+
+        let reply = timeout(PATIENCE, self.client.request(request))
+            .await
+            .map_err(|_| Fault::Lost)?
+            .map_err(|error| match error.is_connect() {
+                true => Fault::OFFLINE,
+                false => Fault::Lost,
+            })?;
+        let status = reply.status().as_u16();
+        let (mut body, mut bytes) = (reply.into_body(), BytesMut::new());
+        while let Some(part) = timeout(PATIENCE, body.frame())
+            .await
+            .map_err(|_| Fault::Lost)?
+        {
+            if let Ok(part) = part.map_err(|_| Fault::Lost)?.into_data() {
+                if bytes.len() + part.len() > LARGEST_REPLY {
+                    return Err(Fault::server("reply"));
+                }
+                bytes.extend_from_slice(&part);
+            }
+        }
+        if (200..300).contains(&status) {
+            serde_json::from_slice(&bytes).map_err(|_| Fault::server("reply"))
+        } else {
+            Err(refusal(status, &bytes))
+        }
+    }
+
+    /// Opens a WebSocket with the current token, such as `live`.
+    pub async fn socket(&self, path: &str) -> Result<Socket, Fault> {
+        let address = format!("{}/v1/{path}", self.url);
+        let uri: Uri = address.parse().map_err(|_| Fault::server("request"))?;
+        // http becomes ws, and https becomes wss.
+        let mut request = address
+            .replacen("http", "ws", 1)
+            .into_client_request()
+            .map_err(|_| Fault::server("request"))?;
+        if let Some(token) = self.token() {
+            request.headers_mut().insert(AUTHORIZATION, bearer(&token)?);
+        }
+        let config = WebSocketConfig::default()
+            .read_buffer_size(LARGEST_MESSAGE)
+            // Every message leaves at once.
+            .write_buffer_size(0)
+            .max_write_buffer_size(4 * LARGEST_MESSAGE)
+            .max_message_size(Some(LARGEST_MESSAGE))
+            .max_frame_size(Some(LARGEST_MESSAGE));
+        let mut connector = self.connector.clone();
+        let open = async move {
+            poll_fn(|context| connector.poll_ready(context))
+                .await
+                .map_err(|_| Fault::OFFLINE)?;
+            let stream = connector.call(uri).await.map_err(|_| Fault::OFFLINE)?;
+            client_async_with_config(request, TokioIo::new(stream), Some(config))
+                .await
+                .map(|(socket, _)| socket)
+                .map_err(|error| match error {
+                    SocketError::Http(reply) => refusal(
+                        reply.status().as_u16(),
+                        reply.body().as_deref().unwrap_or_default(),
+                    ),
+                    _ => Fault::OFFLINE,
+                })
+        };
+        timeout(PATIENCE, open).await.map_err(|_| Fault::OFFLINE)?
+    }
+}
+
+fn bearer(token: &str) -> Result<HeaderValue, Fault> {
+    let mut value =
+        HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Fault::server("token"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+fn refusal(status: u16, body: &[u8]) -> Fault {
+    #[derive(Deserialize)]
+    struct Failure {
+        error: String,
+    }
+    if status == 429 {
+        return Fault::Problem(AccountProblem::Busy);
+    }
+    let code = serde_json::from_slice(body).map(|Failure { error }| error);
+    Fault::Refused {
+        status,
+        code: code.unwrap_or_default().chars().take(40).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_stays_on_this_network() {
+        for (url, host) in [
+            ("https://api.example.com", "api.example.com"),
+            ("https://api.example.com:8443/", "api.example.com"),
+            ("http://127.0.0.1:8080", "127.0.0.1"),
+            ("http://[::1]:8080", "::1"),
+            ("http://localhost", "localhost"),
+            ("http://studio.local:8080", "studio.local"),
+            ("http://10.0.2.2:8080", "10.0.2.2"),
+            ("http://172.31.0.1", "172.31.0.1"),
+        ] {
+            assert_eq!(safe_host(url).as_deref(), Some(host), "{url}");
+        }
+        for url in [
+            "http://api.example.com",
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://127.0.0.1.example.com",
+            "https://me@api.example.com",
+            "ftp://127.0.0.1",
+            "api.example.com",
+            "/",
+            "",
+        ] {
+            assert_eq!(safe_host(url), None, "{url}");
+        }
+    }
+}

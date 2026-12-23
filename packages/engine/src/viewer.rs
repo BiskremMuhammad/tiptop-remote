@@ -101,8 +101,18 @@ impl ViewerAuthenticator {
         } else {
             self.pair(&mut channel, &host, host_name).await?
         };
+        // People take their time, and the device may have been removed meanwhile.
+        self.check_trust(&peer.key)?;
         channel.allow_large_frames();
-        Ok(Opened { channel, peer })
+        Ok(Opened {
+            channel,
+            peer,
+            trusted: self.hosts.clone(),
+        })
+    }
+
+    fn check_trust(&self, host: &[u8]) -> Result<(), Error> {
+        self.hosts.peer(host).map(|_| ()).ok_or(Error::HostChanged)
     }
 
     async fn pair(
@@ -172,6 +182,7 @@ impl ViewerAuthenticator {
                 };
                 match self.key.sign(proof::unlock(channel, host), reason).await {
                     Ok(signature) => {
+                        self.check_trust(host)?;
                         let unlock = Unlock {
                             key: self.key.public_key()?,
                             signature,
@@ -180,7 +191,9 @@ impl ViewerAuthenticator {
                         };
                         channel.sender.send_json(MessageType::Unlock, &unlock)?;
                         let (kind, payload) = channel.receiver.receive().await?;
-                        return self.pin.adopt(check_accepted(kind, &payload)?);
+                        let theirs = check_accepted(kind, &payload)?;
+                        self.check_trust(host)?;
+                        return self.pin.adopt(theirs);
                     }
                     Err(PlatformError::Cancelled) => {}
                     Err(error) => return Err(error.into()),

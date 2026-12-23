@@ -109,6 +109,69 @@ pub fn pins(record: PinRecord) -> Arc<PinStore> {
     store
 }
 
+/// Doesn't care.
+pub struct Quiet;
+
+impl SessionEvents for Quiet {
+    fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn round_trip(&self, _: f64) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn ended(&self) -> Result<(), PlatformError> {
+        Ok(())
+    }
+}
+
+/// "Encodes" a number as one byte.
+struct Numbers;
+
+impl Encoder for Numbers {
+    type Picture = u8;
+    fn use_codec(&mut self, codec: &str) -> bool {
+        codec == HEVC
+    }
+    fn encode(&mut self, picture: &u8, keyframe: bool) -> Option<EncodedPicture> {
+        let config = message::VideoConfig {
+            codec: HEVC.into(),
+            width: 640,
+            height: 360,
+            parameter_sets: vec![vec![1], vec![2], vec![3]],
+        };
+        Some(EncodedPicture {
+            is_keyframe: keyframe,
+            config,
+            data: vec![0, 0, 0, 1, *picture],
+        })
+    }
+}
+
+impl HostInput for Quiet {
+    fn pointer(&mut self, _: message::Pointer) {}
+    fn button(&mut self, _: message::Button) {}
+    fn scroll(&mut self, _: message::Scroll) {}
+    fn key(&mut self, _: message::Key) {}
+    fn release_all(&mut self) {}
+    fn clipboard(&mut self, _: String) {}
+}
+
+/// A pretend screen that counts, until the viewer leaves.
+pub async fn show_numbers(session: HostSession) {
+    let video = VideoSender::start(Numbers, session.sender()).unwrap();
+    let count = async {
+        for number in (0..=255).cycle() {
+            video.submit(number);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let mut input = Quiet;
+    tokio::select! {
+        _ = session.run(&video, &mut input) => {}
+        () = count => {}
+    }
+}
+
 /// Answers the viewer's questions, and remembers them.
 pub struct Person {
     pub codes_match: Option<bool>,

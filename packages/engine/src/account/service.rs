@@ -1,0 +1,520 @@
+//! What an app sees of the account, and what it can do.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+use tiptop_account::{AccountLog, Id, Key, Platform, Record, RecoveryCode};
+use tokio::{
+    runtime::Handle,
+    sync::{Notify, Semaphore, watch},
+    task::AbortHandle,
+};
+
+use super::{CALLS, FILE, Fault, Inner, RelayStream, Saved, Server, State, server};
+use crate::{
+    error::{Error, PlatformError},
+    keys::SigningKey,
+    peers::{PeerStore, Storage, device_name, load},
+};
+
+// MARK: What an app sees
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum AccountPhase {
+    #[default]
+    SignedOut,
+    Working,
+    /// Signed in, but a device already on the account must say yes. There is no code until someone looks at the request there.
+    Waiting {
+        code: Option<String>,
+    },
+    Active,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum DevicePlatform {
+    Mac,
+    Windows,
+    Linux,
+    Ios,
+    Android,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AccountDevice {
+    /// The same id a computer advertises on the local network, and as [`Peer::id`] of a host.
+    pub id: String,
+    pub name: String,
+    pub platform: DevicePlatform,
+    pub look: Option<String>,
+    pub is_this: bool,
+    pub is_online: bool,
+    /// Remote access is on there.
+    pub is_hosting: bool,
+    /// Milliseconds since 1970.
+    pub last_seen: Option<i64>,
+}
+
+/// Someone signed in on a new device and wants to be added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct JoinRequest {
+    pub id: String,
+    /// Only the server's word: `mac`, `windows`, `linux`, `ios` or `android`.
+    pub platform: String,
+    /// This and the code are `None` until the person here chose to [`look`](AccountService::look).
+    pub name: Option<String>,
+    pub code: Option<String>,
+}
+
+/// What to tell the person. Swift's words for each are in `AccountError`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum AccountProblem {
+    #[error("the list of devices doesn't add up, so nothing was changed")]
+    UntrustedList,
+    #[error("another device runs a newer version; update this one")]
+    NeedsUpdate,
+    #[error("this device isn't on the account any more")]
+    NotOnAccount,
+    #[error("signing in didn't work")]
+    SignInFailed,
+    #[error("the request was declined")]
+    Declined,
+    #[error("that took too long")]
+    Expired,
+    #[error("that recovery code isn't right")]
+    WrongRecoveryCode,
+    #[error("too many tries; wait a minute")]
+    Busy,
+    #[error("can't reach the server")]
+    Offline,
+    #[error("the server had a problem: {code}")]
+    Server { code: String },
+    /// A key, the storage or a dialog on this device failed.
+    #[error("this device failed: {why}")]
+    Device { why: String },
+}
+
+/// Everything there is to show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AccountState {
+    pub phase: AccountPhase,
+    pub devices: Vec<AccountDevice>,
+    pub request: Option<JoinRequest>,
+    /// Five groups of five characters. Set once, right after it is made, until `recovery_code_saved`. Never write it anywhere.
+    pub recovery_code: Option<Vec<String>>,
+    /// The person may never have written the current code down: offer `new_recovery_code`. Until `recovery_code_saved`.
+    pub is_recovery_code_unsaved: bool,
+    /// Who signed in, as the provider named them. Kept on this device only.
+    pub person: Option<String>,
+    pub is_connected: bool,
+    /// When the list was last checked, in milliseconds since 1970.
+    pub last_checked: Option<i64>,
+    pub problem: Option<AccountProblem>,
+}
+
+/// How the app asks Apple or Google who this is.
+#[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
+#[async_trait::async_trait]
+pub trait IdTokens: Send + Sync {
+    /// Returns the ID token made for `nonce`: its `nonce` claim must be exactly this text.
+    /// `Cancelled` when the person changed their mind.
+    async fn ask(&self, nonce: String) -> Result<String, PlatformError>;
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
+pub trait AccountEvents: Send + Sync {
+    /// Something in `state` is different now. Several changes may come as one.
+    fn changed(&self) -> Result<(), PlatformError>;
+}
+
+/// Whether the server is one for development, on this device or this network. Only such a one takes `test_id_token`.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn is_local_server(url: String) -> bool {
+    server::safe_host(&url).is_some_and(|host| server::is_local(&host))
+}
+
+/// The ID token for the provider `test`, which lets anyone sign in as anyone on a development server.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn test_id_token(name: String, nonce: String) -> String {
+    json!({ "sub": name, "nonce": nonce }).to_string()
+}
+
+/// Whether a typed recovery code is complete and could be one, so that the button can be enabled.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn is_recovery_code(typed: String) -> bool {
+    RecoveryCode::read(&typed).is_some()
+}
+
+/// What [`AccountService::new`] needs. The stores are the ones the authenticators use.
+pub struct AccountSetup {
+    pub server: String,
+    pub name: String,
+    pub platform: DevicePlatform,
+    /// Such as `laptop-pro`, to draw this device. At most 24 characters.
+    pub look: Option<String>,
+    /// Must need a person for every signature.
+    pub key: Arc<dyn SigningKey>,
+    /// Signs unattended. On a computer it is also the host key.
+    pub device_key: Arc<dyn SigningKey>,
+    /// Must not call back into the account.
+    pub storage: Arc<dyn Storage>,
+    /// Gets the owner's other computers.
+    pub hosts: Arc<PeerStore>,
+    /// Gets every other device of the owner.
+    pub devices: Arc<PeerStore>,
+    pub events: Arc<dyn AccountEvents>,
+    /// Another of the owner's devices wants to open this one through the relay. Give the stream to a `HostAuthenticator`.
+    pub called: Arc<dyn Fn(RelayStream) + Send + Sync>,
+}
+
+/// The owner's account, seen from this device. Make one and keep it; dropping it disconnects.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct AccountService(Arc<Inner>, AbortHandle);
+
+// MARK: What an app can do
+
+impl AccountService {
+    /// Must run inside a tokio runtime, and keeps using it. Works offline: a saved account is active straight away.
+    pub fn new(setup: AccountSetup) -> Result<Self, Error> {
+        let broken = |why: &str| Error::Platform { why: why.into() };
+        let server = Server::new(&setup.server)
+            .map(Arc::new)
+            .ok_or(broken("the account server's address isn't a safe one"))?;
+        let public = |key: &Arc<dyn SigningKey>| -> Result<Key, Error> {
+            (key.public_key()?.try_into()).map_err(|_| broken("a key has the wrong length"))
+        };
+        let (viewer_public, device_public) = (public(&setup.key)?, public(&setup.device_key)?);
+        let record = Record {
+            viewer_key: viewer_public,
+            device_key: device_public,
+            name: device_name(&setup.name),
+            platform: setup.platform.into(),
+            look: setup.look.map(|look| look.chars().take(24).collect()),
+        };
+        let id = record.id();
+        let record = (record.write()).map_err(|_| broken("a key isn't a P-256 key"))?;
+
+        let mut state = State::default();
+        let saved = load::<Option<Saved>>(&*setup.storage, FILE)?.flatten();
+        if let Some(saved) = saved.filter(|saved| saved.server == server.url)
+            && let Ok(log) = AccountLog::read(saved.account, saved.entries)
+            && log.device(id).is_some()
+        {
+            state.account = Some(saved.account);
+            state.person = saved.person;
+            state.unsaved = saved.unsaved;
+            state.log = Some(log);
+            state.phase = AccountPhase::Active;
+        }
+
+        let changed = Arc::new(Notify::new());
+        let inner = Arc::new(Inner {
+            server,
+            viewer_key: setup.key,
+            device_key: setup.device_key,
+            viewer_public,
+            device_public,
+            record,
+            id,
+            storage: setup.storage,
+            hosts: setup.hosts,
+            devices: setup.devices,
+            called: setup.called,
+            calls: Arc::new(Semaphore::new(CALLS)),
+            runtime: Handle::try_current().map_err(|error| broken(&error.to_string()))?,
+            state: Mutex::default(),
+            shown: Mutex::default(),
+            changed: changed.clone(),
+            wake: Notify::new(),
+            hosting: watch::Sender::new(false),
+            turn: tokio::sync::Mutex::new(()),
+        });
+        // Also when there is no account: then nobody may be left over from one.
+        (inner.trust(&state)).map_err(|_| broken("the trusted devices can't be saved"))?;
+        *inner.shown() = inner.show(&state);
+        *inner.lock() = state;
+
+        // Never from inside other work, so the app may call anything from there.
+        let events = setup.events;
+        let news = inner.runtime.spawn(async move {
+            loop {
+                changed.notified().await;
+                let _ = events.changed();
+            }
+        });
+        let news = news.abort_handle();
+        Ok(Self(inner, news))
+    }
+
+    /// Tells the owner's other devices whether this one can be opened.
+    pub fn set_hosting(&self, on: bool) {
+        self.0.hosting.send_replace(on);
+        self.0.publish(&self.0.lock());
+    }
+
+    /// Reaches a device of the owner's that isn't on this network. Who answers still has to prove it.
+    pub async fn relay(&self, device: &str) -> Result<RelayStream, Error> {
+        let unreachable = |why: &str| Error::Unreachable { why: why.into() };
+        let device: Id = (device.parse()).map_err(|_| unreachable("that isn't a device"))?;
+        let inner = self.0.clone();
+        let era = inner.era();
+        match inner.relay(era, &format!("relay?to={device}")).await {
+            Ok(stream) => Ok(stream),
+            Err(Fault::Refused { status: 404, .. }) => Err(Error::Away),
+            Err(fault) => Err(unreachable(
+                &fault
+                    .problem()
+                    .map_or("the account changed".into(), |problem| problem.to_string()),
+            )),
+        }
+    }
+
+    /// Whether the server says that device can be opened right now.
+    pub fn is_ready(&self, device: &str) -> bool {
+        let state = self.0.shown();
+        let found = state.devices.iter().find(|known| known.id == device);
+        found.is_some_and(|known| known.is_online && known.is_hosting && !known.is_this)
+    }
+
+    /// Runs it to the end, even when nobody waits for the answer any more: half a sign-in helps no one.
+    async fn finish(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let _ = self.0.runtime.spawn(work).await;
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl AccountService {
+    /// A copy of everything there is to show. Never waits, so it can be called on the main thread.
+    pub fn state(&self) -> AccountState {
+        self.0.shown().clone()
+    }
+
+    /// Connects, once the app is ready.
+    pub fn start(&self) {
+        self.resume();
+    }
+
+    /// For an app that goes to the background. What the person started goes on.
+    pub fn pause(&self) {
+        let mut state = self.0.lock();
+        state.is_paused = true;
+        state.disconnect();
+        self.0.publish(&state);
+    }
+
+    /// Also call it when the network changed, after `pause`: a new connection then starts at once.
+    pub fn resume(&self) {
+        let mut state = self.0.lock();
+        state.is_paused = false;
+        if matches!(
+            state.phase,
+            AccountPhase::Active | AccountPhase::Waiting { .. }
+        ) {
+            self.0.connect(&mut state);
+        }
+        self.0.publish(&state);
+    }
+
+    /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
+    pub async fn sign_in(&self, provider: String, tokens: Arc<dyn IdTokens>) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = {
+                let mut state = inner.lock();
+                if state.phase != AccountPhase::SignedOut {
+                    return;
+                }
+                state.phase = AccountPhase::Working;
+                state.problem = None;
+                inner.publish(&state);
+                state.era
+            };
+            if let Err(fault) = inner.sign_in(era, &provider, &*tokens).await {
+                inner.fail(era, fault);
+            }
+        })
+        .await;
+    }
+
+    /// The person says the other device shows the same code. Without this, a dishonest server could hand us a made-up list.
+    pub fn codes_match(&self) {
+        let mut state = self.0.lock();
+        // Only once there was a code to compare.
+        if let Some(joining) = &mut state.joining
+            && joining.head.is_some()
+        {
+            joining.agreed = true;
+            self.0.wake.notify_one();
+        }
+    }
+
+    /// Every other device is lost: the code makes this the only one on the account. Asks for the biometric.
+    pub async fn recover(&self, code: String) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.recover(era, &code).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// Stops waiting to be added, or gives up on signing in.
+    pub fn cancel_joining(&self) {
+        let mut state = self.0.lock();
+        if matches!(
+            state.phase,
+            AccountPhase::Working | AccountPhase::Waiting { .. }
+        ) {
+            self.0.forget(&mut state);
+            state.problem = None;
+            self.0.publish(&state);
+        }
+    }
+
+    /// The person here wants to see the request. Only now does this device commit to an answer.
+    pub async fn look(&self, request: String) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = inner.era();
+            let result = inner.look(era, &request).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// The person here says both codes match. Asks for the biometric.
+    pub async fn approve(&self) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.approve(era).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    pub fn decline(&self) {
+        let mut state = self.0.lock();
+        if let Some(request) = state.request.take() {
+            state.dismissed.insert(request.id);
+            self.0.decline_later(request.id);
+            self.0.publish(&state);
+        }
+    }
+
+    /// Takes a device off the account, and signs out when it is this one. Asks for the biometric for another one.
+    pub async fn remove(&self, device: String) {
+        let Ok(id) = device.parse::<Id>() else { return };
+        if id == self.0.id {
+            return self.sign_out().await;
+        }
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.remove(era, id).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// The old one stops working. Asks for the biometric.
+    pub async fn new_recovery_code(&self) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.new_recovery_code(era).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// The person wrote it down. It is forgotten here.
+    pub fn recovery_code_saved(&self) {
+        let mut state = self.0.lock();
+        state.recovery_code = None;
+        state.unsaved = None;
+        // If this fails, the app merely asks again after a restart.
+        let _ = self.0.save(&state);
+        self.0.publish(&state);
+    }
+
+    /// The person read it.
+    pub fn problem_seen(&self) {
+        let mut state = self.0.lock();
+        state.problem = None;
+        self.0.publish(&state);
+    }
+
+    /// Takes this device off the account. The last device deletes the account instead, because nothing could open it again.
+    pub async fn sign_out(&self) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.sign_out(era).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// Forgets everything on the server, for every device. Asks for the biometric.
+    pub async fn delete_account(&self) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.delete_account(era).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+}
+
+impl Drop for AccountService {
+    fn drop(&mut self) {
+        self.0.lock().disconnect();
+        self.1.abort();
+    }
+}
+
+impl DevicePlatform {
+    /// Phones only open other devices.
+    pub fn can_be_opened(self) -> bool {
+        matches!(self, Self::Mac | Self::Windows | Self::Linux)
+    }
+}
+
+impl From<Platform> for DevicePlatform {
+    fn from(platform: Platform) -> Self {
+        match platform {
+            Platform::Mac => Self::Mac,
+            Platform::Windows => Self::Windows,
+            Platform::Linux => Self::Linux,
+            Platform::Ios => Self::Ios,
+            Platform::Android => Self::Android,
+        }
+    }
+}
+
+impl From<DevicePlatform> for Platform {
+    fn from(platform: DevicePlatform) -> Self {
+        match platform {
+            DevicePlatform::Mac => Self::Mac,
+            DevicePlatform::Windows => Self::Windows,
+            DevicePlatform::Linux => Self::Linux,
+            DevicePlatform::Ios => Self::Ios,
+            DevicePlatform::Android => Self::Android,
+        }
+    }
+}

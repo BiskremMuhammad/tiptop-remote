@@ -13,6 +13,18 @@ pub enum SignReason {
     Open { device: String },
     /// "Pair with Studio Mac"
     Pair { device: String },
+    /// "Start your account with this device"
+    StartAccount,
+    /// "Add Pixel to your account"
+    AddDevice { device: String },
+    /// "Remove Pixel from your account"
+    RemoveDevice { device: String },
+    /// "Make a new recovery code"
+    NewRecoveryCode,
+    /// "Make this your only device"
+    Recover,
+    /// "Delete your account"
+    DeleteAccount,
     /// Only asked of a device key. Nobody is shown anything.
     Unattended,
 }

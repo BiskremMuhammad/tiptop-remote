@@ -417,3 +417,17 @@ async fn large_frames_need_permission() {
             .is_err()
     );
 }
+
+/// The owner may remove it from another device while someone holds their finger on the sensor.
+#[tokio::test]
+async fn a_computer_removed_while_it_is_opened_stays_closed() {
+    let mut meeting = Meeting::paired();
+    let (hosts, host) = (meeting.viewer.hosts.clone(), meeting.host_key.public());
+    let person = meeting.viewer_key.clone();
+    meeting.viewer.key = Arc::new(FakeKey(person.public(), move |message: Vec<u8>| {
+        hosts.remove(&host).unwrap();
+        Ok(person.signature(&message))
+    }));
+    let (_, viewer) = meeting.open().await;
+    assert_eq!(viewer, Err(Error::HostChanged));
+}

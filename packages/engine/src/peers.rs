@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::{
     b64,
@@ -39,6 +40,9 @@ pub struct Peer {
     /// What it says it looks like, such as `laptop-pro`. Only for drawing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// The account's device list vouches for it, instead of a pairing code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -57,6 +61,7 @@ pub struct PeerStore {
     storage: Arc<dyn Storage>,
     name: &'static str,
     peers: Mutex<Vec<Peer>>,
+    changed: watch::Sender<()>,
 }
 
 impl PeerStore {
@@ -75,6 +80,7 @@ impl PeerStore {
             peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()),
             storage,
             name,
+            changed: watch::Sender::new(()),
         })
     }
 
@@ -102,6 +108,7 @@ impl PeerStore {
             added,
             device_key,
             look,
+            from_account: false,
         };
         self.update(|peers| {
             peers.retain(|known| known.key != key);
@@ -125,6 +132,40 @@ impl PeerStore {
         })
     }
 
+    /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
+    pub(crate) fn match_account(&self, mut listed: Vec<Peer>) -> Result<(), Error> {
+        let mut peers = self.lock();
+        for new in &mut listed {
+            if let Some(old) = peers.iter().find(|old| old.key == new.key) {
+                new.added = old.added;
+            }
+        }
+        let is_listed = |peer: &Peer| listed.iter().any(|new| new.key == peer.key);
+        let by_hand = peers
+            .iter()
+            .filter(|peer| !peer.from_account && !is_listed(peer));
+        let next: Vec<Peer> = by_hand.chain(&listed).cloned().collect();
+        if next == *peers {
+            return Ok(());
+        }
+        // In memory even if saving fails: a removed device must be out now. The account's own file brings the rest back.
+        *peers = next;
+        let saved = save(&*self.storage, self.name, &*peers);
+        drop(peers);
+        self.changed.send_replace(());
+        saved
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// Resolves once this device isn't trusted any more.
+    pub(crate) async fn removal(&self, key: &[u8]) {
+        let mut changes = self.changes();
+        while self.peer(key).is_some() && changes.changed().await.is_ok() {}
+    }
+
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
         self.update(|peers| peers.retain(|peer| peer.key != key))
     }
@@ -135,6 +176,8 @@ impl PeerStore {
         change(&mut next);
         save(&*self.storage, self.name, &next)?;
         *peers = next;
+        drop(peers);
+        self.changed.send_replace(());
         Ok(())
     }
 
@@ -215,6 +258,7 @@ mod tests {
             added: 0,
             device_key: None,
             look: None,
+            from_account: false,
         };
         assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");
     }
