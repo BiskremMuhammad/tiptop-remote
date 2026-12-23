@@ -93,8 +93,11 @@ public struct AccountLog: Sendable, Equatable {
     var head: Data { hashes.last ?? Data(count: 32) }
 
     public mutating func append(_ entry: AccountEntry) throws {
-        guard entry.body.count <= 4096, let body: AccountEntry.Body = try? entry.body.decoded() else { throw AccountError.untrustedList }
-        guard body.version == 1 else { throw body.version > 1 ? AccountError.needsUpdate : .untrustedList }
+        // The version first: a newer one may have other fields.
+        struct Version: Decodable { var version: Int }
+        guard entry.body.count <= 4096, let version = (try? entry.body.decoded(as: Version.self))?.version else { throw AccountError.untrustedList }
+        guard version == 1 else { throw version > 1 ? AccountError.needsUpdate : .untrustedList }
+        guard let body: AccountEntry.Body = try? entry.body.decoded() else { throw AccountError.untrustedList }
         guard body.account == account, body.sequence == entries.count, body.previous == head,
               isValid(entry.signature, of: AccountEntry.message(entry.body), by: entry.signer) else { throw AccountError.untrustedList }
         guard let action = Action(rawValue: body.action) else { throw AccountError.needsUpdate }
