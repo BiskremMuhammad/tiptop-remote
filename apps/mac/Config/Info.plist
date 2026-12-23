@@ -22,11 +22,24 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_tiptop._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tiptop Remote finds and connects to your other devices on this network.</string>
+	<key>TiptopAppleSignIn</key>
+	<string>$(TIPTOP_APPLE_SIGN_IN)</string>
+	<key>TiptopGoogleClient</key>
+	<string>$(TIPTOP_GOOGLE_CLIENT)</string>
+	<key>TiptopServer</key>
+	<string>$(TIPTOP_SERVER)</string>
+	<key>TiptopTestSignIn</key>
+	<string>$(TIPTOP_TEST_SIGN_IN)</string>
 </dict>
 </plist>

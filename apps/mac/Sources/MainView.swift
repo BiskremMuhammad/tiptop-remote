@@ -6,16 +6,18 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("appearance") private var appearance = "auto"
     @State private var page = Page.home
+    @State private var signingIn = false
 
     var body: some View {
         ZStack {
             Backdrop()
-            HomeView(viewer: model.viewer, host: model.host, page: $page)
+            HomeView(viewer: model.viewer, host: model.host, account: model.account, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings)
             if page == .settings {
-                SettingsView(model: model) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
+                SettingsView(model: model, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             PairingCards(viewer: model.viewer, host: model.host)
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .foregroundStyle(Theme.text)
@@ -31,7 +33,9 @@ struct MainView: View {
 private struct HomeView: View {
     let viewer: ViewerService
     let host: HostService
+    let account: AccountService?
     @Binding var page: MainView.Page
+    let signIn: () -> Void
     @State private var chosen: String?
     @State private var turn = TurnPlayer()
     @State private var inside = false        // the camera has gone into the screen
@@ -153,18 +157,27 @@ private struct HomeView: View {
             }
             if let device {
                 Text(device.name).font(.system(size: 28, weight: .semibold)).lineLimit(1)
-                Text(!device.isReachable ? "Not on this network" : device.isPaired ? "Ready" : "New").foregroundStyle(Theme.soft).padding(.top, 3).padding(.bottom, 18)
+                Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft).padding(.top, 3).padding(.bottom, 18)
                 Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
                     .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))
-                Text(host.isOn ? "This Mac is ready to be opened. Go to your other Mac and click Pair there."
-                     : "Want to open this Mac from another one? Turn it on in Settings.\nWant to open another Mac? Do the same on that Mac.")
-                    .foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 460).padding(.top, 3).padding(.bottom, 18)
-                if !host.isOn { Button("Settings") { page = .settings }.buttonStyle(MainButton()) }
+                Text(emptyHelp).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 460).padding(.top, 3).padding(.bottom, 18)
+                if let account, account.phase != .active { Button("Sign in", action: signIn).buttonStyle(MainButton()) }
+                else if !host.isOn { Button("Settings") { page = .settings }.buttonStyle(MainButton()) }
             }
         }
         .padding(.horizontal, 24)
+    }
+
+    private var emptyHelp: String {
+        switch account?.phase {
+        case nil: host.isOn ? "This Mac is ready to be opened. Go to your other Mac and click Pair there."
+            : "Want to open this Mac from another one? Turn it on in Settings.\nWant to open another Mac? Do the same on that Mac."
+        case .active: host.isOn ? "This Mac is ready. Sign in on your other devices to open it from there."
+            : "On the computer you want to open, sign in and turn on\n“Let my devices open this Mac” in Settings."
+        default: "Sign in on each of your devices. They find each other by themselves."
+        }
     }
 }
 
@@ -278,19 +291,11 @@ private struct PairingCards: View {
     }
 
     private func card(_ title: String, _ code: String, note: String = "", no: String, yes: String, answer: @escaping (Bool) -> Void) -> some View {
-        ZStack {
-            Theme.base.opacity(0.7).ignoresSafeArea()
-            VStack(spacing: 14) {
-                Text(title).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center)
-                if !note.isEmpty { Text(note).foregroundStyle(Theme.soft) }
-                Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: 44, weight: .semibold, design: .monospaced)).padding(.vertical, 8)
-                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
-                Button(yes) { answer(true) }.buttonStyle(MainButton())
-                Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
-            }
-            .padding(32).frame(width: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
+        Card(title, note) {
+            CodeText(code: code)
+            Button(yes) { answer(true) }.buttonStyle(MainButton())
+            Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
         }
-        .transition(.opacity)
     }
 }
 

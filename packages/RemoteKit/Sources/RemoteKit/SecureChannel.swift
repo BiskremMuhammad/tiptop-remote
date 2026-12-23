@@ -28,6 +28,7 @@ public final class SecureChannel: @unchecked Sendable {
     private var sendCounter: UInt64 = 0
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
+    static let largestFrame = 32 * 1024 * 1024
 
     private init(stream: ByteStream, transcript: Data, secret: SharedSecret, isHost: Bool) {
         func derive(_ label: String, _ count: Int = 32) -> SymmetricKey {
@@ -95,7 +96,7 @@ public final class SecureChannel: @unchecked Sendable {
     // MARK: Messages
 
     /// Strangers only get small frames. Call once the other side has proved who it is.
-    public func allowLargeFrames() { lock.withLock { limit = 32 * 1024 * 1024 } }
+    public func allowLargeFrames() { lock.withLock { limit = Self.largestFrame } }
 
     public func send(_ type: MessageType, _ payload: Data = Data()) throws {
         // Sealing and queueing happen under one lock so counters reach the wire in order.

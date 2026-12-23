@@ -12,7 +12,9 @@ final class ViewerService {
         let endpoint: NWEndpoint?
         let isPaired: Bool
         let look: DeviceLook
-        var isReachable: Bool { endpoint != nil }
+        /// Not on this network, but connected to the account server.
+        var isRemote = false
+        var isReachable: Bool { endpoint != nil || isRemote }
     }
     enum Stage: Equatable { case reaching, biometric, checkingPIN, pin(PINQuestion) }
     struct CodeCheck { let hostName: String; let code: String }
@@ -31,6 +33,7 @@ final class ViewerService {
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private let ownHostID: String
     @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored weak var account: AccountService?
     @ObservationIgnored private var nearby: [String: (name: String, endpoint: NWEndpoint, look: String?)] = [:]
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
@@ -75,23 +78,50 @@ final class ViewerService {
     }
 
     private func refresh() {
-        let paired = store.all.map { Device(id: $0.id, name: $0.name, endpoint: nearby[$0.id]?.endpoint, isPaired: true, look: look($0.id, nearby[$0.id]?.look ?? $0.look)) }
+        let online = Dictionary((account?.devices ?? []).map { ($0.id, $0) }) { a, _ in a }
+        let paired = store.all.compactMap { peer -> Device? in
+            let near = nearby[peer.id], now = online[peer.id]
+            // A computer on the account shows up once it may be opened, and stays while it is away.
+            if peer.fromAccount == true, near == nil, let now, now.lastSeen != nil, !now.isHosting { return nil }
+            return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), isRemote: now?.isOnline == true && now?.isHosting == true)
+        }
         let known = Set(paired.map(\.id) + [ownHostID])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
         devices = (paired + new).sorted { ($0.isPaired ? 0 : 1, $0.name, $0.id) < ($1.isPaired ? 0 : 1, $1.name, $1.id) }
     }
 
+    /// The account's list of devices, or which of them are online, changed.
+    func trust(_ peers: [Peer]) {
+        do { try store.matchAccount(peers) } catch { problem = error.localizedDescription }
+        refresh()
+    }
+    func accountChanged() { refresh() }
+
     func open(_ device: Device) {
-        guard let endpoint = device.endpoint else { return }
-        connect(to: endpoint, label: device.id, expected: store.all.first { $0.id == device.id }?.key)
+        guard device.isReachable else { return }
+        let relay: (() async throws -> any ByteStream)? = device.isRemote ? { [account] in
+            guard let account else { throw AccountError.offline }
+            return try await account.relay(to: device.id)
+        } : nil
+        connect(to: device.endpoint, relay: relay, label: device.id, expected: store.all.first { $0.id == device.id }?.key)
     }
 
     /// For a computer that isn't on this network, such as one reached over a VPN.
     func open(address: String) {
-        connect(to: .hostPort(host: NWEndpoint.Host(address), port: HostService.port), label: address, expected: nil)
+        connect(to: .hostPort(host: NWEndpoint.Host(address), port: HostService.port), relay: nil, label: address, expected: nil)
     }
 
-    private func connect(to endpoint: NWEndpoint, label: String, expected: Data?) {
+    /// Straight over this network when possible, else through the relay.
+    private func reach(_ endpoint: NWEndpoint?, _ relay: (() async throws -> any ByteStream)?) async throws -> any ByteStream {
+        if let endpoint {
+            let stream = NetworkStream(NWConnection(to: endpoint, using: NetworkStream.parameters))
+            do { try await stream.start(timeout: relay == nil ? 10 : 3); return stream } catch { if relay == nil || Task.isCancelled { throw error } }
+        }
+        guard let relay else { throw StreamError.closed }
+        return try await relay()
+    }
+
+    private func connect(to endpoint: NWEndpoint?, relay: (() async throws -> any ByteStream)?, label: String, expected: Data?) {
         guard opening == nil, session == nil else { return }
         opening = label
         stage = .reaching
@@ -100,9 +130,8 @@ final class ViewerService {
         self.prompt = prompt
         attempt = Task { [self] in
             defer { opening = nil; codeCheck = nil; attempt = nil; refresh() }
-            let stream = NetworkStream(NWConnection(to: endpoint, using: NetworkStream.parameters))
             do {
-                try await stream.start()
+                let stream = try await reach(endpoint, relay)
                 stage = .biometric
                 let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt,
                                                         askPIN: { _, question in await self.askPIN(question) },

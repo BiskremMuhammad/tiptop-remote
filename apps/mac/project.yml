@@ -31,3 +31,10 @@ targets:
         LSApplicationCategoryType: public.app-category.utilities
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your other devices on this network.
         NSBonjourServices: [_tiptop._tcp]
+        # Filled in by Config/App.xcconfig. Empty means the account part of the app stays hidden.
+        TiptopServer: "$(TIPTOP_SERVER)"
+        TiptopGoogleClient: "$(TIPTOP_GOOGLE_CLIENT)"
+        TiptopAppleSignIn: "$(TIPTOP_APPLE_SIGN_IN)"
+        TiptopTestSignIn: "$(TIPTOP_TEST_SIGN_IN)"
+        # A development server on this network may use plain HTTP. Nothing else may.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }

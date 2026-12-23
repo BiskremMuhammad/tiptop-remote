@@ -52,7 +52,7 @@ struct Demo {
     private static var listeners: [NWListener] = []
 
     /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
-    private static func act() async {
+    static func act() async {
         guard let steps = ProcessInfo.processInfo.environment["TIPTOP_STEPS"] else { return }
         try? await Task.sleep(for: .seconds(1))
         for step in steps.split(separator: " ") {
@@ -121,7 +121,7 @@ struct Demo {
     }
 }
 
-private struct SoftKey: SigningKey {
+struct SoftKey: SigningKey {
     let key: P256.Signing.PrivateKey
     var refuses = false
     init(_ key: P256.Signing.PrivateKey = .init(), refuses: Bool = false) { self.key = key; self.refuses = refuses }
@@ -132,5 +132,26 @@ private struct SoftKey: SigningKey {
         if refuses || Task.isCancelled { throw IdentityError.cancelled }
         return try key.signature(for: message).rawRepresentation
     }
+}
+
+/// TIPTOP_COPY=<name> runs a separate copy with its own folder, port and software keys, so accounts can be tested with two "Macs" on one.
+/// TIPTOP_FOLDER holds its files. With TIPTOP_HOSTING=1 it can be opened from the start. TIPTOP_STEPS works as in the demo.
+struct SecondCopy {
+    let name: String, folder: URL
+    private static let environment = ProcessInfo.processInfo.environment
+    static let ifAsked: SecondCopy? = environment["TIPTOP_COPY"].map {
+        SecondCopy(name: $0.replacingOccurrences(of: "_", with: " "), folder: environment["TIPTOP_FOLDER"].map { URL(filePath: $0) } ?? .temporaryDirectory.appending(path: "tiptop-copy-\(UUID().uuidString)"))
+    }
+    static func key(_ file: String) throws -> (any SigningKey)? {
+        guard let copy = ifAsked else { return nil }
+        let url = copy.folder.appending(path: file)
+        if let saved = try? Data(contentsOf: url) { return SoftKey(try .init(rawRepresentation: saved)) }
+        let key = P256.Signing.PrivateKey()
+        try FileManager.default.createDirectory(at: copy.folder, withIntermediateDirectories: true)
+        try key.rawRepresentation.write(to: url)
+        return SoftKey(key)
+    }
+    static var hosts: Bool { ifAsked != nil && environment["TIPTOP_HOSTING"] == "1" }
+    @MainActor static func play() { if ifAsked != nil { Task { await Demo.act() } } }
 }
 #endif

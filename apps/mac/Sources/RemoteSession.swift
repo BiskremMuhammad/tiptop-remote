@@ -20,6 +20,7 @@ final class RemoteSession {
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var keys: Any?
     @ObservationIgnored private var lookedAway: Any?
+    @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
 
     init(channel: SecureChannel, name: String) {
@@ -39,6 +40,7 @@ final class RemoteSession {
             let window = note.object as AnyObject?
             MainActor.assumeIsolated { if let self, window === self.screen.window { self.screen.releaseAll() } }
         }
+        idle = IdleClose { [weak self] reason in self?.end(reason) }
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -51,6 +53,7 @@ final class RemoteSession {
         guard !ended else { return }
         ended = true
         ticker?.invalidate()
+        idle?.stop()
         clipboard.stop()
         if let keys { NSEvent.removeMonitor(keys) }
         if let lookedAway { NotificationCenter.default.removeObserver(lookedAway) }

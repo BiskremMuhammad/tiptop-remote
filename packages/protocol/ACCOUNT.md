@@ -76,11 +76,13 @@ For when every device is lost. The code is 25 characters from `0123456789ABCDEFG
 
 The recovery key is the first valid P-256 private key from HKDF-SHA256(input = the 25 characters, no salt, info = `"tiptop recovery key v1"` `|` counter u8, 32 bytes), with the counter starting at 0.
 
+The device signs `recover` on top of `GET /head`, then reads the list, and accepts it only if it is valid and ends with its own entry.
+
 Recovering needs a sign-in **and** the code. It removes every other device and makes a new code. Neither the code nor its private key is ever stored or sent.
 
 ## Server
 
-HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
+HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in, `400` a request that breaks a rule. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
 
 | | Who | |
 |---|---|---|
@@ -88,6 +90,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `host` in the signat
 | `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token` |
 | `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
 | `GET /entries?after=n` | active; pending only while its join is answered | entries with `sequence` above `n` |
+| `GET /head` | anyone signed in | `sequence` of the next entry and `previous`, the hash of the last. Enough to sign `recover` without reading the list |
 | `POST /entries` | active, or anyone signed in for `start` and `recover` | one entry. The server checks it by the same rules. `409` when it isn't the next one |
 | `GET /devices` | active | `id`, `online`, `hosting`, `lastSeen` for each |
 | `POST /joins` | pending | `commit`. Returns `id` |

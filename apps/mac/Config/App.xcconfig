@@ -15,3 +15,11 @@ PROVISIONING_PROFILE_SPECIFIER =
 // Release copies go to other Macs, which may be Intel.
 ONLY_ACTIVE_ARCH = NO
 ARCHS = arm64 x86_64
+
+// Accounts. Override in Account.local.xcconfig, which git ignores. Write https:/$()/ because // starts a comment here.
+TIPTOP_SERVER =
+TIPTOP_GOOGLE_CLIENT =
+TIPTOP_APPLE_SIGN_IN = NO
+// Only works with a development server on this Mac or this network.
+TIPTOP_TEST_SIGN_IN = NO
+#include? "Account.local.xcconfig"
