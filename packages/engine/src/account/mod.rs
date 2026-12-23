@@ -353,6 +353,10 @@ impl Inner {
         state.account = Some(log.account());
         state.log = Some(log);
         self.save(state)?;
+        if state.phase != AccountPhase::Active {
+            // The list doesn't say who is online, and the server's hint may have come before this.
+            self.wake.notify_one();
+        }
         state.phase = AccountPhase::Active;
         state.problem = None;
         state.joining = None;

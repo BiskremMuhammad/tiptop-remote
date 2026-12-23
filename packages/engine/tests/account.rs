@@ -417,6 +417,27 @@ async fn devices_find_each_other_and_open_through_the_relay() {
     assert!(phone.news.0.load(Ordering::SeqCst) > 0);
 }
 
+/// The person may take a while to say that the codes match, and by then the server has nothing new to tell.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_sees_at_once_who_is_online() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    mac.account.set_hosting(true);
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    compare(&phone, &mac).await;
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    phone.account.codes_match();
+    until("it is added", || phone.phase() == AccountPhase::Active).await;
+    let added = Instant::now();
+    until("it sees that the Mac is on", || {
+        phone.sees(&mac).is_some_and(|mac| mac.is_hosting)
+    })
+    .await;
+    // Without asking, the next look would be a minute after the last one.
+    assert!(added.elapsed() < Duration::from_secs(20));
+}
+
 /// What an app does: this network first, else the relay.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_nearest_way_is_taken() {
