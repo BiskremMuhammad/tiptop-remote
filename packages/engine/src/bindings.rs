@@ -32,14 +32,17 @@
 //! account.approve()                                   // after the person compared the codes
 //! ```
 
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::sync::{
+    Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
-    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, OPEN_TIMEOUT,
-    Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, Stream,
-    ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, HostPlatform,
+    HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, RelayStream,
+    SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     reach,
 };
@@ -91,8 +94,86 @@ pub struct Tiptop {
     devices: Arc<PeerStore>,
     pin: Arc<PinStore>,
     codecs: Mutex<Vec<String>>,
+    link: Arc<Link>,
+}
+
+/// Between the account and whatever lets others open this device. Either may come first.
+#[derive(Default)]
+struct Link {
     /// The one the app holds.
     account: Mutex<Weak<AccountService>>,
+    is_hosting: AtomicBool,
+    door: Mutex<Option<Arc<Door>>>,
+}
+
+/// Gets devices that come through the relay.
+type Door = dyn Fn(RelayStream) + Send + Sync;
+
+impl Link {
+    fn account(&self) -> MutexGuard<'_, Weak<AccountService>> {
+        self.account.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_hosting(&self, on: bool) {
+        let account = self.account();
+        self.is_hosting.store(on, Ordering::SeqCst);
+        if let Some(account) = account.upgrade() {
+            account.set_hosting(on);
+        }
+    }
+
+    fn door(&self) -> MutexGuard<'_, Option<Arc<Door>>> {
+        self.door.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Tells the account before the system.
+struct Linked(Arc<Link>, Arc<dyn HostPlatform>);
+
+#[async_trait::async_trait]
+impl HostPlatform for Linked {
+    fn changed(&self) {
+        self.1.changed();
+    }
+    fn listening(&self, port: Option<u16>) {
+        self.0.set_hosting(port.is_some());
+        self.1.listening(port);
+    }
+    async fn show(&self, session: HostSession) {
+        self.1.show(session).await;
+    }
+}
+
+/// For the part that lets others open this device. It is in Rust too, because every system does it in its own way.
+impl Tiptop {
+    /// Everything about it except [`HostPlatform`]. The account knows when it is on, and calls through the relay arrive there.
+    pub fn hosting(
+        &self,
+        look: Option<String>,
+        platform: Arc<dyn HostPlatform>,
+    ) -> Result<Hosting, Error> {
+        let _runtime = runtime()?.enter();
+        let hosting = Hosting::new(HostSetup {
+            key: self.device_key.clone(),
+            name: self.name.clone(),
+            look,
+            devices: self.devices.clone(),
+            pin: self.pin.clone(),
+            platform: Arc::new(Linked(self.link.clone(), platform)),
+        });
+        self.on_call(hosting.door("relay"));
+        Ok(hosting)
+    }
+
+    /// Without `hosting`: another of the owner's devices is at the door, through the relay. The last call counts.
+    pub fn on_call(&self, door: impl Fn(RelayStream) + Send + Sync + 'static) {
+        *self.link.door() = Some(Arc::new(door));
+    }
+
+    /// Without `hosting`: tells the account whether this device can be opened, also an account that comes later.
+    pub fn set_hosting(&self, on: bool) {
+        self.link.set_hosting(on);
+    }
 }
 
 #[uniffi::export]
@@ -113,7 +194,7 @@ impl Tiptop {
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
             codecs: Mutex::new(vec![HEVC.into(), H264.into()]),
-            account: Mutex::default(),
+            link: Arc::default(),
             storage,
         })
     }
@@ -129,6 +210,7 @@ impl Tiptop {
         events: Arc<dyn AccountEvents>,
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
+        let link = self.link.clone();
         let account = Arc::new(AccountService::new(AccountSetup {
             server,
             name: self.name.clone(),
@@ -140,9 +222,16 @@ impl Tiptop {
             hosts: self.hosts.clone(),
             devices: self.devices.clone(),
             events,
-            called: Arc::new(|_| {}),
+            called: Arc::new(move |stream| {
+                let door = link.door().clone();
+                if let Some(open) = door {
+                    open(stream);
+                }
+            }),
         })?);
-        *self.account.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&account);
+        let mut current = self.link.account();
+        account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
+        *current = Arc::downgrade(&account);
         Ok(account)
     }
 
@@ -190,9 +279,7 @@ impl Tiptop {
         events: Arc<dyn SessionEvents>,
     ) -> Result<Session, Error> {
         let peer = self.hosts.peer(&host).ok_or(Error::HostChanged)?;
-        let account = (self.account.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .upgrade();
+        let account = self.link.account().upgrade();
         let way = async move {
             let id = peer.id();
             let relay = account.as_deref().map(|account| (account, id.as_str()));

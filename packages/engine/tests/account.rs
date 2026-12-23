@@ -958,3 +958,93 @@ async fn a_saved_list_that_was_changed_is_not_used() {
         "and nobody from it is trusted any more"
     );
 }
+
+/// The whole of it, through the interface the apps use: turning remote access on is all it takes.
+#[cfg(feature = "uniffi")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_on_the_account_opens_from_far_away() {
+    use tiptop_engine::bindings::Tiptop;
+
+    #[derive(Default)]
+    struct App(Mutex<Option<u16>>);
+    #[async_trait::async_trait]
+    impl HostPlatform for App {
+        fn changed(&self) {}
+        fn listening(&self, port: Option<u16>) {
+            *self.0.lock().unwrap() = port;
+        }
+        async fn show(&self, session: HostSession) {
+            show_numbers(session).await;
+        }
+    }
+    let server = Server::start().await;
+    let device = |name: &str, platform| {
+        let (key, device_key) = (SoftwareKey::new(), SoftwareKey::new());
+        let storage = Arc::new(Memory::default());
+        let device = Tiptop::new(name.into(), key, device_key, storage).unwrap();
+        let account = device
+            .account(
+                server.url.clone(),
+                platform,
+                None,
+                Arc::new(News::default()),
+            )
+            .unwrap();
+        (Arc::new(device), account)
+    };
+    let (pc, at_pc) = device("Office", DevicePlatform::Windows);
+    let (phone, on_phone) = device("Phone", DevicePlatform::Android);
+    let app = Arc::new(App::default());
+    let hosting = pc
+        .hosting(Some("tower-classic".into()), app.clone())
+        .unwrap();
+    // Before there is an account, so the account has to find out by itself.
+    hosting.start(0);
+    assert_eq!(*app.0.lock().unwrap(), hosting.port());
+
+    let me = || Arc::new(Test("me".into()));
+    at_pc.sign_in("test".into(), me()).await;
+    on_phone.sign_in("test".into(), me()).await;
+    until("the phone asks", || at_pc.state().request.is_some()).await;
+    at_pc.look(at_pc.state().request.unwrap().id).await;
+    until("both show the code", || {
+        let code = at_pc.state().request.and_then(|request| request.code);
+        code.is_some() && on_phone.state().phase == AccountPhase::Waiting { code }
+    })
+    .await;
+    at_pc.approve().await;
+    on_phone.codes_match();
+    until("the phone sees that the PC is on", || {
+        let devices = on_phone.state().devices;
+        devices.iter().any(|device| device.is_hosting)
+    })
+    .await;
+
+    let key = phone.hosts()[0].key.clone();
+    let open = || {
+        let (phone, key) = (phone.clone(), key.clone());
+        async move {
+            let person = Person::typing(&[]);
+            let far = phone.open_host(key, None, PORT, person, Arc::new(Quiet));
+            far.await
+        }
+    };
+    let watch = |session: Arc<tiptop_engine::bindings::Session>| {
+        tokio::task::spawn_blocking(move || session.next_picture())
+    };
+    let session = Arc::new(open().await.unwrap());
+    assert_eq!(session.host().name, "Office");
+    let picture = watch(session.clone()).await.unwrap().unwrap();
+    assert_eq!(picture.format.unwrap().codec, HEVC);
+    assert_eq!(hosting.state().viewer.as_deref(), Some("Phone"));
+
+    // Taken off the account while it is looking: that is the end of it.
+    let id = at_pc.state().devices.into_iter();
+    let id = id.filter(|device| !device.is_this).next().unwrap().id;
+    at_pc.remove(id).await;
+    while watch(session.clone()).await.unwrap().is_some() {}
+    assert!(open().await.is_err());
+
+    hosting.stop();
+    assert_eq!(*app.0.lock().unwrap(), None);
+}

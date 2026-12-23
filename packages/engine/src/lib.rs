@@ -26,6 +26,7 @@ mod b64;
 mod channel;
 mod error;
 mod host;
+mod hosting;
 mod keys;
 pub mod message;
 mod peers;
@@ -44,6 +45,7 @@ pub use account::{
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
+pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
