@@ -17,11 +17,11 @@ struct SessionView: View {
                 RemoteScreen(session: session).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
-                    Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
+                    Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
                 }
-                .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(!onSide)
+                .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .bottom)
                 VStack(spacing: 0) {
-                    Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { free = $0; place() }
+                    Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { free = $0; place() }
                     if isTyping { KeyRow(session: session, sharesClipboard: clipboard) { setTyping(false) }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .ignoresSafeArea(.container, edges: isTyping ? [] : .bottom)

@@ -199,10 +199,12 @@ final class RemoteScreenView: UIView {
 
     private func addMouse() {
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered)))
-        let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheeled))
-        wheel.allowedScrollTypesMask = .all
-        wheel.allowedTouchTypes = []   // fingers on the glass are handled above
-        addGestureRecognizer(wheel)
+        for (scrolls, glides) in [(UIScrollTypeMask.continuous, true), (.discrete, false)] {
+            let wheel = UIPanGestureRecognizer(target: self, action: glides ? #selector(trackpadScrolled) : #selector(wheelTurned))
+            wheel.allowedScrollTypesMask = scrolls
+            wheel.allowedTouchTypes = []   // fingers on the glass are handled above
+            addGestureRecognizer(wheel)
+        }
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(trackpadPinched))
         pinch.allowedTouchTypes = []
         addGestureRecognizer(pinch)
@@ -213,13 +215,16 @@ final class RemoteScreenView: UIView {
         IdleClose.touched()
         point(at: hover.location(in: self))
     }
-    @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
+    @objc private func trackpadScrolled(_ pan: UIPanGestureRecognizer) {
+        wheelTurned(pan)
+        if pan.state == .ended { speed = CGVector(dx: pan.velocity(in: self).x, dy: pan.velocity(in: self).y); glide() }
+    }
+    @objc private func wheelTurned(_ pan: UIPanGestureRecognizer) {
         IdleClose.touched()
         if pan.state == .began { stopGliding() }
         let moved = pan.translation(in: self)
         pan.setTranslation(.zero, in: self)
         scroll(moved.x, moved.y)
-        if pan.state == .ended { speed = CGVector(dx: pan.velocity(in: self).x, dy: pan.velocity(in: self).y); glide() }
     }
     @objc private func trackpadPinched(_ pinch: UIPinchGestureRecognizer) {
         IdleClose.touched()
@@ -294,13 +299,38 @@ final class RemoteScreenView: UIView {
     // What a connected keyboard calls its keys is what the protocol calls them.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         for key in presses.compactMap(\.key) {
-            // So copy here, then paste there, works.
-            if key.keyCode == .keyboardV, keys.modifiers.contains(.command) { clipboard?.sendCurrent() }
-            keys.press(UInt16(key.keyCode.rawValue), capsLock: key.modifierFlags.contains(.alphaShift))
+            let usage = UInt16(key.keyCode.rawValue)
+            pasteFirst(usage)
+            keys.press(usage, capsLock: key.modifierFlags.contains(.alphaShift))
         }
     }
+    /// So copy here, then paste there, works.
+    private func pasteFirst(_ usage: UInt16) { if usage == KeySender.v, keys.modifiers.contains(.command) { clipboard?.sendCurrent() } }
+
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { for key in presses.compactMap(\.key) { keys.release(UInt16(key.keyCode.rawValue)) } }
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { pressesEnded(presses, with: event) }
+
+    // iOS would use many ⌘ shortcuts for this app's own menus. They belong to the other computer.
+    // It keeps a few to itself whatever an app says: ⌘Tab, ⌘Space, ⌘H, ⌘M and ⌘Q.
+    override var keyCommands: [UIKeyCommand]? { Self.shortcuts }
+    private static let shortcuts: [UIKeyCommand] = {
+        let special = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", "\u{8}"]
+        return ("abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./".map(String.init) + special).flatMap { input in
+            ([.command, [.command, .shift], [.command, .alternate], [.command, .control], [.command, .alternate, .shift]] as [UIKeyModifierFlags]).map { flags in
+                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(shortcut))
+                command.wantsPriorityOverSystemBehavior = true
+                command.repeatBehavior = .repeatable
+                return command
+            }
+        }
+    }()
+    @objc private func shortcut(_ command: UIKeyCommand) {
+        guard let input = command.input else { return }
+        let special: [String: UInt16] = [UIKeyCommand.inputLeftArrow: 0x50, UIKeyCommand.inputRightArrow: 0x4F, UIKeyCommand.inputUpArrow: 0x52, UIKeyCommand.inputDownArrow: 0x51, "\r": 0x28, "\u{8}": 0x2A]
+        guard let usage = special[input] ?? input.first.flatMap(TypedKeys.key)?.usage else { return }
+        pasteFirst(usage)
+        keys.tap(usage)
+    }
 
     /// The system's own paste button hands over the text without asking.
     func paste(_ text: String?) {

@@ -90,16 +90,22 @@ final class TiptopUITests: XCTestCase {
         press("Leave")
     }
 
-    func testMouseAndKeyboard() throws {
+    func testMouse() throws {
         try openTestComputer()
-        at(0.4, 0.5).hover()
         at(0.6, 0.5).rightClick()
         at(0.5, 0.5).scroll(byDeltaX: 0, deltaY: -60)
-        for key in ["a", "c", "v", "w", "q", "n", "z", "f", "p", ",", "t", "s"] { screen.typeKey(key, modifierFlags: .command) }
+        at(0.4, 0.5).hover()
+        at(0.3, 0.5).hover()
+        press("Leave")
+    }
+
+    /// Everything a connected keyboard types goes to the computer, also what this app could use itself.
+    func testConnectedKeyboard() throws {
+        try openTestComputer()
+        for key in "acvwnzfpts,1" { screen.typeKey(String(key), modifierFlags: .command) }
         screen.typeKey(.leftArrow, modifierFlags: .option)
         screen.typeKey(.escape, modifierFlags: [])
         screen.typeKey("x", modifierFlags: [.control, .shift])
-        picture("keys")
         press("Leave")
     }
 }
