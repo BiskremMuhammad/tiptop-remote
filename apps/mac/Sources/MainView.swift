@@ -158,8 +158,9 @@ private struct HomeView: View {
                     .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))
-                Text("Open Tiptop on your other Mac. In its Settings, turn on “Let my devices open this Mac”.")
-                    .foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 400).padding(.top, 3).padding(.bottom, 18)
+                Text(host.isOn ? "This Mac is ready to be opened. Go to your other Mac and click Pair there."
+                     : "Want to open this Mac from another one? Turn it on in Settings.\nWant to open another Mac? Do the same on that Mac.")
+                    .foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 460).padding(.top, 3).padding(.bottom, 18)
                 if !host.isOn { Button("Settings") { page = .settings }.buttonStyle(MainButton()) }
             }
         }
