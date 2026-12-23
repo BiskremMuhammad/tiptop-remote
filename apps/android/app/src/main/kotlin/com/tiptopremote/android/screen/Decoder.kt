@@ -21,16 +21,17 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
     private val codec: MediaCodec
 
     init {
-        val size = MediaFormat.createVideoFormat(TYPE, format.width.toInt(), format.height.toInt())
+        val type = types[format.codec] ?: throw IllegalArgumentException("an unknown codec")
+        val size = MediaFormat.createVideoFormat(type, format.width.toInt(), format.height.toInt())
         // The usual one, unless the picture is too large for it and another one can do it.
         val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(size)
-        codec = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(TYPE)
+        codec = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(type)
         try {
             size.setByteBuffer("csd-0", ByteBuffer.wrap(format.parameterSets))
             size.setInteger(MediaFormat.KEY_PRIORITY, 0)
             // Room for the largest single picture: a sharp keyframe of a big screen.
             size.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (format.width.toInt() * format.height.toInt()).coerceIn(1 shl 20, 8 shl 20))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec.codecInfo.getCapabilitiesForType(TYPE).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec.codecInfo.getCapabilitiesForType(type).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))
                 size.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             codec.setCallback(object : MediaCodec.Callback() {
                 override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { room.put(index) }
@@ -67,5 +68,12 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
         thread.quitSafely()
     }
 
-    private companion object { const val TYPE = MediaFormat.MIMETYPE_VIDEO_HEVC }
+    companion object {
+        private val types = mapOf("hevc" to MediaFormat.MIMETYPE_VIDEO_HEVC, "h264" to MediaFormat.MIMETYPE_VIDEO_AVC)
+        /** What this device can show, best first. Every one of them can show H.264. */
+        val codecs by lazy {
+            val known = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map(String::lowercase)
+            types.filter { (name, type) -> name == "h264" || type in known }.keys.toList()
+        }
+    }
 }

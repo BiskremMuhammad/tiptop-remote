@@ -82,9 +82,9 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     fun open(device: Device) {
         val near = device.nearby
-        if (near == null || opening != null || session != null) return
-        // The stored key, so that nothing else can answer in its place.
-        val expected = opener.hosts.find { it.id == device.id }?.key
+        // The stored one, so that nothing else can answer in its place.
+        val host = opener.hosts.find { it.id == device.id }
+        if (opening != null || session != null || (near == null && (host == null || !device.isRemote))) return
         opening = device.id
         stage = Stage.Reaching
         problem = null
@@ -92,7 +92,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         attempt = scope.launch {
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
-                session.start(opener.open(near.address, near.port, expected, prompts, session))
+                session.start(opener.open(host, near, prompts, session))
                 if (session.isOver) problem = session.reason else this@ViewerService.session = session
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
@@ -110,6 +110,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
         is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
         is EngineException.Closed -> "That computer closed the connection."
+        is EngineException.Away -> "That computer isn’t online. Is it on, and is remote access on there?"
+        is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
         is EngineException.TimedOut -> "Took too long, so the connection was closed."
         is EngineException.NotTiptop -> "That address isn’t running Tiptop."
         is EngineException.WrongVersion -> "The two devices run different versions of Tiptop. Update both."

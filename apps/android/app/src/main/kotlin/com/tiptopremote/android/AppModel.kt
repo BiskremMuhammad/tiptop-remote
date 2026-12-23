@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tiptopremote.android.account.Account
+import com.tiptopremote.android.account.EngineAccount
 import com.tiptopremote.android.security.Asker
 import com.tiptopremote.android.security.DeviceKey
 import com.tiptopremote.android.security.SealedStorage
@@ -16,6 +17,8 @@ import com.tiptopremote.engine.PlatformException
 import com.tiptopremote.engine.Tiptop
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** What the screens work with. Lives as long as the app, not as long as one window. */
 class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val account: Account?, val scope: CoroutineScope, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
@@ -51,9 +54,13 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
                 override fun lost() { ViewerKey.forget(); restart() }
                 override val other get() = if (viewer?.hasPin == true) "Use PIN instead" else "Cancel"
             })
-            val service = ViewerService(EngineOpener(Tiptop(name(context), key, DeviceKey(), storage)), settings, scope)
+            val tiptop = Tiptop(name(context), key, DeviceKey(), storage)
+            val service = ViewerService(EngineOpener(tiptop), settings, scope)
             viewer = service
-            return AppModel(settings, DeviceArt(context), service, null, scope, Finder(context, service::found)) { title ->
+            val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
+            service.account = account
+            if (account != null) scope.launch(Dispatchers.Main) { account.read() }
+            return AppModel(settings, DeviceArt(context), service, account, scope, Finder(context, service::found)) { title ->
                 try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
             }
         }

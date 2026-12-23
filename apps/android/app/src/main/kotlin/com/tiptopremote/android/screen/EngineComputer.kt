@@ -1,6 +1,7 @@
 package com.tiptopremote.android.screen
 
 import android.view.Surface
+import com.tiptopremote.engine.EngineException
 import com.tiptopremote.engine.PictureFormat
 import com.tiptopremote.engine.Session
 import com.tiptopremote.engine.SessionEvents
@@ -13,9 +14,8 @@ class EngineEvents : SessionEvents {
     @Volatile var listener: Computer.Listener? = null
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
-    override fun ended() { listener?.ended(LOST) }
-
-    companion object { const val LOST = "The connection to that computer ended." }
+    @Volatile var session: Session? = null
+    override fun ended() { listener?.ended(if (session?.problem() is EngineException.NeedsUpdate) "Tiptop on that computer needs an update." else "The connection to that computer ended.") }
 }
 
 /** An open computer: the engine's session on one side, the decoder on the other. */
@@ -30,6 +30,7 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     @Volatile private var isOver = false
 
     init {
+        events.session = session
         events.listener = listener
         thread(name = "tiptop-pictures") { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY); play() }
     }

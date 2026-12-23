@@ -58,7 +58,10 @@ class DeviceKey : SigningKey {
         try { Chip.finish(Chip.signature(NAME), message) } catch (error: Exception) { throw error as? PlatformException ?: PlatformException.Failed(error.message ?: "the device key failed") }
     }
 
-    private companion object { const val NAME = "device" }
+    companion object {
+        private const val NAME = "device"
+        internal fun forget() = Chip.store.deleteEntry(NAME)
+    }
 }
 
 /**
@@ -84,7 +87,17 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
 
     override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = sign(
         message,
-        when (reason) { is SignReason.Open -> "Open ${reason.device}"; is SignReason.Pair -> "Pair with ${reason.device}"; else -> "Tiptop Remote" },
+        when (reason) {
+            is SignReason.Open -> "Open ${reason.device}"
+            is SignReason.Pair -> "Pair with ${reason.device}"
+            SignReason.StartAccount -> "Start your account with this device"
+            is SignReason.AddDevice -> "Add ${reason.device} to your account"
+            is SignReason.RemoveDevice -> "Remove ${reason.device} from your account"
+            SignReason.NewRecoveryCode -> "Make a new recovery code"
+            SignReason.Recover -> "Make this your only device"
+            SignReason.DeleteAccount -> "Delete your account"
+            SignReason.Unattended -> "Tiptop Remote"
+        },
     )
 
     /** `title` says what the person is agreeing to. */
@@ -106,7 +119,8 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
         private const val NAME = "viewer"
         const val LOST = "This device’s screen lock was changed. Pair your computers again."
 
-        fun forget() = Chip.store.deleteEntry(NAME)
+        /** Both keys, so that to everyone else this is a new device. The old one can't open anything any more. */
+        fun forget() { Chip.store.deleteEntry(NAME); DeviceKey.forget() }
 
         private fun make() = Chip.newKey(NAME, strongBox = true) {
             setUserAuthenticationRequired(true)

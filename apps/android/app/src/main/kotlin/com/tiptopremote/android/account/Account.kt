@@ -26,13 +26,16 @@ interface Account {
     val phase: Phase
     val devices: List<Device>
     val request: Request?
-    /** 25 characters, set once, right after it is made. Forgotten when the person says they saved it. */
-    val recoveryCode: String?
+    /** Five groups of five characters, set once, right after it is made. Forgotten when the person says they saved it. */
+    val recoveryCode: List<String>?
+    /** The app closed before the person said they saved the last one. */
+    val needsNewRecoveryCode: Boolean
     /** Who signed in, as the provider named them. */
     val person: String?
     val isConnected: Boolean
     val isOnlyDevice: Boolean
-    var problem: String?
+    val problem: String?
+    fun problemSeen()
 
     suspend fun signIn(provider: Provider)
     /** The person says the other device shows the same code. */

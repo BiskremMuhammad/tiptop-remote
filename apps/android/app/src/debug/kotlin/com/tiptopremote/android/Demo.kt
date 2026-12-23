@@ -40,7 +40,7 @@ object Demo {
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
-        if (mode != "empty") viewer.found(opener.nearby)
+        if (mode != "empty") viewer.found(opener.found)
         return AppModel(settings, DeviceArt(context), viewer, account, scope, null) { delay(600); true }
     }
 
@@ -55,16 +55,16 @@ object Demo {
 private class DemoOpener(private val mode: String, private val prompting: () -> Unit) : Opener {
     private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look)
     override var hosts = if (mode == "empty") emptyList() else listOf(host("a", "MacBook Air", "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
-    val nearby = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
+    val found = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
 
     override var hasPin = true; private set
     override suspend fun setPin(pin: String) { delay(700); hasPin = true }
     override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
 
-    override suspend fun open(address: String, port: Int, expected: ByteArray?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
-        val computer = nearby.first { it.port == port }
+    override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
+        val computer = nearby!!
         delay(300)
-        if (expected == null) {
+        if (host == null) {
             if (!prompts.confirmCode(computer.name, "482913")) throw EngineException.CodeRejected()
             prompting(); delay(1200)
             hosts = hosts + host(computer.id, computer.name, computer.look!!)

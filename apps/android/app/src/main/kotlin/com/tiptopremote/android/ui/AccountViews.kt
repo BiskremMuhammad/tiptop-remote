@@ -74,7 +74,7 @@ fun AccountCards(account: Account, signingIn: Boolean, close: () -> Unit) {
             Shown.Request -> RequestCard(account, account.request ?: return@AnimatedContent)
             Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code) { recovering = true }
             Shown.Recover -> RecoverCard(account) { recovering = false }
-            Shown.SignIn -> SignInCard(account) { close(); account.problem = null }
+            Shown.SignIn -> SignInCard(account) { close(); account.problemSeen() }
             Shown.Nothing -> {}
         }
     }
@@ -142,16 +142,15 @@ private fun RecoverCard(account: Account, back: () -> Unit) = Card("Enter your r
 }
 
 @Composable
-private fun RecoveryCodeCard(code: String, saved: () -> Unit) = Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this $thisDevice.") {
+private fun RecoveryCodeCard(groups: List<String>, saved: () -> Unit) = Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this $thisDevice.") {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     BackHandler {}   // it is shown only once, so not away by accident
-    val groups = code.chunked(5)
-    Column(Modifier.padding(vertical = 10.dp).clearAndSetSemantics { contentDescription = "Recovery code " + code.toList().joinToString(" ") }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.padding(vertical = 10.dp).clearAndSetSemantics { contentDescription = "Recovery code " + groups.joinToString(", ") { it.toList().joinToString(" ") } }, horizontalAlignment = Alignment.CenterHorizontally) {
         for (line in listOf(groups.take(3), groups.drop(3))) Text(line.joinToString("  "), size = Theme.title * 0.72f, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true)
     }
     MainButton("I saved it", action = saved)
-    LinkButton(if (copied) "Copied" else "Copy") { ClipboardSync.copySecret(context, code); copied = true }
+    LinkButton(if (copied) "Copied" else "Copy") { ClipboardSync.copySecret(context, groups.joinToString("-")); copied = true }
 }
 
 /** Another device is new, and this one can let it in. */
@@ -194,7 +193,7 @@ fun AccountRows(account: Account, signIn: () -> Unit, ask: (AccountQuestion) -> 
             LinkButton("Sign out") { ask(if (account.isOnlyDevice) AccountQuestion.Delete else AccountQuestion.SignOut) }
         }
         for (device in account.devices) SmallRow(device.name, status(device), if (device.isThis) null else "Remove") { ask(AccountQuestion.Remove(device)) }
-        SmallRow("Recovery code", button = "Make a new one") { scope.launch { account.newRecoveryCode() } }
+        SmallRow("Recovery code", if (account.needsNewRecoveryCode) "Not saved yet" else "", button = "Make a new one") { scope.launch { account.newRecoveryCode() } }
         if (!account.isOnlyDevice) SmallRow("", button = "Delete account…") { ask(AccountQuestion.Delete) }
     }
 }

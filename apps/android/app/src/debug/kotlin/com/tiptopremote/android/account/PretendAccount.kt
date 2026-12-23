@@ -19,11 +19,13 @@ class PretendAccount(scene: Scene) : Account {
         Device("phone", "iPhone", "ios", null, isThis = false, isOnline = false, isHosting = false, lastSeen = System.currentTimeMillis() - 7_200_000),
     )); private set
     override var request by mutableStateOf<Request?>(null); private set
-    override var recoveryCode by mutableStateOf<String?>(null); private set
+    override var recoveryCode by mutableStateOf<List<String>?>(null); private set
+    override val needsNewRecoveryCode = false
     override var person by mutableStateOf<String?>("you@example.com"); private set
     override val isConnected = true
     override val isOnlyDevice get() = devices.size == 1
-    override var problem by mutableStateOf<String?>(null)
+    override val problem: String? = null
+    override fun problemSeen() {}
 
     init {
         when (scene) {
@@ -53,5 +55,5 @@ class PretendAccount(scene: Scene) : Account {
     override fun resume() {}
     override fun pause() {}
 
-    private companion object { const val CODE = "402917"; const val RECOVERY = "7K2QX9MDT4HVB3NCRW8ZPF6JA" }
+    private companion object { const val CODE = "402917"; val RECOVERY = listOf("7K2QX", "9MDT4", "HVB3N", "CRW8Z", "PF6JA") }
 }

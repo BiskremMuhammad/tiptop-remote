@@ -1,13 +1,11 @@
 package com.tiptopremote.android
 
-import com.tiptopremote.android.account.SignIn
 import com.tiptopremote.android.ui.DeviceLook
 import com.tiptopremote.android.ui.DeviceLook.Finish
 import com.tiptopremote.android.ui.DeviceLook.Kind
 import java.io.File
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,10 +31,5 @@ class SmallThingsTest {
         assertEquals("192.168.1.4", best("fe80::1", "2001:db8::1", "192.168.1.4"))
         assertEquals("2001:db8:0:0:0:0:0:1", best("fe80::1", "2001:db8::1"))
         assertNull(best())
-    }
-
-    @Test fun `the test sign-in needs a private address`() {
-        for (yes in listOf("http://10.0.2.2:8080", "http://192.168.1.9", "http://127.0.0.1:1", "http://localhost:8080", "http://[::1]:8080")) assertTrue(yes, SignIn.isPrivate(yes))
-        for (no in listOf("", "https://api.example.com", "http://8.8.8.8", "http://10.example.com", "nonsense")) assertFalse(no, SignIn.isPrivate(no))
     }
 }

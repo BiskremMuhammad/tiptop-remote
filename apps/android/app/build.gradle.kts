@@ -93,7 +93,11 @@ abstract class BuildEngine : CargoTask() {
             environment("CARGO_PROFILE_RELEASE_LTO", "thin")
             for (triple in targets.get().values) {
                 val name = "CARGO_TARGET_" + triple.uppercase().replace('-', '_')
-                environment("${name}_LINKER", tools.resolve("$triple${minSdk.get()}-clang").path)
+                val clang = tools.resolve("$triple${minSdk.get()}-clang").path
+                environment("${name}_LINKER", clang)
+                // The library behind TLS is partly in C.
+                environment("CC_$triple", clang)
+                environment("AR_$triple", tools.resolve("llvm-ar").path)
                 // Newer phones use memory pages of 16 KB.
                 environment("${name}_RUSTFLAGS", "-Clink-arg=-Wl,-z,max-page-size=16384")
             }
