@@ -52,7 +52,8 @@ impl Drop for Screenshot {
 pub fn can_make(codec: &str) -> bool {
     let list = |kind| {
         format(codec).is_some_and(|format| {
-            find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind).is_ok_and(|found| !found.is_empty())
+            find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind)
+                .is_ok_and(|found| !found.is_empty())
         })
     };
     // Only H.264 is worth making on the processor.
@@ -71,7 +72,11 @@ unsafe impl Send for ScreenEncoder {}
 
 impl ScreenEncoder {
     pub fn new(gpu: Arc<Gpu>, codec: &'static str) -> Self {
-        Self { gpu, codec, running: None }
+        Self {
+            gpu,
+            codec,
+            running: None,
+        }
     }
 }
 
@@ -79,7 +84,11 @@ impl Encoder for ScreenEncoder {
     type Picture = Screenshot;
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        if self.running.as_ref().is_none_or(|running| running.source != picture.size) {
+        if self
+            .running
+            .as_ref()
+            .is_none_or(|running| running.source != picture.size)
+        {
             self.running = None;
             self.running = Running::new(&self.gpu, self.codec, picture.size).ok();
         }
@@ -97,7 +106,9 @@ fn fit(codec: &str, (width, height): (u32, u32)) -> (u32, u32) {
     let scale = if codec == "hevc" {
         1.0
     } else {
-        (4096.0 / f64::from(width)).min(2304.0 / f64::from(height)).min(1.0)
+        (4096.0 / f64::from(width))
+            .min(2304.0 / f64::from(height))
+            .min(1.0)
     };
     let side = |side: u32| ((f64::from(side) * scale) as u32 & !1).max(2);
     (side(width), side(height))
@@ -122,8 +133,17 @@ struct Running {
 
 /// What the screen is drawn into. An encoder on the graphics card reads both planes from there.
 enum Planes {
-    Card { texture: ID3D11Texture2D, luma: ID3D11RenderTargetView, chroma: ID3D11RenderTargetView },
-    Memory { textures: [ID3D11Texture2D; 2], readable: [ID3D11Texture2D; 2], luma: ID3D11RenderTargetView, chroma: ID3D11RenderTargetView },
+    Card {
+        texture: ID3D11Texture2D,
+        luma: ID3D11RenderTargetView,
+        chroma: ID3D11RenderTargetView,
+    },
+    Memory {
+        textures: [ID3D11Texture2D; 2],
+        readable: [ID3D11Texture2D; 2],
+        luma: ID3D11RenderTargetView,
+        chroma: ID3D11RenderTargetView,
+    },
 }
 
 impl Planes {
@@ -137,8 +157,16 @@ impl Planes {
     }
 
     fn in_memory(gpu: &Gpu, (width, height): (u32, u32)) -> Result<Self> {
-        let luma = gpu.texture((width, height), DXGI_FORMAT_R8_UNORM, D3D11_BIND_RENDER_TARGET)?;
-        let chroma = gpu.texture((width / 2, height / 2), DXGI_FORMAT_R8G8_UNORM, D3D11_BIND_RENDER_TARGET)?;
+        let luma = gpu.texture(
+            (width, height),
+            DXGI_FORMAT_R8_UNORM,
+            D3D11_BIND_RENDER_TARGET,
+        )?;
+        let chroma = gpu.texture(
+            (width / 2, height / 2),
+            DXGI_FORMAT_R8G8_UNORM,
+            D3D11_BIND_RENDER_TARGET,
+        )?;
         Ok(Self::Memory {
             readable: [gpu.readable(&luma)?, gpu.readable(&chroma)?],
             luma: gpu.target(&luma, DXGI_FORMAT_R8_UNORM)?,
@@ -157,7 +185,11 @@ impl Running {
             if hardware && gpu.manager.is_none() || !hardware && codec != "h264" {
                 continue;
             }
-            let kind = if hardware { MFT_ENUM_FLAG_HARDWARE } else { MFT_ENUM_FLAG_SYNCMFT };
+            let kind = if hardware {
+                MFT_ENUM_FLAG_HARDWARE
+            } else {
+                MFT_ENUM_FLAG_SYNCMFT
+            };
             for activate in find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind)? {
                 // A PC can have two graphics cards. The encoder of the other one says no here.
                 match Self::start(gpu, &activate, hardware, codec, format, source) {
@@ -169,7 +201,14 @@ impl Running {
         Err(last)
     }
 
-    fn start(gpu: &Gpu, activate: &IMFActivate, hardware: bool, codec: &'static str, format: GUID, source: (u32, u32)) -> Result<Self> {
+    fn start(
+        gpu: &Gpu,
+        activate: &IMFActivate,
+        hardware: bool,
+        codec: &'static str,
+        format: GUID,
+        source: (u32, u32),
+    ) -> Result<Self> {
         let size = fit(codec, source);
         unsafe {
             let transform: IMFTransform = activate.ActivateObject()?;
@@ -183,7 +222,8 @@ impl Running {
             }
             let planes = match &gpu.manager {
                 Some(manager) if hardware => {
-                    transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+                    transform
+                        .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
                     Planes::on_card(gpu, size)?
                 }
                 _ => Planes::in_memory(gpu, size)?,
@@ -193,10 +233,19 @@ impl Running {
             if let Ok(options) = transform.cast::<ICodecAPI>() {
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
-                    (&CODECAPI_AVEncCommonRateControlMode, VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32)),
-                    (&CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(BITS_PER_SECOND)),
+                    (
+                        &CODECAPI_AVEncCommonRateControlMode,
+                        VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
+                    ),
+                    (
+                        &CODECAPI_AVEncCommonMeanBitRate,
+                        VARIANT::from(BITS_PER_SECOND),
+                    ),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
-                    (&CODECAPI_AVEncMPVGOPSize, VARIANT::from(PICTURES_PER_KEYFRAME)),
+                    (
+                        &CODECAPI_AVEncMPVGOPSize,
+                        VARIANT::from(PICTURES_PER_KEYFRAME),
+                    ),
                 ] {
                     let _ = options.SetValue(option, &value);
                 }
@@ -205,7 +254,11 @@ impl Running {
             let output = MFCreateMediaType()?;
             describe(&output, &format, size)?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, BITS_PER_SECOND)?;
-            let profile = if codec == "h264" { eAVEncH264VProfile_High.0 } else { eAVEncH265VProfile_Main_420_8.0 };
+            let profile = if codec == "h264" {
+                eAVEncH264VProfile_High.0
+            } else {
+                eAVEncH265VProfile_Main_420_8.0
+            };
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile as u32)?;
             transform.SetOutputType(0, &output, 0)?;
             let input = MFCreateMediaType()?;
@@ -227,12 +280,20 @@ impl Running {
                 sets: Vec::new(),
                 time: 0,
                 room: info.cbSize.max(size.0 * size.1 * 3 / 2),
-                provides: info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32 != 0,
+                provides: info.dwFlags
+                    & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0
+                        | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32
+                    != 0,
             })
         }
     }
 
-    fn encode(&mut self, gpu: &Gpu, picture: &Screenshot, keyframe: bool) -> Result<Option<EncodedPicture>> {
+    fn encode(
+        &mut self,
+        gpu: &Gpu,
+        picture: &Screenshot,
+        keyframe: bool,
+    ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(gpu, picture)?;
             sample.SetSampleTime(self.time)?;
@@ -267,7 +328,12 @@ impl Running {
     unsafe fn wait(&mut self, done: impl Fn(&Self) -> bool) -> Result<bool> {
         let start = Instant::now();
         while !done(self) {
-            let event = unsafe { self.events.as_ref().expect("only asked then").GetEvent(MF_EVENT_FLAG_NO_WAIT) };
+            let event = unsafe {
+                self.events
+                    .as_ref()
+                    .expect("only asked then")
+                    .GetEvent(MF_EVENT_FLAG_NO_WAIT)
+            };
             match event {
                 Ok(event) => match MF_EVENT_TYPE(unsafe { event.GetType()? } as i32) {
                     METransformNeedInput => self.wanted += 1,
@@ -292,13 +358,23 @@ impl Running {
         unsafe {
             let sample = MFCreateSample()?;
             match &self.planes {
-                Planes::Card { texture, luma, chroma } => {
+                Planes::Card {
+                    texture,
+                    luma,
+                    chroma,
+                } => {
                     gpu.split(&screen, luma, chroma, self.size);
-                    let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
+                    let buffer =
+                        MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
                     buffer.SetCurrentLength(self.size.0 * self.size.1 * 3 / 2)?;
                     sample.AddBuffer(&buffer)?;
                 }
-                Planes::Memory { textures, readable, luma, chroma } => {
+                Planes::Memory {
+                    textures,
+                    readable,
+                    luma,
+                    chroma,
+                } => {
                     gpu.split(&screen, luma, chroma, self.size);
                     let (width, height) = (self.size.0 as usize, self.size.1 as usize);
                     let buffer = MFCreateMemoryBuffer((width * height * 3 / 2) as u32)?;
@@ -306,9 +382,15 @@ impl Running {
                     buffer.Lock(&mut place, None, None)?;
                     let all = std::slice::from_raw_parts_mut(place, width * height * 3 / 2);
                     let (first, second) = all.split_at_mut(width * height);
-                    let copied = [first, second].into_iter().enumerate().try_for_each(|(i, plane)| {
-                        gpu.read(&textures[i], &readable[i], |y, row| plane[y * width..][..width].copy_from_slice(&row[..width]))
-                    });
+                    let copied =
+                        [first, second]
+                            .into_iter()
+                            .enumerate()
+                            .try_for_each(|(i, plane)| {
+                                gpu.read(&textures[i], &readable[i], |y, row| {
+                                    plane[y * width..][..width].copy_from_slice(&row[..width])
+                                })
+                            });
                     buffer.Unlock()?;
                     copied?;
                     buffer.SetCurrentLength((width * height * 3 / 2) as u32)?;
@@ -329,7 +411,10 @@ impl Running {
                     sample.AddBuffer(&MFCreateMemoryBuffer(self.room)?)?;
                     Some(sample)
                 };
-                let mut data = [MFT_OUTPUT_DATA_BUFFER { pSample: ManuallyDrop::new(own), ..Default::default() }];
+                let mut data = [MFT_OUTPUT_DATA_BUFFER {
+                    pSample: ManuallyDrop::new(own),
+                    ..Default::default()
+                }];
                 let result = self.transform.ProcessOutput(0, &mut data, &mut 0);
                 let [data] = data;
                 drop(ManuallyDrop::into_inner(data.pEvents));
@@ -384,8 +469,11 @@ impl Running {
 
     fn announced(&self) -> Vec<Vec<u8>> {
         unsafe {
-            let Ok(kind) = self.transform.GetOutputCurrentType(0) else { return Vec::new() };
-            let mut bytes = vec![0; kind.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).unwrap_or(0) as usize];
+            let Ok(kind) = self.transform.GetOutputCurrentType(0) else {
+                return Vec::new();
+            };
+            let mut bytes =
+                vec![0; kind.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).unwrap_or(0) as usize];
             match kind.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut bytes, None) {
                 Ok(()) => Pieces::of(self.codec, &bytes).sets,
                 Err(_) => Vec::new(),
@@ -398,7 +486,9 @@ impl Drop for Running {
     fn drop(&mut self) {
         unsafe {
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-            let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            let _ = self
+                .transform
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
             if let Ok(closing) = self.transform.cast::<IMFShutdown>() {
                 let _ = closing.Shutdown();
             }
@@ -433,7 +523,11 @@ struct Pieces {
 
 impl Pieces {
     fn of(codec: &str, stream: &[u8]) -> Self {
-        let mut found = Self { is_keyframe: false, sets: Vec::new(), data: Vec::with_capacity(stream.len()) };
+        let mut found = Self {
+            is_keyframe: false,
+            sets: Vec::new(),
+            data: Vec::with_capacity(stream.len()),
+        };
         for unit in units(stream) {
             let (is_set, is_key, is_marker) = if codec == "h264" {
                 let kind = unit[0] & 0x1F;
@@ -446,7 +540,9 @@ impl Pieces {
                 found.sets.push(unit.to_vec());
             } else if !is_marker {
                 found.is_keyframe |= is_key;
-                found.data.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                found
+                    .data
+                    .extend_from_slice(&(unit.len() as u32).to_be_bytes());
                 found.data.extend_from_slice(unit);
             }
         }
@@ -496,7 +592,10 @@ mod tests {
         let pieces = Pieces::of("h264", &stream);
         assert!(pieces.is_keyframe);
         assert_eq!(pieces.sets, [vec![0x67, 1, 2], vec![0x68, 3]]);
-        assert_eq!(pieces.data, [0, 0, 0, 6, 0x65, 4, 0, 0, 3, 5, 0, 0, 0, 2, 0x65, 6]);
+        assert_eq!(
+            pieces.data,
+            [0, 0, 0, 6, 0x65, 4, 0, 0, 3, 5, 0, 0, 0, 2, 0x65, 6]
+        );
         assert!(!Pieces::of("h264", &[0, 0, 1, 0x41, 9]).is_keyframe);
         assert!(units(&[0, 0, 1]).is_empty() && units(b"").is_empty());
     }

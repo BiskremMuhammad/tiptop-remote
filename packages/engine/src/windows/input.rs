@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::*,
     WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+        SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     },
 };
 
@@ -44,7 +44,10 @@ impl Injector {
         })
     }
 
-    fn posting(clipboard: impl Fn(String) + Send + 'static, post: impl Fn(&[INPUT]) + Send + 'static) -> Self {
+    fn posting(
+        clipboard: impl Fn(String) + Send + 'static,
+        post: impl Fn(&[INPUT]) + Send + 'static,
+    ) -> Self {
         Self {
             keys: BTreeSet::new(),
             buttons: BTreeSet::new(),
@@ -97,7 +100,11 @@ impl HostInput for Injector {
             return;
         }
         // A line is a third of a notch, and about 27 pixels.
-        let unit = if scroll.precise { NOTCH / 80.0 } else { NOTCH / 3.0 };
+        let unit = if scroll.precise {
+            NOTCH / 80.0
+        } else {
+            NOTCH / 3.0
+        };
         let bounded = |value: f64| (value * unit).clamp(-100_000.0, 100_000.0);
         // Events carry whole units; keep the fraction so slow scrolling still moves. Sideways, Windows counts the other way.
         self.rest.0 -= bounded(scroll.dx);
@@ -208,8 +215,18 @@ fn at(x: f64, y: f64, flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
         (pixel * 65536.0 / all.max(1.0)).ceil() as i32
     };
     mouse(
-        place(x, size(SM_CXSCREEN), size(SM_XVIRTUALSCREEN), size(SM_CXVIRTUALSCREEN)),
-        place(y, size(SM_CYSCREEN), size(SM_YVIRTUALSCREEN), size(SM_CYVIRTUALSCREEN)),
+        place(
+            x,
+            size(SM_CXSCREEN),
+            size(SM_XVIRTUALSCREEN),
+            size(SM_CXVIRTUALSCREEN),
+        ),
+        place(
+            y,
+            size(SM_CYSCREEN),
+            size(SM_YVIRTUALSCREEN),
+            size(SM_CYVIRTUALSCREEN),
+        ),
         flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
         data,
     )
@@ -243,21 +260,33 @@ mod tests {
         let injector = Injector::posting(
             |_| {},
             move |events| {
-                own.lock().unwrap().extend(events.iter().map(|event| unsafe {
-                    if event.r#type == INPUT_KEYBOARD {
-                        let key = event.Anonymous.ki;
-                        i64::from(key.wScan) * if key.dwFlags.contains(KEYEVENTF_KEYUP) { -1 } else { 1 }
-                    } else {
-                        i64::from(event.Anonymous.mi.dwFlags.0) << 16
-                    }
-                }));
+                own.lock()
+                    .unwrap()
+                    .extend(events.iter().map(|event| unsafe {
+                        if event.r#type == INPUT_KEYBOARD {
+                            let key = event.Anonymous.ki;
+                            i64::from(key.wScan)
+                                * if key.dwFlags.contains(KEYEVENTF_KEYUP) {
+                                    -1
+                                } else {
+                                    1
+                                }
+                        } else {
+                            i64::from(event.Anonymous.mi.dwFlags.0) << 16
+                        }
+                    }));
             },
         );
         (injector, seen)
     }
 
     fn press(usage: u16, down: bool, modifiers: u8) -> Key {
-        Key { usage, down, is_repeat: false, modifiers }
+        Key {
+            usage,
+            down,
+            is_repeat: false,
+            modifiers,
+        }
     }
 
     #[test]
@@ -265,10 +294,20 @@ mod tests {
         let (mut injector, seen) = watched();
         injector.key(press(0xE1, true, 1));
         injector.key(press(0x04, true, 1));
-        injector.button(Button { x: 0.5, y: 0.5, button: 0, down: true, clicks: 1, modifiers: 1 });
+        injector.button(Button {
+            x: 0.5,
+            y: 0.5,
+            button: 0,
+            down: true,
+            clicks: 1,
+            modifiers: 1,
+        });
         seen.lock().unwrap().clear();
         injector.release_all();
-        assert_eq!(*seen.lock().unwrap(), [-0x1E, -0x2A, i64::from(MOUSEEVENTF_LEFTUP.0) << 16]);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [-0x1E, -0x2A, i64::from(MOUSEEVENTF_LEFTUP.0) << 16]
+        );
         injector.release_all();
         injector.key(press(0x04, false, 0));
         assert_eq!(seen.lock().unwrap().len(), 3);
@@ -290,10 +329,20 @@ mod tests {
     fn slow_scrolling_still_moves() {
         let (mut injector, seen) = watched();
         for _ in 0..10 {
-            injector.scroll(Scroll { dx: 0.0, dy: 0.1, precise: true, modifiers: 0 });
+            injector.scroll(Scroll {
+                dx: 0.0,
+                dy: 0.1,
+                precise: true,
+                modifiers: 0,
+            });
         }
         assert_eq!(seen.lock().unwrap().len(), 1);
-        injector.scroll(Scroll { dx: f64::NAN, dy: 1.0, precise: true, modifiers: 0 });
+        injector.scroll(Scroll {
+            dx: f64::NAN,
+            dy: 1.0,
+            precise: true,
+            modifiers: 0,
+        });
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 }

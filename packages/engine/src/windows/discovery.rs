@@ -77,7 +77,11 @@ impl Drop for Browser {
     }
 }
 
-unsafe extern "system" fn on_found(status: u32, context: *const c_void, records: *const DNS_RECORDW) {
+unsafe extern "system" fn on_found(
+    status: u32,
+    context: *const c_void,
+    records: *const DNS_RECORDW,
+) {
     let seen = unsafe { &*(context as *const Seen) };
     if status == 0 {
         let news = unsafe { read(records) };
@@ -108,9 +112,14 @@ unsafe fn read(records: *const DNS_RECORDW) -> Vec<(String, Option<Nearby>)> {
         let name = text(record.pName);
         unsafe {
             match DNS_TYPE(record.wType) {
-                DNS_TYPE_PTR if record.dwTtl == 0 => services.push((text(record.Data.PTR.pNameHost), None)),
+                DNS_TYPE_PTR if record.dwTtl == 0 => {
+                    services.push((text(record.Data.PTR.pNameHost), None))
+                }
                 DNS_TYPE_SRV if record.dwTtl == 0 => services.push((name, None)),
-                DNS_TYPE_SRV => services.push((name, Some((text(record.Data.SRV.pNameTarget), record.Data.SRV.wPort)))),
+                DNS_TYPE_SRV => services.push((
+                    name,
+                    Some((text(record.Data.SRV.pNameTarget), record.Data.SRV.wPort)),
+                )),
                 DNS_TYPE_TEXT => {
                     let list = &raw const record.Data.TXT;
                     let first = (&raw const (*list).pStringArray).cast::<PWSTR>();
@@ -140,11 +149,17 @@ unsafe fn read(records: *const DNS_RECORDW) -> Vec<(String, Option<Nearby>)> {
             };
             let pairs = texts.get(&service)?;
             // The instance is the part before the type. Dots and spaces in it come as they are, or behind a backslash.
-            let name = service.split("._tiptop.").next()?.replace("\\032", " ").replace('\\', "");
+            let name = service
+                .split("._tiptop.")
+                .next()?
+                .replace("\\032", " ")
+                .replace('\\', "");
             let computer = Nearby {
                 id: pairs.get("id")?.to_lowercase(),
                 name: crate::peers::device_name(&name),
-                look: pairs.get("look").map(|look| look.chars().take(24).collect()),
+                look: pairs
+                    .get("look")
+                    .map(|look| look.chars().take(24).collect()),
                 address: addresses.get(&host).map_or(host, Ipv4Addr::to_string),
                 port,
             };
@@ -154,7 +169,11 @@ unsafe fn read(records: *const DNS_RECORDW) -> Vec<(String, Option<Nearby>)> {
 }
 
 fn text(from: PWSTR) -> String {
-    if from.is_null() { String::new() } else { unsafe { from.to_string() }.unwrap_or_default() }
+    if from.is_null() {
+        String::new()
+    } else {
+        unsafe { from.to_string() }.unwrap_or_default()
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -175,9 +194,23 @@ impl Announcement {
         let service = HSTRING::from(format!("{}._tiptop._tcp.local", name.replace('.', " ")));
         let host = HSTRING::from(format!("{}.local", computer()?));
         let values = [HSTRING::from(id), HSTRING::from(look)];
-        let (keys, values) = ([w!("id"), w!("look")], values.each_ref().map(|value| PCWSTR(value.as_ptr())));
+        let (keys, values) = (
+            [w!("id"), w!("look")],
+            values.each_ref().map(|value| PCWSTR(value.as_ptr())),
+        );
         let instance = unsafe {
-            DnsServiceConstructInstance(&service, &host, None, None, port, 0, 0, 2, keys.as_ptr(), values.as_ptr())
+            DnsServiceConstructInstance(
+                &service,
+                &host,
+                None,
+                None,
+                port,
+                0,
+                0,
+                2,
+                keys.as_ptr(),
+                values.as_ptr(),
+            )
         };
         if instance.is_null() {
             return None;
@@ -188,7 +221,11 @@ impl Announcement {
     }
 
     fn request(&self) -> DNS_SERVICE_REGISTER_REQUEST {
-        unsafe extern "system" fn done(_: u32, _: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
+        unsafe extern "system" fn done(
+            _: u32,
+            _: *const c_void,
+            instance: *const DNS_SERVICE_INSTANCE,
+        ) {
             if !instance.is_null() {
                 unsafe { DnsServiceFreeInstance(instance) };
             }
@@ -211,7 +248,14 @@ impl Drop for Announcement {
 
 fn computer() -> Option<String> {
     let (mut name, mut size) = ([0u16; 256], 256);
-    unsafe { GetComputerNameExW(ComputerNameDnsHostname, Some(PWSTR(name.as_mut_ptr())), &mut size) }.ok()?;
+    unsafe {
+        GetComputerNameExW(
+            ComputerNameDnsHostname,
+            Some(PWSTR(name.as_mut_ptr())),
+            &mut size,
+        )
+    }
+    .ok()?;
     String::from_utf16(&name[..size as usize]).ok()
 }
 
@@ -242,9 +286,15 @@ mod tests {
             }
             panic!("expected {there}, last heard {last:?}")
         };
-        let found = wait(true).into_iter().find(|computer| computer.id == id).unwrap();
+        let found = wait(true)
+            .into_iter()
+            .find(|computer| computer.id == id)
+            .unwrap();
         println!("{found:?}");
-        assert_eq!((found.name.as_str(), found.look.as_deref(), found.port), ("Office PC", Some("tower-classic"), 47110));
+        assert_eq!(
+            (found.name.as_str(), found.look.as_deref(), found.port),
+            ("Office PC", Some("tower-classic"), 47110)
+        );
         drop(announced);
         wait(false);
         drop(browser);

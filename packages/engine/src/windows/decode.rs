@@ -21,7 +21,15 @@ pub fn format(codec: &str) -> Option<GUID> {
 
 /// Whether this PC can show it. Looks it up in Windows' list, so it is quick.
 pub fn can_show(codec: &str) -> bool {
-    format(codec).is_some_and(|format| find(MFT_CATEGORY_VIDEO_DECODER, Some(format), None, MFT_ENUM_FLAG_SYNCMFT).is_ok_and(|found| !found.is_empty()))
+    format(codec).is_some_and(|format| {
+        find(
+            MFT_CATEGORY_VIDEO_DECODER,
+            Some(format),
+            None,
+            MFT_ENUM_FLAG_SYNCMFT,
+        )
+        .is_ok_and(|found| !found.is_empty())
+    })
 }
 
 /// Windows' codecs for a format, the best first.
@@ -236,7 +244,10 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        let _ = unsafe { self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0) };
+        let _ = unsafe {
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0)
+        };
     }
 }
 
@@ -260,7 +271,8 @@ impl Output {
             let planes = match self.planes.take() {
                 Some(planes) if planes.textures.len() == 1 => planes,
                 _ => {
-                    let copy = gpu.texture(self.size, DXGI_FORMAT_NV12, D3D11_BIND_SHADER_RESOURCE)?;
+                    let copy =
+                        gpu.texture(self.size, DXGI_FORMAT_NV12, D3D11_BIND_SHADER_RESOURCE)?;
                     Planes {
                         views: [
                             gpu.source(&copy, DXGI_FORMAT_R8_UNORM)?,
@@ -270,8 +282,16 @@ impl Output {
                     }
                 }
             };
-            gpu.context
-                .CopySubresourceRegion(&planes.textures[0], 0, 0, 0, 0, &texture, slice, None);
+            gpu.context.CopySubresourceRegion(
+                &planes.textures[0],
+                0,
+                0,
+                0,
+                0,
+                &texture,
+                slice,
+                None,
+            );
             self.planes = Some(planes);
         }
         Ok(())
@@ -283,8 +303,13 @@ impl Output {
         let planes = match self.planes.take() {
             Some(planes) => planes,
             None => {
-                let luma = gpu.texture(self.size, DXGI_FORMAT_R8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
-                let chroma = gpu.texture((width / 2, height / 2), DXGI_FORMAT_R8G8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+                let luma =
+                    gpu.texture(self.size, DXGI_FORMAT_R8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+                let chroma = gpu.texture(
+                    (width / 2, height / 2),
+                    DXGI_FORMAT_R8G8_UNORM,
+                    D3D11_BIND_SHADER_RESOURCE,
+                )?;
                 Planes {
                     views: [
                         gpu.source(&luma, DXGI_FORMAT_R8_UNORM)?,
@@ -302,12 +327,22 @@ impl Output {
             if fits {
                 gpu.context
                     .UpdateSubresource(&planes.textures[0], 0, None, data.cast(), width, 0);
-                gpu.context
-                    .UpdateSubresource(&planes.textures[1], 0, None, data.add(all).cast(), width, 0);
+                gpu.context.UpdateSubresource(
+                    &planes.textures[1],
+                    0,
+                    None,
+                    data.add(all).cast(),
+                    width,
+                    0,
+                );
             }
             buffer.Unlock()?;
             self.planes = Some(planes);
-            if fits { Ok(()) } else { Err(MF_E_BUFFERTOOSMALL.into()) }
+            if fits {
+                Ok(())
+            } else {
+                Err(MF_E_BUFFERTOOSMALL.into())
+            }
         }
     }
 }

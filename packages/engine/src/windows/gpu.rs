@@ -200,10 +200,7 @@ impl Gpu {
             self.context
                 .Map(readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             for y in 0..description.Height as usize {
-                let start = mapped
-                    .pData
-                    .cast::<u8>()
-                    .add(y * mapped.RowPitch as usize);
+                let start = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
                 row(
                     y,
                     std::slice::from_raw_parts(start, mapped.RowPitch as usize),
@@ -279,11 +276,17 @@ impl Gpu {
         unsafe {
             self.context
                 .UpdateSubresource(&self.setup, 0, None, setup.as_ptr().cast(), 0, 0);
-            self.context.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]);
+            self.context
+                .ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]);
             self.context
                 .PSSetConstantBuffers(0, Some(&[Some(self.setup.clone())]));
         }
-        self.draw(&self.show, &planes.each_ref().map(|plane| Some(plane.clone())), target, place);
+        self.draw(
+            &self.show,
+            &planes.each_ref().map(|plane| Some(plane.clone())),
+            target,
+            place,
+        );
     }
 
     /// Turns a screen into the two planes a video encoder takes, scaling it on the way.

@@ -163,7 +163,13 @@ impl Target {
         if !down {
             self.held.remove(&usage);
         }
-        let change = |usage| if self.alt_is_command { swap(usage) } else { usage };
+        let change = |usage| {
+            if self.alt_is_command {
+                swap(usage)
+            } else {
+                usage
+            }
+        };
         let modifiers = self.held.iter().fold(
             if caps_lock { modifier::CAPS_LOCK } else { 0 },
             |sum, held| {

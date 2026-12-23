@@ -68,7 +68,10 @@ impl Glass {
                     Width: shape.width.max(1),
                     Height: shape.height.max(1),
                     Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: 2,
                     Scaling: DXGI_SCALING_STRETCH,
@@ -206,16 +209,24 @@ fn buffer(glass: &Glass, shape: Shape) -> Result<ID3D11RenderTargetView> {
                 _22: 1.0 / shape.scale,
                 ..Default::default()
             })?;
-        glass.gpu.target(&glass.chain.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)
+        glass
+            .gpu
+            .target(&glass.chain.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)
     }
 }
 
 /// As big as fits, in the middle: x, y, width, height.
 pub fn place(picture: (u32, u32), room: (u32, u32)) -> [f32; 4] {
-    let [w, h, all_w, all_h] = [picture.0, picture.1, room.0, room.1].map(|side| side.max(1) as f32);
+    let [w, h, all_w, all_h] =
+        [picture.0, picture.1, room.0, room.1].map(|side| side.max(1) as f32);
     let scale = (all_w / w).min(all_h / h);
     let (width, height) = ((w * scale).round(), (h * scale).round());
-    [((all_w - width) / 2.0).round(), ((all_h - height) / 2.0).round(), width, height]
+    [
+        ((all_w - width) / 2.0).round(),
+        ((all_h - height) / 2.0).round(),
+        width,
+        height,
+    ]
 }
 
 #[cfg(test)]
@@ -254,17 +265,26 @@ mod tests {
         let gpu = Arc::new(Gpu::new(None).unwrap());
         let size = (1280, 720);
         let screen = gpu
-            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+            .texture(
+                size,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+            )
             .unwrap();
         let target = gpu.target(&screen, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
-        let result = gpu.texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET).unwrap();
+        let result = gpu
+            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET)
+            .unwrap();
         let shown = gpu.target(&result, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
         let pool = Arc::new(Mutex::new(Vec::new()));
         let mut encoder = ScreenEncoder::new(gpu.clone(), codec);
         let mut decoder: Option<Decoder> = None;
 
         // A warm brown, then others, so that one picture can't pass for another.
-        for (i, colour) in [[0.60, 0.35, 0.20], [0.20, 0.35, 0.60], [0.95, 0.90, 0.85]].iter().enumerate() {
+        for (i, colour) in [[0.60, 0.35, 0.20], [0.20, 0.35, 0.60], [0.95, 0.90, 0.85]]
+            .iter()
+            .enumerate()
+        {
             let [r, g, b] = *colour;
             unsafe { gpu.context.ClearRenderTargetView(&target, &[r, g, b, 1.0]) };
             let picture = encoder
@@ -272,7 +292,11 @@ mod tests {
                 .expect("the encoder must answer each picture at once");
             assert_eq!(picture.is_keyframe, i == 0);
             // As the viewer's half of the engine hands it over: start codes instead of lengths.
-            let mut data = if i == 0 { picture.config.annex_b() } else { Vec::new() };
+            let mut data = if i == 0 {
+                picture.config.annex_b()
+            } else {
+                Vec::new()
+            };
             let mut rest = &picture.data[..];
             while let Some((length, after)) = rest.split_first_chunk::<4>() {
                 let (unit, after) = after.split_at(u32::from_be_bytes(*length) as usize);
@@ -281,16 +305,31 @@ mod tests {
                 rest = after;
             }
             let decoder = decoder.get_or_insert_with(|| {
-                Decoder::new(&gpu, &picture.config.codec, (picture.config.width, picture.config.height)).unwrap()
+                Decoder::new(
+                    &gpu,
+                    &picture.config.codec,
+                    (picture.config.width, picture.config.height),
+                )
+                .unwrap()
             });
             let decoded = decoder
                 .decode(&gpu, &data)
                 .unwrap()
                 .expect("the decoder must show each picture at once");
-            gpu.show(decoded.planes, decoded.size, size, &shown, [0.0, 0.0, 1280.0, 720.0]);
+            gpu.show(
+                decoded.planes,
+                decoded.size,
+                size,
+                &shown,
+                [0.0, 0.0, 1280.0, 720.0],
+            );
             let seen = middle(&gpu, &result, size);
             for (seen, wanted) in seen.iter().zip([b, g, r]) {
-                assert!((f32::from(*seen) - wanted * 255.0).abs() < 6.0, "{codec} picture {i}: {seen} instead of {}", wanted * 255.0);
+                assert!(
+                    (f32::from(*seen) - wanted * 255.0).abs() < 6.0,
+                    "{codec} picture {i}: {seen} instead of {}",
+                    wanted * 255.0
+                );
             }
         }
     }
@@ -298,14 +337,21 @@ mod tests {
     #[test]
     fn h264_shows_what_was_on_the_screen() {
         start_media().unwrap();
-        assert!(can_make("h264") && can_show("h264"), "every Windows PC must be able to");
+        assert!(
+            can_make("h264") && can_show("h264"),
+            "every Windows PC must be able to"
+        );
         round_trip("h264");
     }
 
     #[test]
     fn hevc_too_where_this_pc_can() {
         start_media().unwrap();
-        println!("HEVC here: make {}, show {}", can_make("hevc"), can_show("hevc"));
+        println!(
+            "HEVC here: make {}, show {}",
+            can_make("hevc"),
+            can_show("hevc")
+        );
         if can_make("hevc") && can_show("hevc") {
             round_trip("hevc");
         }
@@ -326,10 +372,14 @@ mod tests {
             let _ = send.send(picture);
         })
         .unwrap();
-        let picture = taken.recv_timeout(Duration::from_secs(5)).expect("a first picture of a still screen");
+        let picture = taken
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a first picture of a still screen");
         println!("The screen is {:?}", picture.size);
         assert!(picture.size.0 >= 640 && picture.size.1 >= 480);
-        let encoded = ScreenEncoder::new(gpu, "h264").encode(&picture, true).unwrap();
+        let encoded = ScreenEncoder::new(gpu, "h264")
+            .encode(&picture, true)
+            .unwrap();
         assert!(encoded.is_keyframe && encoded.config.parameter_sets.len() >= 2);
         drop(capture);
     }

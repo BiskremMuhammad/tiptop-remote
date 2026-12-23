@@ -186,9 +186,9 @@ impl Key {
             )
         }
         .map_err(|error| failed("The security chip didn't sign", error))?;
-        (size == 64)
-            .then_some(signature)
-            .ok_or(failed_because("The security chip made an unknown signature"))
+        (size == 64).then_some(signature).ok_or(failed_because(
+            "The security chip made an unknown signature",
+        ))
     }
 
     /// X9.63 from `magic u32 | size u32 | x | y`.
@@ -215,8 +215,17 @@ impl Key {
     /// RSA, 2048 bits.
     fn lock(&self, secret: &[u8]) -> Result<Vec<u8>> {
         let (mut locked, mut size) = (vec![0; 256], 0);
-        unsafe { NCryptEncrypt(self.0, Some(secret), None, Some(&mut locked), &mut size, PKCS1) }
-            .map_err(|error| failed("Windows can't encrypt", error))?;
+        unsafe {
+            NCryptEncrypt(
+                self.0,
+                Some(secret),
+                None,
+                Some(&mut locked),
+                &mut size,
+                PKCS1,
+            )
+        }
+        .map_err(|error| failed("Windows can't encrypt", error))?;
         locked.truncate(size as usize);
         Ok(locked)
     }
@@ -225,8 +234,17 @@ impl Key {
     fn unlock(&self, locked: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
         // Some providers want room for a whole block.
         let (mut room, mut size) = (Zeroizing::new([0u8; 256]), 0);
-        unsafe { NCryptDecrypt(self.0, Some(locked), None, Some(&mut *room), &mut size, PKCS1) }
-            .map_err(|error| failed("Windows can't decrypt", error))?;
+        unsafe {
+            NCryptDecrypt(
+                self.0,
+                Some(locked),
+                None,
+                Some(&mut *room),
+                &mut size,
+                PKCS1,
+            )
+        }
+        .map_err(|error| failed("Windows can't decrypt", error))?;
         if size != 32 {
             return Err(failed_because("A stored secret is damaged"));
         }
@@ -372,7 +390,10 @@ impl Guarded {
                 (KEY_USAGE, &number(ONLY_DECRYPT)),
                 (HELLO_CACHE, &number(1)),
                 (WINDOW, &self.window.load(Relaxed).to_le_bytes()),
-                (USE_CONTEXT, &text("Use Windows Hello to open your computers")),
+                (
+                    USE_CONTEXT,
+                    &text("Use Windows Hello to open your computers"),
+                ),
             ],
             NO_FLAGS,
         )?;
@@ -387,7 +408,10 @@ impl Guarded {
         drop(key);
 
         // Never trust that the chip took the setting: without the secret it must refuse, with it the signature must be right.
-        let find = || chip.key(&self.name)?.ok_or(failed_because("The key is gone"));
+        let find = || {
+            chip.key(&self.name)?
+                .ok_or(failed_because("The key is gone"))
+        };
         if find()?.sign(b"tiptop").is_ok() {
             return Err(failed_because(
                 "This PC's security chip doesn't guard keys, so it can't be used",
@@ -571,7 +595,9 @@ fn read(file: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(file) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(failed_because(&format!("Tiptop can't read its files: {error}"))),
+        Err(error) => Err(failed_because(&format!(
+            "Tiptop can't read its files: {error}"
+        ))),
     }
 }
 
@@ -619,7 +645,12 @@ mod tests {
         files.save("pin".into(), b"second".to_vec()).unwrap();
         let again = SealedFiles::open_in(SOFTWARE, &folder, &name).unwrap();
         assert_eq!(again.load("pin".into()).unwrap().unwrap(), b"second");
-        assert!(!fs::read(files.file("pin")).unwrap().windows(6).any(|w| w == b"second"));
+        assert!(
+            !fs::read(files.file("pin"))
+                .unwrap()
+                .windows(6)
+                .any(|w| w == b"second")
+        );
 
         fs::copy(files.file("pin"), files.file("hosts")).unwrap();
         assert!(files.load("hosts".into()).is_err());
