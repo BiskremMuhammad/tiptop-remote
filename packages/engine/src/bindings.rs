@@ -24,8 +24,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
-    Error, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage,
-    ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, OPEN_TIMEOUT, Peer,
+    PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, ViewerAuthenticator,
+    ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     tcp,
 };
@@ -72,7 +73,9 @@ pub struct Tiptop {
     name: String,
     key: Arc<dyn SigningKey>,
     device_key: Arc<dyn SigningKey>,
+    storage: Arc<dyn Storage>,
     hosts: Arc<PeerStore>,
+    devices: Arc<PeerStore>,
     pin: Arc<PinStore>,
 }
 
@@ -91,11 +94,40 @@ impl Tiptop {
             key,
             device_key,
             hosts: Arc::new(PeerStore::hosts(storage.clone())?),
-            pin: Arc::new(PinStore::open(storage)?),
+            devices: Arc::new(PeerStore::devices(storage.clone())?),
+            pin: Arc::new(PinStore::open(storage.clone())?),
+            storage,
         })
     }
 
-    /// The computers this device has paired with.
+    /// The owner's account. Make one, keep it, and call `start` when the app is ready. `server`: such as
+    /// `https://api.example.com`; plain HTTP only works on this network. `look`: such as `laptop-pro`, to draw this device.
+    /// The owner's other computers then show up in `hosts` by themselves.
+    pub fn account(
+        &self,
+        server: String,
+        platform: DevicePlatform,
+        look: Option<String>,
+        events: Arc<dyn AccountEvents>,
+    ) -> Result<Arc<AccountService>, Error> {
+        let _runtime = runtime()?.enter();
+        let account = AccountService::new(AccountSetup {
+            server,
+            name: self.name.clone(),
+            platform,
+            look,
+            key: self.key.clone(),
+            device_key: self.device_key.clone(),
+            storage: self.storage.clone(),
+            hosts: self.hosts.clone(),
+            devices: self.devices.clone(),
+            events,
+            called: Arc::new(|_| {}),
+        })?;
+        Ok(Arc::new(account))
+    }
+
+    /// The computers this device may open: paired by hand, or on the account.
     pub fn hosts(&self) -> Vec<Peer> {
         self.hosts.all()
     }
