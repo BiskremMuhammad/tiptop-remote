@@ -16,6 +16,7 @@ const USABLE: Duration = Duration::from_secs(24 * 60 * 60);
 const ASK_AGAIN: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: u64 = 256 * 1024;
 
+const ALGORITHMS: [Algorithm; 2] = [Algorithm::RS256, Algorithm::ES256];
 const REFUSED: Fail = Fail::SIGN_IN;
 const UNREACHABLE: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "provider");
 
@@ -44,7 +45,6 @@ struct Claims {
 impl Provider {
     pub fn new(config: ProviderConfig) -> Self {
         let mut validation = Validation::new(Algorithm::RS256);
-        validation.algorithms = vec![Algorithm::RS256, Algorithm::ES256];
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.set_issuer(&config.issuers);
         validation.set_audience(&config.audiences);
@@ -55,7 +55,12 @@ impl Provider {
             .timeout_global(Some(Duration::from_secs(5)))
             .build()
             .new_agent();
-        Provider { config, validation, http, keys: Mutex::default() }
+        Provider {
+            config,
+            validation,
+            http,
+            keys: Mutex::default(),
+        }
     }
 
     pub fn name(&self) -> &'static str {
@@ -65,11 +70,18 @@ impl Provider {
     /// The provider's own, unchanging id for this person.
     pub async fn subject(&self, token: &str, nonce: &str) -> Result<String> {
         let header = decode_header(token).map_err(|_| REFUSED)?;
-        if !self.validation.algorithms.contains(&header.alg) {
+        if !ALGORITHMS.contains(&header.alg) {
             return Err(REFUSED);
         }
         let key = self.key(&header.kid.ok_or(REFUSED)?).await?;
-        let claims = decode::<Claims>(token, &key, &self.validation).map_err(|_| REFUSED)?.claims;
+        // The library wants a list that fits the key, not every algorithm we allow. A key of another kind fails.
+        let validation = Validation {
+            algorithms: vec![header.alg],
+            ..self.validation.clone()
+        };
+        let claims = decode::<Claims>(token, &key, &validation)
+            .map_err(|_| REFUSED)?
+            .claims;
         let right = claims.nonce == nonce && !claims.sub.is_empty() && claims.sub.len() <= 255;
         if right { Ok(claims.sub) } else { Err(REFUSED) }
     }
@@ -86,7 +98,11 @@ impl Provider {
             match self.fetch().await {
                 Ok(set) => keys.set = Some((set, Instant::now())),
                 Err(error) => {
-                    tracing::warn!(provider = self.config.name, error, "can't get the sign-in keys");
+                    tracing::warn!(
+                        provider = self.config.name,
+                        error,
+                        "can't get the sign-in keys"
+                    );
                     if keys.set.is_none() {
                         keys.asked = None; // nothing to fall back on, so the next sign-in tries again
                     }
@@ -103,10 +119,20 @@ impl Provider {
         let (http, url) = (self.http.clone(), self.config.keys_url.clone());
         let get = move || {
             let mut answer = http.get(&url).call().map_err(|error| error.to_string())?;
-            let body = answer.body_mut().with_config().limit(LARGEST_ANSWER).read_to_vec();
-            serde_json::from_slice(&body.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
+            if answer.status() != StatusCode::OK {
+                return Err(format!("status {}", answer.status()));
+            }
+            let body = answer
+                .body_mut()
+                .with_config()
+                .limit(LARGEST_ANSWER)
+                .read_to_vec();
+            serde_json::from_slice(&body.map_err(|error| error.to_string())?)
+                .map_err(|error| error.to_string())
         };
-        tokio::task::spawn_blocking(get).await.map_err(|error| error.to_string())?
+        tokio::task::spawn_blocking(get)
+            .await
+            .map_err(|error| error.to_string())?
     }
 }
 

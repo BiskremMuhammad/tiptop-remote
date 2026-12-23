@@ -71,7 +71,7 @@ Both devices show a six-digit code, made the same way as the pairing code, so th
 6. The new device's user says the codes match. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
 7. The new device accepts the log only if it holds an entry whose hash is `head` and a later one that adds exactly its own record.
 
-One join has one answer. A join lasts 10 minutes. Either side can decline.
+One join has one answer. A join lasts 10 minutes, and can be read until then even when it was declined or the device was added. Either side can decline.
 
 ## Recovery
 
@@ -85,21 +85,21 @@ Recovering needs a sign-in **and** the code. It removes every other device and m
 
 ## Server
 
-HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in, `400` a request that breaks a rule. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
+HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in, `400` a request that breaks a rule, `403` not in this `state`, `409` something else came first, `429` too many tries. `400 nonce` means an old or used challenge: get a new one. A reply with nothing to say is `{}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
 
 | | Who | |
 |---|---|---|
 | `POST /challenge` | anyone | returns `nonce` (32 bytes), good once, for 10 minutes |
 | `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token` |
 | `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
-| `GET /entries?after=n` | active; pending only while its join is answered | entries with `sequence` above `n` |
+| `GET /entries?after=n` | active | `entries` with `sequence` above `n`; all of them without `after` |
 | `GET /head` | anyone signed in | `sequence` of the next entry and `previous`, the hash of the last. Enough to sign `recover` without reading the list |
-| `POST /entries` | active, or anyone signed in for `start` and `recover` | one entry. The server checks it by the same rules. `409` when it isn't the next one |
-| `GET /devices` | active | `id`, `online`, `hosting`, `lastSeen` for each |
-| `POST /joins` | pending | `commit`. Returns `id` |
-| `GET /joins` | active: all open. pending: its own | `id`, `commit`, `platform`, and once they exist `answer` (`nonce`, `head`, `by`), `reveal` (`nonce`, `device`), `declined` |
+| `POST /entries` | active, or anyone signed in for `start` and `recover` | one entry. The server checks it by the same rules; the error is the `reason` in the vectors. `409` when it isn't the next one |
+| `GET /devices` | active | `devices`: `id`, `online`, `hosting`, and `lastSeen` (milliseconds since 1970) unless it is signed out |
+| `POST /joins` | pending | `commit`. Returns `id`. Replaces the device's last one |
+| `GET /joins` | active: all. pending: its own | `joins`: `id`, `commit`, `platform`, and once they exist `answer` (`nonce`, `head`, `by`), `reveal` (`nonce`, `device`), `declined` |
 | `POST /joins/{id}/answer` | active | `nonce`, `head`. `409` if already answered |
-| `POST /joins/{id}/reveal` | the pending device | `nonce`, `device` |
+| `POST /joins/{id}/reveal` | the pending device | `nonce`, `device`. `409` before there is an answer |
 | `POST /joins/{id}/decline` | either side | |
 | `DELETE /account` | active | `nonce`, `signature` by the viewer key over `"tiptop delete v1"` `\|` host `\|` 0 `\|` nonce `\|` account id. Forgets everything |
 | `GET /live` | signed in | WebSocket, below |
@@ -107,10 +107,12 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 
 A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. The server stores only its hash. Removing a device ends its tokens and connections.
 
-**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` whenever that changes. Being connected here is what "online" means.
+**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
 
-**Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. Binary messages then pass both ways untouched, at most 64 KiB each. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
+**Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. `/relay?to=` is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
 
-The server keeps: the provider's subject id, the log, when each device was last online. Not the email address, not the name of the person, nothing about sessions.
+Both WebSockets are pinged, and end when nothing comes back.
+
+The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. Not the email address, not the name of the person, nothing about sessions. An account holds 1,000 entries; after that only `remove` works.
 
 `test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, and is never on in production.

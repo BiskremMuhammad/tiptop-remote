@@ -102,7 +102,11 @@ pub struct Caller {
 
 impl Caller {
     pub fn active(self) -> Result<Caller> {
-        if self.standing == Standing::Active { Ok(self) } else { Err(Fail::NOT_ON_LIST) }
+        if self.standing == Standing::Active {
+            Ok(self)
+        } else {
+            Err(Fail::NOT_ON_LIST)
+        }
     }
 }
 
@@ -129,6 +133,14 @@ impl Store {
         Ok(Store(Arc::new(Mutex::new(db))))
     }
 
+    /// Leaves everything in the one file, for whoever copies it after a stop.
+    pub fn finish(&self) {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)") {
+            tracing::warn!(%error, "keep the -wal file with the database");
+        }
+    }
+
     /// A complete copy in one file, while the server runs.
     pub fn backup(from: &Path, to: &Path) -> rusqlite::Result<()> {
         let db = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -151,14 +163,19 @@ impl Store {
             tx.commit()?;
             Ok(result)
         };
-        tokio::task::spawn_blocking(run).await.unwrap_or(Err(Fail::BROKEN))
+        tokio::task::spawn_blocking(run)
+            .await
+            .unwrap_or(Err(Fail::BROKEN))
     }
 }
 
 /// Only the server's own user may read the file.
 fn create_private(path: &Path, must_be_new: bool) {
     let mut options = OpenOptions::new();
-    options.write(true).create(!must_be_new).create_new(must_be_new);
+    options
+        .write(true)
+        .create(!must_be_new)
+        .create_new(must_be_new);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     // If this fails, opening the database says why.
@@ -166,7 +183,9 @@ fn create_private(path: &Path, must_be_new: bool) {
 }
 
 pub fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
 }
 
 pub fn standing(db: &Transaction, account: Id, device: Id) -> Result<Standing> {
@@ -196,14 +215,20 @@ pub fn caller(db: &Transaction, token: &Hash) -> Result<Caller> {
     if !bool::from(hash.ct_eq(token)) {
         return Err(Fail::TOKEN);
     }
-    Ok(Caller { account, device, standing: standing(db, account, device)? })
+    Ok(Caller {
+        account,
+        device,
+        standing: standing(db, account, device)?,
+    })
 }
 
 /// Where a device is signed in now, if anywhere.
 pub fn device(db: &Transaction, device: Id) -> Result<Option<(Id, Key)>> {
-    let found = db.query_row("SELECT account, key FROM devices WHERE id = ?1", [device.0], |row| {
-        Ok((Id(row.get(0)?), row.get(1)?))
-    });
+    let found = db.query_row(
+        "SELECT account, key FROM devices WHERE id = ?1",
+        [device.0],
+        |row| Ok((Id(row.get(0)?), row.get(1)?)),
+    );
     Ok(found.optional()?)
 }
 
@@ -231,7 +256,9 @@ pub fn sign_in(
         params![provider, subject],
         |row| Ok(Id(row.get(0)?)),
     )?;
-    let left = device(db, id)?.map(|(old, _)| old).filter(|old| *old != account);
+    let left = device(db, id)?
+        .map(|(old, _)| old)
+        .filter(|old| *old != account);
     if left.is_some() {
         // Its tokens and joins there go with it.
         db.execute("DELETE FROM devices WHERE id = ?1", [id.0])?;
@@ -249,7 +276,14 @@ pub fn sign_in(
             ORDER BY seen DESC LIMIT -1 OFFSET ?3)",
         params![account.0, id.0, WAITING_PER_ACCOUNT - 1],
     )?;
-    Ok(SignedIn { caller: Caller { account, device: id, standing: standing(db, account, id)? }, left })
+    Ok(SignedIn {
+        caller: Caller {
+            account,
+            device: id,
+            standing: standing(db, account, id)?,
+        },
+        left,
+    })
 }
 
 pub fn add_token(db: &Transaction, device: Id, token: &Hash) -> Result<()> {
@@ -266,7 +300,10 @@ pub fn add_token(db: &Transaction, device: Id, token: &Hash) -> Result<()> {
 }
 
 pub fn seen(db: &Transaction, device: Id) -> Result<()> {
-    db.execute("UPDATE devices SET seen = ?2 WHERE id = ?1", params![device.0, now()])?;
+    db.execute(
+        "UPDATE devices SET seen = ?2 WHERE id = ?1",
+        params![device.0, now()],
+    )?;
     Ok(())
 }
 
@@ -275,7 +312,11 @@ pub fn entries(db: &Transaction, account: Id, after: i64) -> Result<Vec<Entry>> 
         "SELECT body, signer, signature FROM entries WHERE account = ?1 AND sequence > ?2 ORDER BY sequence",
     )?;
     let rows = query.query_map(params![account.0, after], |row| {
-        Ok(Entry { body: row.get(0)?, signer: row.get(1)?, signature: row.get(2)? })
+        Ok(Entry {
+            body: row.get(0)?,
+            signer: row.get(1)?,
+            signature: row.get(2)?,
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -284,7 +325,11 @@ pub fn entries(db: &Transaction, account: Id, after: i64) -> Result<Vec<Entry>> 
 pub fn head(db: &Transaction, account: Id) -> Result<(i64, Hash)> {
     let last = "SELECT sequence, body, signer, signature FROM entries WHERE account = ?1 ORDER BY sequence DESC LIMIT 1";
     let last = db.query_row(last, [account.0], |row| {
-        let entry = Entry { body: row.get(1)?, signer: row.get(2)?, signature: row.get(3)? };
+        let entry = Entry {
+            body: row.get(1)?,
+            signer: row.get(2)?,
+            signature: row.get(3)?,
+        };
         Ok((row.get::<_, i64>(0)? + 1, entry.hash()))
     });
     Ok(last.optional()?.unwrap_or_default())
@@ -313,8 +358,14 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
     }
     for gone in before.into_iter().filter(|id| log.device(*id).is_none()) {
         let here = "device = ?1 AND device IN (SELECT id FROM devices WHERE account = ?2)";
-        db.execute(&format!("DELETE FROM tokens WHERE {here}"), params![gone.0, account])?;
-        db.execute(&format!("DELETE FROM joins WHERE {here}"), params![gone.0, account])?;
+        db.execute(
+            &format!("DELETE FROM tokens WHERE {here}"),
+            params![gone.0, account],
+        )?;
+        db.execute(
+            &format!("DELETE FROM joins WHERE {here}"),
+            params![gone.0, account],
+        )?;
     }
     Ok(())
 }

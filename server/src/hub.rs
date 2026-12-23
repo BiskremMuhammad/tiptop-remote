@@ -15,6 +15,8 @@ pub const TRY_LATER: u16 = 1013;
 
 const CALLS_AT_ONCE: usize = 8;
 const RELAYS_PER_ACCOUNT: usize = 16;
+/// Connections of devices that signed in but aren't on the list.
+const WAITING_PER_ACCOUNT: usize = 16;
 
 #[derive(Default)]
 pub struct Hub(Mutex<HashMap<Id, Room>>);
@@ -50,7 +52,12 @@ pub struct Closed(watch::Receiver<Option<u16>>);
 
 impl Closed {
     pub async fn wait(&mut self) -> u16 {
-        self.0.wait_for(Option::is_some).await.ok().and_then(|code| *code).unwrap_or(DONE)
+        self.0
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|code| *code)
+            .unwrap_or(DONE)
     }
 }
 
@@ -124,14 +131,30 @@ impl Hub {
     }
 
     /// Puts a device online. An older connection of the same device ends: it is usually a dead one.
-    pub fn connect(&self, account: Id, device: Id) -> (Arc<Outbox>, Closed) {
+    /// Refuses when too many devices that aren't `listed` are connected already.
+    pub fn connect(&self, account: Id, device: Id, listed: bool) -> Option<(Arc<Outbox>, Closed)> {
         let (close, closed) = watch::channel(None);
         let connection = Arc::new(Outbox::default());
-        let live = Live { connection: connection.clone(), active: false, hosting: false, close };
-        if let Some(older) = self.rooms().entry(account).or_default().live.insert(device, live) {
+        let live = Live {
+            connection: connection.clone(),
+            active: false,
+            hosting: false,
+            close,
+        };
+        let older = self.change(account, |room| {
+            let others = room
+                .live
+                .iter()
+                .filter(|(id, live)| !live.active && **id != device);
+            if !listed && others.count() >= WAITING_PER_ACCOUNT {
+                return None;
+            }
+            Some(room.live.insert(device, live))
+        })?;
+        if let Some(older) = older {
             older.close.send_replace(Some(DONE));
         }
-        (connection, Closed(closed))
+        Some((connection, Closed(closed)))
     }
 
     pub fn disconnect(&self, account: Id, device: Id, connection: &Arc<Outbox>) {
@@ -144,17 +167,30 @@ impl Hub {
 
     /// Call after reading the list, which may be a moment old. So this can only turn it on; `set_list` turns it off.
     pub fn set_active(&self, account: Id, device: Id) {
-        self.change(account, |room| room.live.get_mut(&device).into_iter().for_each(|live| live.active = true));
+        self.change(account, |room| {
+            room.live
+                .get_mut(&device)
+                .into_iter()
+                .for_each(|live| live.active = true)
+        });
     }
 
     /// Whether that was news.
-    pub fn set_hosting(&self, account: Id, device: Id, connection: &Arc<Outbox>, hosting: bool) -> bool {
+    pub fn set_hosting(
+        &self,
+        account: Id,
+        device: Id,
+        connection: &Arc<Outbox>,
+        hosting: bool,
+    ) -> bool {
         self.change(account, |room| {
             if !room.is_current(device, connection) {
                 return false;
             }
             let live = room.live.get_mut(&device);
-            live.is_some_and(|live| live.active && std::mem::replace(&mut live.hosting, hosting) != hosting)
+            live.is_some_and(|live| {
+                live.active && std::mem::replace(&mut live.hosting, hosting) != hosting
+            })
         })
     }
 
@@ -168,7 +204,11 @@ impl Hub {
     /// Tells every device on the list, and `also` one that may not be on it.
     pub fn hint(&self, account: Id, hint: Hint, also: Option<Id>) {
         self.change(account, |room| {
-            for (_, live) in room.live.iter().filter(|(id, live)| live.active || Some(**id) == also) {
+            for (_, live) in room
+                .live
+                .iter()
+                .filter(|(id, live)| live.active || Some(**id) == also)
+            {
                 live.connection.hint(hint);
             }
         });
@@ -199,7 +239,11 @@ impl Hub {
             for (_, live) in room.live.iter().filter(|(id, _)| is_it(id)) {
                 live.close.send_replace(Some(NOT_ALLOWED));
             }
-            for relay in room.relays.values().filter(|relay| is_it(&relay.viewer) || is_it(&relay.host)) {
+            for relay in room
+                .relays
+                .values()
+                .filter(|relay| is_it(&relay.viewer) || is_it(&relay.host))
+            {
                 relay.close.send_replace(Some(NOT_ALLOWED));
             }
         });
@@ -215,22 +259,45 @@ impl Hub {
     }
 
     /// Asks a computer to come to the relay. None when it isn't connected, isn't hosting, or is too busy.
-    pub fn call(&self, account: Id, viewer: Id, host: Id, id: Id) -> Option<(oneshot::Receiver<WebSocket>, Closed)> {
+    pub fn call(
+        &self,
+        account: Id,
+        viewer: Id,
+        host: Id,
+        id: Id,
+    ) -> Option<(oneshot::Receiver<WebSocket>, Closed)> {
         self.change(account, |room| {
-            let live = room.live.get(&host).filter(|live| live.active && live.hosting && viewer != host)?;
+            let live = room
+                .live
+                .get(&host)
+                .filter(|live| live.active && live.hosting && viewer != host)?;
             if room.relays.len() >= RELAYS_PER_ACCOUNT || !live.connection.call(id) {
                 return None;
             }
             let (close, closed) = watch::channel(None);
             let (waiting, host_comes) = oneshot::channel();
-            room.relays.insert(id, Relay { viewer, host, waiting: Some(waiting), close });
+            room.relays.insert(
+                id,
+                Relay {
+                    viewer,
+                    host,
+                    waiting: Some(waiting),
+                    close,
+                },
+            );
             Some((host_comes, Closed(closed)))
         })
     }
 
     /// Only the computer that was called can take a call, once.
     pub fn take_call(&self, account: Id, host: Id, id: Id) -> Option<oneshot::Sender<WebSocket>> {
-        self.change(account, |room| room.relays.get_mut(&id).filter(|relay| relay.host == host)?.waiting.take())
+        self.change(account, |room| {
+            room.relays
+                .get_mut(&id)
+                .filter(|relay| relay.host == host)?
+                .waiting
+                .take()
+        })
     }
 
     pub fn end_call(&self, account: Id, id: Id) {
@@ -250,6 +317,8 @@ impl Hub {
 
 impl Room {
     fn is_current(&self, device: Id, connection: &Arc<Outbox>) -> bool {
-        self.live.get(&device).is_some_and(|live| Arc::ptr_eq(&live.connection, connection))
+        self.live
+            .get(&device)
+            .is_some_and(|live| Arc::ptr_eq(&live.connection, connection))
     }
 }

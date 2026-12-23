@@ -29,7 +29,10 @@ impl ProviderConfig {
     pub fn google(client_ids: Vec<String>) -> Self {
         ProviderConfig {
             name: "google",
-            issuers: vec!["https://accounts.google.com".into(), "accounts.google.com".into()],
+            issuers: vec![
+                "https://accounts.google.com".into(),
+                "accounts.google.com".into(),
+            ],
             audiences: client_ids,
             keys_url: "https://www.googleapis.com/oauth2/v3/certs".into(),
         }
@@ -61,16 +64,25 @@ impl Config {
     pub fn from_env(test_provider: bool) -> Result<Self, String> {
         let hosts = list("TIPTOP_HOST");
         if hosts.is_empty() {
-            return Err("Set TIPTOP_HOST to the name apps use for this server, such as api.example.com.".into());
+            return Err(
+                "Set TIPTOP_HOST to the name apps use for this server, such as api.example.com."
+                    .into(),
+            );
         }
-        if hosts.iter().any(|host| host.contains("/") || host.parse::<IpAddr>().is_err() && host.contains(':')) {
+        if hosts
+            .iter()
+            .any(|host| host.contains("/") || host.parse::<IpAddr>().is_err() && host.contains(':'))
+        {
             return Err("TIPTOP_HOST is a name only, without https:// or a port.".into());
         }
         let mut config = Config::new(hosts, database());
         config.test_provider = test_provider;
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         for (name, provider) in [
-            ("TIPTOP_GOOGLE_CLIENT_IDS", ProviderConfig::google as fn(_) -> _),
+            (
+                "TIPTOP_GOOGLE_CLIENT_IDS",
+                ProviderConfig::google as fn(_) -> _,
+            ),
             ("TIPTOP_APPLE_CLIENT_IDS", ProviderConfig::apple),
         ] {
             let client_ids = list(name);
@@ -79,7 +91,10 @@ impl Config {
             }
         }
         if config.providers.is_empty() && !test_provider {
-            return Err("Nobody could sign in. Set TIPTOP_GOOGLE_CLIENT_IDS or TIPTOP_APPLE_CLIENT_IDS.".into());
+            return Err(
+                "Nobody could sign in. Set TIPTOP_GOOGLE_CLIENT_IDS or TIPTOP_APPLE_CLIENT_IDS."
+                    .into(),
+            );
         }
         Ok(config)
     }
@@ -91,7 +106,12 @@ pub fn database() -> PathBuf {
 
 fn list(name: &str) -> Vec<String> {
     let value = env::var(name).unwrap_or_default();
-    value.split(',').map(str::trim).filter(|item| !item.is_empty()).map(Into::into).collect()
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(Into::into)
+        .collect()
 }
 
 /// Loopback, or an address that isn't reachable from the internet.

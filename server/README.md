@@ -1,0 +1,55 @@
+# Account server
+
+Keeps each account's signed list of devices, tells devices when something changed, and passes encrypted bytes between two devices that can't reach each other. It can't add a device, open one, or read a screen. The contract is [`ACCOUNT.md`](../packages/protocol/ACCOUNT.md).
+
+One program, one SQLite file, one process.
+
+## Try it
+
+```bash
+TIPTOP_HOST=127.0.0.1,localhost TIPTOP_DATABASE=/tmp/tiptop-test.db cargo run -p tiptop-server -- --test-provider
+```
+
+It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
+
+`cargo test -p tiptop-server` runs a real server and talks to it over HTTP and WebSocket.
+
+## Run it for real
+
+**The server speaks plain HTTP. Put a proxy with TLS in front**, and let nothing else reach it. With Caddy that is the whole configuration:
+
+```
+api.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+| Setting | |
+|---|---|
+| `TIPTOP_HOST` | Required. The name apps use, such as `api.example.com`, without a port. Signatures must name it. More than one: separate with commas |
+| `TIPTOP_GOOGLE_CLIENT_IDS`, `TIPTOP_APPLE_CLIENT_IDS` | Whose ID tokens to accept, separated with commas. For an Apple app that is its bundle id. At least one of the two |
+| `TIPTOP_BEHIND_PROXY` | Set to `1` behind a proxy, so that rate limits count callers and not the proxy. Never without one: callers could then invent their address |
+| `TIPTOP_LISTEN` | `127.0.0.1:8080` unless set |
+| `TIPTOP_DATABASE` | `tiptop.db` unless set |
+
+With Docker, from the root of the repository:
+
+```bash
+docker build -f server/Dockerfile -t tiptop-server .
+docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 -v tiptop:/data \
+  -e TIPTOP_HOST=api.example.com -e TIPTOP_BEHIND_PROXY=1 -e TIPTOP_APPLE_CLIENT_IDS=com.example.app tiptop-server
+```
+
+The relay can use a lot of traffic: a screen is some megabits per second, and it isn't limited per account.
+
+## Back it up
+
+```bash
+tiptop-server --backup /somewhere/tiptop-2026-01-31.db
+```
+
+Run it with the server's `TIPTOP_DATABASE`. It is safe while the server runs; copying the file yourself is only safe while it is stopped. With Docker: `docker exec <container> /tiptop-server --backup /data/copy.db`.
+
+Restore by putting the copy in place of `TIPTOP_DATABASE` with the server stopped. Use the newest one: devices remember every change they have seen, and a device that saw one the copy doesn't have can't change the list any more.
+
+The file holds public keys, device names and each person's id at Apple or Google. It holds no private keys, no email addresses and no usable tokens.
