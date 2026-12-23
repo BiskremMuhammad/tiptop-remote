@@ -21,8 +21,9 @@ use tiptop_account::*;
 
 /// Changes in one account. Nobody gets here by using the app, but every device has to read them all.
 const MOST_ENTRIES: usize = 1000;
+/// How much of the list goes in one answer, in bytes of bodies.
+const PAGE: usize = 64 * 1024;
 const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
-const OPEN_JOINS: i64 = 8;
 
 type Server = State<Arc<App>>;
 
@@ -137,15 +138,26 @@ pub async fn sign_in(
             &platform,
             Id(random()),
         )?;
-        limits
-            .limits
-            .check(Rule::Account, Who::Account(signed_in.caller.account))?;
+        // An error here undoes the sign-in, so a stranger can't push out the owner's own new device with made-up ones.
+        if signed_in.is_new {
+            limits
+                .limits
+                .check(Rule::Newcomer, who.on(signed_in.caller.account))?;
+        }
         store::add_token(db, id, &hash)?;
         Ok(signed_in)
     });
-    let store::SignedIn { caller, left } = signed_in.await?;
+    let store::SignedIn {
+        caller,
+        left,
+        forgotten,
+        ..
+    } = signed_in.await?;
     if let Some(left) = left {
         app.hub.close(left, Some(caller.device));
+    }
+    for device in forgotten {
+        app.hub.close(caller.account, Some(device));
     }
     Ok(Json(SignedIn {
         account: caller.account,
@@ -236,7 +248,7 @@ pub async fn entries(
     let Query(After { after }) = after.map_err(|_| Fail::MALFORMED)?;
     let entries = app.signed_in(token, move |db, caller| {
         caller.active()?;
-        store::entries(db, caller.account, after.unwrap_or(-1))
+        store::entries(db, caller.account, after.unwrap_or(-1), PAGE)
     });
     Ok(Json(Entries {
         entries: entries.await?,
@@ -245,6 +257,7 @@ pub async fn entries(
 
 pub async fn add_entry(
     State(app): Server,
+    Extension(who): Extension<Who>,
     token: Token,
     Json(entry): Json<Entry>,
 ) -> Result<Json<Nothing>> {
@@ -252,10 +265,14 @@ pub async fn add_entry(
     let hash = token.0;
     let (caller, entries) = app
         .signed_in(token, move |db, caller| {
-            inside
-                .limits
-                .check(Rule::Entry, Who::Account(caller.account))?;
-            Ok((caller, store::entries(db, caller.account, -1)?))
+            // Whoever isn't on the list must not use up what the owner needs to remove a device.
+            match caller.standing {
+                Standing::Active => inside
+                    .limits
+                    .check(Rule::Entry, Who::Device(caller.device))?,
+                _ => inside.limits.check(Rule::Outsider, who)?,
+            }
+            Ok((caller, store::entries(db, caller.account, -1, usize::MAX)?))
         })
         .await?;
 
@@ -391,13 +408,9 @@ pub async fn ask(
         if caller.standing != Standing::Pending {
             return Err(Fail(StatusCode::FORBIDDEN, "notPending"));
         }
-        inside.limits.check(Rule::Join, Who::Account(caller.account))?;
-        // A device has one request at a time.
+        inside.limits.check(Rule::Join, Who::Device(caller.device))?;
+        // A device has one request at a time, and only so many devices can wait.
         db.execute("DELETE FROM joins WHERE device = ?1", [caller.device.0])?;
-        let open = "SELECT count(*) FROM joins WHERE account = ?1 AND expires > ?2 AND NOT declined";
-        if db.query_row(open, params![caller.account.0, now()], |row| row.get::<_, i64>(0))? >= OPEN_JOINS {
-            return Err(Fail::BUSY);
-        }
         db.execute(
             "INSERT INTO joins (id, account, device, commitment, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id.0, caller.account.0, caller.device.0, commit, now() + JOIN_LIFETIME],

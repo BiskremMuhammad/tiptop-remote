@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import RemoteKit
 
@@ -13,12 +14,13 @@ struct AccountServerTests {
         let viewerKey = SoftwareKey(), deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
         private(set) var account: AccountService
         var calls: [RelayStream] = []
+        private let server: URL
 
-        init(_ name: String, _ platform: DeviceRecord.Platform = .mac) throws {
-            self.name = name; self.platform = platform
+        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!) throws {
+            self.name = name; self.platform = platform; self.server = server
             hosts = try temporaryStore(); trusted = try temporaryStore()
             file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
-            account = try #require(try AccountService(server: testServer!, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             wire()
         }
         var id: String { Peer.id(of: deviceKey.publicKey) }
@@ -26,7 +28,7 @@ struct AccountServerTests {
         /// As if the app was quit and opened again.
         func restart() throws {
             account.pause()
-            account = try #require(try AccountService(server: testServer!, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             wire()
             account.start()
         }
@@ -182,5 +184,111 @@ struct AccountServerTests {
         // The same person can start again from nothing.
         await mac.account.signIn(SignIn.test(name: person))
         #expect(mac.account.phase == .active && mac.account.devices.count == 1, "\(mac.account.phase) \(mac.account.problem ?? "no problem") \(mac.account.devices.map(\.name))")
+    }
+
+    // MARK: A network that loses answers
+
+    @Test func oneLostAnswerIsNotEvenNoticed() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        network.lose(1)
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .active && mac.account.problem == nil && network.lost == 1)
+        let first = try #require(mac.account.recoveryCode)
+        mac.account.recoveryCodeSaved()
+        network.lose(1)
+        await mac.account.newRecoveryCode()
+        #expect(mac.account.problem == nil && network.lost == 2)
+        #expect(mac.account.recoveryCode != nil && mac.account.recoveryCode != first)
+    }
+
+    @Test func aFirstSignInWhoseAnswersAreAllLostCanBeRepeated() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        network.lose(4)
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .signedOut && mac.account.problem != nil && network.lost == 4)
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        #expect(mac.account.devices.map(\.name) == ["Studio"])
+        #expect(mac.account.needsRecoveryCode && mac.account.recoveryCode == nil, "The code was never on screen")
+        try mac.restart()
+        #expect(mac.account.needsRecoveryCode)
+        await mac.account.newRecoveryCode()
+        let code = try #require(mac.account.recoveryCode)
+        #expect(!mac.account.needsRecoveryCode)
+        // Closing the app while the code is on screen isn't saving it.
+        try mac.restart()
+        #expect(mac.account.needsRecoveryCode)
+        let new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.recover(with: code)
+        #expect(new.account.phase == .active, "\(new.account.problem ?? "")")
+    }
+
+    @Test func aNewCodeIsShownHoweverLateItsAnswer() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        mac.account.recoveryCodeSaved()
+        #expect(!mac.account.needsRecoveryCode)
+        try await until("it connects") { mac.account.isConnected }
+        network.lose(4)
+        await mac.account.newRecoveryCode()
+        try await until("the code shows up by itself") { mac.account.recoveryCode != nil }
+        let code = mac.account.recoveryCode!
+        mac.account.recoveryCodeSaved()
+        #expect(network.lost == 4 && !mac.account.needsRecoveryCode)
+
+        // The same while recovering: the old code no longer works then, so trying again must not need it.
+        let other = try await LossyNetwork(to: testServer!), new = try Machine("New Mac", through: other.url)
+        await new.account.signIn(SignIn.test(name: person))
+        other.lose(4)
+        await new.account.recover(with: code)
+        #expect(new.account.phase != .active && new.account.problem != nil && other.lost == 4)
+        await new.account.recover(with: code)
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.recoveryCode != code, "\(new.account.problem ?? "")")
+    }
+}
+
+/// Passes everything on to the server, but can lose its answers to changes of the list.
+private final class LossyNetwork: @unchecked Sendable {
+    private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
+    private var toLose = 0, hasLost = 0
+    var lost: Int { lock.withLock { hasLost } }
+    var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
+
+    init(to url: URL) async throws {
+        server = .hostPort(host: .init(url.host()!), port: .init(rawValue: UInt16(url.port!))!)
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] in self?.join($0) }
+        listener.start(queue: queue)
+        while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    deinit { listener.cancel() }
+
+    func lose(_ count: Int) { lock.withLock { toLose = count } }
+
+    private func join(_ app: NWConnection) {
+        let far = NWConnection(to: server, using: .tcp)
+        var dropsAnswer = false   // only touched on `queue`
+        func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
+            from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
+                if let data, isAnswer, dropsAnswer {
+                    _ = data
+                    lock.withLock { hasLost += 1 }
+                    app.forceCancel(); far.cancel()
+                    return
+                }
+                if let data {
+                    if !isAnswer, data.range(of: Data("POST /v1/entries".utf8)) != nil {
+                        dropsAnswer = lock.withLock { () -> Bool in if toLose > 0 { toLose -= 1; return true }; return false }
+                    }
+                    to.send(content: data, completion: .idempotent)
+                }
+                if isComplete || error != nil { app.cancel(); far.cancel(); return }
+                pass(from: from, to: to, isAnswer: isAnswer)
+            }
+        }
+        app.start(queue: queue); far.start(queue: queue)
+        pass(from: app, to: far, isAnswer: false)
+        pass(from: far, to: app, isAnswer: true)
     }
 }

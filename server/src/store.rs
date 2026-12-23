@@ -236,6 +236,10 @@ pub struct SignedIn {
     pub caller: Caller,
     /// The other account this device was signed in to until now.
     pub left: Option<Id>,
+    /// Whether this account hadn't seen this device before.
+    pub is_new: bool,
+    /// Waiting devices that made room for this one.
+    pub forgotten: Vec<Id>,
 }
 
 pub fn sign_in(
@@ -256,9 +260,8 @@ pub fn sign_in(
         params![provider, subject],
         |row| Ok(Id(row.get(0)?)),
     )?;
-    let left = device(db, id)?
-        .map(|(old, _)| old)
-        .filter(|old| *old != account);
+    let home = device(db, id)?.map(|(home, _)| home);
+    let left = home.filter(|old| *old != account);
     if left.is_some() {
         // Its tokens and joins there go with it.
         db.execute("DELETE FROM devices WHERE id = ?1", [id.0])?;
@@ -269,13 +272,17 @@ pub fn sign_in(
         params![id.0, account.0, key, platform, now()],
     )?;
     // Someone who only has the sign-in can't pile up devices: the one unseen for longest makes room.
-    db.execute(
+    let mut too_many = db.prepare_cached(
         "DELETE FROM devices WHERE id IN (
             SELECT id FROM devices WHERE account = ?1 AND id <> ?2
                 AND id NOT IN (SELECT device FROM members WHERE account = ?1)
-            ORDER BY seen DESC LIMIT -1 OFFSET ?3)",
-        params![account.0, id.0, WAITING_PER_ACCOUNT - 1],
+            ORDER BY seen DESC LIMIT -1 OFFSET ?3) RETURNING id",
     )?;
+    let forgotten = too_many
+        .query_map(params![account.0, id.0, WAITING_PER_ACCOUNT - 1], |row| {
+            Ok(Id(row.get(0)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(SignedIn {
         caller: Caller {
             account,
@@ -283,6 +290,8 @@ pub fn sign_in(
             standing: standing(db, account, id)?,
         },
         left,
+        is_new: home != Some(account),
+        forgotten,
     })
 }
 
@@ -307,7 +316,8 @@ pub fn seen(db: &Transaction, device: Id) -> Result<()> {
     Ok(())
 }
 
-pub fn entries(db: &Transaction, account: Id, after: i64) -> Result<Vec<Entry>> {
+/// The entries with a sequence above `after`, in order. Stops once their bodies are `most` bytes long.
+pub fn entries(db: &Transaction, account: Id, after: i64, most: usize) -> Result<Vec<Entry>> {
     let mut query = db.prepare_cached(
         "SELECT body, signer, signature FROM entries WHERE account = ?1 AND sequence > ?2 ORDER BY sequence",
     )?;
@@ -318,7 +328,16 @@ pub fn entries(db: &Transaction, account: Id, after: i64) -> Result<Vec<Entry>> 
             signature: row.get(2)?,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let (mut entries, mut size) = (vec![], 0);
+    for entry in rows {
+        let entry = entry?;
+        size += entry.body.len();
+        entries.push(entry);
+        if size >= most {
+            break;
+        }
+    }
+    Ok(entries)
 }
 
 /// The sequence of the next entry and the hash of the last one.

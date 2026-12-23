@@ -10,7 +10,7 @@ One program, one SQLite file, one process.
 TIPTOP_HOST=127.0.0.1,localhost TIPTOP_DATABASE=/tmp/tiptop-test.db cargo run -p tiptop-server -- --test-provider
 ```
 
-It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
+It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address, behind a proxy, or together with Google or Apple. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
 
 `cargo test -p tiptop-server` runs a real server and talks to it over HTTP and WebSocket.
 
