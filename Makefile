@@ -2,7 +2,7 @@
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: demo test mac run install package version
+.PHONY: demo test mac run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -12,6 +12,19 @@ version:
 
 test:
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
+
+# A development server for this network. Anyone on it can sign in as anyone, so never use it for real devices.
+LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
+server:
+	mkdir -p $(CACHE)
+	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 TIPTOP_DATABASE=$(CACHE)/dev-server.db CARGO_TARGET_DIR=$(CACHE)/cargo cargo run -p tiptop-server -- --test-provider
+
+# The app's account code against a real server, on this Mac only.
+test-accounts:
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
+	@rm -f $(CACHE)/test-server.db*; \
+	TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter AccountServerTests
 
 mac:
 	cd apps/mac && xcodegen generate --quiet
