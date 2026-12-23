@@ -1,0 +1,91 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+
+public protocol SigningKey: Sendable {
+    /// P-256, X9.63 (65 bytes).
+    var publicKey: Data { get }
+    /// ECDSA over SHA-256, raw r|s (64 bytes). `reason` completes "RemoteDesk is trying to …" in the system prompt.
+    func sign(_ message: Data, reason: String) async throws -> Data
+}
+
+public enum IdentityError: LocalizedError {
+    case noSecureEnclave, cancelled
+
+    public var errorDescription: String? {
+        switch self {
+        case .noSecureEnclave: "This device has no Secure Enclave, so RemoteDesk can't protect its key."
+        case .cancelled: "Not unlocked, so nothing was opened."
+        }
+    }
+}
+
+/// A key that never leaves this device's Secure Enclave. The file only holds a blob this one chip can use.
+public struct EnclaveKey: SigningKey {
+    public enum Protection: Sendable {
+        /// Face ID / Touch ID, falling back to the device passcode or password, for every signature. Enforced by the chip, not by our code.
+        case userPresence
+        /// Signs unattended. Used by a host to prove it is the same computer as before.
+        case deviceOnly
+    }
+
+    public let publicKey: Data
+    private let blob: Data
+    private let protection: Protection
+
+    public init(file: URL, protection: Protection) throws {
+        guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
+        self.protection = protection
+        if FileManager.default.fileExists(atPath: file.path) {
+            blob = try Data(contentsOf: file)
+        } else {
+            blob = try SecureEnclave.P256.Signing.PrivateKey(accessControl: Self.accessControl(protection)).dataRepresentation
+            try blob.writePrivately(to: file)
+        }
+        publicKey = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob).publicKey.x963Representation
+    }
+
+    public func sign(_ message: Data, reason: String) async throws -> Data {
+        // A new context every time: reusing one would let a second signature skip the prompt.
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        defer { context.invalidate() }
+        if protection == .userPresence {
+            do {
+                try await context.evaluateAccessControl(Self.accessControl(protection), operation: .useKeySign, localizedReason: reason)
+            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed].contains(error.code) {
+                throw IdentityError.cancelled
+            }
+        }
+        return try sign(message, context: context)
+    }
+
+    func sign(_ message: Data, context: LAContext) throws -> Data {
+        try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
+            .signature(for: message).rawRepresentation
+    }
+
+    private static func accessControl(_ protection: Protection) throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        let (accessible, flags): (CFString, SecAccessControlCreateFlags) = switch protection {
+        case .userPresence: (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence])
+        case .deviceOnly: (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage)
+        }
+        guard let control = SecAccessControlCreateWithFlags(nil, accessible, flags, &error) else { throw error!.takeRetainedValue() }
+        return control
+    }
+}
+
+func isValid(_ signature: Data, of message: Data, by publicKey: Data) -> Bool {
+    guard let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
+          let signature = try? P256.Signing.ECDSASignature(rawRepresentation: signature) else { return false }
+    return key.isValidSignature(signature, for: message)
+}
+
+extension Data {
+    func writePrivately(to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+}

@@ -1,0 +1,16 @@
+PRODUCT_BUNDLE_IDENTIFIER = app.remotedesk.mac
+PRODUCT_NAME = RemoteDesk
+SWIFT_VERSION = 5.0
+ENABLE_HARDENED_RUNTIME = YES
+ENABLE_APP_SANDBOX = NO
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Development
+PROVISIONING_PROFILE_SPECIFIER =
+
+// DEVELOPMENT_TEAM lives in Signing.local.xcconfig, which git ignores. Copy Signing.example.xcconfig to create it.
+// Always sign with the same team: macOS ties the screen and keyboard permissions to the signature.
+#include? "Signing.local.xcconfig"
+
+// Release copies go to other Macs, which may be Intel.
+ONLY_ACTIVE_ARCH = NO
+ARCHS = arm64 x86_64

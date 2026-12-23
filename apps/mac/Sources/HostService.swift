@@ -1,0 +1,166 @@
+import AppKit
+import ApplicationServices
+import Network
+import Observation
+import RemoteKit
+import os
+
+let log = Logger(subsystem: "app.remotedesk.mac", category: "app")
+
+/// Lets paired devices open this Mac. Off until the user turns it on.
+@MainActor @Observable
+final class HostService {
+    static let port: NWEndpoint.Port = 47110
+    static let bonjourType = "_remotedesk._tcp"
+
+    struct Request { let deviceName: String; let code: String }
+
+    private(set) var isOn = false
+    private(set) var problem: String?
+    private(set) var viewerName: String?
+    private(set) var devices: [Peer] = []
+    private(set) var pairingEnds: Date?
+    private(set) var request: Request?
+    private(set) var canCapture = CGPreflightScreenCaptureAccess()
+    private(set) var canControl = AXIsProcessTrusted()
+
+    @ObservationIgnored private let key: any SigningKey
+    @ObservationIgnored private let name: String
+    @ObservationIgnored private let store: PeerStore
+    @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var session: HostSession?
+    @ObservationIgnored private var strangers = 0
+    @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
+    @ObservationIgnored private var answerID = UUID()
+
+    init(key: any SigningKey, name: String, devices: PeerStore) {
+        self.key = key; self.name = name; store = devices
+        self.devices = devices.all
+    }
+
+    func startIfEnabled() { if UserDefaults.standard.bool(forKey: "hostEnabled") { start() } }
+
+    func setOn(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "hostEnabled")
+        on ? start() : stop()
+    }
+
+    func refreshPermissions() {
+        canCapture = CGPreflightScreenCaptureAccess()
+        canControl = AXIsProcessTrusted()
+    }
+
+    func askForCapture() { if !CGRequestScreenCaptureAccess() { openSettings("Privacy_ScreenCapture") } }
+    func askForControl() {
+        if !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) { openSettings("Privacy_Accessibility") }
+    }
+    private func openSettings(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+
+    // MARK: Listening
+
+    private func start() {
+        guard listener == nil else { return }
+        problem = nil
+        do {
+            let listener = try NWListener(using: NetworkStream.parameters, on: Self.port)
+            listener.service = NWListener.Service(name: name, type: Self.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey)]))
+            listener.newConnectionHandler = { [weak self] connection in
+                Task { @MainActor in await self?.welcome(connection) }
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor in
+                    if case .failed(let error) = state { self?.stop(); self?.problem = "Couldn't start: \(error.localizedDescription)" }
+                }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
+            isOn = true
+        } catch {
+            problem = "Couldn't start: \(error.localizedDescription)"
+        }
+    }
+
+    private func stop() {
+        listener?.cancel()
+        listener = nil
+        isOn = false
+        closePairing()
+        disconnectViewer()
+    }
+
+    private func welcome(_ connection: NWConnection) async {
+        // Bounds what someone on the network can tie up without proving anything.
+        guard strangers < 8 else { connection.cancel(); return }
+        strangers += 1
+        let stream = NetworkStream(connection)
+        let authenticator = HostAuthenticator(key: key, name: name, devices: store) { prompt in await self.askToPair(prompt) }
+        do {
+            try await stream.start()
+            let (channel, peer) = try await authenticator.authenticate(stream)
+            strangers -= 1
+            devices = store.all
+            await serve(peer, channel)
+        } catch {
+            strangers -= 1
+            log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func serve(_ peer: Peer, _ channel: SecureChannel) async {
+        guard isOn, store.peer(withKey: peer.key) != nil else { channel.close(); return }
+        // One viewer at a time: the newest wins.
+        session?.end()
+        let session = HostSession(channel: channel)
+        self.session = session
+        viewerName = peer.name
+        await session.run()
+        if self.session === session { self.session = nil; viewerName = nil }
+    }
+
+    func disconnectViewer() { session?.end() }
+
+    func remove(_ device: Peer) {
+        do { try store.remove(key: device.key) } catch { problem = error.localizedDescription }
+        devices = store.all
+        disconnectViewer()
+    }
+
+    // MARK: Pairing
+
+    var isPairing: Bool { pairingEnds.map { $0 > .now } ?? false }
+
+    func openPairing() {
+        let ends = Date.now.addingTimeInterval(120)
+        pairingEnds = ends
+        Task {
+            try? await Task.sleep(for: .seconds(120))
+            if pairingEnds == ends, request == nil { pairingEnds = nil }
+        }
+    }
+
+    func closePairing() { pairingEnds = nil; reply(nil) }
+    func reply(_ allow: Bool?) {
+        answer?.resume(returning: allow)
+        answer = nil
+        request = nil
+        if allow != nil { pairingEnds = nil }
+    }
+
+    private func askToPair(_ prompt: HostAuthenticator.PairingPrompt) async -> Bool? {
+        guard isPairing, answer == nil else { return nil }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                answerID = id
+                answer = continuation
+                request = Request(deviceName: prompt.deviceName, code: prompt.code)
+                NSApp.requestUserAttention(.criticalRequest)
+            }
+        } onCancel: {
+            Task { @MainActor in if self.answerID == id { self.reply(nil) } }
+        }
+    }
+}

@@ -1,0 +1,110 @@
+import Foundation
+import Network
+
+/// An ordered, reliable byte pipe. `send` never blocks; a dead pipe shows up as an error from `receive`.
+public protocol ByteStream: AnyObject, Sendable {
+    func send(_ data: Data)
+    func receive(exactly count: Int) async throws -> Data
+    func close()
+}
+
+public enum StreamError: LocalizedError {
+    case closed
+    case unreachable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .closed: "The connection closed."
+        case .unreachable(let why): "Can't reach that device. \(why)"
+        }
+    }
+}
+
+/// `ByteStream` over TCP.
+public final class NetworkStream: ByteStream, @unchecked Sendable {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "remotedesk.stream", qos: .userInteractive)
+
+    public init(_ connection: NWConnection) { self.connection = connection }
+
+    public static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 4
+        let parameters = NWParameters(tls: nil, tcp: tcp)
+        parameters.serviceClass = .interactiveVideo
+        return parameters
+    }
+
+    public func start(timeout: TimeInterval = 10) async throws {
+        let attempt = Attempt()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            attempt.continuation = continuation
+            connection.stateUpdateHandler = { [connection] state in
+                switch state {
+                case .ready:
+                    attempt.finish(.success(()))
+                case .waiting(let error):
+                    // "Waiting" also covers the local-network permission prompt, so only a refusal is final.
+                    attempt.lastError = error.localizedDescription
+                    if case .posix(.ECONNREFUSED) = error {
+                        attempt.finish(.failure(StreamError.unreachable("RemoteDesk isn't open for connections there.")))
+                        connection.cancel()
+                    }
+                case .failed(let error):
+                    attempt.finish(.failure(StreamError.unreachable(error.localizedDescription)))
+                case .cancelled:
+                    attempt.finish(.failure(StreamError.closed))
+                default: break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { [connection] in
+                if attempt.finish(.failure(StreamError.unreachable(attempt.lastError ?? "It didn't answer."))) {
+                    connection.cancel()
+                }
+            }
+        }
+    }
+
+    public func send(_ data: Data) {
+        connection.send(content: data, completion: .contentProcessed { [connection] error in
+            if error != nil { connection.cancel() }
+        })
+    }
+
+    public func receive(exactly count: Int) async throws -> Data {
+        guard count > 0 else { return Data() }
+        return try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
+                if let data, data.count == count {
+                    continuation.resume(returning: data)
+                } else {
+                    continuation.resume(throwing: error ?? StreamError.closed)
+                }
+            }
+        }
+    }
+
+    /// Lets what was already sent go out first: `cancel` alone would drop a final "denied" message.
+    public func close() {
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [connection] _ in connection.cancel() })
+        queue.asyncAfter(deadline: .now() + 1) { [connection] in connection.cancel() }
+    }
+
+    /// Only touched on `queue` once the connection starts.
+    private final class Attempt: @unchecked Sendable {
+        var continuation: CheckedContinuation<Void, Error>?
+        var lastError: String?
+
+        @discardableResult func finish(_ result: Result<Void, Error>) -> Bool {
+            guard let continuation else { return false }
+            self.continuation = nil
+            continuation.resume(with: result)
+            return true
+        }
+    }
+}

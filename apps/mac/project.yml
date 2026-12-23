@@ -1,0 +1,23 @@
+name: RemoteDesk
+options:
+  bundleIdPrefix: app.remotedesk
+  deploymentTarget: { macOS: "14.0" }
+  createIntermediateGroups: true
+packages:
+  RemoteKit: { path: ../../packages/RemoteKit }
+targets:
+  RemoteDesk:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies: [{ package: RemoteKit }]
+    configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: RemoteDesk
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.utilities
+        NSLocalNetworkUsageDescription: RemoteDesk finds and connects to your other devices on this network.
+        NSBonjourServices: [_remotedesk._tcp]

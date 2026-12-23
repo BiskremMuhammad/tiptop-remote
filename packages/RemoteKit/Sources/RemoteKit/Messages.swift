@@ -1,0 +1,93 @@
+import Foundation
+
+/// Wire messages. The byte values and JSON field names are a cross-platform contract:
+/// change them only together with packages/protocol/PROTOCOL.md.
+public enum MessageType: UInt8, Sendable {
+    case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
+    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19
+    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36
+    case ping = 48, pong = 49
+}
+
+public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data }
+public struct PairRequest: Codable, Sendable { public var name: String; public var key: Data }
+public struct PairConfirm: Codable, Sendable { public var signature: Data }
+public struct Unlock: Codable, Sendable { public var key: Data; public var signature: Data }
+
+public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature }
+public struct Denied: Codable, Sendable { public var reason: DenialReason }
+
+public struct VideoConfig: Codable, Sendable, Equatable {
+    public var codec: String
+    public var width: Int
+    public var height: Int
+    public var parameterSets: [Data]
+}
+
+/// Binary, not JSON: seq u32 | flags u8 (bit 0 = keyframe) | length-prefixed NAL units.
+public struct VideoFrame: Sendable {
+    public var sequence: UInt32
+    public var isKeyframe: Bool
+    public var data: Data
+
+    public init(sequence: UInt32, isKeyframe: Bool, data: Data) {
+        self.sequence = sequence; self.isKeyframe = isKeyframe; self.data = data
+    }
+
+    public init?(payload: Data) {
+        guard payload.count > 5 else { return nil }
+        let bytes = Data(payload)
+        sequence = bytes.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
+        isKeyframe = bytes[4] & 1 == 1
+        data = Data(bytes.dropFirst(5))
+    }
+
+    public var payload: Data {
+        var out = Data(capacity: data.count + 5)
+        withUnsafeBytes(of: sequence.bigEndian) { out.append(contentsOf: $0) }
+        out.append(isKeyframe ? 1 : 0)
+        out.append(data)
+        return out
+    }
+}
+
+public struct VideoAck: Codable, Sendable {
+    public var sequence: UInt32
+    public init(sequence: UInt32) { self.sequence = sequence }
+}
+
+/// Positions are fractions of the shared display, origin top left.
+public struct Pointer: Codable, Sendable {
+    public var x: Double, y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
+}
+
+/// button: 0 left, 1 right, 2 middle, then extra buttons.
+public struct Button: Codable, Sendable {
+    public var x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers
+    public init(x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers) {
+        self.x = x; self.y = y; self.button = button; self.down = down; self.clicks = clicks; self.modifiers = modifiers
+    }
+}
+
+public struct Scroll: Codable, Sendable {
+    public var dx: Double, dy: Double, precise: Bool, modifiers: Modifiers
+    public init(dx: Double, dy: Double, precise: Bool, modifiers: Modifiers) {
+        self.dx = dx; self.dy = dy; self.precise = precise; self.modifiers = modifiers
+    }
+}
+
+/// `usage` is a USB HID keyboard-page usage, so every platform means the same physical key.
+public struct Key: Codable, Sendable {
+    public var usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers
+    public init(usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers) {
+        self.usage = usage; self.down = down; self.isRepeat = isRepeat; self.modifiers = modifiers
+    }
+}
+
+public struct Modifiers: OptionSet, Codable, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let shift = Modifiers(rawValue: 1), control = Modifiers(rawValue: 2), option = Modifiers(rawValue: 4)
+    public static let command = Modifiers(rawValue: 8), capsLock = Modifiers(rawValue: 16), function = Modifiers(rawValue: 32)
+}

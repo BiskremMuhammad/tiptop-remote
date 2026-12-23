@@ -1,0 +1,91 @@
+import AppKit
+import IOKit.pwr_mgt
+import RemoteKit
+import ScreenCaptureKit
+
+/// One authenticated viewer: sends this Mac's main display and applies its input.
+final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let channel: SecureChannel
+    private let captureQueue = DispatchQueue(label: "remotedesk.capture", qos: .userInteractive)
+    private var sender: VideoSender?
+
+    init(channel: SecureChannel) { self.channel = channel }
+
+    func end() { channel.close() }
+
+    /// Returns when the viewer leaves or something breaks.
+    func run() async {
+        var awake: IOPMAssertionID = 0, activity: IOPMAssertionID = 0
+        IOPMAssertionDeclareUserActivity("RemoteDesk viewer connected" as CFString, kIOPMUserActiveRemote, &activity)
+        IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                    "RemoteDesk viewer connected" as CFString, &awake)
+        var stream: SCStream?
+        do {
+            let started = try await startCapture()
+            stream = started.stream
+            let input = InputInjector(display: started.display)
+            defer { input.releaseAll() }
+            while true {
+                let (type, payload) = try await channel.receive()
+                switch type {
+                case .videoAck: sender?.confirm(try decode(payload, VideoAck.self).sequence)
+                case .keyframeRequest: sender?.requestKeyframe()
+                case .pointer: input.move(try decode(payload))
+                case .button: input.press(try decode(payload))
+                case .scroll: input.scroll(try decode(payload))
+                case .key: input.key(try decode(payload))
+                case .releaseAll: input.releaseAll()
+                case .ping: try channel.send(.pong, payload)
+                default: throw ChannelError.unexpected(type)
+                }
+            }
+        } catch {
+            log.info("Session ended: \(error.localizedDescription, privacy: .public)")
+        }
+        channel.close()
+        try? await stream?.stopCapture()
+        IOPMAssertionRelease(awake)
+        IOPMAssertionRelease(activity)
+    }
+
+    private func decode<T: Decodable>(_ payload: Data, _ type: T.Type = T.self) throws -> T { try JSONDecoder().decode(type, from: payload) }
+
+    private func startCapture() async throws -> (stream: SCStream, display: CGDirectDisplayID) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { throw StreamError.closed }
+        let mode = CGDisplayCopyDisplayMode(display.displayID)
+        // Encoders need even sizes.
+        let width = (mode?.pixelWidth ?? display.width) & ~1, height = (mode?.pixelHeight ?? display.height) & ~1
+
+        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
+        self.sender = sender
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = width
+        configuration.height = height
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
+        configuration.queueDepth = 6
+        // The viewer's own pointer moves with no delay; a second one in the picture would trail behind it.
+        configuration.showsCursor = false
+
+        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
+        try await stream.startCapture()
+        return (stream, display.displayID)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let image = sample.imageBuffer,
+              let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+              let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        sender?.submit(image)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        log.error("Capture stopped: \(error.localizedDescription, privacy: .public)")
+        channel.close()
+    }
+}
