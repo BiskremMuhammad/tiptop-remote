@@ -5,7 +5,7 @@ import Foundation
 public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
     case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
-    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19
+    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37
     case ping = 48, pong = 49
 }
@@ -31,6 +31,12 @@ public struct Clipboard: Codable, Sendable {
 
 public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature, pinNotSet, pinLocked }
 public struct Denied: Codable, Sendable { public var reason: DenialReason }
+
+/// What the viewer can show, best first. Names this version doesn't know are skipped.
+public struct VideoRequest: Codable, Sendable {
+    public var codecs: [String]
+    public init(codecs: [String]) { self.codecs = codecs }
+}
 
 public struct VideoConfig: Codable, Sendable, Equatable {
     public var codec: String

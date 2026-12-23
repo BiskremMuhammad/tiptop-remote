@@ -116,6 +116,7 @@ struct Demo {
             switch type {
             case .videoAck: sender.confirm(try JSONDecoder().decode(VideoAck.self, from: payload).sequence)
             case .keyframeRequest: sender.requestKeyframe()
+            case .videoRequest: try sender.use(try JSONDecoder().decode(VideoRequest.self, from: payload))
             case .ping: try channel.send(.pong, payload)
             default: break
             }

@@ -19,13 +19,13 @@ import VideoToolbox
     }
 
     /// Picture -> encoder -> encryption -> TCP -> decryption -> decoder, at MacBook resolution.
-    @Test func picturesSurviveTheWholeTripQuickly() async throws {
+    @Test(arguments: [VideoCodec.hevc, .h264]) func picturesSurviveTheWholeTripQuickly(codec: VideoCodec) async throws {
         let (near, far) = try await connectedPair()
         async let v = SecureChannel.connect(over: near)
         async let h = SecureChannel.accept(over: far)
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
-        let sender = VideoSender(encoder: try VideoEncoder(width: 3024, height: 1964), channel: host)
+        let sender = VideoSender(encoder: try VideoEncoder(width: 3024, height: 1964, codec: codec), channel: host)
         let acks = Task { while let m = try? await host.receive() { if m.type == .videoAck { sender.confirm(try m.payload.decoded(as: VideoAck.self).sequence) } } }
 
         var assembler = VideoAssembler(), decoder: VTDecompressionSession?, times: [Duration] = []
@@ -58,7 +58,7 @@ import VideoToolbox
             }
         }
         let sorted = times.sorted()
-        print("picture to decoded: median \(sorted[sorted.count / 2]), worst after first \(times.dropFirst().max()!)")
+        print("\(codec) picture to decoded: median \(sorted[sorted.count / 2]), worst after first \(times.dropFirst().max()!)")
         #expect(sorted[sorted.count / 2] < .milliseconds(60))
         viewer.close(); _ = try await acks.value
     }
@@ -78,6 +78,42 @@ import VideoToolbox
         #expect(try await [next(), next(), next()] == [1, 2, 3])
         sender.confirm(1)
         #expect(try await next() == 4) // 60 pictures went in; only the 4th message carries the newest one
+        viewer.close()
+    }
+
+    /// A Windows viewer without HEVC, watching a 5K screen: the picture changes to H.264, scaled to what its decoders can show.
+    @Test func aViewerCanAskForH264() async throws {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        let sender = VideoSender(encoder: try VideoEncoder(width: 5120, height: 2880), channel: host)
+        func next() async throws -> VideoConfig {
+            while true { let m = try await viewer.receive(); if m.type == .videoConfig { return try m.payload.decoded() } }
+        }
+        sender.submit(picture(5120, 2880, shade: 90))
+        let usual = try await next()
+        #expect(usual.codec == "hevc" && usual.width == 5120 && usual.height == 2880 && usual.parameterSets.count == 3)
+
+        try sender.use(VideoRequest(codecs: ["av9", "h264", "hevc"]))   // the screen is still: the last picture comes again
+        let asked = try await next()
+        #expect(asked.codec == "h264" && asked.width == 4096 && asked.height == 2304 && asked.parameterSets.count == 2)
+        var assembler = VideoAssembler()
+        try assembler.configure(asked)
+        let frame = try #require(VideoFrame(payload: try await viewer.receive().payload))
+        #expect(frame.isKeyframe)
+        let sample = try #require(try assembler.sample(frame))
+        var decoder: VTDecompressionSession?
+        VTDecompressionSessionCreate(allocator: nil, formatDescription: sample.formatDescription!, decoderSpecification: nil,
+                                     imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder)
+        let seen = Codes()
+        VTDecompressionSessionDecodeFrame(try #require(decoder), sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
+            if status == noErr, let image { seen.add("\(CVPixelBufferGetWidth(image))x\(CVPixelBufferGetHeight(image))") }
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder!)
+        #expect(seen.all == ["4096x2304"])
+        #expect(throws: ChannelError.self) { try sender.use(VideoRequest(codecs: ["av9"])) }
         viewer.close()
     }
 
