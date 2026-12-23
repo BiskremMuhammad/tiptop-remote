@@ -2,7 +2,7 @@
 //!
 //! Reads one line of JSON (`Scenario`), and writes one with the port if it is the host, then one with what happened. After
 //! opening it decodes each message it gets into the Rust type, encodes that again and sends it back, until `releaseAll`.
-//! With `pictures` it runs a real viewer session instead, until that many arrived.
+//! With `pictures` it runs a real session instead: as the viewer until that many arrived, as the host until the viewer leaves.
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -132,7 +132,10 @@ async fn main() {
         Ok(opened) => {
             report["opened"] = opened.peer.name.clone().into();
             match scenario.pictures {
-                Some(count) => report["bytes"] = watch(opened, count).await.into(),
+                Some(count) if scenario.port.is_some() => {
+                    report["bytes"] = watch(opened, count).await.into()
+                }
+                Some(count) => report["input"] = show(opened, count).await.into(),
                 None => say_back(opened.into_channel()).await,
             }
         }
@@ -160,6 +163,61 @@ async fn watch(opened: Opened, count: u32) -> usize {
     }
     session.leave();
     bytes
+}
+
+/// Shows this many pictures, one byte each, and writes down what the viewer does.
+async fn show(opened: Opened, count: u32) -> Vec<String> {
+    struct Pretend;
+    impl Encoder for Pretend {
+        type Picture = u8;
+        fn encode(&mut self, picture: &u8, keyframe: bool) -> Option<EncodedPicture> {
+            let config = VideoConfig {
+                codec: "hevc".into(),
+                width: 640,
+                height: 360,
+                parameter_sets: vec![vec![1], vec![2], vec![3]],
+            };
+            Some(EncodedPicture {
+                is_keyframe: keyframe,
+                config,
+                data: vec![0, 0, 0, 1, *picture],
+            })
+        }
+    }
+    struct Diary(Vec<String>);
+    impl HostInput for Diary {
+        fn pointer(&mut self, pointer: Pointer) {
+            self.0.push(format!("{pointer:?}"));
+        }
+        fn button(&mut self, button: Button) {
+            self.0.push(format!("{button:?}"));
+        }
+        fn scroll(&mut self, scroll: Scroll) {
+            self.0.push(format!("{scroll:?}"));
+        }
+        fn key(&mut self, key: Key) {
+            self.0.push(format!("{key:?}"));
+        }
+        fn release_all(&mut self) {
+            self.0.push("ReleaseAll".into());
+        }
+        fn clipboard(&mut self, text: String) {
+            self.0.push(text);
+        }
+    }
+    let session = HostSession::new(opened);
+    let video = Arc::new(VideoSender::start(Pretend, session.sender()).unwrap());
+    let screen = video.clone();
+    tokio::spawn(async move {
+        for number in 0..count {
+            screen.submit(number as u8);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    session.sender().send_clipboard("from Rust".into());
+    let mut diary = Diary(Vec::new());
+    session.run(&video, &mut diary).await;
+    diary.0
 }
 
 async fn say_back(mut channel: Channel) {

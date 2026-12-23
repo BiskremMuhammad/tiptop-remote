@@ -124,6 +124,33 @@ struct RustInteropTests {
         #expect(try await rust.report().bytes ?? 0 > 0)
     }
 
+    /// The Rust host session: pictures come in order, input gets through, and a ping is answered.
+    @Test func swiftWatchesRustsScreen() async throws {
+        let rust = try RustPeer(scenario(knowsMe: true, pictures: 40))
+        let (channel, _) = try await open(rust, hosts: knowingRust())
+        try channel.send(.ping, Data("stamp".utf8))
+        try channel.send(.pointer, json: Pointer(x: 0.5, y: 1))
+        try channel.send(.key, json: Key(usage: 4, down: true, isRepeat: false, modifiers: .command))
+        var configured = false, last: UInt32 = 0, heard: Set<String> = []
+        while last < 10 || heard.count < 2 {
+            let (type, payload) = try await channel.receive()
+            switch type {
+            case .videoConfig: configured = try payload.decoded(as: VideoConfig.self).parameterSets == [Data([1]), Data([2]), Data([3])]
+            case .videoFrame:
+                let frame = try #require(VideoFrame(payload: payload))
+                #expect(configured && frame.sequence == last + 1 && frame.isKeyframe == (last == 0) && frame.data.count == 5)
+                last = frame.sequence
+                try channel.send(.videoAck, json: VideoAck(sequence: last))
+            case .clipboard: heard.insert(try payload.decoded(as: Clipboard.self).text)
+            case .pong: heard.insert(String(decoding: payload, as: UTF8.self))
+            default: Issue.record("unexpected \(type)")
+            }
+        }
+        #expect(heard == ["from Rust", "stamp"])
+        channel.close()
+        #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0 }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "ReleaseAll"])
+    }
+
     // MARK: Helpers
 
     struct Dismissed: SigningKey {
@@ -214,6 +241,7 @@ final class RustPeer: @unchecked Sendable {
         var pin: PINRecord?
         var peers: [Known]
         var bytes: Int?
+        var input: [String]?
     }
 
     /// The newest one built, wherever cargo was told to put it.
