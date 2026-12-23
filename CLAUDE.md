@@ -31,6 +31,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `packages/RemoteKit` | Swift package shared by Mac and iPhone: encrypted channel, authentication, keys, video, key codes. |
 | `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
+| `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, finding and opening devices. |
 | `apps/mac` | One app that opens other devices and can be opened. |
 | `apps/windows`, `apps/ios`, `apps/android` | Not started. Each README says what goes there. |
 

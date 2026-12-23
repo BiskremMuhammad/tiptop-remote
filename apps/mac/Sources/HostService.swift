@@ -11,9 +11,6 @@ let log = Logger(subsystem: "com.tiptopremote.mac", category: "app")
 /// Lets paired devices open this Mac. Off until the user turns it on.
 @MainActor @Observable
 final class HostService {
-    nonisolated static let port: NWEndpoint.Port = 47110
-    static let bonjourType = "_tiptop._tcp"
-
     struct Request { let deviceName: String; let code: String }
 
     private(set) var isOn = false
@@ -43,7 +40,7 @@ final class HostService {
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, port: NWEndpoint.Port = HostService.port) {
+    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, port: NWEndpoint.Port = LocalService.port) {
         self.key = key; self.name = name; store = devices; self.pin = pin; self.port = port
         self.devices = devices.all
     }
@@ -95,7 +92,7 @@ final class HostService {
         problem = nil
         do {
             let listener = try NWListener(using: NetworkStream.parameters, on: port)
-            listener.service = NWListener.Service(name: name, type: Self.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
+            listener.service = NWListener.Service(name: name, type: LocalService.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in await self?.answer(connection) }
             }

@@ -1,6 +1,14 @@
-import AppKit
 import RemoteKit
 import SwiftUI
+
+/// What to call the device in your hands.
+enum ThisDevice {
+    #if os(macOS)
+    static let name = "Mac"
+    #else
+    @MainActor static var name: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    #endif
+}
 
 /// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
 struct AccountCards: View {
@@ -36,7 +44,7 @@ struct Card<Content: View>: View {
                 if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
                 content
             }
-            .padding(32).frame(width: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
+            .padding(32).frame(maxWidth: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
         }
         .transition(.opacity)
     }
@@ -99,7 +107,7 @@ private struct WaitingCard: View {
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else {
-                Card(matched ? "Now approve it there" : "One more step", matched ? "Click Approve on your other device." : "Open Tiptop on a device you already use. It will ask if this Mac is yours.") {
+                Card(matched ? "Now approve it there" : "One more step", matched ? "Approve it on your other device." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
                     Problem(text: account.problem)
                     ProgressView().controlSize(.small).padding(.vertical, 10)
                     if !matched { Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()) }
@@ -120,7 +128,7 @@ private struct RecoverCard: View {
     private var code: RecoveryCode? { RecoveryCode(typed: typed) }
 
     var body: some View {
-        Card("Enter your recovery code", "This Mac becomes your only device. The others are removed, and you get a new code.") {
+        Card("Enter your recovery code", "This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.") {
             Problem(text: account.problem)
             TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: 14, design: .monospaced)).multilineTextAlignment(.center)
                 .autocorrectionDisabled().focused($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
@@ -143,7 +151,7 @@ private struct RecoveryCodeCard: View {
     @State private var copied = false
 
     var body: some View {
-        Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this Mac.") {
+        Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this \(ThisDevice.name).") {
             VStack(spacing: 4) {
                 Text(code.groups.prefix(3).joined(separator: "  "))
                 Text(code.groups.suffix(2).joined(separator: "  "))
@@ -152,16 +160,24 @@ private struct RecoveryCodeCard: View {
             .accessibilityElement().accessibilityLabel("Recovery code").accessibilityValue(code.text.map(String.init).joined(separator: " "))
             Button("I saved it", action: saved).buttonStyle(MainButton())
             Button(copied ? "Copied" : "Copy") {
-                let board = NSPasteboard.general
-                board.clearContents()
-                // Marked secret, so clipboard managers and our own shared clipboard leave it alone.
-                board.setString(code.text, forType: .string)
-                board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+                copySecret(code.text)
                 copied = true
             }
             .buttonStyle(LinkButton())
         }
     }
+}
+
+/// Marked secret, so clipboard managers and our own shared clipboard leave it alone.
+@MainActor private func copySecret(_ text: String) {
+    #if os(macOS)
+    let board = NSPasteboard.general
+    board.clearContents()
+    board.setString(text, forType: .string)
+    board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+    #else
+    UIPasteboard.general.setItems([["public.utf8-plain-text": text, "org.nspasteboard.ConcealedType": ""]], options: [.localOnly: true, .expirationDate: Date.now + 300])
+    #endif
 }
 
 /// Another device is new, and this one can let it in.
@@ -227,7 +243,7 @@ struct AccountRows: View {
             }
         } message: { question in
             switch question {
-            case .signOut: Text("Your other devices won’t be able to open this Mac.")
+            case .signOut: Text("This \(ThisDevice.name) and your other devices stop finding each other.")
             case .delete: Text(account.isOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.")
             case .remove: Text("It stops working with your other devices right away.")
             }
@@ -235,10 +251,10 @@ struct AccountRows: View {
     }
 
     private var title: String {
-        switch asking { case .signOut: "Sign out of Tiptop on this Mac?"; case .delete: "Delete your Tiptop account?"; case .remove(let device): "Remove \(device.name)?"; case nil: "" }
+        switch asking { case .signOut: "Sign out of Tiptop on this \(ThisDevice.name)?"; case .delete: "Delete your Tiptop account?"; case .remove(let device): "Remove \(device.name)?"; case nil: "" }
     }
     private func status(_ device: AccountService.Device) -> String {
-        if device.isThis { return "This Mac" }
+        if device.isThis { return "This \(ThisDevice.name)" }
         if device.isOnline { return "Online" }
         return device.lastSeen.map { "Seen " + $0.formatted(.relative(presentation: .named)) } ?? ""
     }

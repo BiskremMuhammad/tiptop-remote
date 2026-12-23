@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Network
 import Observation
 import RemoteKit
@@ -46,7 +46,7 @@ final class ViewerService {
     }
 
     func browse() {
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: HostService.bonjourType, domain: nil), using: .tcp)
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: LocalService.bonjourType, domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor in
                 self?.nearby = results.reduce(into: [:]) { found, result in
@@ -108,7 +108,7 @@ final class ViewerService {
 
     /// For a computer that isn't on this network, such as one reached over a VPN.
     func open(address: String) {
-        connect(to: .hostPort(host: NWEndpoint.Host(address), port: HostService.port), relay: nil, label: address, expected: nil)
+        connect(to: .hostPort(host: NWEndpoint.Host(address), port: LocalService.port), relay: nil, label: address, expected: nil)
     }
 
     /// Straight over this network when possible, else through the relay.

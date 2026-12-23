@@ -17,6 +17,7 @@ targets:
     platform: macOS
     sources:
       - Sources
+      - { path: ../apple, name: Shared }
       - Resources/Assets.xcassets
       - { path: Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]

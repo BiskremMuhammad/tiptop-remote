@@ -1,6 +1,7 @@
-import AppKit
-import IOKit
 import SwiftUI
+#if os(macOS)
+import IOKit
+#endif
 
 enum DeviceKind: String, CaseIterable { case desktop, laptop, tower }
 
@@ -47,6 +48,7 @@ struct DeviceLook: Hashable {
     var hint: String { "\(kind.rawValue)-\(shape)" }
     var id: String { "\(hint)-\(finish.rawValue)" }
 
+    #if os(macOS)
     /// The style that matches this Mac, sent to other devices so they can preselect it.
     static let thisMac: DeviceLook = {
         let name = (productName() ?? "").lowercased()
@@ -73,6 +75,7 @@ struct DeviceLook: Hashable {
         return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
             .replacingOccurrences(of: "MacBookPro", with: "MacBook Pro").replacingOccurrences(of: "MacBookAir", with: "MacBook Air")
     }
+    #endif
 }
 
 /// Loads the rendered pictures.

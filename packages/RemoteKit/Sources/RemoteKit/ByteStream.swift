@@ -1,6 +1,12 @@
 import Foundation
 import Network
 
+/// Where computers that may be opened are found on the local network.
+public enum LocalService {
+    public static let bonjourType = "_tiptop._tcp"
+    public static let port: NWEndpoint.Port = 47110
+}
+
 /// An ordered, reliable byte pipe. `send` never blocks; a dead pipe shows up as an error from `receive`.
 public protocol ByteStream: AnyObject, Sendable {
     func send(_ data: Data)

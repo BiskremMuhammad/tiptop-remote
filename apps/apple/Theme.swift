@@ -5,7 +5,11 @@ extension Color {
         self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, opacity: opacity)
     }
     fileprivate init(_ light: Color, _ dark: Color) {
+        #if os(macOS)
         self.init(nsColor: NSColor(name: nil) { NSColor($0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light) })
+        #else
+        self.init(uiColor: UIColor { UIColor($0.userInterfaceStyle == .dark ? dark : light) })
+        #endif
     }
 }
 

@@ -21,7 +21,7 @@ final class AppModel {
                 return
             }
             #endif
-            var folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = HostService.port, name = name
+            var folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port, name = name
             #if DEBUG
             if let second = SecondCopy.ifAsked { (folder, port, name) = (second.folder, .any, second.name) }
             let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey(file: folder.appending(path: "host.key"), protection: .deviceOnly)
