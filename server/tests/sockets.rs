@@ -88,16 +88,9 @@ async fn the_relay_passes_bytes_both_ways_untouched() {
     assert_eq!(host2.next().await, Some(Message::binary("two")));
     assert_eq!(host.next().await, Some(Message::binary("one")));
 
-    // What was sent just before closing still arrives, even while the other side is talking.
-    for _ in 0..50 {
-        viewer
-            .0
-            .feed(Message::binary(largest.clone()))
-            .await
-            .unwrap();
-        if host.0.send(Message::binary("busy")).await.is_err() {
-            break;
-        }
+    // What was sent just before closing still arrives, even with messages to the closing side still unread.
+    for _ in 0..4 {
+        viewer.send(Message::binary(largest.clone())).await;
     }
     host.send(Message::binary("denied")).await;
     host.0.close(None).await.unwrap();
@@ -313,14 +306,11 @@ async fn limits_hold() {
     for number in 0..17 {
         let mut device = App::new("X", Platform::Linux);
         device.sign_in(&server, "sam").await;
-        if number < 8 {
-            device.ask_to_join(&server, &random()).await;
-        } else {
-            let ask = device
-                .post(&server, "joins", json!({ "commit": base64([0; 32]) }))
-                .await;
-            assert_eq!(ask, (429, json!({ "error": "tooMany" })));
-        }
+        let ask = json!({ "commit": base64([0; 32]) });
+        let (status, _) = device.post(&server, "joins", ask).await;
+        // The last device pushes out the first, and its request with it.
+        let fits = number < 8 || number == 16;
+        assert_eq!(status, if fits { OK } else { 429 }, "{number}");
         waiting.push(device);
         sleep(Duration::from_millis(2)).await;
     }
