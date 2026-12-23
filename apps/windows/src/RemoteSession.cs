@@ -48,7 +48,8 @@ sealed class RemoteSession : Observable, ScreenEvents
     void Tick()
     {
         // Nobody is using it: any key, click or movement on this PC counts.
-        if (settings.IdleMinutes > 0 && Native.Idle().TotalMinutes > settings.IdleMinutes) { End("Closed, because nobody was using it."); return; }
+        var quiet = Math.Min(Native.Idle().TotalSeconds, screen?.QuietSeconds() ?? double.MaxValue);
+        if (settings.IdleMinutes > 0 && quiet > settings.IdleMinutes * 60) { End("Closed, because nobody was using it."); return; }
         var shown = screen?.Count() ?? 0;
         Status = roundTrip is { } time ? $"{shown} fps · {time:0} ms" : "";
         Notify();
@@ -76,15 +77,5 @@ sealed class RemoteSession : Observable, ScreenEvents
     public void Scroll(double dx, double dy, bool precise) => session.Scroll(dx, dy, precise, Modifiers);
     public void ReleaseAll() => screen?.ReleaseAll();
 
-    /// Keys held on this PC, as the other computer calls them.
-    byte Modifiers
-    {
-        get
-        {
-            static bool Held(int key) => Native.GetKeyState(key) < 0;
-            var (alt, windows) = (Held(0x12), Held(0x5B) || Held(0x5C));
-            if (settings.AltIsCommand) (alt, windows) = (windows, alt);
-            return (byte)((Held(0x10) ? 1 : 0) | (Held(0x11) ? 2 : 0) | (alt ? 4 : 0) | (windows ? 8 : 0) | ((Native.GetKeyState(0x14) & 1) == 1 ? 16 : 0));
-        }
-    }
+    byte Modifiers => screen?.Modifiers() ?? 0;
 }

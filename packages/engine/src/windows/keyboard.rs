@@ -5,6 +5,7 @@ use std::{
     collections::BTreeSet,
     sync::{Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use windows::Win32::{
@@ -32,6 +33,7 @@ const CAPS_LOCK: u16 = 0x39;
 struct Target {
     window: isize,
     held: BTreeSet<u16>,
+    last: Instant,
     alt_is_command: bool,
     send: Box<dyn Fn(Pressed) + Send>,
 }
@@ -55,6 +57,7 @@ impl KeyboardHook {
         *target() = Some(Target {
             window,
             held: BTreeSet::new(),
+            last: Instant::now(),
             alt_is_command,
             send: Box::new(send),
         });
@@ -88,8 +91,25 @@ impl KeyboardHook {
                 thread: Some(thread),
                 id,
             }),
-            _ => None,
+            _ => {
+                *target() = None;
+                None
+            }
         }
+    }
+
+    /// What is held for the other computer, for its clicks. Windows doesn't know: the hook keeps those keys from it.
+    pub fn modifiers() -> u8 {
+        target()
+            .as_ref()
+            .map_or(0, |target| target.modifiers(is_caps_lock_on()))
+    }
+
+    /// Since the last key that went to the other computer. Windows may not count those as use of this PC.
+    pub fn quiet() -> Duration {
+        target()
+            .as_ref()
+            .map_or(Duration::MAX, |target| target.last.elapsed())
     }
 
     /// The window lost the keyboard: nothing is held any more.
@@ -114,6 +134,11 @@ fn target() -> std::sync::MutexGuard<'static, Option<Target>> {
     TARGET.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn is_caps_lock_on() -> bool {
+    let state = unsafe { GetKeyState(VK_CAPITAL.0.into()) };
+    state & 1 != 0
+}
+
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let event = unsafe { *(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -124,7 +149,7 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                 event.scanCode,
                 event.flags.contains(LLKHF_EXTENDED),
                 !event.flags.contains(LLKHF_UP),
-                unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0,
+                is_caps_lock_on(),
             )
         {
             return LRESULT(1);
@@ -163,17 +188,30 @@ impl Target {
         if !down {
             self.held.remove(&usage);
         }
-        let change = |usage| {
-            if self.alt_is_command {
-                swap(usage)
-            } else {
-                usage
-            }
-        };
-        let modifiers = self.held.iter().fold(
+        self.last = Instant::now();
+        (self.send)(Pressed::Key(Key {
+            usage: self.change(usage),
+            down,
+            is_repeat,
+            modifiers: self.modifiers(caps_lock),
+        }));
+        // Windows sees this one too, so its light is right and `caps_lock` stays true to it.
+        usage != CAPS_LOCK
+    }
+
+    fn change(&self, usage: u16) -> u16 {
+        if self.alt_is_command {
+            swap(usage)
+        } else {
+            usage
+        }
+    }
+
+    fn modifiers(&self, caps_lock: bool) -> u8 {
+        self.held.iter().fold(
             if caps_lock { modifier::CAPS_LOCK } else { 0 },
             |sum, held| {
-                sum | match change(*held) {
+                sum | match self.change(*held) {
                     0xE1 | 0xE5 => modifier::SHIFT,
                     0xE0 | 0xE4 => modifier::CONTROL,
                     0xE2 | 0xE6 => modifier::OPTION,
@@ -181,15 +219,7 @@ impl Target {
                     _ => 0,
                 }
             },
-        );
-        (self.send)(Pressed::Key(Key {
-            usage: change(usage),
-            down,
-            is_repeat,
-            modifiers,
-        }));
-        // Windows sees this one too, so its light is right and `caps_lock` stays true to it.
-        usage != CAPS_LOCK
+        )
     }
 }
 
@@ -203,6 +233,7 @@ mod tests {
         let mut target = Target {
             window: 0,
             held: BTreeSet::new(),
+            last: Instant::now(),
             alt_is_command: true,
             send: Box::new(move |pressed| {
                 if let Pressed::Key(key) = pressed {
@@ -213,6 +244,7 @@ mod tests {
         // Enter was pressed before.
         assert!(!target.take(0x1C, false, false, false));
         assert!(target.take(0x38, false, true, false));
+        assert_eq!(target.modifiers(false), 8, "a click now is a Command-click");
         assert!(target.take(0x0F, false, true, false));
         assert!(target.take(0x0F, false, true, true));
         assert!(target.take(0x0F, false, false, false));

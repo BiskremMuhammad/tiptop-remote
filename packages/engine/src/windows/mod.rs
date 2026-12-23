@@ -377,11 +377,14 @@ impl RemoteScreen {
                 Pressed::Key(key) => typed.key(key.usage, key.down, key.is_repeat, key.modifiers),
                 Pressed::LostTrack => typed.release_all(),
             },
-        );
+        )
+        .ok_or_else(|| Error::Platform {
+            why: "Windows doesn't let Tiptop take the keyboard".into(),
+        })?;
         let own = Self {
             session: session.clone(),
             glass: glass.clone(),
-            hook: Mutex::new(hook),
+            hook: Mutex::new(Some(hook)),
             is_over: Arc::default(),
         };
         let is_over = own.is_over.clone();
@@ -419,6 +422,16 @@ impl RemoteScreen {
     pub fn release_all(&self) {
         KeyboardHook::forget_held();
         self.session.release_all();
+    }
+
+    /// What is held for the other computer, for clicks. Windows doesn't know, because those keys never reach it.
+    pub fn modifiers(&self) -> u8 {
+        KeyboardHook::modifiers()
+    }
+
+    /// Since the last key that went to the other computer.
+    pub fn quiet_seconds(&self) -> f64 {
+        KeyboardHook::quiet().as_secs_f64()
     }
 
     /// Pictures shown since the last call.

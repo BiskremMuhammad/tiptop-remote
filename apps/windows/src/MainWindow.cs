@@ -126,9 +126,7 @@ sealed partial class MainWindow : Window
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering) is { } key)
             cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }), from: 0);
         else cards.Show(null, () => null);
-        // While a question is open, nothing behind it can be reached with the keyboard.
-        home.IsTabStop = false;
-        foreach (var behind in (UIElement[])[home, settings, bar]) behind.TabFocusNavigation = cards.Children.Count > 0 ? Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Once : Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Local;
+        Ui.InFront = cards.Children.Count > 0 ? cards : null;
     }
 
     static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>

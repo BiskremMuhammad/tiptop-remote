@@ -118,13 +118,22 @@ static class Ui
     }
 
     /// Presses the button when this key is pressed anywhere on the same screen.
+    /// The question that is open. Until it is answered, no key presses anything behind it.
+    public static UIElement? InFront;
+
+    static bool IsInside(DependencyObject? element, UIElement place)
+    {
+        while (element != null && element != place) element = VisualTreeHelper.GetParent(element);
+        return element != null;
+    }
+
     public static Button On(this Button button, VirtualKey key)
     {
         var shortcut = new KeyboardAccelerator { Key = key };
         shortcut.Invoked += (_, e) =>
         {
             // Another button that is focused takes Enter itself, and a hidden one takes nothing.
-            if (!button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible) return;
+            if (!button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
             if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
             e.Handled = true;
             new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
@@ -253,8 +262,9 @@ static class Ui
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 64),
         };
-        // The keyboard stays in the card.
-        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, Children = { panel } };
+        // The keyboard stays in the card, and no button is ready to be pressed by a key that was meant for something else.
+        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { panel } };
+        card.Loaded += (_, _) => { if (!IsInside(FocusManager.GetFocusedElement(card.XamlRoot) as DependencyObject, card)) card.Focus(FocusState.Programmatic); };
         card.Tapped += (_, e) => e.Handled = true;
         AutomationProperties.SetName(panel, title);
         AutomationProperties.SetLiveSetting(panel, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive);

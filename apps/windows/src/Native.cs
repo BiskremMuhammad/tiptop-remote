@@ -8,7 +8,6 @@ static partial class Native
     [LibraryImport("powrprof.dll")] public static partial int PowerDeterminePlatformRoleEx(uint version);
     [LibraryImport("user32.dll")] public static partial uint GetDoubleClickTime();
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
-    [LibraryImport("user32.dll")] public static partial short GetKeyState(int key);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint window);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetForegroundWindow(nint window);
     [LibraryImport("user32.dll")] public static partial nint GetForegroundWindow();
