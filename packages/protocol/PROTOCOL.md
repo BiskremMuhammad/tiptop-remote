@@ -79,10 +79,11 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 
 | Type | From | Payload |
 |---|---|---|
-| 16 videoConfig | host | `codec` (`hevc`), `width`, `height`, `parameterSets` (VPS, SPS, PPS). Sent before every keyframe |
+| 16 videoConfig | host | `codec` (`hevc` or `h264`), `width`, `height`, `parameterSets` (VPS, SPS, PPS; without the VPS for `h264`). Sent before every keyframe |
 | 17 videoFrame | host | binary: `sequence u32 \| flags u8` (bit 0 keyframe) `\|` NAL units, each with a u32 length |
 | 18 videoAck | viewer | `sequence`. The host keeps at most 3 unconfirmed |
 | 19 keyframeRequest | viewer | empty. The host answers even if its screen is still |
+| 20 videoRequest | viewer | `codecs`: what the viewer can show, best first. See below |
 | 32 pointer | viewer | `x`, `y` from 0 to 1, top left origin |
 | 33 button | viewer | `x`, `y`, `button` (0 left, 1 right, 2 middle), `down`, `clicks`, `modifiers` |
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers` |
@@ -92,3 +93,5 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 
 `modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
+
+**Choosing the codec.** Every host can make `h264` and every viewer can show it. `hevc` looks better at the same size, so a host sends it unless told otherwise. A viewer that can't show `hevc`, such as a Windows PC without Microsoft's HEVC extension, sends `videoRequest` as its first message after opening. The host then uses the first codec on the list that it can make, starting with a new videoConfig and a keyframe, and ends the session if there is none. A viewer that can show `hevc` doesn't send it: hosts older than this message (0.26.1223) end the session when they get it.
