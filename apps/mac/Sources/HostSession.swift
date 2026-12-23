@@ -25,7 +25,11 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                     "Tiptop viewer connected" as CFString, &awake)
         var stream: SCStream?
-        let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false)
+        let files = FileTransfers(channel: channel, isHost: true, inbox: Inbox.folder) { progress in
+            if case .stopped(let why) = progress.state { log.info("Files stopped: \(why.localizedDescription, privacy: .public)") }
+        }
+        defer { files.close() }
+        let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false) { files.copied($0) }
         do {
             let started = try await startCapture()
             stream = started.stream
@@ -45,7 +49,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 case .releaseAll: input.releaseAll()
                 case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)
-                default: throw ChannelError.unexpected(type)
+                default: guard try files.receive(type, payload) else { throw ChannelError.unexpected(type) }
                 }
             }
         } catch {

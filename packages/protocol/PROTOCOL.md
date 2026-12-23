@@ -91,9 +91,28 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 36 releaseAll | viewer | empty. Release every held key and button |
 | 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
+| 64 filesCopied | host | `id`, `count`, `name` (of the first). Files were copied on the host. `count` 0: no longer |
+| 65 fileRequest | viewer | `id` from the last filesCopied. The host answers with a fileOffer of exactly those files |
+| 66 fileOffer | both | `id`, `items`: each `path` (a list of names) and `size`. A folder has no `size` and comes before what is in it |
+| 67 fileAck | both | `id`, `bytes` stored so far. The first one, with 0, says go ahead |
+| 68 fileData | both | binary: `id u32 \| bytes` |
+| 69 fileStop | both | `id`, `reason`: `cancelled`, `noSpace` or `failed` |
 
 `modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
 
 **Choosing the codec.** Every host can make `h264` and every viewer can show it. `hevc` looks better at the same size, so a host sends it unless told otherwise. A viewer that can't show `hevc`, such as a Windows PC without Microsoft's HEVC extension, sends `videoRequest` as its first message after opening. The host then uses the first codec on the list that it can make, starting with a new videoConfig and a keyframe, and ends the session if there is none. Pictures sent before that are still `hevc`: the viewer confirms them without showing them. Hosts up to 0.26.1223 ignore the message and keep sending `hevc`, so a viewer that still gets it after 5 seconds says that Tiptop on that computer needs an update.
 
 H.264 pictures are at most 4096 x 2304. Hosts scale bigger screens down for it.
+
+### Files
+
+Files go to the other side's Downloads folder. The viewer sends what its owner drops on the picture. The host never offers files by itself: it says that some were copied, and the viewer asks for them.
+
+- The side that offers picks `id`: odd from the viewer, even from the host, never used twice in a session. For filesCopied and fileRequest it is the id the offer will have. One transfer at a time in each direction.
+- fileData is the content of all files, one after the other in the order of the offer, at most 64 KiB in a message. The sizes say where one file ends and the next begins.
+- The sender keeps at most 4 MiB unconfirmed, and much less when confirmations start to take longer, so files never hold up the picture or the keyboard. The receiver closes the connection when more than 8 MiB wait to be stored, or when it gets more than was offered.
+- Everything is stored in a hidden folder first and moved to Downloads when it is complete. Only then does the receiver confirm the last byte, or 0 when there was nothing but folders and empty files. Then the transfer is done.
+- Either side may send fileStop at any time, and what was stored is deleted. Messages with an `id` that isn't active are ignored, because they may have crossed with a fileStop. So is a second answer.
+- No first fileAck within 10 seconds means the other computer doesn't know about files yet and needs an update.
+
+The receiver trusts nothing in an offer: at most 10,000 items, 32 names in a path and 255 UTF-16 units in a name, no empty name, `.`, `..`, `/` or zero byte, every folder offered before its content, nothing offered twice. It checks the free space first, makes names safe for its own system, never overwrites ("Photo 2.jpg") and never follows links. Received files are marked as downloaded wherever the system has such a mark. Links and special files are not sent.

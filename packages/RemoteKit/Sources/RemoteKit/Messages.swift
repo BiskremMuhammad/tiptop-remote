@@ -8,6 +8,7 @@ public enum MessageType: UInt8, Sendable {
     case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37
     case ping = 48, pong = 49
+    case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.

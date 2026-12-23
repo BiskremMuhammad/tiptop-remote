@@ -1,18 +1,20 @@
 import AppKit
 import RemoteKit
 
-/// Copy on one side, paste on the other. Text only for now. Used by both ends of a session.
+/// Copy text on one side, paste it on the other. Used by both ends of a session.
 @MainActor
 final class ClipboardSync {
     static let setting = "shareClipboard"
     private let channel: SecureChannel
     private let board: NSPasteboard
+    private let onFiles: ([URL]) -> Void
     private var seen: Int
     private var timer: Timer?
 
     /// The person opening a device expects what they just copied to be there; the other side only sends what is copied from now on.
-    init(channel: SecureChannel, sendsCurrent: Bool, board: NSPasteboard = .general) {
-        self.channel = channel; self.board = board
+    /// `onFiles`: files were copied here, or with an empty list, something else was.
+    init(channel: SecureChannel, sendsCurrent: Bool, board: NSPasteboard = .general, onFiles: @escaping ([URL]) -> Void = { _ in }) {
+        self.channel = channel; self.board = board; self.onFiles = onFiles
         seen = sendsCurrent ? board.changeCount - 1 : board.changeCount
         // macOS doesn't announce clipboard changes.
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
@@ -28,8 +30,11 @@ final class ClipboardSync {
     func check() {
         guard board.changeCount != seen else { return }
         seen = board.changeCount
-        guard Self.isOn, board.availableType(from: Self.secret) == nil, let text = board.string(forType: .string),
-              !text.isEmpty, text.utf8.count <= Clipboard.limit else { return }
+        let isShared = Self.isOn && board.availableType(from: Self.secret) == nil
+        let files = isShared ? board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [] : []
+        onFiles(files)
+        // Finder adds the names of copied files as text. Nobody wants to paste those.
+        guard isShared, files.isEmpty, let text = board.string(forType: .string), !text.isEmpty, text.utf8.count <= Clipboard.limit else { return }
         try? channel.send(.clipboard, json: Clipboard(text: text))
     }
 
