@@ -516,3 +516,36 @@ public final class AccountService {
         return Data(base64Encoded: payload).flatMap { try? $0.decoded(as: Claims.self) }?.email
     }
 }
+
+#if DEBUG
+/// For the apps' demo modes: every account screen, without a server.
+public extension AccountService {
+    enum Scene: String, CaseIterable { case signin, waiting, code, request, approve, recovery, devices }
+
+    static func pretend(_ scene: Scene, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform) throws -> AccountService {
+        let service = try AccountService(server: URL(string: "http://127.0.0.1:9")!, file: .temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)/account.json"),
+                                         viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil)!
+        service.show(scene, name: name, platform: platform)
+        return service
+    }
+
+    func show(_ scene: Scene, name: String, platform: DeviceRecord.Platform) {
+        person = "you@example.com"
+        devices = [.init(id: "this", name: name, platform: platform, look: nil, isThis: true, isOnline: true, isHosting: false, lastSeen: nil),
+                   .init(id: "air", name: "MacBook Air", platform: .mac, look: "laptop-slim", isThis: false, isOnline: true, isHosting: true, lastSeen: .now),
+                   .init(id: "phone", name: "iPhone", platform: .ios, look: nil, isThis: false, isOnline: false, isHosting: false, lastSeen: .now - 7200)]
+        isConnected = true
+        request = nil
+        recoveryCode = nil
+        switch scene {
+        case .signin: phase = .signedOut; devices = []; person = nil
+        case .waiting: phase = .waiting(code: nil)
+        case .code: phase = .waiting(code: "402917")
+        case .request: phase = .active; request = Request(id: "demo", platform: "ios")
+        case .approve: phase = .active; request = Request(id: "demo", platform: "ios", name: "New iPhone", code: "402917")
+        case .recovery: phase = .active; recoveryCode = RecoveryCode()
+        case .devices: phase = .active
+        }
+    }
+}
+#endif

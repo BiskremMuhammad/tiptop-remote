@@ -10,7 +10,7 @@ import RemoteKit
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810.
 @MainActor
 struct Demo {
-    let host: HostService, viewer: ViewerService, pin: PINStore
+    let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
 
     private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
@@ -26,6 +26,8 @@ struct Demo {
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
         _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey)
         host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin)
+
+        account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 
         var found: [ViewerService.Nearby] = []
         for (name, look, paired) in [("MacBook Air", "laptop-slim", true), ("Studio Mac", "desktop-studio", true), ("Tower Mac", "tower-classic", false)] {

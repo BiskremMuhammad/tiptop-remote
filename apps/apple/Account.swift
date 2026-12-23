@@ -11,8 +11,15 @@ enum AccountSetup {
         #endif
         return text("TiptopServer").isEmpty ? nil : URL(string: text("TiptopServer"))
     }
-    static var google: String? { text("TiptopGoogleClient").isEmpty ? nil : text("TiptopGoogleClient") }
-    static var apple: Bool { text("TiptopAppleSignIn") == "YES" }
+    #if DEBUG
+    /// TIPTOP_ACCOUNT=signin, waiting, code, request, approve, recovery or devices shows that screen in the demo.
+    static let scene = ProcessInfo.processInfo.environment["TIPTOP_ACCOUNT"].flatMap(AccountService.Scene.init)
+    #else
+    private static let scene: Never? = nil
+    #endif
+
+    static var google: String? { scene != nil ? "demo" : text("TiptopGoogleClient").isEmpty ? nil : text("TiptopGoogleClient") }
+    static var apple: Bool { scene != nil || text("TiptopAppleSignIn") == "YES" }
     static var test: Bool {
         guard let server, AccountService.isLocal(server) else { return false }
         #if DEBUG
