@@ -1748,6 +1748,7 @@ dependencies = [
  "hyper-util",
  "p256",
  "pbkdf2",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",

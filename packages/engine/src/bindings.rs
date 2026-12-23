@@ -18,6 +18,19 @@
 //!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
 //! }
 //! ```
+//!
+//! The owner's account, so that devices find each other without pairing:
+//!
+//! ```kotlin
+//! val account = tiptop.account("https://api.example.com", DevicePlatform.ANDROID, null, events) // events.changed(): read account.state()
+//! account.start()                                     // pause() and resume() with the app
+//! account.signIn("google", tokens)                    // tokens.ask(nonce) gets an ID token from Google
+//! // state().phase is now Active on the first device. On any other it is Waiting: show its code next to the other device's, then
+//! account.codesMatch()
+//! // On a device that is on the account, state().request appears. Then
+//! account.look(request.id)                            // state().request gets a name and a code
+//! account.approve()                                   // after the person compared the codes
+//! ```
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

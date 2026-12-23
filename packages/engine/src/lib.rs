@@ -9,6 +9,9 @@
 //! 2. [`ViewerAuthenticator`] and [`HostAuthenticator`] settle who that is. Only they can make an [`Opened`].
 //! 3. [`ViewerSession`] and [`HostSession`] need an [`Opened`], so no screen is ever sent before that.
 //!
+//! [`AccountService`] signs in and keeps the list of the owner's devices, so that they trust each other without pairing. The rules
+//! are `packages/protocol/ACCOUNT.md`. It only decides who may ask to open a device; opening goes the same way as above.
+//!
 //! The platform supplies what Rust can't do itself: [`SigningKey`] (hardware keys and their system prompt), [`Storage`]
 //! (sealed files), and the questions in [`ViewerPrompts`] and [`HostPrompts`].
 
