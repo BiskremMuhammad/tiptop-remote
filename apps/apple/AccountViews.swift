@@ -1,15 +1,6 @@
 import RemoteKit
 import SwiftUI
 
-/// What to call the device in your hands.
-enum ThisDevice {
-    #if os(macOS)
-    static let name = "Mac"
-    #else
-    @MainActor static var name: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
-    #endif
-}
-
 /// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
 struct AccountCards: View {
     @Bindable var account: AccountService
@@ -44,7 +35,8 @@ struct Card<Content: View>: View {
                 if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
                 content
             }
-            .padding(32).frame(maxWidth: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
+            .padding(Theme.cardPadding).frame(maxWidth: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
+            .padding(.horizontal, 16)
         }
         .transition(.opacity)
     }
@@ -58,9 +50,24 @@ struct CodeText: View {
     }
 }
 
+/// Both screens show a code, and the person says whether they are the same.
+struct PairingCard: View {
+    let title: String, code: String
+    var note = ""
+    let no: String, yes: String
+    let answer: (Bool) -> Void
+    var body: some View {
+        Card(title, note) {
+            CodeText(code: code)
+            Button(yes) { answer(true) }.buttonStyle(MainButton())
+            Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        }
+    }
+}
+
 private struct Problem: View {
     let text: String?
-    var body: some View { if let text { Text(text).font(.system(size: 13)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) } }
+    var body: some View { if let text { Text(text).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) } }
 }
 
 private struct SignInCard: View {
@@ -131,6 +138,9 @@ private struct RecoverCard: View {
         Card("Enter your recovery code", "This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.") {
             Problem(text: account.problem)
             TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: 14, design: .monospaced)).multilineTextAlignment(.center)
+                #if os(iOS)
+                .textInputAutocapitalization(.characters).keyboardType(.asciiCapable).submitLabel(.done)
+                #endif
                 .autocorrectionDisabled().focused($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
                 .accessibilityLabel("Recovery code")
             Button("Continue") {

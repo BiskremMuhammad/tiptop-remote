@@ -1,0 +1,16 @@
+PRODUCT_BUNDLE_IDENTIFIER = com.tiptopremote.ios
+PRODUCT_NAME = Tiptop Remote
+PRODUCT_MODULE_NAME = Tiptop
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
+
+// DEVELOPMENT_TEAM lives in Signing.local.xcconfig, which git ignores. Copy Signing.example.xcconfig to create it.
+#include? "Signing.local.xcconfig"
+
+// Accounts. Override in Account.local.xcconfig, which git ignores. Write https:/$()/ because // starts a comment here.
+TIPTOP_SERVER =
+TIPTOP_GOOGLE_CLIENT =
+TIPTOP_APPLE_SIGN_IN = NO
+// Only works with a development server on this network.
+TIPTOP_TEST_SIGN_IN = NO
+#include? "Account.local.xcconfig"

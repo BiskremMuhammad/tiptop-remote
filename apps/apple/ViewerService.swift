@@ -1,9 +1,10 @@
 import Foundation
 import Network
 import Observation
+import dnssd
 import RemoteKit
 
-/// Finds other devices and opens them. Every open asks for Touch ID; nothing here remembers that you unlocked.
+/// Finds other devices and opens them. Every open asks for Touch ID or Face ID; nothing here remembers that you unlocked.
 @MainActor @Observable
 final class ViewerService {
     struct Device: Identifiable, Equatable {
@@ -25,6 +26,8 @@ final class ViewerService {
     var problem: String?
     private(set) var session: RemoteSession?
     private(set) var codeCheck: CodeCheck?
+    /// The system doesn't let the app look around on this network.
+    private(set) var isBlocked = false
 
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let deviceKey: any SigningKey
@@ -45,7 +48,9 @@ final class ViewerService {
         refresh()
     }
 
+    /// Also after the app was in the background, where iOS ends the search.
     func browse() {
+        browser?.cancel()
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: LocalService.bonjourType, domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor in
@@ -55,6 +60,11 @@ final class ViewerService {
                 }
                 self?.refresh()
             }
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            var blocked = false
+            if case .waiting(.dns(let code)) = state, code == kDNSServiceErr_PolicyDenied { blocked = true }
+            Task { @MainActor in self?.isBlocked = blocked }
         }
         browser.start(queue: .main)
         self.browser = browser
@@ -137,6 +147,8 @@ final class ViewerService {
                                                         askPIN: { _, question in await self.askPIN(question) },
                                                         confirmCode: { host, code in await self.confirm(host, code) })
                 let (channel, peer) = try await authenticator.authenticate(stream, expected: expected)
+                // Called off at the last moment, for example by leaving the app.
+                guard !Task.isCancelled else { channel.close(); return }
                 let session = RemoteSession(channel: channel, name: peer.name)
                 session.onEnd = { [weak self, weak session] reason in
                     guard let self, let session, self.session === session else { return }
@@ -156,6 +168,12 @@ final class ViewerService {
         answerPIN(.cancel)
         prompt.dismiss()
         attempt?.cancel()
+    }
+
+    /// Nothing stays open, and nothing goes on opening.
+    func closeAll() {
+        cancel()
+        session?.leave()
     }
 
     func remove(_ device: Device) {

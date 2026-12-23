@@ -1,0 +1,111 @@
+import XCTest
+
+/// Real touches and keys. The first tests use the demo's own computers. The others need a computer that listens on this Mac and logs
+/// what it gets: run them with TEST_RUNNER_TIPTOP_HOST=<port>.
+final class TiptopUITests: XCTestCase {
+    private let app = XCUIApplication()
+    private var screen: XCUIElement { app.descendants(matching: .any)["screen"].firstMatch }
+
+    override func setUp() { continueAfterFailure = false }
+
+    private func start(_ environment: [String: String]) {
+        app.launchEnvironment = environment
+        app.launch()
+    }
+    private func press(_ button: String) {
+        XCTAssert(app.buttons[button].waitForExistence(timeout: 30), button)
+        app.buttons[button].tap()
+    }
+    private func picture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name; shot.lifetime = .keepAlways
+        add(shot)
+    }
+    /// Never waits for the app to settle: the picture always moves.
+    private func at(_ x: Double, _ y: Double) -> XCUICoordinate { screen.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+
+    func testOpenAndLeave() {
+        start(["TIPTOP_DEMO": "1"])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        press("Leave")
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+    }
+
+    func testPIN() {
+        start(["TIPTOP_DEMO": "pin"])
+        press("Open")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
+        for digit in "111111" { app.buttons[String(digit)].tap() }
+        XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+
+    /// Leaving the app closes the computer, and coming back asks again.
+    func testBackgroundCloses() {
+        start(["TIPTOP_DEMO": "1"])
+        press("Open")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssertFalse(screen.exists)
+    }
+
+    private func openTestComputer() throws {
+        guard let port = ProcessInfo.processInfo.environment["TIPTOP_HOST"] else { throw XCTSkip("needs TIPTOP_HOST") }
+        start(["TIPTOP_DEMO": "1", "TIPTOP_HOST": port])
+        press("Pair")
+        XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
+        picture("code")
+        press("Yes, pair")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+        sleep(2)
+    }
+
+    func testHands() throws {
+        try openTestComputer()
+        picture("open")
+        at(0.5, 0.5).tap()
+        at(0.25, 0.5).doubleTap()
+        at(0.75, 0.5).press(forDuration: 1)
+        at(0.3, 0.45).press(forDuration: 0.05, thenDragTo: at(0.7, 0.55))
+        screen.pinch(withScale: 2.5, velocity: 2)
+        picture("zoomed")
+        at(0.5, 0.5).tap()
+        press("Keyboard")
+        // iOS explains sliding over the letters the first time.
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        XCTAssert(app.keys["c"].waitForExistence(timeout: 10))
+        picture("typing")
+        press("Escape")
+        press("Command")
+        picture("command")
+        app.keys["c"].tap()
+        app.keys["h"].tap()
+        app.keys["i"].tap()
+        app.keys["delete"].tap()
+        press("Hide keyboard")
+        press("Leave")
+    }
+
+    func testMouse() throws {
+        try openTestComputer()
+        at(0.6, 0.5).rightClick()
+        at(0.5, 0.5).scroll(byDeltaX: 0, deltaY: -60)
+        at(0.4, 0.5).hover()
+        at(0.3, 0.5).hover()
+        press("Leave")
+    }
+
+    /// Everything a connected keyboard types goes to the computer, also what this app could use itself.
+    func testConnectedKeyboard() throws {
+        try openTestComputer()
+        for key in "acvwnzfpts,1" { screen.typeKey(String(key), modifierFlags: .command) }
+        screen.typeKey(.leftArrow, modifierFlags: .option)
+        screen.typeKey(.escape, modifierFlags: [])
+        screen.typeKey("x", modifierFlags: [.control, .shift])
+        press("Leave")
+    }
+}

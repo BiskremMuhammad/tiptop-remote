@@ -27,6 +27,13 @@ enum Theme {
     static let shadow = Color(Color(hex: 0x4A3020, opacity: 0.2), Color(hex: 0x000000, opacity: 0.42))
     static let accent = Color(Color(hex: 0xA4583A), Color(hex: 0xDD9A76))
 
+    #if os(macOS)
+    static let body: CGFloat = 15, small: CGFloat = 13, tap: CGFloat = 0, rowHeight: CGFloat = 32, choiceHeight: CGFloat = 30, cardPadding: CGFloat = 32
+    #else
+    /// iPhone and iPad text is larger, and everything you tap is at least 44 points high.
+    static let body: CGFloat = 17, small: CGFloat = 15, tap: CGFloat = 44, rowHeight: CGFloat = 44, choiceHeight: CGFloat = 36, cardPadding: CGFloat = 26
+    #endif
+
     static let settle = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.6)
     static let dive = Animation.timingCurve(0.65, 0, 0.2, 1, duration: 0.8)
 }
@@ -44,15 +51,15 @@ struct Backdrop: View {
 struct MainButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.buttonText)
-            .padding(.horizontal, 30).frame(minWidth: 132, minHeight: 44).background(Theme.button, in: .capsule)
+        configuration.label.font(.system(size: Theme.body, weight: .semibold)).foregroundStyle(Theme.buttonText)
+            .padding(.horizontal, 30).frame(minWidth: 132, minHeight: max(44, Theme.tap + 4)).background(Theme.button, in: .capsule)
             .opacity(enabled ? 1 : 0.35).scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
 struct LinkButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 5)
+        configuration.label.font(.system(size: Theme.small)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -63,7 +70,7 @@ struct QuietButton: ButtonStyle {
         let configuration: Configuration
         @State private var over = false
         var body: some View {
-            configuration.label.font(.system(size: 13)).foregroundStyle(over ? Theme.text : Theme.soft).padding(.horizontal, 13).frame(height: 30)
+            configuration.label.font(.system(size: Theme.small)).foregroundStyle(over ? Theme.text : Theme.soft).padding(.horizontal, 13).frame(height: max(30, Theme.tap))
                 .background(over ? Theme.fill : .clear, in: .capsule).contentShape(.capsule).onHover { over = $0 }
         }
     }

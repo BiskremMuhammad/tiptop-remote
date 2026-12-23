@@ -1,0 +1,62 @@
+name: Tiptop
+options:
+  bundleIdPrefix: com.tiptopremote
+  deploymentTarget: { iOS: "17.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    # MAJOR.YY.MDD, today's date: run `make version`. The rules are in VERSIONING.md.
+    MARKETING_VERSION: "0.26.1223"
+    # Always 1: App Store Connect assigns the real build number.
+    CURRENT_PROJECT_VERSION: 1
+packages:
+  RemoteKit: { path: ../../packages/RemoteKit }
+targets:
+  Tiptop:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - { path: ../apple, name: Shared }
+      - Resources/Assets.xcassets
+      - { path: ../mac/Resources/Devices, type: folder, buildPhase: resources }
+    dependencies: [{ package: RemoteKit }]
+    settings:
+      base: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon, TARGETED_DEVICE_FAMILY: "1,2" }
+      # A separate app on the phone, so trying things out never touches the real one.
+      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.ios.debug } }
+    configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: Tiptop Remote
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.utilities
+        NSFaceIDUsageDescription: Tiptop Remote asks for Face ID every time you open a computer.
+        NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your computers on this network.
+        NSBonjourServices: [_tiptop._tcp]
+        UILaunchScreen: { UIColorName: LaunchBackground }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        # A connected mouse or trackpad arrives as itself, not as a finger.
+        UIApplicationSupportsIndirectInputEvents: true
+        # Filled in by Config/App.xcconfig. Empty means the account part of the app stays hidden.
+        TiptopServer: "$(TIPTOP_SERVER)"
+        TiptopGoogleClient: "$(TIPTOP_GOOGLE_CLIENT)"
+        TiptopAppleSignIn: "$(TIPTOP_APPLE_SIGN_IN)"
+        TiptopTestSignIn: "$(TIPTOP_TEST_SIGN_IN)"
+        # A development server on this network may use plain HTTP. Nothing else may.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+  # Real touches and keys against the demo, or against a computer given in TIPTOP_HOST.
+  TiptopUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: UITests
+    dependencies: [{ target: Tiptop }]
+    settings: { GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2", PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.ios.uitests, SWIFT_VERSION: "5.0" }
+schemes:
+  Tiptop:
+    build: { targets: { Tiptop: all, TiptopUITests: [test] } }
+    test: { targets: [TiptopUITests] }

@@ -8,13 +8,13 @@ public enum AuthError: LocalizedError {
         case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
         case .hostChanged: "This isn't the device you paired with, so it was not opened. If you reinstalled Tiptop there, remove it here and pair again."
         case .codeRejected: "Pairing cancelled."
-        case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with Touch ID to match them."
+        case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
         case .denied(.unknownDevice): "That device no longer trusts this one. Remove it here and pair again."
         case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
         case .denied(.declined): "The other device declined."
         case .denied(.badSignature): "The other device rejected this one's key."
-        case .denied(.pinNotSet): "That computer doesn't have your PIN yet. Open it once with Touch ID."
-        case .denied(.pinLocked): "Too many wrong PINs. Open it with Touch ID to turn the PIN back on."
+        case .denied(.pinNotSet): "That computer doesn't have your PIN yet. Open it once with \(Biometric.name)."
+        case .denied(.pinLocked): "Too many wrong PINs. Open it with \(Biometric.name) to turn the PIN back on."
         case .timedOut: "Took too long, so the connection was closed."
         }
     }

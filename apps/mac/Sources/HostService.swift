@@ -1,6 +1,5 @@
 import AppKit
 import ApplicationServices
-import LocalAuthentication
 import Network
 import Observation
 import RemoteKit
@@ -55,7 +54,7 @@ final class HostService {
     func setOn(_ on: Bool) {
         guard on else { UserDefaults.standard.set(false, forKey: "hostEnabled"); stop(); return }
         Task {
-            guard await Self.ownerIsHere("let your devices open this Mac") else { return }
+            guard await ThisDevice.ownerIsHere("let your devices open this Mac") else { return }
             UserDefaults.standard.set(true, forKey: "hostEnabled")
             // Being reachable after a restart is the point. It can be turned off right below.
             LoginItem.set(true)
@@ -64,13 +63,6 @@ final class HostService {
     }
 
     func settingsChanged() { awake.update(hosting: isOn) }
-
-    /// Someone at an unlocked Mac must not be able to give themselves a way back in.
-    static func ownerIsHere(_ reason: String) async -> Bool {
-        let context = LAContext()
-        defer { context.invalidate() }
-        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
-    }
 
     func refreshPermissions() {
         canCapture = CGPreflightScreenCaptureAccess()
@@ -199,7 +191,7 @@ final class HostService {
     /// Adding a device gives lasting access, so "Allow" needs the owner, not just someone at the keyboard.
     func allow() {
         guard let code = request?.code else { return }
-        Task { if await Self.ownerIsHere("add \(request?.deviceName ?? "a device")"), request?.code == code { reply(true) } }
+        Task { if await ThisDevice.ownerIsHere("add \(request?.deviceName ?? "a device")"), request?.code == code { reply(true) } }
     }
 
     private func askToPair(_ prompt: HostAuthenticator.PairingPrompt) async -> Bool? {

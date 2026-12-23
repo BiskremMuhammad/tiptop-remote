@@ -1,0 +1,378 @@
+import AVFoundation
+import RemoteKit
+import SwiftUI
+import UIKit
+
+/// Draws the other computer's picture and turns fingers, a mouse and keys into messages.
+/// Tap: click. Hold: right click. One finger: drag. Two fingers: scroll. Pinch: zoom, and move the picture around.
+final class RemoteScreenView: UIView {
+    let keys: KeySender
+    private let channel: SecureChannel
+    private let video = AVSampleBufferDisplayLayer()
+    private let typing = TypingView()
+    private var clipboard: ClipboardSync?
+    private var viewport = Viewport()
+    /// Where the person last did something, from 0 to 1.
+    private var focus = CGPoint(x: 0.5, y: 0.5)
+
+    var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
+
+    init(channel: SecureChannel) {
+        self.channel = channel
+        keys = KeySender(channel: channel)
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        video.videoGravity = .resizeAspect
+        layer.addSublayer(video)
+        typing.keys = keys
+        addSubview(typing)
+        addMouse()
+        isAccessibilityElement = true
+        accessibilityIdentifier = "screen"
+        accessibilityTraits = .allowsDirectInteraction
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func start(_ clipboard: ClipboardSync) {
+        self.clipboard = clipboard
+        NotificationCenter.default.addObserver(self, selector: #selector(lookedAway), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
+        stopGliding()
+        holding?.invalidate()
+        keys.releaseAll()
+        typing.resignFirstResponder()
+        resignFirstResponder()
+    }
+
+    @objc private func lookedAway() { keys.releaseAll() }
+
+    // MARK: The picture
+
+    func setPictureSize(_ size: CGSize) {
+        guard size != viewport.picture else { return }
+        viewport.setPicture(size)
+        viewport.setRoom(full: viewport.full, free: viewport.free, focus: focus)
+        place()
+    }
+
+    func setRoom(full: CGRect, free: CGRect) {
+        guard full != viewport.full || free != viewport.free, full.width > 0, free.width > 0 else { return }
+        let isFirst = viewport.full.isEmpty
+        viewport.setRoom(full: full, free: free, focus: focus)
+        place(animated: !isFirst)
+    }
+
+    private func place(animated: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        video.frame = viewport.frame
+        CATransaction.commit()
+    }
+
+    // MARK: Fingers
+
+    private enum Gesture: Equatable {
+        case none
+        /// One finger, not decided yet.
+        case touching(CGPoint, clicks: Int)
+        case dragging
+        /// Two fingers, not decided yet.
+        case pair(CGPoint, apart: CGFloat)
+        case scrolling, pinching
+        /// Nothing more until every finger is up.
+        case finished
+    }
+    private var gesture = Gesture.none
+    private var fingers: [UITouch] = []
+    private var holding: Timer?
+    private var last = CGPoint.zero, lastApart: CGFloat = 0
+    private var speed = CGVector.zero, lastTime: TimeInterval = 0
+    private var gliding: CADisplayLink?
+
+    // Three fingers would otherwise undo, copy or paste here.
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+
+    private func middle() -> CGPoint {
+        let a = fingers[0].location(in: self), b = fingers[1].location(in: self)
+        return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+    private func apart() -> CGFloat { distance(fingers[0].location(in: self), fingers[1].location(in: self)) }
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        IdleClose.touched()
+        stopGliding()
+        for touch in touches {
+            if touch.type == .indirectPointer { mouseDown(touch, event); continue }
+            fingers.append(touch)
+            let point = touch.location(in: self)
+            switch (fingers.count, gesture) {
+            case (1, _):
+                // The black around the picture isn't part of the other screen. A little beyond the edge still counts as the edge.
+                guard viewport.frame.insetBy(dx: -20, dy: -20).contains(point) else { gesture = .finished; break }
+                gesture = .touching(point, clicks: touch.tapCount)
+                holding = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.held() } }
+            case (2, .touching), (2, .finished):
+                holding?.invalidate()
+                gesture = .pair(middle(), apart: apart())
+            default: break
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        IdleClose.touched()
+        for touch in touches where touch.type == .indirectPointer { point(at: touch.location(in: self)) }
+        guard let first = fingers.first, touches.contains(where: fingers.contains) else { return }
+        switch gesture {
+        case .touching(let start, let clicks):
+            let now = first.location(in: self)
+            guard distance(start, now) > 10 else { return }
+            holding?.invalidate()
+            press(0, down: true, at: start, clicks: clicks)
+            point(at: now)
+            gesture = .dragging
+        case .dragging: point(at: first.location(in: self))
+        case .pair(let start, let startApart) where fingers.count >= 2:
+            (last, lastApart, lastTime, speed) = (middle(), apart(), first.timestamp, .zero)
+            if abs(lastApart - startApart) > 14 { gesture = .pinching }
+            else if distance(start, last) > 8 {
+                // What is under the fingers scrolls.
+                point(at: start)
+                gesture = .scrolling
+            }
+        case .scrolling where fingers.count >= 2:
+            let now = middle(), time = first.timestamp, passed = max(0.004, time - lastTime)
+            scroll(now.x - last.x, now.y - last.y)
+            speed = CGVector(dx: 0.6 * speed.dx + 0.4 * (now.x - last.x) / passed, dy: 0.6 * speed.dy + 0.4 * (now.y - last.y) / passed)
+            (last, lastTime) = (now, time)
+        case .pinching where fingers.count >= 2:
+            let now = middle(), nowApart = apart()
+            viewport.move(by: CGVector(dx: now.x - last.x, dy: now.y - last.y))
+            if lastApart > 1 { viewport.zoom(by: nowApart / lastApart, around: now) }
+            focus = viewport.fraction(CGPoint(x: viewport.free.midX, y: viewport.free.midY))
+            (last, lastApart) = (now, nowApart)
+            place()
+        default: break
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches, event, cancelled: false) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches, event, cancelled: true) }
+
+    private func lift(_ touches: Set<UITouch>, _ event: UIEvent?, cancelled: Bool) {
+        for touch in touches where touch.type == .indirectPointer { mouseUp(touch) }
+        guard let first = fingers.first, touches.contains(where: fingers.contains) else { return }
+        switch gesture {
+        case .touching(let point, let clicks):
+            holding?.invalidate()
+            if !cancelled { click(0, at: point, clicks: clicks) }
+        case .dragging:
+            guard touches.contains(first) else { break }
+            press(0, down: false, at: first.location(in: self), clicks: 1)
+            gesture = .finished
+        case .scrolling:
+            // Fingers that rested before lifting meant to stop.
+            if !cancelled, first.timestamp - lastTime < 0.05 { glide() }
+            gesture = .finished
+        case .pair, .pinching: gesture = .finished
+        case .none, .finished: break
+        }
+        fingers.removeAll { touches.contains($0) }
+        if fingers.isEmpty { gesture = .none }
+    }
+
+    /// Held still: a right click.
+    private func held() {
+        guard case .touching(let point, _) = gesture else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        click(1, at: point, clicks: 1)
+        gesture = .finished
+    }
+
+    // MARK: A connected mouse or trackpad
+
+    private var mouseButton = 0
+
+    private func addMouse() {
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered)))
+        for (scrolls, glides) in [(UIScrollTypeMask.continuous, true), (.discrete, false)] {
+            let wheel = UIPanGestureRecognizer(target: self, action: glides ? #selector(trackpadScrolled) : #selector(wheelTurned))
+            wheel.allowedScrollTypesMask = scrolls
+            wheel.allowedTouchTypes = []   // fingers on the glass are handled above
+            addGestureRecognizer(wheel)
+        }
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(trackpadPinched))
+        pinch.allowedTouchTypes = []
+        addGestureRecognizer(pinch)
+    }
+
+    @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
+        guard hover.state == .began || hover.state == .changed else { return }
+        IdleClose.touched()
+        point(at: hover.location(in: self))
+    }
+    @objc private func trackpadScrolled(_ pan: UIPanGestureRecognizer) {
+        wheelTurned(pan)
+        if pan.state == .ended { speed = CGVector(dx: pan.velocity(in: self).x, dy: pan.velocity(in: self).y); glide() }
+    }
+    @objc private func wheelTurned(_ pan: UIPanGestureRecognizer) {
+        IdleClose.touched()
+        if pan.state == .began { stopGliding() }
+        let moved = pan.translation(in: self)
+        pan.setTranslation(.zero, in: self)
+        scroll(moved.x, moved.y)
+    }
+    @objc private func trackpadPinched(_ pinch: UIPinchGestureRecognizer) {
+        IdleClose.touched()
+        viewport.zoom(by: pinch.scale, around: pinch.location(in: self))
+        pinch.scale = 1
+        place()
+    }
+
+    private func mouseDown(_ touch: UITouch, _ event: UIEvent?) {
+        let mask = event?.buttonMask ?? .primary
+        mouseButton = mask.contains(.secondary) ? 1 : mask.contains(.button(3)) ? 2 : 0
+        press(mouseButton, down: true, at: touch.location(in: self), clicks: touch.tapCount)
+    }
+    private func mouseUp(_ touch: UITouch) { press(mouseButton, down: false, at: touch.location(in: self), clicks: touch.tapCount) }
+
+    // MARK: Messages
+
+    private func point(at place: CGPoint) {
+        let to = viewport.fraction(place)
+        try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y))
+    }
+    private func press(_ button: Int, down: Bool, at place: CGPoint, clicks: Int) {
+        focus = viewport.fraction(place)
+        try? channel.send(.button, json: Button(x: focus.x, y: focus.y, button: button, down: down, clicks: max(1, clicks), modifiers: keys.modifiers))
+        if !down { keys.letGo() }
+    }
+    private func click(_ button: Int, at place: CGPoint, clicks: Int) {
+        // Moving there first, as a mouse would, wakes up things that react to the pointer.
+        point(at: place)
+        press(button, down: true, at: place, clicks: clicks)
+        press(button, down: false, at: place, clicks: clicks)
+    }
+
+    /// Points on this screen. The other computer's content moves along with the fingers: it is usually drawn at two pixels to a point.
+    private func scroll(_ dx: CGFloat, _ dy: CGFloat) {
+        guard dx != 0 || dy != 0, viewport.frame.width > 0 else { return }
+        let scale = max(1, viewport.picture.width / 2 / viewport.frame.width)
+        try? channel.send(.scroll, json: Scroll(dx: dx * scale, dy: dy * scale, precise: true, modifiers: keys.modifiers))
+    }
+
+    /// Scrolling runs on a little, as everywhere on iOS.
+    private func glide() {
+        guard hypot(speed.dx, speed.dy) > 60 else { return }
+        gliding = CADisplayLink(target: Weak(self), selector: #selector(Weak.tick))
+        gliding?.add(to: .main, forMode: .common)
+    }
+    private func stopGliding() { gliding?.invalidate(); gliding = nil }
+    fileprivate func glideOn(_ link: CADisplayLink) {
+        let passed = link.targetTimestamp - link.timestamp, slower = pow(0.135, passed / 0.5)
+        scroll(speed.dx * passed, speed.dy * passed)
+        speed = CGVector(dx: speed.dx * slower, dy: speed.dy * slower)
+        if hypot(speed.dx, speed.dy) < 20 { stopGliding() }
+    }
+    /// A display link keeps its target alive.
+    private final class Weak: NSObject {
+        weak var view: RemoteScreenView?
+        init(_ view: RemoteScreenView) { self.view = view }
+        @objc func tick(_ link: CADisplayLink) { if let view { view.glideOn(link) } else { link.invalidate() } }
+    }
+
+    // MARK: Keys
+
+    override var canBecomeFirstResponder: Bool { true }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { becomeFirstResponder() }
+    }
+
+    /// Shows or hides the on-screen keyboard.
+    func setTyping(_ on: Bool) { if on { typing.becomeFirstResponder() } else { becomeFirstResponder() } }
+
+    // What a connected keyboard calls its keys is what the protocol calls them.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        for key in presses.compactMap(\.key) {
+            let usage = UInt16(key.keyCode.rawValue)
+            pasteFirst(usage)
+            keys.press(usage, capsLock: key.modifierFlags.contains(.alphaShift))
+        }
+    }
+    /// So copy here, then paste there, works.
+    private func pasteFirst(_ usage: UInt16) { if usage == KeySender.v, keys.modifiers.contains(.command) { clipboard?.sendCurrent() } }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { for key in presses.compactMap(\.key) { keys.release(UInt16(key.keyCode.rawValue)) } }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { pressesEnded(presses, with: event) }
+
+    // iOS would use many ⌘ shortcuts for this app's own menus. They belong to the other computer.
+    // It keeps a few to itself whatever an app says: ⌘Tab, ⌘Space, ⌘H, ⌘M and ⌘Q.
+    override var keyCommands: [UIKeyCommand]? { Self.shortcuts }
+    private static let shortcuts: [UIKeyCommand] = {
+        let special = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", "\u{8}"]
+        return ("abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./".map(String.init) + special).flatMap { input in
+            ([.command, [.command, .shift], [.command, .alternate], [.command, .control], [.command, .alternate, .shift]] as [UIKeyModifierFlags]).map { flags in
+                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(shortcut))
+                command.wantsPriorityOverSystemBehavior = true
+                command.repeatBehavior = .repeatable
+                return command
+            }
+        }
+    }()
+    @objc private func shortcut(_ command: UIKeyCommand) {
+        guard let input = command.input else { return }
+        let special: [String: UInt16] = [UIKeyCommand.inputLeftArrow: 0x50, UIKeyCommand.inputRightArrow: 0x4F, UIKeyCommand.inputUpArrow: 0x52, UIKeyCommand.inputDownArrow: 0x51, "\r": 0x28, "\u{8}": 0x2A]
+        guard let usage = special[input] ?? input.first.flatMap(TypedKeys.key)?.usage else { return }
+        pasteFirst(usage)
+        keys.tap(usage)
+    }
+
+    /// The system's own paste button hands over the text without asking.
+    func paste(_ text: String?) {
+        clipboard?.send(text)
+        keys.paste()
+    }
+}
+
+/// Brings up the on-screen keyboard. Nothing typed is kept, corrected or suggested.
+private final class TypingView: UIView, UIKeyInput {
+    weak var keys: KeySender?
+
+    override var canBecomeFirstResponder: Bool { true }
+    let hasText = true   // so the delete key always works
+    func insertText(_ text: String) { keys?.type(text) }
+    func deleteBackward() { keys?.tap(0x2A) }
+
+    // Only characters a US keyboard has can be sent as keys.
+    var keyboardType = UIKeyboardType.asciiCapable
+    var autocorrectionType = UITextAutocorrectionType.no
+    var autocapitalizationType = UITextAutocapitalizationType.none
+    var spellCheckingType = UITextSpellCheckingType.no
+    var smartQuotesType = UITextSmartQuotesType.no
+    var smartDashesType = UITextSmartDashesType.no
+    var smartInsertDeleteType = UITextSmartInsertDeleteType.no
+    var inlinePredictionType = UITextInlinePredictionType.no
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // A connected keyboard sends keys, not text.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesBegan(presses, with: event) }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesEnded(presses, with: event) }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { next?.pressesCancelled(presses, with: event) }
+}
+
+struct RemoteScreen: UIViewRepresentable {
+    let session: RemoteSession
+    func makeUIView(context: Context) -> RemoteScreenView { session.screen }
+    func updateUIView(_ view: RemoteScreenView, context: Context) {}
+}
