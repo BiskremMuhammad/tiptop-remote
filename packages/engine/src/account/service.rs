@@ -108,6 +108,8 @@ pub struct AccountState {
     pub request: Option<JoinRequest>,
     /// Five groups of five characters. Set once, right after it is made, until `recovery_code_saved`. Never write it anywhere.
     pub recovery_code: Option<Vec<String>>,
+    /// The person may never have written the current code down: offer `new_recovery_code`. Until `recovery_code_saved`.
+    pub is_recovery_code_unsaved: bool,
     /// Who signed in, as the provider named them. Kept on this device only.
     pub person: Option<String>,
     pub is_connected: bool,
@@ -206,6 +208,7 @@ impl AccountService {
         {
             state.account = Some(saved.account);
             state.person = saved.person;
+            state.unsaved = saved.unsaved;
             state.log = Some(log);
             state.phase = AccountPhase::Active;
         }
@@ -440,6 +443,9 @@ impl AccountService {
     pub fn recovery_code_saved(&self) {
         let mut state = self.0.lock();
         state.recovery_code = None;
+        state.unsaved = None;
+        // If this fails, the app merely asks again after a restart.
+        let _ = self.0.save(&state);
         self.0.publish(&state);
     }
 

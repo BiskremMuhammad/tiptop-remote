@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::{
     b64,
@@ -60,6 +61,7 @@ pub struct PeerStore {
     storage: Arc<dyn Storage>,
     name: &'static str,
     peers: Mutex<Vec<Peer>>,
+    changed: watch::Sender<()>,
 }
 
 impl PeerStore {
@@ -78,6 +80,7 @@ impl PeerStore {
             peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()),
             storage,
             name,
+            changed: watch::Sender::new(()),
         })
     }
 
@@ -147,7 +150,16 @@ impl PeerStore {
         }
         // In memory even if saving fails: a removed device must be out now. The account's own file brings the rest back.
         *peers = next;
-        save(&*self.storage, self.name, &*peers)
+        let saved = save(&*self.storage, self.name, &*peers);
+        drop(peers);
+        self.changed.send_replace(());
+        saved
+    }
+
+    /// Resolves once this device isn't trusted any more.
+    pub(crate) async fn removal(&self, key: &[u8]) {
+        let mut changes = self.changed.subscribe();
+        while self.peer(key).is_some() && changes.changed().await.is_ok() {}
     }
 
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
@@ -160,6 +172,8 @@ impl PeerStore {
         change(&mut next);
         save(&*self.storage, self.name, &next)?;
         *peers = next;
+        drop(peers);
+        self.changed.send_replace(());
         Ok(())
     }
 

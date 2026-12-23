@@ -8,8 +8,16 @@ use tokio::{net::TcpStream, time::timeout};
 use crate::error::Error;
 
 pub async fn connect(address: &str, port: u16) -> std::result::Result<TcpStream, Error> {
+    connect_within(Duration::from_secs(10), address, port).await
+}
+
+pub(crate) async fn connect_within(
+    limit: Duration,
+    address: &str,
+    port: u16,
+) -> std::result::Result<TcpStream, Error> {
     let unreachable = |why: String| Error::Unreachable { why };
-    let stream = timeout(Duration::from_secs(10), TcpStream::connect((address, port)))
+    let stream = timeout(limit, TcpStream::connect((address, port)))
         .await
         .map_err(|_| unreachable("it didn't answer".into()))?
         .map_err(|error| unreachable(error.to_string()))?;

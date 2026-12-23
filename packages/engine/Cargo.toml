@@ -55,6 +55,7 @@ zeroize = "1.9"
 [dev-dependencies]
 rusqlite = "0.44"
 tiptop-server = { path = "../../server" }
+tokio = { version = "1", features = ["test-util"] }
 
 [lints]
 workspace = true

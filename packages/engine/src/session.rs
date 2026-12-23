@@ -1,22 +1,24 @@
 //! What happens after a device was opened.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{pin::pin, sync::Arc, time::Duration};
 
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::{
     Opened,
     channel::{Receiver, Sender, decode},
     error::{Error, PlatformError},
-    message::{Button, Clipboard, Key, MessageType, Pointer, Scroll, VideoAck, VideoConfig},
-    peers::Peer,
+    message::{
+        Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, VideoAck, VideoConfig,
+    },
+    peers::{Peer, PeerStore},
     video::{Picture, Pictures, VideoSender},
 };
 
 const PING_EVERY: Duration = Duration::from_secs(1);
+/// Someone who answers pings has been gone for this long. TCP alone would take many minutes to notice, and through the relay
+/// it is not even our TCP.
+const SILENCE: Duration = Duration::from_secs(20);
 
 /// What a viewer hears about besides pictures. Return quickly: these run on the thread that reads from the network.
 #[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
@@ -39,7 +41,12 @@ pub struct ViewerSession {
 impl ViewerSession {
     /// Must run inside a tokio runtime.
     pub fn start(opened: Opened, events: Arc<dyn SessionEvents>) -> Self {
-        let Opened { channel, peer } = opened;
+        let Opened {
+            channel,
+            peer,
+            trusted,
+        } = opened;
+        let key = peer.key.clone();
         let pictures = Arc::new(Pictures::new(channel.sender.clone()));
         let session = Self {
             host: peer,
@@ -47,7 +54,11 @@ impl ViewerSession {
             pictures: pictures.clone(),
         };
         tokio::spawn(async move {
-            let _ = read(channel.receiver, &channel.sender, &pictures, &*events).await;
+            tokio::select! {
+                _ = read(channel.receiver, &channel.sender, &pictures, &*events) => {}
+                () = trusted.removal(&key) => {}
+            }
+            channel.sender.close();
             // Already over means that this side left.
             if pictures.end() {
                 let _ = events.ended();
@@ -131,10 +142,15 @@ async fn read(
     let started = Instant::now();
     let mut ticks = interval(PING_EVERY);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // While pictures wait for the decoder nothing is read, and that isn't silence.
+    let mut busy = started;
     loop {
         let (kind, payload) = tokio::select! {
             message = receiver.receive() => message?,
             _ = ticks.tick() => {
+                if receiver.heard().max(busy).elapsed() > SILENCE {
+                    return Err(Error::TimedOut);
+                }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
                 continue;
             }
@@ -164,6 +180,7 @@ async fn read(
             }
             _ => return Err(Error::unexpected(kind)),
         };
+        busy = Instant::now();
     }
 }
 
@@ -181,15 +198,21 @@ pub trait HostInput: Send {
 /// One authenticated viewer, seen from the computer it opened.
 pub struct HostSession {
     pub viewer: Peer,
+    trusted: Arc<PeerStore>,
     sender: Sender,
     receiver: Receiver,
 }
 
 impl HostSession {
     pub fn new(opened: Opened) -> Self {
-        let Opened { channel, peer } = opened;
+        let Opened {
+            channel,
+            peer,
+            trusted,
+        } = opened;
         Self {
             viewer: peer,
+            trusted,
             sender: channel.sender,
             receiver: channel.receiver,
         }
@@ -207,11 +230,27 @@ impl HostSession {
         input: &mut dyn HostInput,
     ) -> Error {
         let input = ReleaseWhenDone(input);
+        // Only viewers that ping promise to be heard.
+        let mut pings = false;
+        let mut removal = pin!(self.trusted.removal(&self.viewer.key));
         loop {
-            let message = self.receiver.receive().await;
+            let gone = self.receiver.heard() + SILENCE;
+            let message = tokio::select! {
+                biased;
+                () = &mut removal => Err(Error::Denied { reason: DenialReason::UnknownDevice }),
+                message = self.receiver.receive() => message,
+                () = sleep_until(gone), if pings => {
+                    if self.receiver.heard() + SILENCE > gone {
+                        continue;
+                    }
+                    Err(Error::TimedOut)
+                }
+            };
+            pings |= matches!(message, Ok((MessageType::Ping, _)));
             if let Err(error) = message
                 .and_then(|(kind, payload)| apply(kind, &payload, &self.sender, video, input.0))
             {
+                self.sender.close();
                 return error;
             }
         }

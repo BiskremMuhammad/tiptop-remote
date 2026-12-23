@@ -11,7 +11,7 @@ use tiptop_account::{
 use tokio::time::Instant;
 
 use super::{
-    AccountPhase, AccountProblem, Fault, IdTokens, Inner, JOIN_LIFE, Joining, Recovered, State,
+    AccountPhase, AccountProblem, Fault, Held, IdTokens, Inner, JOIN_LIFE, Joining, State,
     new_code, now, person, random, sign, text,
     wire::{Asked, Head, Nothing, SignedIn, Standing},
 };
@@ -65,40 +65,41 @@ impl Inner {
             .viewer_entry(log.write(&change, now()), SignReason::StartAccount)
             .await?;
         log.append(entry.clone())?;
-        match self.post(era, &entry, 0).await {
-            Ok(()) => {}
+        self.hold(era, 0, &entry, code)?;
+        match self.post(era, &entry).await {
+            Ok(()) => self.change(era, |state| self.adopt(state, log)),
             // Another new device was quicker, so this one has to ask it.
-            Err(fault) if fault.is_refusal(409) => return self.ask_to_join(era).await,
-            Err(fault) => return Err(fault),
+            Err(fault) if fault.is_refusal(409) => self.ask_to_join(era).await,
+            Err(fault) => Err(fault),
         }
-        self.change(era, |state| {
-            state.recovery_code = Some(code);
-            self.adopt(state, log)
-        })
     }
 
     /// The server has this device on a list that this device doesn't hold, for example because its files were lost.
     pub(super) async fn take_up(self: &Arc<Self>, era: u64, account: Id) -> Result<(), Fault> {
-        let turn = self.turn.lock().await;
-        let log = AccountLog::read(account, self.entries(era, None).await?)?;
-        if matches!(log.devices(), [only] if only.id == self.id && only.record.viewer_key == self.viewer_public)
+        let list = self.read_on(era, AccountLog::new(account)).await;
+        if let Ok(log) = &list
+            && matches!(log.devices(), [only] if only.id == self.id && only.record.viewer_key == self.viewer_public)
         {
-            // A list of only this device asks us to trust nobody. Leaving it would lock the owner out for good.
-            self.change(era, |state| self.adopt(state, log))?;
-            // The code may never have been shown, if the connection broke while the account was being made.
-            return match self.new_recovery_code(era).await {
-                Err(Fault::Cancelled) => Ok(()),
-                result => {
-                    self.report(era, result);
-                    Ok(())
-                }
-            };
+            // A list of only this device asks us to trust nobody, and leaving it would lock the owner out for good.
+            // But its code may never have been shown: the connection may have broken while the account was being made.
+            return self.change(era, |state| {
+                state.unsaved = log.recovery_key().copied();
+                self.adopt(state, log.clone())
+            });
         }
-        // Otherwise the server's word isn't enough: leave, and ask to be added like any new device.
-        drop(turn);
-        let body = log.write(&Change::Remove { device: self.id }, now());
-        let entry = self.device_entry(body).await?;
-        self.post(era, &entry, log.entries().len() as u64).await?;
+        match list {
+            // Otherwise the server's word isn't enough: leave, and ask to be added like any new device.
+            Ok(_)
+            | Err(Fault::Problem(AccountProblem::UntrustedList | AccountProblem::NeedsUpdate)) => {}
+            Err(fault) => return Err(fault),
+        }
+        let Head { sequence, previous } = self.head(era).await?;
+        let body = json!({
+            "version": 1, "account": account, "sequence": sequence, "previous": text(previous), "time": now(),
+            "action": "remove", "deviceId": self.id,
+        });
+        let entry = self.device_entry(body.to_string().into_bytes()).await?;
+        self.post(era, &entry).await?;
         self.renew(era).await?;
         self.ask_to_join(era).await
     }
@@ -131,22 +132,22 @@ impl Inner {
         }
         let mine = |state: &State| {
             let joining = state.joining.as_ref()?;
-            Some((joining.id, joining.nonce, joining.commit))
+            let is_new = joining.head.is_none();
+            Some((joining.id, joining.nonce, joining.commit, is_new))
         };
-        let Some((id, nonce, commit)) = self.change(era, |state| Ok(mine(state)))? else {
+        let Some((id, nonce, commit, _)) = self.change(era, |state| Ok(mine(state)))? else {
             return Ok(());
         };
         let joins = self.joins(era).await?;
         let join = joins.into_iter().find(|join| join.id == id);
+        // It may have been withdrawn meanwhile, by recovering the account instead.
+        let is_new = match self.change(era, |state| Ok(mine(state)))? {
+            Some((now, .., is_new)) if now == id => is_new,
+            _ => return Ok(()),
+        };
         if join.as_ref().is_some_and(|join| join.declined) {
             return Err(Fault::Problem(AccountProblem::Declined));
         }
-        let is_new = self.change(era, |state| {
-            Ok(state
-                .joining
-                .as_ref()
-                .is_some_and(|mine| mine.head.is_none()))
-        })?;
         if let Some(answer) = join.and_then(|join| join.answer)
             && is_new
         {
@@ -194,12 +195,11 @@ impl Inner {
         let (Some(head), Some(account)) = (agreed, account) else {
             return not_yet();
         };
-        let entries = match self.entries(era, None).await {
+        let log = match self.read_on(era, AccountLog::new(account)).await {
             // The server shows the list only to devices that are on it.
             Err(fault) if fault.is_refusal(403) => return not_yet(),
-            entries => entries?,
+            log => log?,
         };
-        let log = AccountLog::read(account, entries)?;
         if log.device(self.id).is_none() || !log.continues(&head, &self.record) {
             return Err(Fault::UNTRUSTED);
         }
@@ -211,14 +211,16 @@ impl Inner {
         let account = self.change(era, |state| {
             state.problem = None;
             let is_waiting = matches!(state.phase, AccountPhase::Waiting { .. });
-            Ok(state
-                .account
-                .filter(|_| is_waiting && state.recovered.is_none()))
+            Ok(state.account.filter(|_| is_waiting))
         })?;
         let Some(account) = account else {
             return Ok(());
         };
         let code = RecoveryCode::read(typed).ok_or(wrong.clone())?;
+        // An earlier try may have worked without our knowing.
+        if self.finish_recovery(era).await? {
+            return Ok(());
+        }
         // The entry is signed by the code. This only makes sure that the owner is here.
         let present = [b"tiptop present v1".as_slice(), &random::<32>()?].concat();
         sign(&self.viewer_key, present, SignReason::Recover).await?;
@@ -239,39 +241,40 @@ impl Inner {
             signer: key.public(),
             body,
         };
-        match self.post(era, &entry, sequence).await {
+        self.hold(era, sequence as usize, &entry, next)?;
+        match self.post(era, &entry).await {
             Err(Fault::Refused { status: 400, .. }) => return Err(wrong),
             result => result?,
         }
-        // From here on the old code is gone, so the new one must not get lost with the connection.
-        self.change(era, |state| {
-            state.recovered = Some(Recovered { entry, code: next });
-            if let Some(joining) = &state.joining {
-                self.decline_later(joining.id);
-            }
-            Ok(())
-        })?;
+        // If the list can't be read just now, the next look at the server finishes it.
         self.wake.notify_one();
         self.finish_recovery(era).await.map(|_| ())
     }
 
-    /// `false` if this device isn't recovering an account. Tried again until it works.
+    /// Whether this device has recovered the account: then the list ends with its own entry, and it is the only one on it.
     pub(super) async fn finish_recovery(self: &Arc<Self>, era: u64) -> Result<bool, Fault> {
         let account = self.change(era, |state| {
-            Ok(state.account.filter(|_| state.recovered.is_some()))
+            Ok(state.account.filter(|_| !state.held.is_empty()))
         })?;
         let Some(account) = account else {
             return Ok(false);
         };
-        let log = AccountLog::read(account, self.entries(era, None).await?)?;
+        let log = match self.read_on(era, AccountLog::new(account)).await {
+            Err(fault) if fault.is_refusal(403) => return Ok(false),
+            log => log?,
+        };
         self.change(era, |state| {
-            let Some(recovered) = state.recovered.take() else {
+            if state.phase == AccountPhase::Active {
                 return Ok(true);
-            };
-            if log.entries().last() != Some(&recovered.entry) {
-                return Err(Fault::UNTRUSTED);
             }
-            state.recovery_code = Some(recovered.code);
+            let is_ours = |held: &Held| Some(&held.entry) == log.entries().last();
+            if !state.held.iter().any(is_ours) {
+                return Ok(false);
+            }
+            // Let go of it first: our own "no" must not look like someone else's.
+            if let Some(joining) = state.joining.take() {
+                self.decline_later(joining.id);
+            }
             self.adopt(state, log).map(|()| true)
         })
     }

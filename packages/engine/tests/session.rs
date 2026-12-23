@@ -16,6 +16,12 @@ use tokio::{io::DuplexStream, sync::mpsc, time::timeout};
 
 /// Opens for real, over a pipe that holds `size` bytes.
 async fn opened(size: usize) -> (Opened, Opened) {
+    let (viewer, host, ..) = opened_with_lists(size).await;
+    (viewer, host)
+}
+
+/// The same, with the viewer's list of computers and the host's list of devices.
+async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
     let (host_key, viewer_key) = (SoftwareKey::new(), SoftwareKey::new());
     let (devices, hosts) = (no_devices(), no_devices());
     devices
@@ -28,7 +34,7 @@ async fn opened(size: usize) -> (Opened, Opened) {
         key: host_key,
         name: "Air".into(),
         look: None,
-        devices,
+        devices: devices.clone(),
         pin: no_pin(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
         timeout: OPEN_TIMEOUT,
@@ -37,13 +43,15 @@ async fn opened(size: usize) -> (Opened, Opened) {
         key: viewer_key,
         device_key: SoftwareKey::new(),
         name: "Pro".into(),
-        hosts,
+        hosts: hosts.clone(),
         pin: no_pin(),
         prompts: Person::typing(&[]),
         timeout: OPEN_TIMEOUT,
     };
     let (near, far): (DuplexStream, DuplexStream) = tokio::io::duplex(size);
-    tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far)).unwrap()
+    let opening = tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far));
+    let (viewer, host) = opening.unwrap();
+    (viewer, host, hosts, devices)
 }
 
 #[derive(Debug, PartialEq)]
@@ -300,6 +308,73 @@ async fn leaving_is_not_reported_as_a_lost_connection() {
 }
 
 /// A stalled viewer must cost frames, not delay: when it catches up it gets the newest picture.
+/// Its network is gone: nothing arrives, but nothing is closed either.
+#[tokio::test(start_paused = true)]
+async fn whoever_goes_silent_is_gone() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let (events, mut heard) = Events::new();
+    let started = tokio::time::Instant::now();
+    let session = ViewerSession::start(viewer, events);
+    // A host that answers stays, however little it sends.
+    for _ in 0..60 {
+        let (kind, payload) = host.receiver.receive().await.unwrap();
+        assert_eq!(kind, MessageType::Ping);
+        host.sender.send(MessageType::Pong, &payload).unwrap();
+    }
+    assert!(started.elapsed() >= Duration::from_secs(59));
+    let silent = tokio::time::Instant::now();
+    assert!(session.next_picture().await.is_none());
+    assert!((19..=22).contains(&silent.elapsed().as_secs()));
+    while heard.recv().await.unwrap() != Event::Ended {}
+
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = viewer.into_channel();
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let inputs = Inputs::default();
+    let released = inputs.0.clone();
+    viewer.sender.send(MessageType::Ping, b"1").unwrap();
+    let silent = tokio::time::Instant::now();
+    let why = host.run(&studio.video, &mut { inputs }).await;
+    assert_eq!(why, Error::TimedOut);
+    assert_eq!(*released.lock().unwrap(), ["release all"]);
+    assert!((19..=22).contains(&silent.elapsed().as_secs()));
+}
+
+/// For example by the owner, from a third device. It must not take a new session for that to count.
+#[tokio::test]
+async fn removing_a_device_ends_its_session() {
+    let (viewer, host, hosts, _) = opened_with_lists(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::start(viewer, events);
+    let key = host.peer.key.clone();
+    hosts
+        .trust(&key, "Someone else".into(), None, None)
+        .unwrap();
+    for peer in hosts.all() {
+        hosts.remove(&peer.key).unwrap();
+    }
+    assert!(soon(session.next_picture()).await.is_none());
+    while soon(heard.recv()).await.unwrap() != Event::Ended {}
+
+    let (viewer, host, _, devices) = opened_with_lists(1 << 20).await;
+    let key = host.peer.key.clone();
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let running = tokio::spawn(async move {
+        let mut inputs = Inputs::default();
+        host.run(&studio.video, &mut inputs).await
+    });
+    devices.trust(&[9; 65], "Other".into(), None, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!running.is_finished(), "nobody was removed yet");
+    devices.remove(&key).unwrap();
+    let reason = DenialReason::UnknownDevice;
+    assert_eq!(soon(running).await.unwrap(), Error::Denied { reason });
+    drop(viewer);
+}
+
 #[tokio::test]
 async fn a_slow_viewer_never_builds_a_backlog() {
     let (viewer, host) = opened(1 << 20).await;

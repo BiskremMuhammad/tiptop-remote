@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tiptop_account::{
     AccountLog, Change, Entry, Hash, Id, Key, Nonce, Record, RecoveryCode, Refusal, Signature,
-    delete_message, entry_message, join_code, join_commit, token_message,
+    base64_bytes, delete_message, entry_message, join_code, join_commit, token_message,
 };
 use tokio::{
     runtime::Handle,
@@ -53,6 +53,8 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const LOOK_ANYWAY: Duration = Duration::from_secs(60);
 const SLOWEST_RETRY: Duration = Duration::from_secs(60);
+/// The server stops at 1,000, except for removing devices.
+const MOST_ENTRIES: usize = 1_100;
 /// Relay connections being opened for viewers at the same time.
 const CALLS: usize = 8;
 
@@ -92,6 +94,18 @@ impl Fault {
             Self::Lost => Some(AccountProblem::Offline),
             Self::Problem(problem) => Some(problem),
         }
+    }
+
+    /// The server may have done it anyway.
+    fn is_unsure(&self) -> bool {
+        matches!(
+            self,
+            Self::Lost
+                | Self::Refused {
+                    status: 408 | 500..,
+                    ..
+                }
+        )
     }
 
     fn is_refusal(&self, wanted: u16) -> bool {
@@ -135,6 +149,13 @@ struct Saved {
     account: Id,
     entries: Vec<Entry>,
     person: Option<String>,
+    /// The recovery key whose code the person may never have written down.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "base64_bytes::option"
+    )]
+    unsaved: Option<Key>,
 }
 
 /// This device wants to be added.
@@ -147,8 +168,9 @@ struct Joining {
     started: Instant,
 }
 
-/// The server took `entry`, which makes this the only device. What is left is reading the list and showing the new code.
-struct Recovered {
+/// A new recovery code whose entry was sent. It counts, and is shown, once the list says so, even if the answer got lost.
+struct Held {
+    sequence: usize,
     entry: Entry,
     code: RecoveryCode,
 }
@@ -179,10 +201,11 @@ struct State {
     person: Option<String>,
     presence: Vec<Presence>,
     joining: Option<Joining>,
-    recovered: Option<Recovered>,
+    held: Vec<Held>,
     request: Option<Request>,
     dismissed: HashSet<Id>,
     recovery_code: Option<RecoveryCode>,
+    unsaved: Option<Key>,
     problem: Option<AccountProblem>,
     is_connected: bool,
     last_checked: Option<i64>,
@@ -303,6 +326,7 @@ impl Inner {
             request,
             recovery_code: (state.recovery_code.as_ref())
                 .map(|code| code.groups().into_iter().map(Into::into).collect()),
+            is_recovery_code_unsaved: state.unsaved.is_some(),
             person: state.person.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
@@ -312,21 +336,39 @@ impl Inner {
 
     /// Takes over a list that was checked.
     fn adopt(self: &Arc<Self>, state: &mut State, log: AccountLog) -> Result<(), Fault> {
-        let saved = Saved {
+        let is_current = |code: &RecoveryCode| Some(&code.key().public()) == log.recovery_key();
+        if let Some(at) = state.held.iter().position(|held| is_current(&held.code)) {
+            state.recovery_code = Some(state.held.swap_remove(at).code);
+            state.unsaved = log.recovery_key().copied();
+        }
+        // Another of the owner's devices may have made a newer one.
+        state.recovery_code.take_if(|code| !is_current(code));
+        state
+            .unsaved
+            .take_if(|key| Some(&*key) != log.recovery_key());
+        // Whatever hasn't arrived by now never will.
+        state
+            .held
+            .retain(|held| held.sequence >= log.entries().len());
+        state.account = Some(log.account());
+        state.log = Some(log);
+        self.save(state)?;
+        state.phase = AccountPhase::Active;
+        state.problem = None;
+        state.joining = None;
+        self.connect(state);
+        self.trust(state)
+    }
+
+    fn save(&self, state: &State) -> Result<(), Fault> {
+        let saved = state.log.as_ref().map(|log| Saved {
             server: self.server.url.clone(),
             account: log.account(),
             entries: log.entries().to_vec(),
             person: state.person.clone(),
-        };
-        save(&*self.storage, FILE, &Some(saved))?;
-        state.account = Some(log.account());
-        state.log = Some(log);
-        state.phase = AccountPhase::Active;
-        state.problem = None;
-        state.joining = None;
-        state.recovered = None;
-        self.connect(state);
-        self.trust(state)
+            unsaved: state.unsaved,
+        });
+        Ok(save(&*self.storage, FILE, &saved)?)
     }
 
     /// Makes the trusted devices match the list.
@@ -372,7 +414,7 @@ impl Inner {
             ..State::default()
         };
         // If this fails, the server says again next time that this device isn't on the account.
-        let _ = save(&*self.storage, FILE, &None::<Saved>);
+        let _ = self.save(state);
         if let Err(fault) = self.trust(state) {
             state.problem = fault.problem();
         }
@@ -384,7 +426,10 @@ impl Inner {
             let is_out = fault == Fault::NOT_ON_ACCOUNT;
             let is_expected = is_out && state.is_leaving;
             if is_out || state.phase != AccountPhase::Active {
+                // The account may have been made without our hearing of it. The next sign-in finds out.
+                let held = std::mem::take(&mut state.held);
                 self.forget(state);
+                state.held = held;
             }
             state.problem = fault.problem().filter(|_| !is_expected);
             Ok(())
@@ -473,12 +518,24 @@ impl Inner {
         }
     }
 
-    async fn entries(&self, era: u64, after: Option<u64>) -> Result<Vec<Entry>, Fault> {
-        let path = after.map_or("entries".into(), |after| format!("entries?after={after}"));
-        Ok(self
-            .ask::<Entries>(era, Method::GET, &path, None)
-            .await?
-            .entries)
+    /// The rest of a list, page by page. Every page is checked as it comes. What was already verified is never replaced.
+    async fn read_on(&self, era: u64, mut log: AccountLog) -> Result<AccountLog, Fault> {
+        loop {
+            let path = match log.entries().len() {
+                0 => "entries".into(),
+                count => format!("entries?after={}", count - 1),
+            };
+            let Entries { entries } = self.ask(era, Method::GET, &path, None).await?;
+            if entries.is_empty() {
+                return Ok(log);
+            }
+            for entry in entries {
+                if log.entries().len() == MOST_ENTRIES {
+                    return Err(Fault::UNTRUSTED);
+                }
+                log.append(entry)?;
+            }
+        }
     }
 
     async fn head(&self, era: u64) -> Result<Head, Fault> {
@@ -492,31 +549,46 @@ impl Inner {
             .joins)
     }
 
-    /// Sends one entry. When the reply gets lost it finds out whether the entry arrived.
-    async fn post(&self, era: u64, entry: &Entry, sequence: u64) -> Result<(), Fault> {
+    /// Sends one entry. When the answer gets lost it finds out whether the entry was saved.
+    async fn post(&self, era: u64, entry: &Entry) -> Result<(), Fault> {
         let body = serde_json::to_value(entry).map_err(|_| Fault::server("request"))?;
         let mut lost = 0;
         loop {
-            let reply = self
+            let answer = self
                 .ask::<Nothing>(era, Method::POST, "entries", Some(body.clone()))
                 .await;
-            match reply {
+            match answer {
                 Ok(_) => return Ok(()),
-                Err(Fault::Lost) if lost < 3 => {
+                Err(fault) if fault.is_unsure() && lost < 3 => {
                     lost += 1;
                     sleep(Duration::from_secs(1)).await;
                 }
                 Err(fault) if fault.is_refusal(409) && lost > 0 => {
-                    let there = self.entries(era, sequence.checked_sub(1)).await?;
-                    return if there.first() == Some(entry) {
-                        Ok(())
-                    } else {
-                        Err(fault)
-                    };
+                    let is_ours = self.head(era).await?.previous == entry.hash();
+                    return if is_ours { Ok(()) } else { Err(fault) };
                 }
                 Err(fault) => return Err(fault),
             }
         }
+    }
+
+    /// Before sending an entry that makes a new recovery code.
+    fn hold(
+        &self,
+        era: u64,
+        sequence: usize,
+        entry: &Entry,
+        code: RecoveryCode,
+    ) -> Result<(), Fault> {
+        self.change(era, |state| {
+            let entry = entry.clone();
+            state.held.push(Held {
+                sequence,
+                entry,
+                code,
+            });
+            Ok(())
+        })
     }
 
     // MARK: Another device is new
@@ -569,7 +641,7 @@ impl Inner {
         };
         let change = Change::Add { record: &record };
         let log = self
-            .send(era, change, SignReason::AddDevice { device })
+            .send(era, change, SignReason::AddDevice { device }, None)
             .await?;
         self.change(era, |state| {
             state.dismissed.insert(id);
@@ -648,7 +720,7 @@ impl Inner {
         let Some(device) = device else { return Ok(()) };
         let change = Change::Remove { device: id };
         let log = self
-            .send(era, change, SignReason::RemoveDevice { device })
+            .send(era, change, SignReason::RemoveDevice { device }, None)
             .await?;
         self.change(era, |state| self.adopt(state, log))
     }
@@ -660,17 +732,11 @@ impl Inner {
         })?;
         let code = new_code()?;
         let recovery_key = &code.key().public();
+        let change = Change::Recovery { recovery_key };
         let log = self
-            .send(
-                era,
-                Change::Recovery { recovery_key },
-                SignReason::NewRecoveryCode,
-            )
+            .send(era, change, SignReason::NewRecoveryCode, Some(&code))
             .await?;
-        self.change(era, |state| {
-            state.recovery_code = Some(code);
-            self.adopt(state, log)
-        })
+        self.change(era, |state| self.adopt(state, log))
     }
 
     async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
@@ -692,6 +758,7 @@ impl Inner {
                 era,
                 Change::Remove { device: self.id },
                 SignReason::Unattended,
+                None,
             )
             .await
         {
@@ -730,27 +797,35 @@ impl Inner {
         })
     }
 
-    /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new list.
+    /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new
+    /// list. `code`: the recovery code this change makes the current one.
     async fn send(
         self: &Arc<Self>,
         era: u64,
         change: Change<'_>,
         reason: SignReason,
+        code: Option<&RecoveryCode>,
     ) -> Result<AccountLog, Fault> {
-        let mut tries = 0;
+        let mut sent: Vec<Entry> = vec![];
         loop {
             self.fetch_entries(era).await?;
             let mut log = self.log(era)?;
-            let sequence = log.entries().len() as u64;
+            // It was saved after all, and then someone else was quicker with the next one.
+            if log.entries().iter().any(|entry| sent.contains(entry)) {
+                return Ok(log);
+            }
             let body = log.write(&change, now());
             // Only this device's own removal is signed without a person.
             let entry = match reason {
                 SignReason::Unattended => self.device_entry(body).await?,
                 _ => self.viewer_entry(body, reason.clone()).await?,
             };
+            if let Some(code) = code {
+                self.hold(era, log.entries().len(), &entry, code.clone())?;
+            }
             log.append(entry.clone())?;
-            match self.post(era, &entry, sequence).await {
-                Err(fault) if fault.is_refusal(409) && tries < 2 => tries += 1,
+            match self.post(era, &entry).await {
+                Err(fault) if fault.is_refusal(409) && sent.len() < 2 => sent.push(entry),
                 Err(fault) if fault.is_refusal(403) => return Err(Fault::NOT_ON_ACCOUNT),
                 result => return result.map(|()| log),
             }

@@ -113,6 +113,7 @@ impl HostAuthenticator {
                         &proof::pin(&channel, &host),
                     )? {
                         Verdict::Right => {
+                            self.check_trust(&channel, peer)?;
                             channel.allow_large_frames();
                             channel
                                 .sender
@@ -120,6 +121,7 @@ impl HostAuthenticator {
                             return Ok(Opened {
                                 peer: peer.clone(),
                                 channel,
+                                trusted: self.devices.clone(),
                             });
                         }
                         Verdict::Wrong { left } => channel
@@ -140,6 +142,7 @@ impl HostAuthenticator {
         peer: Peer,
         theirs: Option<PinRecord>,
     ) -> Result<Opened, Error> {
+        self.check_trust(&channel, &peer)?;
         self.pin.forgive()?;
         self.pin.adopt(theirs)?;
         channel.allow_large_frames();
@@ -149,7 +152,19 @@ impl HostAuthenticator {
                 pin: self.pin.record(),
             },
         )?;
-        Ok(Opened { channel, peer })
+        Ok(Opened {
+            channel,
+            peer,
+            trusted: self.devices.clone(),
+        })
+    }
+
+    /// People take their time, and the device may have been removed meanwhile.
+    fn check_trust(&self, channel: &Channel, peer: &Peer) -> Result<(), Error> {
+        match self.devices.peer(&peer.key) {
+            Some(_) => Ok(()),
+            None => Err(deny(channel, DenialReason::UnknownDevice)),
+        }
     }
 
     /// A PIN alone is never enough: the request must be signed by a device this one already trusts.
