@@ -1,0 +1,165 @@
+package com.tiptopremote.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tiptopremote.android.account.Account
+import com.tiptopremote.android.screen.RemoteSession
+import com.tiptopremote.android.ui.DeviceLook
+import com.tiptopremote.engine.DenialReason
+import com.tiptopremote.engine.EngineException
+import com.tiptopremote.engine.PinAnswer
+import com.tiptopremote.engine.PinQuestion
+import com.tiptopremote.engine.ViewerPrompts
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
+class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope) {
+    data class Device(
+        val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
+        /** Not on this network, but connected to the account server. */
+        val isRemote: Boolean = false,
+    ) {
+        val isReachable get() = nearby != null || isRemote
+    }
+
+    sealed interface Stage {
+        data object Reaching : Stage
+        data object Biometric : Stage
+        data object CheckingPin : Stage
+        data class Pin(val question: PinQuestion) : Stage
+    }
+
+    data class CodeCheck(val host: String, val code: String)
+
+    var devices by mutableStateOf(emptyList<Device>()); private set
+    /** The id of the one being opened. */
+    var opening by mutableStateOf<String?>(null); private set
+    var stage by mutableStateOf<Stage>(Stage.Reaching); private set
+    var problem by mutableStateOf<String?>(null)
+    var session by mutableStateOf<RemoteSession?>(null); private set
+    var codeCheck by mutableStateOf<CodeCheck?>(null); private set
+    var hasPin by mutableStateOf(opener.hasPin); private set
+
+    var account: Account? = null
+    private var nearby = emptyMap<String, Nearby>()
+    private var attempt: Job? = null
+    private var answer: CompletableDeferred<Boolean>? = null
+    private var pinAnswer: CompletableDeferred<PinAnswer>? = null
+    /** Why the prompt went away, when it wasn't the person. */
+    private var refusal: String? = null
+
+    init { refresh() }
+
+    fun found(computers: List<Nearby>) { nearby = computers.associateBy { it.id }; refresh() }
+
+    fun setLook(look: DeviceLook, device: Device) { settings.setLook(device.id, look); refresh() }
+
+    /** The style the person chose, or else the one that matches the kind of computer it says it is. */
+    private fun look(id: String, hint: String?) = settings.look(id) ?: DeviceLook.from(hint) ?: DeviceLook.fallback
+
+    fun refresh() {
+        val online = account?.devices.orEmpty().associateBy { it.id }
+        val paired = opener.hosts.map { host ->
+            val near = nearby[host.id]
+            Device(host.id, host.name, near, true, look(host.id, near?.look ?: host.look), isRemote = online[host.id]?.let { it.isOnline && it.isHosting } == true)
+        }
+        val known = paired.map { it.id }.toSet()
+        val new = nearby.values.filter { it.id !in known }.map { Device(it.id, it.name, it, false, look(it.id, it.look)) }
+        devices = (paired + new).sortedWith(compareBy({ !it.isPaired }, { it.name }, { it.id }))
+        hasPin = opener.hasPin
+    }
+
+    suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
+
+    // MARK: Opening
+
+    fun open(device: Device) {
+        val near = device.nearby
+        if (near == null || opening != null || session != null) return
+        // The stored key, so that nothing else can answer in its place.
+        val expected = opener.hosts.find { it.id == device.id }?.key
+        opening = device.id
+        stage = Stage.Reaching
+        problem = null
+        refusal = null
+        attempt = scope.launch {
+            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
+            try {
+                session.start(opener.open(near.address, near.port, expected, prompts, session))
+                this@ViewerService.session = session
+            } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
+                // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
+                if (error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE) opener.hosts.find { it.id == device.id }?.let(opener::forget)
+                problem = explain(error)
+            } finally {
+                opening = null; codeCheck = null; attempt = null
+                refresh()
+            }
+        }
+    }
+
+    /** Null when the person changed their mind: there is nothing to explain. The same words as on the Mac. */
+    private fun explain(error: Exception): String? = when (error) {
+        is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
+        is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
+        is EngineException.Closed -> "That computer closed the connection."
+        is EngineException.TimedOut -> "Took too long, so the connection was closed."
+        is EngineException.NotTiptop -> "That address isn’t running Tiptop."
+        is EngineException.WrongVersion -> "The two devices run different versions of Tiptop. Update both."
+        is EngineException.Broken -> "The connection was tampered with or broken, so it was closed."
+        is EngineException.HostNotGenuine -> "That computer couldn’t prove who it is, so it was not opened."
+        is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
+        is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
+        is EngineException.Denied -> when (error.reason) {
+            DenialReason.UNKNOWN_DEVICE -> "That computer no longer trusts this device. Pair them again."
+            DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
+            DenialReason.DECLINED -> "The other computer said no."
+            DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."
+            DenialReason.PIN_NOT_SET -> "That computer doesn’t have your PIN yet. Open it once with your fingerprint or face."
+            DenialReason.PIN_LOCKED -> "Too many wrong PINs. Open it with your fingerprint or face to turn the PIN back on."
+        }
+        is EngineException.Platform -> error.why
+        else -> error.message ?: "Something went wrong. Try again."
+    }
+
+    /** Takes every question away and closes the connection. */
+    fun cancel() { attempt?.cancel(); answer?.complete(false); pinAnswer?.complete(PinAnswer.Cancel) }
+
+    /** The app is no longer on screen: nothing stays open, and opening again asks again. */
+    fun closeAll() { cancel(); session?.leave() }
+
+    // MARK: Questions
+
+    /** The system's prompt is about to appear. From any thread, as is the next one. */
+    fun prompting() { scope.launch(Dispatchers.Main.immediate) { if (opening != null) stage = Stage.Biometric } }
+    fun refused(why: String) { scope.launch(Dispatchers.Main.immediate) { refusal = why } }
+
+    fun answerPin(reply: PinAnswer) {
+        val waiting = pinAnswer ?: return
+        stage = if (reply is PinAnswer.Pin) Stage.CheckingPin else Stage.Biometric
+        waiting.complete(reply)
+    }
+
+    fun answerCode(matches: Boolean) { answer?.complete(matches) }
+
+    private val prompts = object : ViewerPrompts {
+        override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(Dispatchers.Main) {
+            val waiting = CompletableDeferred<PinAnswer>().also { pinAnswer = it }
+            stage = Stage.Pin(question)
+            try { waiting.await() } finally { pinAnswer = null }
+        }
+
+        override suspend fun confirmCode(host: String, code: String): Boolean = withContext(Dispatchers.Main) {
+            val waiting = CompletableDeferred<Boolean>().also { answer = it }
+            codeCheck = CodeCheck(host, code)
+            try { waiting.await() } finally { answer = null; codeCheck = null }
+        }
+    }
+}

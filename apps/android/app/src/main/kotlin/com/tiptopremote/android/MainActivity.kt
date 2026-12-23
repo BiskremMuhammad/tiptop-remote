@@ -1,0 +1,102 @@
+package com.tiptopremote.android
+
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+import android.provider.Settings.ACTION_SECURITY_SETTINGS
+import android.view.KeyEvent
+import android.view.WindowManager.LayoutParams
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.tiptopremote.android.screen.RemoteScreenView
+import com.tiptopremote.android.ui.CannotStart
+import com.tiptopremote.android.ui.MainView
+import com.tiptopremote.android.ui.TiptopTheme
+import com.tiptopremote.android.ui.isDark
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as TiptopApp
+    private var screen: RemoteScreenView? = null
+    private var isOnScreen = false
+    /** Only asked for when the person taps Allow, or on the first start. */
+    private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { app.model?.cameBack(this) }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        enableEdgeToEdge()
+        app.asker.attach(this)
+        setContent {
+            val start = app.start
+            val dark = isDark((start as? TiptopApp.Start.Ready)?.model?.settings?.appearance ?: "auto")
+            TiptopTheme(dark) {
+                SideEffect {
+                    val clear = androidx.compose.ui.graphics.Color.Transparent.toArgb()
+                    val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                    enableEdgeToEdge(style, style)
+                }
+                when (start) {
+                    TiptopApp.Start.Waiting -> CannotStart(null, null, null) {}
+                    TiptopApp.Start.NoLock -> CannotStart("Set a screen lock first", "Tiptop opens your computers with this device’s fingerprint, face or PIN. Set one up in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
+                    is TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", start.why, "Try again") { app.begin(intent, ready = ::ready) }
+                    is TiptopApp.Start.Ready -> {
+                        MainView(start.model, ::allowNetwork, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
+                        LaunchedEffect(start) { if (start.model.isBlocked) Finder.PERMISSION?.let(askForNetwork::launch) }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); app.begin(intent) }
+
+    override fun onStart() {
+        super.onStart()
+        isOnScreen = true
+        app.asker.attach(this)
+        val running = app.model
+        if (running != null) ready(running) else app.begin(intent, ready = ::ready)
+    }
+
+    private fun ready(model: AppModel) { if (isOnScreen) model.cameBack(this) }
+
+    /** Not visible any more: another app, the home screen, or the screen went off. */
+    override fun onStop() {
+        super.onStop()
+        isOnScreen = false
+        app.model?.wentAway()
+    }
+
+    /** Android asks once or twice. After that only its settings can change the answer. */
+    private fun allowNetwork() {
+        val permission = Finder.PERMISSION ?: return
+        if (shouldShowRequestPermissionRationale(permission)) askForNetwork.launch(permission)
+        else startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    }
+
+    /** Screenshots, recordings and the list of recent apps get nothing, and no other app may draw over it. */
+    private fun keepOutOfPictures(on: Boolean) {
+        val hide = on && !RemoteScreenView.showsInPictures
+        if (hide) window.addFlags(LayoutParams.FLAG_SECURE) else window.clearFlags(LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(on)
+        window.decorView.filterTouchesWhenObscured = on
+    }
+
+    private fun fillScreen(on: Boolean) = WindowCompat.getInsetsController(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    /** Inside a computer, keys belong to that computer. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = screen?.key(event) == true || super.dispatchKeyEvent(event)
+}

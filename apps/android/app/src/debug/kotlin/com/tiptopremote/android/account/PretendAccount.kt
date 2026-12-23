@@ -1,0 +1,57 @@
+package com.tiptopremote.android.account
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tiptopremote.android.account.Account.Device
+import com.tiptopremote.android.account.Account.Phase
+import com.tiptopremote.android.account.Account.Request
+import kotlinx.coroutines.delay
+
+/** Every account screen without a server. The same scenes as `AccountService.Scene` in Swift. */
+class PretendAccount(scene: Scene) : Account {
+    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, devices }
+
+    override var phase by mutableStateOf<Phase>(Phase.Active); private set
+    override var devices by mutableStateOf(listOf(
+        Device("this", "My Android", "android", null, isThis = true, isOnline = true, isHosting = false, lastSeen = null),
+        Device("a", "MacBook Air", "mac", "laptop-slim", isThis = false, isOnline = true, isHosting = true, lastSeen = System.currentTimeMillis()),
+        Device("phone", "iPhone", "ios", null, isThis = false, isOnline = false, isHosting = false, lastSeen = System.currentTimeMillis() - 7_200_000),
+    )); private set
+    override var request by mutableStateOf<Request?>(null); private set
+    override var recoveryCode by mutableStateOf<String?>(null); private set
+    override var person by mutableStateOf<String?>("you@example.com"); private set
+    override val isConnected = true
+    override val isOnlyDevice get() = devices.size == 1
+    override var problem by mutableStateOf<String?>(null)
+
+    init {
+        when (scene) {
+            Scene.signin -> phase = Phase.SignedOut
+            Scene.waiting -> phase = Phase.Waiting(null)
+            Scene.code -> phase = Phase.Waiting(CODE)
+            Scene.request -> request = Request("demo", "ios", null, null)
+            Scene.approve -> request = Request("demo", "ios", "New iPhone", CODE)
+            Scene.recovery -> recoveryCode = RECOVERY
+            Scene.devices -> {}
+        }
+    }
+
+    override suspend fun signIn(provider: Account.Provider) { phase = Phase.Working; delay(1200); phase = Phase.Waiting(null); delay(3000); if (phase is Phase.Waiting) phase = Phase.Waiting(CODE) }
+    override fun codesMatch() {}
+    override fun cancelJoining() { phase = Phase.SignedOut }
+    override fun isRecoveryCode(typed: String) = typed.count(Char::isLetterOrDigit) == 25
+    override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; devices = devices.take(1); recoveryCode = RECOVERY }
+    override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
+    override suspend fun approve() { delay(1000); request = null }
+    override fun decline() { request = null }
+    override suspend fun remove(device: Device) { devices = devices - device }
+    override suspend fun newRecoveryCode() { delay(500); recoveryCode = RECOVERY }
+    override fun recoveryCodeSaved() { recoveryCode = null }
+    override suspend fun signOut() { phase = Phase.SignedOut }
+    override suspend fun deleteAccount() = signOut()
+    override fun resume() {}
+    override fun pause() {}
+
+    private companion object { const val CODE = "402917"; const val RECOVERY = "7K2QX9MDT4HVB3NCRW8ZPF6JA" }
+}

@@ -1,0 +1,7 @@
+<resources>
+    <!-- Only what shows before the first page is drawn. Everything else is in ui/Theme.kt. -->
+    <color name="base">#EFEAE4</color>
+    <style name="Tiptop" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/base</item>
+    </style>
+</resources>

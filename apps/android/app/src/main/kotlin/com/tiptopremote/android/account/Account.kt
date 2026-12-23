@@ -1,0 +1,59 @@
+package com.tiptopremote.android.account
+
+/**
+ * Signing in, adding devices and keeping the list of them: the names and states of `AccountService` in Swift. It decides which devices
+ * are the owner's. It never opens one: that still takes a fingerprint, a face or the PIN, every time.
+ *
+ * Implementations keep these values in Compose state, so the screens follow them.
+ */
+interface Account {
+    sealed interface Phase {
+        data object SignedOut : Phase
+        data object Working : Phase
+        /** Signed in, but a device already on the account must say yes. There is no code until someone looks at the request there. */
+        data class Waiting(val code: String?) : Phase
+        data object Active : Phase
+    }
+
+    data class Device(val id: String, val name: String, val platform: String, val look: String?, val isThis: Boolean, val isOnline: Boolean, val isHosting: Boolean, val lastSeen: Long?)
+
+    /** Someone signed in on a new device and wants to be added. Name and code come once the person here chose to look. */
+    data class Request(val id: String, val platform: String, val name: String?, val code: String?)
+
+    /** How the app asks Google who this is. Returns the ID token made for `nonce`. */
+    class Provider(val id: String, val ask: suspend (nonce: String) -> String)
+
+    val phase: Phase
+    val devices: List<Device>
+    val request: Request?
+    /** 25 characters, set once, right after it is made. Forgotten when the person says they saved it. */
+    val recoveryCode: String?
+    /** Who signed in, as the provider named them. */
+    val person: String?
+    val isConnected: Boolean
+    val isOnlyDevice: Boolean
+    var problem: String?
+
+    suspend fun signIn(provider: Provider)
+    /** The person says the other device shows the same code. */
+    fun codesMatch()
+    fun cancelJoining()
+    /** Whether what was typed can be a recovery code at all. */
+    fun isRecoveryCode(typed: String): Boolean
+    /** Every other device is lost: the code makes this the only one on the account. */
+    suspend fun recover(code: String)
+
+    suspend fun look(request: Request)
+    suspend fun approve()
+    fun decline()
+
+    suspend fun remove(device: Device)
+    suspend fun newRecoveryCode()
+    fun recoveryCodeSaved()
+    suspend fun signOut()
+    suspend fun deleteAccount()
+
+    /** While the app is on screen it hears about changes. */
+    fun resume()
+    fun pause()
+}

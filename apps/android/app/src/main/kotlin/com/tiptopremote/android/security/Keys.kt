@@ -1,0 +1,119 @@
+package com.tiptopremote.android.security
+
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import com.tiptopremote.engine.PlatformException
+import com.tiptopremote.engine.SignReason
+import com.tiptopremote.engine.SigningKey
+import com.tiptopremote.engine.publicKeyFromSpki
+import com.tiptopremote.engine.signatureFromDer
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The security chip of this device. Private keys never leave it. */
+internal object Chip {
+    const val NAME = "AndroidKeyStore"
+    val store: KeyStore = KeyStore.getInstance(NAME).apply { load(null) }
+
+    /** In the separate StrongBox chip where there is one. */
+    fun newKey(name: String, strongBox: Boolean, more: KeyGenParameterSpec.Builder.() -> Unit) {
+        fun make(strongBox: Boolean) = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, NAME).run {
+            initialize(
+                KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256)
+                    .setIsStrongBoxBacked(strongBox).apply(more).build(),
+            )
+            generateKeyPair()
+        }
+        if (strongBox) try { make(true); return } catch (_: StrongBoxUnavailableException) {}
+        make(false)
+    }
+
+    fun publicKey(name: String): ByteArray =
+        store.getCertificate(name)?.publicKey?.encoded?.let(::publicKeyFromSpki) ?: throw PlatformException.Failed("the key $name is missing")
+
+    /** Ready to sign once. */
+    fun signature(name: String): Signature = Signature.getInstance("SHA256withECDSA").apply { initSign(store.getKey(name, null) as PrivateKey) }
+
+    fun finish(signature: Signature, message: ByteArray): ByteArray {
+        signature.update(message)
+        return signatureFromDer(signature.sign()) ?: throw PlatformException.Failed("the key made no valid signature")
+    }
+}
+
+/** Says which device this is. Signs unattended. */
+class DeviceKey : SigningKey {
+    init { if (!Chip.store.containsAlias(NAME)) Chip.newKey(NAME, strongBox = false) {} }
+
+    private val public = Chip.publicKey(NAME)
+    override fun publicKey() = public
+    override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = withContext(Dispatchers.IO) {
+        try { Chip.finish(Chip.signature(NAME), message) } catch (error: Exception) { throw error as? PlatformException ?: PlatformException.Failed(error.message ?: "the device key failed") }
+    }
+
+    private companion object { const val NAME = "device" }
+}
+
+/**
+ * Opens computers. The chip itself refuses to sign unless a fingerprint, a face or this device's own PIN was given for this one
+ * signature: there is no time in which a second one would work. The prompt is new every time.
+ */
+class ViewerKey(private val asker: Asker, private val watcher: Watcher) : SigningKey {
+    interface Watcher {
+        /** The prompt is about to appear. */
+        fun asking()
+        /** It went away without a yes, and the person should know why. */
+        fun refused(why: String)
+        /** The screen lock was removed, which destroyed the key. Computers know this device by it, so they must be paired again. */
+        fun lost()
+        /** What the prompt's own button says. Only before Android 11. */
+        val other: String
+    }
+
+    init { if (!Chip.store.containsAlias(NAME)) make() }
+
+    private val public = Chip.publicKey(NAME)
+    override fun publicKey() = public
+
+    override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = sign(
+        message,
+        when (reason) { is SignReason.Open -> "Open ${reason.device}"; is SignReason.Pair -> "Pair with ${reason.device}"; else -> "Tiptop Remote" },
+    )
+
+    /** `title` says what the person is agreeing to. */
+    suspend fun sign(message: ByteArray, title: String): ByteArray {
+        val signature = try { Chip.signature(NAME) } catch (_: KeyPermanentlyInvalidatedException) {
+            watcher.lost()
+            throw PlatformException.Failed(LOST)
+        } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "the key failed") }
+        watcher.asking()
+        return when (val answer = asker.ask(signature, title, watcher.other)) {
+            is Asker.Answer.Yes -> withContext(Dispatchers.IO) {
+                try { Chip.finish(answer.signature, message) } catch (error: Exception) { throw error as? PlatformException ?: PlatformException.Failed(error.message ?: "the key failed") }
+            }
+            is Asker.Answer.No -> { answer.why?.let(watcher::refused); throw PlatformException.Cancelled() }
+        }
+    }
+
+    companion object {
+        private const val NAME = "viewer"
+        const val LOST = "This device’s screen lock was changed. Pair your computers again."
+
+        fun forget() = Chip.store.deleteEntry(NAME)
+
+        private fun make() = Chip.newKey(NAME, strongBox = true) {
+            setUserAuthenticationRequired(true)
+            // Zero seconds: every use needs its own yes.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+            else @Suppress("DEPRECATION") setUserAuthenticationValidityDurationSeconds(-1)
+            setUnlockedDeviceRequired(true)
+        }
+    }
+}

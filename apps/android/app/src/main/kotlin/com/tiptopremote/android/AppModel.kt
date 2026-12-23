@@ -1,0 +1,62 @@
+package com.tiptopremote.android
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings.Global
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tiptopremote.android.account.Account
+import com.tiptopremote.android.security.Asker
+import com.tiptopremote.android.security.DeviceKey
+import com.tiptopremote.android.security.SealedStorage
+import com.tiptopremote.android.security.ViewerKey
+import com.tiptopremote.android.ui.DeviceArt
+import com.tiptopremote.engine.PlatformException
+import com.tiptopremote.engine.Tiptop
+import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+
+/** What the screens work with. Lives as long as the app, not as long as one window. */
+class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val account: Account?, val scope: CoroutineScope, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
+    /** Someone holding an unlocked device must not be able to give themselves a way back in. Asks for the fingerprint, face or device PIN. */
+    suspend fun ownerIsHere(title: String) = isOwner(title)
+
+    var isBlocked by mutableStateOf(false); private set
+
+    fun cameBack(context: Context) {
+        isBlocked = finder != null && !Finder.isAllowed(context)
+        finder?.start()
+        account?.resume()
+    }
+
+    /** In the background nothing stays open. Opening again asks again. */
+    fun wentAway() {
+        viewer.closeAll()
+        finder?.stop()
+        account?.pause()
+    }
+
+    companion object {
+        /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
+        fun real(context: Context, asker: Asker, scope: CoroutineScope, restart: () -> Unit): AppModel {
+            val settings = Settings(context)
+            var viewer: ViewerService? = null
+            val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
+            val key = ViewerKey(asker, object : ViewerKey.Watcher {
+                override fun asking() { viewer?.prompting() }
+                override fun refused(why: String) { viewer?.refused(why) }
+                override fun lost() { ViewerKey.forget(); restart() }
+                override val other get() = if (viewer?.hasPin == true) "Use PIN instead" else "Cancel"
+            })
+            val service = ViewerService(EngineOpener(Tiptop(name(context), key, DeviceKey(), storage)), settings, scope)
+            viewer = service
+            return AppModel(settings, DeviceArt(context), service, null, scope, Finder(context, service::found)) { title ->
+                try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
+            }
+        }
+
+        /** What the person called this device, such as "My Pixel". */
+        private fun name(context: Context) = Global.getString(context.contentResolver, Global.DEVICE_NAME)?.ifBlank { null } ?: Build.MODEL
+    }
+}

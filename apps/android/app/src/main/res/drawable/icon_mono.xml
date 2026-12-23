@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For themed icons, where the system picks the colour: the wide screen and the fingertip. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="272" android:viewportHeight="272">
+    <group android:translateX="36" android:translateY="36">
+        <path android:pathData="M56,56h88q18,0 18,18v12a34,34 0 0,0 -44,58h-62q-18,0 -18,-18v-52q0,-18 18,-18z" android:strokeColor="#000" android:strokeWidth="8" android:strokeLineJoin="round" />
+        <path android:fillColor="#000" android:fillType="evenOdd" android:pathData="M144,104a24,24 0 1,0 0.1,0zM144,117a11,11 0 1,1 -0.1,0z" />
+    </group>
+</vector>

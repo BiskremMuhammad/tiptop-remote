@@ -1,0 +1,6 @@
+<resources>
+    <color name="base">#171210</color>
+    <style name="Tiptop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/base</item>
+    </style>
+</resources>

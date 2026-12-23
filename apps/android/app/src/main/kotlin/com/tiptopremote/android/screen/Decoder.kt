@@ -1,0 +1,70 @@
+package com.tiptopremote.android.screen
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import com.tiptopremote.engine.PictureFormat
+import java.nio.ByteBuffer
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/** The phone's own video chip, drawing straight onto the screen. It keeps no pictures back: what comes out is shown at once. */
+class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> Unit) : AutoCloseable {
+    @Volatile var hasFailed = false; private set
+    private val room = LinkedBlockingQueue<Int>()
+    private val thread = HandlerThread("tiptop-decoder", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+    private val codec: MediaCodec
+
+    init {
+        val size = MediaFormat.createVideoFormat(TYPE, format.width.toInt(), format.height.toInt())
+        // The usual one, unless the picture is too large for it and another one can do it.
+        val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(size)
+        codec = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(TYPE)
+        try {
+            size.setByteBuffer("csd-0", ByteBuffer.wrap(format.parameterSets))
+            size.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            // Room for the largest single picture: a sharp keyframe of a big screen.
+            size.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (format.width.toInt() * format.height.toInt()).coerceIn(1 shl 20, 8 shl 20))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec.codecInfo.getCapabilitiesForType(TYPE).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))
+                size.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            codec.setCallback(object : MediaCodec.Callback() {
+                override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { room.put(index) }
+                override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+                    try { codec.releaseOutputBuffer(index, true); shown() } catch (_: IllegalStateException) { hasFailed = true }
+                }
+                override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { hasFailed = true }
+                override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {}
+            }, Handler(thread.looper))
+            codec.configure(size, surface, null, 0)
+            codec.start()
+        } catch (error: Exception) { close(); throw error }
+    }
+
+    /** Waits until the decoder can take a picture. Null if it can't any more, or not in time. */
+    fun awaitRoom(milliseconds: Long = Long.MAX_VALUE): Int? {
+        var left = milliseconds
+        while (!hasFailed && left > 0) { room.poll(100, TimeUnit.MILLISECONDS)?.let { return it }; left -= 100 }
+        return null
+    }
+
+    /** `read` writes the picture into the decoder's own memory. */
+    fun feed(index: Int, size: Int, read: (ByteBuffer) -> Boolean): Boolean {
+        val space = codec.getInputBuffer(index) ?: return false
+        if (!read(space)) { room.put(index); return false }
+        codec.queueInputBuffer(index, 0, size, System.nanoTime() / 1000, 0)
+        return true
+    }
+
+    override fun close() {
+        hasFailed = true
+        runCatching { codec.release() }
+        thread.quitSafely()
+    }
+
+    private companion object { const val TYPE = MediaFormat.MIMETYPE_VIDEO_HEVC }
+}
