@@ -2,7 +2,7 @@
 use crate::{
     App, Token,
     error::{Fail, Result},
-    hub::{Closed, DONE, Hint, NOT_ALLOWED, Outbox},
+    hub::{Closed, DONE, Hint, NOT_ALLOWED, Outbox, TRY_LATER},
     limits::{Rule, Who},
     store::{self, Caller, Standing},
 };
@@ -47,21 +47,31 @@ pub async fn open(State(app): State<Arc<App>>, token: Token, ws: Upgrade) -> Res
         .max_write_buffer_size(64 * 1024)
         .on_upgrade(async move |mut socket| {
             let _slot = slot;
-            let (connection, closed) = app.hub.connect(caller.account, caller.device);
-            let code = stay(&app, caller, &connection, closed, &mut socket).await;
-            app.hub
-                .disconnect(caller.account, caller.device, &connection);
-            let _ = app
-                .store
-                .run(move |db| store::seen(db, caller.device))
-                .await;
-            app.hub.hint(caller.account, Hint::Devices, None);
-            let bye = Message::Close(Some(CloseFrame {
-                code,
-                reason: "".into(),
-            }));
+            let code = visit(&app, caller, &mut socket).await;
+            let reason = "".into();
+            let bye = Message::Close(Some(CloseFrame { code, reason }));
             let _ = timeout(Duration::from_secs(1), socket.send(bye)).await;
         }))
+}
+
+/// One connection from beginning to end. Returns the close code.
+async fn visit(app: &App, caller: Caller, socket: &mut WebSocket) -> u16 {
+    let Caller {
+        account,
+        device,
+        standing,
+    } = caller;
+    let connected = app
+        .hub
+        .connect(account, device, standing == Standing::Active);
+    let Some((connection, closed)) = connected else {
+        return TRY_LATER;
+    };
+    let code = stay(app, caller, &connection, closed, socket).await;
+    app.hub.disconnect(account, device, &connection);
+    let _ = app.store.run(move |db| store::seen(db, device)).await;
+    app.hub.hint(account, Hint::Devices, None);
+    code
 }
 
 async fn stay(

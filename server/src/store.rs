@@ -133,6 +133,14 @@ impl Store {
         Ok(Store(Arc::new(Mutex::new(db))))
     }
 
+    /// Leaves everything in the one file, for whoever copies it after a stop.
+    pub fn finish(&self) {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)") {
+            tracing::warn!(%error, "keep the -wal file with the database");
+        }
+    }
+
     /// A complete copy in one file, while the server runs.
     pub fn backup(from: &Path, to: &Path) -> rusqlite::Result<()> {
         let db = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;

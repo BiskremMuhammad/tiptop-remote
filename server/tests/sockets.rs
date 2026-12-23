@@ -326,6 +326,17 @@ async fn limits_hold() {
         "a listed device never does"
     );
 
+    // Nor connections: listed devices always find room.
+    let mut sockets = vec![];
+    for device in &waiting[1..] {
+        sockets.push(device.live(&server).await);
+    }
+    server.sql("DELETE FROM devices WHERE platform = 'linux'");
+    let mut one_more = App::new("X", Platform::Linux);
+    one_more.sign_in(&server, "sam").await;
+    assert_eq!(one_more.live(&server).await.closed().await.1, 1013);
+    mac.host(&server).await;
+
     let mut refused = 0;
     for _ in 0..100 {
         refused += u32::from(
@@ -389,8 +400,9 @@ async fn everything_is_there_after_a_restart_and_in_a_backup() {
     let old = server.challenge().await;
     let database = server.stop().await;
     assert_eq!(pc_live.closed().await.1, 1001);
+    let rest = std::fs::metadata(format!("{}-wal", database.display()));
     assert!(
-        !std::path::Path::new(&format!("{}-wal", database.display())).exists(),
+        rest.map_or(0, |rest| rest.len()) == 0,
         "one file when stopped"
     );
     for database in [database, copy] {

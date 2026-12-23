@@ -144,6 +144,7 @@ pub async fn serve(
         let _ = app.relay_slots.acquire_many(RELAYS as u32).await;
     };
     let _ = timeout(Duration::from_secs(5), sockets).await;
+    app.store.finish();
     Ok(())
 }
 

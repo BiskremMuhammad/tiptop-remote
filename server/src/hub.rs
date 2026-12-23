@@ -15,6 +15,8 @@ pub const TRY_LATER: u16 = 1013;
 
 const CALLS_AT_ONCE: usize = 8;
 const RELAYS_PER_ACCOUNT: usize = 16;
+/// Connections of devices that signed in but aren't on the list.
+const WAITING_PER_ACCOUNT: usize = 16;
 
 #[derive(Default)]
 pub struct Hub(Mutex<HashMap<Id, Room>>);
@@ -129,7 +131,8 @@ impl Hub {
     }
 
     /// Puts a device online. An older connection of the same device ends: it is usually a dead one.
-    pub fn connect(&self, account: Id, device: Id) -> (Arc<Outbox>, Closed) {
+    /// Refuses when too many devices that aren't `listed` are connected already.
+    pub fn connect(&self, account: Id, device: Id, listed: bool) -> Option<(Arc<Outbox>, Closed)> {
         let (close, closed) = watch::channel(None);
         let connection = Arc::new(Outbox::default());
         let live = Live {
@@ -138,16 +141,20 @@ impl Hub {
             hosting: false,
             close,
         };
-        if let Some(older) = self
-            .rooms()
-            .entry(account)
-            .or_default()
-            .live
-            .insert(device, live)
-        {
+        let older = self.change(account, |room| {
+            let others = room
+                .live
+                .iter()
+                .filter(|(id, live)| !live.active && **id != device);
+            if !listed && others.count() >= WAITING_PER_ACCOUNT {
+                return None;
+            }
+            Some(room.live.insert(device, live))
+        })?;
+        if let Some(older) = older {
             older.close.send_replace(Some(DONE));
         }
-        (connection, Closed(closed))
+        Some((connection, Closed(closed)))
     }
 
     pub fn disconnect(&self, account: Id, device: Id, connection: &Arc<Outbox>) {
