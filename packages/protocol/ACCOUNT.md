@@ -10,7 +10,7 @@ Same conventions as `PROTOCOL.md`: `|` joins bytes, labels are UTF-8 with no ter
 
 Each device has the two keys from `PROTOCOL.md`: a **viewer key**, which needs a biometric or the device's passcode for every signature, and a **device key**, which signs unattended. A computer's device key is also its host key.
 
-A **device record** is JSON: `viewerKey`, `deviceKey`, `name` (at most 48 characters), `platform` (`mac`, `windows`, `linux`, `ios`, `android`), optional `look`. It is passed around as the exact bytes its device wrote and is never re-encoded.
+A **device record** is JSON, at most 1 KiB: `viewerKey`, `deviceKey`, `name` (at most 48 Unicode scalars), `platform` (`mac`, `windows`, `linux`, `ios`, `android`), optional `look` (at most 24). It is passed around as the exact bytes its device wrote and is never re-encoded.
 
 A **device id** is the first 16 bytes of SHA-256(device key): the same id computers advertise on the local network.
 
@@ -43,10 +43,13 @@ An **entry** is `body` (JSON bytes), `signer` (public key) and `signature` over 
 Refuse an entry, and everything after it, when:
 
 - `version`, `account`, `sequence` or `previous` is not exactly as expected, or the signature or signer is wrong
-- a new record's viewer key or device key is already on the list, in either role, or its two keys are the same, or its `platform` is unknown
+- a new record breaks a rule from "A device", or its `platform` is unknown, or its two keys are the same, or either is already on the list in either role
 - a new `recoveryKey` is the current one
 - a body is over 4 KiB, or there would be more than 32 devices
+- a field the action needs is missing, or can't be read. Ignore unknown fields
 - the action is unknown. Never skip one: ask the user to update instead
+
+The list may become empty. Then only `recover` can follow.
 
 A device never replaces entries it has already verified. A different history for the same account is an attack or a reset, and is refused.
 
