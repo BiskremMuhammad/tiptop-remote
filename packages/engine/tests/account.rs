@@ -1060,9 +1060,9 @@ async fn a_computer_on_the_account_opens_from_far_away() {
     assert_eq!(hosting.state().viewer.as_deref(), Some("Phone"));
 
     // Taken off the account while it is looking: that is the end of it.
-    let id = at_pc.state().devices.into_iter();
-    let id = id.filter(|device| !device.is_this).next().unwrap().id;
-    at_pc.remove(id).await;
+    let mut devices = at_pc.state().devices.into_iter();
+    let other = devices.find(|device| !device.is_this).unwrap();
+    at_pc.remove(other.id).await;
     while watch(session.clone()).await.unwrap().is_some() {}
     assert!(open().await.is_err());
 
