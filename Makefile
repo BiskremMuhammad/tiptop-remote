@@ -23,7 +23,7 @@ server:
 test-accounts:
 	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
 	@rm -f $(CACHE)/test-server.db*; \
-	TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
+	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
 	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter AccountServerTests
 
 mac:
