@@ -23,8 +23,11 @@ impl SoftwareKey {
     pub fn new() -> Arc<Self> {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).unwrap();
+        Self::from_secret(&secret)
+    }
+    pub fn from_secret(secret: &[u8]) -> Arc<Self> {
         Arc::new(Self {
-            key: p256::ecdsa::SigningKey::from_slice(&secret).unwrap(),
+            key: p256::ecdsa::SigningKey::from_slice(secret).unwrap(),
             used: AtomicUsize::new(0),
         })
     }
