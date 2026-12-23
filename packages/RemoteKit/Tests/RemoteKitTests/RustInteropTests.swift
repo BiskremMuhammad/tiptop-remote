@@ -247,7 +247,7 @@ final class RustPeer: @unchecked Sendable {
     /// The newest one built, wherever cargo was told to put it.
     static let program: URL? = {
         let environment = ProcessInfo.processInfo.environment
-        if let path = environment["TIPTOP_ENGINE_PEER"] { return URL(filePath: path) }
+        if let path = environment["TIPTOP_ENGINE_PEER"] { return FileManager.default.isExecutableFile(atPath: path) ? URL(filePath: path) : nil }
         let caches = URL.homeDirectory.appending(path: "Library/Caches/Tiptop"), repository = URL(filePath: #filePath).appending(path: "../../../../..").standardized
         let targets = [environment["CARGO_TARGET_DIR"].map { URL(filePath: $0) }, caches.appending(path: "cargo"), caches.appending(path: "cargo-engine"), repository.appending(path: "target")]
         func built(_ file: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date }
