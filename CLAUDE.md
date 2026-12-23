@@ -11,6 +11,7 @@ make test      # RemoteKit tests: security, video round trip, protocol vectors. 
 make mac       # generate the Xcode project and build the Mac app
 make run       # build and open it
 make demo      # the real app with pretend computers, to see every screen on one Mac (DEMO=pin for the PIN; it is 246810)
+make ios       # check that the iPhone and iPad app builds, unsigned
 make install   # build and copy to ~/Applications
 make package   # dist/Tiptop-mac.zip, to copy to another Mac
 make version   # stamp today's date as the version; read VERSIONING.md before any release
@@ -31,9 +32,10 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `packages/RemoteKit` | Swift package shared by Mac and iPhone: encrypted channel, authentication, keys, video, key codes. |
 | `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
-| `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, finding and opening devices. |
+| `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
 | `apps/mac` | One app that opens other devices and can be opened. |
-| `apps/windows`, `apps/ios`, `apps/android` | Not started. Each README says what goes there. |
+| `apps/ios` | iPhone and iPad. Opens other devices, is never controlled. Its README says how to see it in the simulator. |
+| `apps/windows`, `apps/android` | Not started. Each README says what goes there. |
 
 ## How opening a device works
 

@@ -2,12 +2,12 @@
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: demo test mac run install package version
+.PHONY: demo test mac ios run install package version
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
 	v="$$major.$$(date +%y).$$(date +%-m%d)"; \
-	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml; \
+	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
 
 test:
@@ -16,6 +16,11 @@ test:
 mac:
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
+
+# Checks that the iPhone and iPad app builds, unsigned. To run it, open apps/ios/Tiptop.xcodeproj.
+ios:
+	cd apps/ios && xcodegen generate --quiet
+	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-release CODE_SIGNING_ALLOWED=NO -quiet build
 
 # The real app with pretend computers: see every screen on one Mac. The PIN is 246810; DEMO=pin skips to it.
 DEMO ?= 1

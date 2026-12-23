@@ -29,7 +29,7 @@ One place per app, never duplicated. Every target of an app takes it from there.
 
 | App | File | Field |
 |---|---|---|
-| Mac (iPhone later) | `apps/mac/project.yml` | `MARKETING_VERSION` |
+| Mac, iPhone and iPad | `apps/mac/project.yml`, `apps/ios/project.yml` | `MARKETING_VERSION`. `make version` stamps both |
 | Android, Windows, Linux | added with each app | must equal the Mac one |
 
 ## Build numbers
