@@ -104,17 +104,14 @@ async fn an_app_pairs_watches_and_leaves() {
     // On a thread of its own, as in an app.
     let decoder = session.clone();
     tokio::task::spawn_blocking(move || {
-        let (mut large, mut small) = ([0; 100], [0; 5]);
         let first = decoder.next_picture().unwrap();
         let format = first.format.unwrap();
         assert_eq!((first.size, format.width, format.height), (6, 64, 32));
         assert_eq!(format.parameter_sets, [0, 0, 0, 1, 1, 0, 0, 0, 1, 2]);
-        assert!(decoder.read_picture(&mut large) && large[..7] == [0, 0, 0, 1, 9, 9, 0]);
-        assert!(!decoder.read_picture(&mut large), "it was read already");
+        assert_eq!(decoder.read_picture().unwrap(), [0, 0, 0, 1, 9, 9]);
+        assert!(decoder.read_picture().is_none(), "it was read already");
         let second = decoder.next_picture().unwrap();
-        assert!(
-            !second.is_keyframe && second.format.is_none() && !decoder.read_picture(&mut small)
-        );
+        assert!(!second.is_keyframe && second.format.is_none());
     })
     .await
     .unwrap();
