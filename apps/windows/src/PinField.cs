@@ -41,16 +41,17 @@ sealed partial class PinField : UserControl
             _ => -1,
         };
         if (e.Key == VirtualKey.Back) { Type(digits.Length > 0 ? digits[..^1] : ""); e.Handled = true; }
-        else if (digit >= 0 && !e.KeyStatus.WasKeyDown)
-        {
-            e.Handled = true;
-            Type(digits + digit);
-            if (digits.Length < 6) return;
-            var pin = digits;
-            Type("");
-            done(pin);
-        }
+        else if (digit >= 0 && !e.KeyStatus.WasKeyDown) { Press((char)('0' + digit)); e.Handled = true; }
         base.OnKeyDown(e);
+    }
+
+    public void Press(char digit)
+    {
+        Type(digits + digit);
+        if (digits.Length < 6) return;
+        var pin = digits;
+        Type("");
+        done(pin);
     }
 
     void Type(string now)

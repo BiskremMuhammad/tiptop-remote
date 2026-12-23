@@ -1,0 +1,148 @@
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Graphics;
+using Windows.System;
+
+namespace Tiptop;
+
+enum Page { Home, Look, Settings }
+
+sealed partial class MainWindow : Window
+{
+    public Page Page = Page.Home;
+    public nint Handle { get; }
+    public bool IsFull => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+    /// Closing the window ends the app, unless this PC can be opened.
+    public Func<bool> StaysOpen = () => false;
+
+    readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
+    readonly Border handle = new() { Background = Theme.Clear };
+    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), cards = new();
+    readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
+    AppModel? model;
+    Home? home;
+    bool isSigningIn, isRecovering;
+    (string Title, string Note, string Yes, Action Act)? question;
+
+    public MainWindow()
+    {
+        Title = "Tiptop Remote";
+        Handle = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"));
+        ExtendsContentIntoTitleBar = true;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        var scale = Native.GetDpiForWindow(Handle) / 96.0;
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var (width, height) = (Math.Min((int)(1080 * scale), area.Width), Math.Min((int)(700 * scale), area.Height));
+        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        if (AppWindow.Presenter is OverlappedPresenter presenter) (presenter.PreferredMinimumWidth, presenter.PreferredMinimumHeight) = ((int)(820 * scale), (int)(600 * scale));
+        AppWindow.Closing += (_, e) =>
+        {
+            if (!StaysOpen()) return;
+            // Closing the window must not cut off a device that is connected to this PC.
+            e.Cancel = true;
+            home?.Leave();
+            AppWindow.Hide();
+        };
+
+        root.Background = Theme.Base;
+        root.Children.Add(new Rectangle { Fill = Theme.Glow });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(captions);
+        Grid.SetColumn(buttons, 1);
+        bar.Children.Add(handle);
+        bar.Children.Add(buttons);
+        Content = root;
+        SetTitleBar(handle);
+        Theme.Changed += Colour;
+        Colour();
+    }
+
+    public void Show(AppModel model)
+    {
+        this.model = model;
+        home = new(model, this);
+        root.Children.Add(home);
+        root.Children.Add(settings);
+        root.Children.Add(bar);
+        root.Children.Add(cards);
+        void Follow()
+        {
+            if (model.Account?.IsActive == true) isSigningIn = isRecovering = false;
+            Layout();
+        }
+        model.Viewer.Changed += Follow;
+        model.Host.Changed += Follow;
+        if (model.Account != null) model.Account.Changed += Follow;
+        Layout();
+    }
+
+    /// Windows draws the three buttons itself, and needs their colours.
+    void Colour()
+    {
+        root.RequestedTheme = Theme.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+        var bar = AppWindow.TitleBar;
+        (bar.ButtonBackgroundColor, bar.ButtonInactiveBackgroundColor) = (Theme.Clear.Color, Theme.Clear.Color);
+        (bar.ButtonForegroundColor, bar.ButtonInactiveForegroundColor) = (Theme.Text.Color, Theme.Soft.Color);
+        (bar.ButtonHoverBackgroundColor, bar.ButtonHoverForegroundColor) = (Theme.Fill.Color, Theme.Text.Color);
+        (bar.ButtonPressedBackgroundColor, bar.ButtonPressedForegroundColor) = (Theme.Line.Color, Theme.Text.Color);
+    }
+
+    public void Go(Page page)
+    {
+        if (Page == page) return;
+        Page = page;
+        home?.Update();
+    }
+
+    public void SignIn() { isSigningIn = true; Layout(); }
+
+    public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }
+
+    /// Everything around the stage follows from the state.
+    public void Layout()
+    {
+        if (model == null || home == null) return;
+        var (isHome, isInside) = (Page != Page.Settings, home.IsInside);
+        if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
+        settings.Show(isHome ? null : Page, () => new SettingsView(model, this), from: 0);
+
+        captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
+        bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
+        buttons.Show(home.IsBusy ? null : (Page, home.Device != null), () => Page == Page.Settings
+            ? Ui.Quiet("Done", () => Go(Page.Home)).On(VirtualKey.Escape)
+            : Ui.Across(4, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+
+        var (viewer, host) = (model.Viewer, model.Host);
+        if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Main(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
+        else if (viewer.CodeCheck is { } check)
+            cards.Show(check, () => Pairing($"Does {check.Host} show this code?", "", check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
+        else if (host.State.Request is { } request)
+            cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
+        else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering) is { } key)
+            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }), from: 0);
+        else cards.Show(null, () => null);
+        // While a question is open, nothing behind it can be reached with the keyboard.
+        home.IsTabStop = false;
+        foreach (var behind in (UIElement[])[home, settings, bar]) behind.TabFocusNavigation = cards.Children.Count > 0 ? Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Once : Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Local;
+    }
+
+    static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>
+        Ui.Card(title, note, Ui.Code(code), Ui.Main(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+
+    /// Brings it up from wherever it is.
+    public void ComeForward()
+    {
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        Activate();
+        Native.SetForegroundWindow(Handle);
+    }
+
+    public void ToggleFullScreen() => AppWindow.SetPresenter(IsFull ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
+    public void LeaveFullScreen() { if (IsFull) ToggleFullScreen(); }
+}

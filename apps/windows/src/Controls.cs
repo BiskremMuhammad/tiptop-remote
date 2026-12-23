@@ -69,6 +69,8 @@ static class Ui
         </Border>
         """));
 
+    public static ControlTemplate PlainTemplate => plain.Value;
+
     /// Nothing but what is inside, with a radius for the background and the focus ring.
     public static Button Bare(object content, Action pressed, double radius = 0)
     {
@@ -121,8 +123,9 @@ static class Ui
         var shortcut = new KeyboardAccelerator { Key = key };
         shortcut.Invoked += (_, e) =>
         {
-            // A button that is focused takes Enter itself, and a hidden one takes nothing.
+            // Another button that is focused takes Enter itself, and a hidden one takes nothing.
             if (!button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible) return;
+            if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
             e.Handled = true;
             new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
         };

@@ -1,0 +1,88 @@
+using Microsoft.UI.Dispatching;
+using Tiptop.Engine;
+using Windows.Security.Credentials.UI;
+using Core = global::Tiptop.Engine.Tiptop;
+
+namespace Tiptop;
+
+/// Something the screens show. Lives on the window's thread and tells them when it changed, once for several changes in a row.
+abstract class Observable(DispatcherQueue queue)
+{
+    protected readonly DispatcherQueue Queue = queue;
+    bool isTold;
+    public event Action? Changed;
+
+    protected void Notify()
+    {
+        if (isTold) return;
+        isTold = true;
+        Queue.TryEnqueue(() => { isTold = false; Changed?.Invoke(); });
+    }
+}
+
+/// Everything the app has, for as long as it runs.
+sealed class AppModel
+{
+    public readonly Settings Settings;
+    public readonly WindowsPc Pc;
+    public readonly Core Core;
+    public readonly Viewer Viewer;
+    public readonly HostModel Host;
+    /// Null when this copy was built without a server.
+    public readonly AccountModel? Account;
+    public readonly nint Window;
+
+    /// Throws when this PC can't keep Tiptop's keys.
+    public AppModel(DispatcherQueue queue, nint window)
+    {
+        Window = window;
+#if DEMO
+        if (Demo.IsOn)
+        {
+            Settings = new() { Appearance = Demo.Option("--look") ?? "auto" };
+            Pc = WindowsPc.Demo(Demo.Has("--pin"));
+        }
+        else
+#endif
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
+            Directory.CreateDirectory(folder);
+            Settings = Settings.Read(Path.Combine(folder, "settings.json"));
+            Pc = new(Environment.MachineName, folder);
+        }
+        Core = Pc.Tiptop();
+        Pc.SetWindow(window);
+        Viewer = new(queue, Pc, Core, Settings);
+        Host = new(queue, this);
+        Account = AccountModel.Make(queue, Core);
+        if (Account != null)
+        {
+            Viewer.Account = Account;
+            Account.Changed += () => { Viewer.Refresh(); Host.Refresh(); };
+        }
+    }
+
+    public void Start()
+    {
+        Host.StartIfEnabled();
+        Viewer.Browse();
+        Account?.Start();
+    }
+
+    /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.
+    public async Task<string?> OwnerIsHere(string reason)
+    {
+#if DEMO
+        if (Demo.IsOn) return null;
+#endif
+        const string refused = "";
+        try
+        {
+            if (await UserConsentVerifier.CheckAvailabilityAsync() != UserConsentVerifierAvailability.Available)
+                return "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
+            var answer = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(Window, reason);
+            return answer == UserConsentVerificationResult.Verified ? null : refused;
+        }
+        catch (Exception) { return "Windows Hello didn't work. Try again."; }
+    }
+}
