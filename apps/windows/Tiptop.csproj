@@ -34,6 +34,11 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
+  <!-- Without a server there are no accounts, and pairing still works. -->
+  <ItemGroup Condition="'$(TiptopServer)' != ''">
+    <AssemblyMetadata Include="TiptopServer" Value="$(TiptopServer)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />

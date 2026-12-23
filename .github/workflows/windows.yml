@@ -43,9 +43,31 @@ jobs:
             target
           key: windows-app-${{ hashFiles('Cargo.lock', 'apps/windows/*.csproj') }}
           restore-keys: windows-app-
-      - run: apps\windows\build.ps1 -Demo -EngineOnly
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: The app with pretend computers
+        run: apps\windows\build.ps1 -Demo -Out dist\demo
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: engine-for-csharp
           path: apps/windows/obj/engine/*.cs
           retention-days: 3
+      - name: Media Foundation, which every normal Windows has
+        run: Install-WindowsFeature Server-Media-Foundation | Out-String
+      - name: Open every screen and take pictures
+        run: apps\windows\look.ps1 -App "dist\demo\Tiptop Remote.exe" -Pictures pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7
+      - name: The app
+        run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tiptop Remote for Windows
+          path: dist/app
+          retention-days: 14

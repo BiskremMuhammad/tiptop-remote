@@ -1,7 +1,7 @@
-# Builds the Windows app into dist\windows. Needs Rust, the .NET 10 SDK and the C++ build tools of Visual Studio.
+# Builds the Windows app, a folder that runs anywhere. Needs Rust, the .NET 10 SDK and the C++ build tools of Visual Studio.
 #   apps\windows\build.ps1          the app
 #   apps\windows\build.ps1 -Demo    with pretend computers: start it with --demo
-param([switch]$Demo, [switch]$EngineOnly)
+param([switch]$Demo, [string]$Out = "dist\windows\Tiptop Remote")
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -22,9 +22,7 @@ $made = "$PSScriptRoot\obj\engine"
 New-Item -ItemType Directory -Force $made | Out-Null
 & "$tools\$generator\bin\uniffi-bindgen-cs.exe" --library "$built\tiptop_engine.dll" --config packages\engine\uniffi.toml --no-format --out-dir $made
 Copy-Item "$built\tiptop_engine.dll" $made
-if ($EngineOnly) { return }
 
-$out = "$root\dist\windows\Tiptop Remote"
-if (Test-Path $out) { Remove-Item -Recurse $out }
-dotnet publish "$PSScriptRoot\Tiptop.csproj" --configuration Release --output $out "-p:Demo=$Demo"
-Write-Host "Ready: $out"
+if (Test-Path $Out) { Remove-Item -Recurse $Out }
+dotnet publish "$PSScriptRoot\Tiptop.csproj" --configuration Release --output $Out "-p:Demo=$Demo"
+Write-Host "Ready: $Out"
