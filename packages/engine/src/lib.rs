@@ -32,7 +32,7 @@ mod video;
 mod viewer;
 
 pub use channel::{Channel, Receiver, Sender};
-pub use error::{Error, PlatformError};
+pub use error::{EngineError, Error, PlatformError};
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{Peer, PeerStore, Storage};

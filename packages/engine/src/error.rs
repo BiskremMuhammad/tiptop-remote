@@ -1,9 +1,12 @@
 use crate::message::{DenialReason, MessageType};
 
+/// The apps see it as `EngineException`: called just `Error` there, it would become `Exception` and hide Kotlin's own.
+pub type Error = EngineError;
+
 /// Why a device was not opened, or why a connection ended.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
-pub enum Error {
+pub enum EngineError {
     #[error("that address isn't running Tiptop")]
     NotTiptop,
     #[error("the two devices run different versions of the protocol")]
@@ -35,7 +38,7 @@ pub enum Error {
     Platform { why: String },
 }
 
-impl Error {
+impl EngineError {
     pub(crate) fn broken(why: &str) -> Self {
         Self::Broken { why: why.into() }
     }
@@ -58,7 +61,7 @@ pub enum PlatformError {
     Failed { why: String },
 }
 
-impl From<PlatformError> for Error {
+impl From<PlatformError> for EngineError {
     fn from(error: PlatformError) -> Self {
         match error {
             PlatformError::Cancelled => Self::Cancelled,
