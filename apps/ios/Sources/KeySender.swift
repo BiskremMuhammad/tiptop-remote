@@ -73,7 +73,7 @@ final class KeySender {
 
     /// ⌘V, after the text itself was sent.
     func paste() {
-        if !held.contains(Self.command) { toggle(Self.command) }
+        if !modifiers.contains(.command) { toggle(Self.command) }
         tap(Self.v)
     }
 

@@ -7,20 +7,24 @@ struct PINField: View {
     let done: (String) -> Void
     @State private var digits = ""
     @FocusState private var focused: Bool
+    /// Compact on a phone that lies on its side.
+    @Environment(\.verticalSizeClass) private var room
+    private var tall: Bool { room != .compact }
+    private var key: CGSize { CGSize(width: 88, height: tall ? 52 : 44) }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: tall ? 20 : 10) {
             HStack(spacing: 16) {
                 ForEach(0..<6, id: \.self) { i in Circle().fill(i < digits.count ? Theme.text : Theme.line).frame(width: 12, height: 12) }
             }
             .frame(height: 20)
             .accessibilityElement().accessibilityLabel(label).accessibilityValue("\(digits.count) of 6 numbers typed")
-            VStack(spacing: 8) {
+            VStack(spacing: tall ? 8 : 5) {
                 ForEach([["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]], id: \.self) { row in HStack(spacing: 8) { ForEach(row, id: \.self, content: number) } }
                 HStack(spacing: 8) {
-                    Color.clear.frame(width: 88, height: 52)
+                    Color.clear.frame(width: key.width, height: key.height)
                     number("0")
-                    Button { _ = digits.popLast() } label: { Image(systemName: "delete.left").font(.system(size: 20)).frame(width: 88, height: 52).contentShape(.rect) }
+                    Button { _ = digits.popLast() } label: { Image(systemName: "delete.left").font(.system(size: 20)).frame(width: key.width, height: key.height).contentShape(.rect) }
                         .buttonStyle(.plain).foregroundStyle(Theme.soft).opacity(digits.isEmpty ? 0 : 1).accessibilityLabel("Delete")
                 }
             }
@@ -38,7 +42,7 @@ struct PINField: View {
     }
 
     private func number(_ digit: String) -> some View {
-        Button { type(digit) } label: { Text(digit) }.buttonStyle(NumberKey())
+        Button { type(digit) } label: { Text(digit) }.buttonStyle(NumberKey(size: key))
     }
 
     private func type(_ digit: String) {
@@ -52,8 +56,9 @@ struct PINField: View {
 }
 
 private struct NumberKey: ButtonStyle {
+    let size: CGSize
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 26)).foregroundStyle(Theme.text).frame(width: 88, height: 52)
+        configuration.label.font(.system(size: 26)).foregroundStyle(Theme.text).frame(width: size.width, height: size.height)
             .background(Theme.fill, in: .capsule).contentShape(.capsule).opacity(configuration.isPressed ? 0.5 : 1)
     }
 }

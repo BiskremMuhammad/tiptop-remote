@@ -87,10 +87,11 @@ struct HomeView: View {
         let step: CGFloat
         /// Where the live picture will be, so that going into the screen ends exactly there.
         let picture: CGRect
+        let onSide: Bool
 
         init(_ space: CGSize, _ safe: EdgeInsets, below: CGFloat) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
-            let onSide = size.height < 500 && size.width > size.height
+            onSide = size.height < 500 && size.width > size.height
             let top = safe.top + (onSide ? 10 : 44)
             panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
                 : CGRect(x: 0, y: size.height - safe.bottom - below, width: size.width, height: below)
@@ -119,7 +120,7 @@ struct HomeView: View {
                 DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
                     .frame(width: box.width, height: box.height)
                     .scaleEffect(0.36 + 0.64 * near)
-                    .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)
+                    .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
                     .position(x: center.x + place * plan.step, y: center.y + box.height * 0.1 * (1 - near))
                     .zIndex(near)
                     .accessibilityHidden(true)

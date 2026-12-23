@@ -90,7 +90,7 @@ private struct KeyRow: View {
             key("Right", 0x4F) { Image(systemName: "arrow.right") }
             if sharesClipboard {
                 // The system's button, so iOS knows the person meant it and doesn't ask again.
-                PasteButton(payloadType: String.self) { texts in session.screen.paste(texts.first) }
+                PasteButton(payloadType: String.self) { texts in session.screen.paste(text: texts.first) }
                     .labelStyle(.iconOnly).buttonBorderShape(.capsule).tint(Theme.accent).frame(maxWidth: 48)
             }
             Button(action: hide) { cap { Image(systemName: "keyboard.chevron.compact.down") } }.buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Hide keyboard")

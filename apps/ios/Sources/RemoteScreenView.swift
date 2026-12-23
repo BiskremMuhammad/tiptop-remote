@@ -323,6 +323,7 @@ final class RemoteScreenView: UIView {
                 return command
             }
         }
+        .filter { $0.input != "v" || $0.modifierFlags != .command }
     }()
     @objc private func shortcut(_ command: UIKeyCommand) {
         guard let input = command.input else { return }
@@ -332,8 +333,18 @@ final class RemoteScreenView: UIView {
         keys.tap(usage)
     }
 
+    // ⌘V goes through the system's own paste, so iOS knows the person asked for it and doesn't ask "Allow paste?".
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        action == #selector(UIResponderStandardEditActions.paste) || super.canPerformAction(action, withSender: sender)
+    }
+    override func paste(_ sender: Any?) {
+        // With a Windows keyboard's keys swapped, what iOS calls ⌘ is Option.
+        if KeySwap.isOn, !keys.modifiers.contains(.command) { return keys.tap(KeySender.v) }
+        clipboard?.sendCurrent()
+        keys.paste()
+    }
     /// The system's own paste button hands over the text without asking.
-    func paste(_ text: String?) {
+    func paste(text: String?) {
         clipboard?.send(text)
         keys.paste()
     }
