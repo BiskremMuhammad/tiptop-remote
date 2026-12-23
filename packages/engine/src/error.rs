@@ -41,7 +41,9 @@ impl Error {
     }
 
     pub(crate) fn unexpected(kind: MessageType) -> Self {
-        Self::Broken { why: format!("unexpected {kind:?}") }
+        Self::Broken {
+            why: format!("unexpected {kind:?}"),
+        }
     }
 }
 

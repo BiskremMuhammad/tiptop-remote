@@ -5,7 +5,10 @@ use crate::{
     channel::{Channel, decode},
     error::{Error, PlatformError},
     keys::{SignReason, SigningKey, is_valid, proof},
-    message::{Accepted, Denied, HostAuth, MessageType, PairConfirm, PairRequest, PinChallenge, PinProof, PinRequest, PinWrong, Unlock},
+    message::{
+        Accepted, Denied, HostAuth, MessageType, PairConfirm, PairRequest, PinChallenge, PinProof,
+        PinRequest, PinWrong, Unlock,
+    },
     peers::{Peer, PeerStore, device_name},
     pin::{PinRecord, PinStore},
 };
@@ -37,7 +40,11 @@ pub enum PinAnswer {
 #[async_trait::async_trait]
 pub trait ViewerPrompts: Send + Sync {
     /// Asked only after the biometric prompt went away without a yes. Never pre-fill or remember the PIN.
-    async fn ask_pin(&self, host: String, question: PinQuestion) -> Result<PinAnswer, PlatformError>;
+    async fn ask_pin(
+        &self,
+        host: String,
+        question: PinQuestion,
+    ) -> Result<PinAnswer, PlatformError>;
 
     /// Show the six digits. Returns whether the person says they match the other screen.
     async fn confirm_code(&self, host: String, code: String) -> Result<bool, PlatformError>;
@@ -64,7 +71,9 @@ impl ViewerAuthenticator {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        tokio::time::timeout(self.timeout, self.open(stream, expected)).await.unwrap_or(Err(Error::TimedOut))
+        tokio::time::timeout(self.timeout, self.open(stream, expected))
+            .await
+            .unwrap_or(Err(Error::TimedOut))
     }
 
     async fn open<S>(&self, stream: S, expected: Option<&[u8]>) -> Result<Opened, Error>
@@ -96,10 +105,22 @@ impl ViewerAuthenticator {
         Ok(Opened { channel, peer })
     }
 
-    async fn pair(&self, channel: &mut Channel, host: &HostAuth, host_name: String) -> Result<Peer, Error> {
-        let request = PairRequest { name: self.name.clone(), key: self.key.public_key()? };
-        channel.sender.send_json(MessageType::PairRequest, &request)?;
-        let mut answer = self.prompts.confirm_code(host_name.clone(), channel.code().into());
+    async fn pair(
+        &self,
+        channel: &mut Channel,
+        host: &HostAuth,
+        host_name: String,
+    ) -> Result<Peer, Error> {
+        let request = PairRequest {
+            name: self.name.clone(),
+            key: self.key.public_key()?,
+        };
+        channel
+            .sender
+            .send_json(MessageType::PairRequest, &request)?;
+        let mut answer = self
+            .prompts
+            .confirm_code(host_name.clone(), channel.code().into());
         let mut confirmed = false;
         // The host may refuse while the person here is still comparing the codes.
         let theirs = loop {
@@ -126,19 +147,29 @@ impl ViewerAuthenticator {
             }
         };
         self.pin.adopt(theirs)?;
-        let look = host.look.as_ref().map(|look| look.chars().take(24).collect());
+        let look = host
+            .look
+            .as_ref()
+            .map(|look| look.chars().take(24).collect());
         self.hosts.trust(&host.key, host_name, None, look)
     }
 
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.
-    async fn unlock(&self, channel: &mut Channel, host: &[u8], host_name: &str) -> Result<(), Error> {
+    async fn unlock(
+        &self,
+        channel: &mut Channel,
+        host: &[u8],
+        host_name: &str,
+    ) -> Result<(), Error> {
         let mut record: Option<PinRecord> = None;
         let mut question = PinQuestion::First;
         let mut try_biometric = true;
         loop {
             if try_biometric {
                 try_biometric = false;
-                let reason = SignReason::Open { device: host_name.into() };
+                let reason = SignReason::Open {
+                    device: host_name.into(),
+                };
                 match self.key.sign(proof::unlock(channel, host), reason).await {
                     Ok(signature) => {
                         let unlock = Unlock {
@@ -162,7 +193,9 @@ impl ViewerAuthenticator {
             let own = match &record {
                 Some(own) => own.clone(),
                 // Settled before asking, so nobody types a PIN that can't work.
-                None => record.insert(self.request_pin(channel, host).await?).clone(),
+                None => record
+                    .insert(self.request_pin(channel, host).await?)
+                    .clone(),
             };
             let digits = match self.prompts.ask_pin(host_name.into(), question).await? {
                 PinAnswer::Cancel => return Err(Error::Cancelled),
@@ -175,22 +208,37 @@ impl ViewerAuthenticator {
             let message = proof::pin(channel, host);
             let proof = tokio::task::spawn_blocking(move || own.proof(&digits, &message))
                 .await
-                .map_err(|error| Error::Platform { why: error.to_string() })??;
-            channel.sender.send_json(MessageType::PinProof, &PinProof { proof })?;
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })??;
+            channel
+                .sender
+                .send_json(MessageType::PinProof, &PinProof { proof })?;
             let (kind, payload) = channel.receiver.receive().await?;
             if kind != MessageType::PinWrong {
                 // A PIN that came along with a PIN open is ignored.
                 check_accepted(kind, &payload)?;
                 return Ok(());
             }
-            question = PinQuestion::Wrong { left: decode::<PinWrong>(&payload)?.left };
+            question = PinQuestion::Wrong {
+                left: decode::<PinWrong>(&payload)?.left,
+            };
         }
     }
 
     /// Asks the host whether a PIN can open it, and returns this device's own record if both know the same one.
     async fn request_pin(&self, channel: &mut Channel, host: &[u8]) -> Result<PinRecord, Error> {
-        let signature = self.device_key.sign(proof::pin_request(channel, host), SignReason::Unattended).await?;
-        channel.sender.send_json(MessageType::PinRequest, &PinRequest { key: self.key.public_key()?, signature })?;
+        let signature = self
+            .device_key
+            .sign(proof::pin_request(channel, host), SignReason::Unattended)
+            .await?;
+        channel.sender.send_json(
+            MessageType::PinRequest,
+            &PinRequest {
+                key: self.key.public_key()?,
+                signature,
+            },
+        )?;
         let (kind, payload) = channel.receiver.receive().await?;
         if kind != MessageType::PinChallenge {
             check_accepted(kind, &payload)?;
@@ -198,7 +246,10 @@ impl ViewerAuthenticator {
         }
         let challenge: PinChallenge = decode(&payload)?;
         // A proof only goes to a computer that already holds this same PIN's record, so it teaches it nothing new.
-        self.pin.record().filter(|own| own.salt == challenge.salt && own.rounds == challenge.rounds).ok_or(Error::PinDiffers)
+        self.pin
+            .record()
+            .filter(|own| own.salt == challenge.salt && own.rounds == challenge.rounds)
+            .ok_or(Error::PinDiffers)
     }
 }
 
@@ -206,7 +257,9 @@ impl ViewerAuthenticator {
 fn check_accepted(kind: MessageType, payload: &[u8]) -> Result<Option<PinRecord>, Error> {
     match kind {
         MessageType::Accepted => Ok(decode::<Accepted>(payload)?.pin),
-        MessageType::Denied => Err(Error::Denied { reason: decode::<Denied>(payload)?.reason }),
+        MessageType::Denied => Err(Error::Denied {
+            reason: decode::<Denied>(payload)?.reason,
+        }),
         _ => Err(Error::unexpected(kind)),
     }
 }

@@ -40,7 +40,9 @@ impl Picture {
         let (sequence, flags) = (payload.get_u32(), payload.get_u8());
         let mut rest = &mut payload[..];
         while !rest.is_empty() {
-            let (length, after) = rest.split_first_chunk_mut::<4>().ok_or(Error::broken("malformed picture"))?;
+            let (length, after) = rest
+                .split_first_chunk_mut::<4>()
+                .ok_or(Error::broken("malformed picture"))?;
             let count = u32::from_be_bytes(*length) as usize;
             if count == 0 || count > after.len() {
                 return Err(Error::broken("malformed picture"));
@@ -48,14 +50,24 @@ impl Picture {
             *length = START_CODE;
             rest = &mut after[count..];
         }
-        Ok(Self { sequence, is_keyframe: flags & KEYFRAME != 0, config: None, data: payload })
+        Ok(Self {
+            sequence,
+            is_keyframe: flags & KEYFRAME != 0,
+            config: None,
+            data: payload,
+        })
     }
 }
 
 impl VideoConfig {
     pub(crate) fn check(self) -> Result<Self, Error> {
         let fits = |side: u32| (1..=16_384).contains(&side);
-        if self.codec == "hevc" && fits(self.width) && fits(self.height) && !self.parameter_sets.is_empty() && self.parameter_sets.iter().all(|set| !set.is_empty()) {
+        if self.codec == "hevc"
+            && fits(self.width)
+            && fits(self.height)
+            && !self.parameter_sets.is_empty()
+            && self.parameter_sets.iter().all(|set| !set.is_empty())
+        {
             Ok(self)
         } else {
             Err(Error::broken("unusable video"))
@@ -64,7 +76,11 @@ impl VideoConfig {
 
     /// The parameter sets with start codes: Android's `csd-0`.
     pub fn annex_b(&self) -> Vec<u8> {
-        self.parameter_sets.iter().flat_map(|set| START_CODE.iter().chain(set)).copied().collect()
+        self.parameter_sets
+            .iter()
+            .flat_map(|set| START_CODE.iter().chain(set))
+            .copied()
+            .collect()
     }
 }
 
@@ -92,8 +108,20 @@ struct Waiting {
 
 impl Pictures {
     pub fn new(sender: Sender) -> Self {
-        let state = Waiting { pictures: VecDeque::new(), config: None, current: None, needs_keyframe: true, asked: false, over: false };
-        Self { sender, state: Mutex::new(state), arrived: Notify::new(), taken: Notify::new() }
+        let state = Waiting {
+            pictures: VecDeque::new(),
+            config: None,
+            current: None,
+            needs_keyframe: true,
+            asked: false,
+            over: false,
+        };
+        Self {
+            sender,
+            state: Mutex::new(state),
+            arrived: Notify::new(),
+            taken: Notify::new(),
+        }
     }
 
     pub fn configure(&self, config: VideoConfig) {
@@ -182,7 +210,9 @@ impl Pictures {
     }
 
     fn confirm(&self, sequence: u32) {
-        let _ = self.sender.send_json(MessageType::VideoAck, &VideoAck { sequence });
+        let _ = self
+            .sender
+            .send_json(MessageType::VideoAck, &VideoAck { sequence });
     }
 
     fn ask(&self) {
@@ -234,10 +264,22 @@ struct Slot<P> {
 
 impl<P: Send + Sync + 'static> VideoSender<P> {
     pub fn start(encoder: impl Encoder<Picture = P>, sender: Sender) -> std::io::Result<Self> {
-        let slot = Slot { latest: None, latest_is_sent: true, needs_keyframe: true, unconfirmed: Vec::new(), sequence: 0, over: false };
-        let desk = Arc::new(Desk { state: Mutex::new(slot), changed: Condvar::new() });
+        let slot = Slot {
+            latest: None,
+            latest_is_sent: true,
+            needs_keyframe: true,
+            unconfirmed: Vec::new(),
+            sequence: 0,
+            over: false,
+        };
+        let desk = Arc::new(Desk {
+            state: Mutex::new(slot),
+            changed: Condvar::new(),
+        });
         let own = desk.clone();
-        std::thread::Builder::new().name("tiptop-video".into()).spawn(move || own.work(encoder, &sender))?;
+        std::thread::Builder::new()
+            .name("tiptop-video".into())
+            .spawn(move || own.work(encoder, &sender))?;
         Ok(Self(desk))
     }
 
@@ -250,7 +292,8 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
     }
 
     pub(crate) fn confirm(&self, sequence: u32) {
-        self.0.change(|slot| slot.unconfirmed.retain(|sent| *sent != sequence));
+        self.0
+            .change(|slot| slot.unconfirmed.retain(|sent| *sent != sequence));
     }
 
     /// The screen may be still, so this sends the last picture again.
@@ -307,7 +350,9 @@ impl<P> Desk<P> {
     fn next(&self) -> Option<(Arc<P>, u32, bool)> {
         let mut slot = self
             .changed
-            .wait_while(self.lock(), |slot| !slot.over && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW))
+            .wait_while(self.lock(), |slot| {
+                !slot.over && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW)
+            })
             .unwrap_or_else(PoisonError::into_inner);
         if slot.over {
             return None;

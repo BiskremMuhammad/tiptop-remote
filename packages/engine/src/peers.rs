@@ -45,7 +45,10 @@ pub struct Peer {
 impl Peer {
     /// Short public name for its key, advertised on the local network. Never proof of anything.
     pub fn id(&self) -> String {
-        sha256(&[&self.key])[..16].iter().map(|byte| format!("{byte:02x}")).collect()
+        sha256(&[&self.key])[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 }
 
@@ -68,7 +71,11 @@ impl PeerStore {
     }
 
     fn open(storage: Arc<dyn Storage>, name: &'static str) -> Result<Self, Error> {
-        Ok(Self { peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()), storage, name })
+        Ok(Self {
+            peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()),
+            storage,
+            name,
+        })
     }
 
     pub fn all(&self) -> Vec<Peer> {
@@ -79,9 +86,23 @@ impl PeerStore {
         self.lock().iter().find(|peer| peer.key == key).cloned()
     }
 
-    pub fn trust(&self, key: &[u8], name: String, device_key: Option<Vec<u8>>, look: Option<String>) -> Result<Peer, Error> {
-        let added = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64);
-        let peer = Peer { key: key.to_vec(), name, added, device_key, look };
+    pub fn trust(
+        &self,
+        key: &[u8],
+        name: String,
+        device_key: Option<Vec<u8>>,
+        look: Option<String>,
+    ) -> Result<Peer, Error> {
+        let added = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis() as i64);
+        let peer = Peer {
+            key: key.to_vec(),
+            name,
+            added,
+            device_key,
+            look,
+        };
         self.update(|peers| {
             peers.retain(|known| known.key != key);
             peers.push(peer.clone());
@@ -90,7 +111,11 @@ impl PeerStore {
     }
 
     pub(crate) fn learn(&self, device_key: Option<Vec<u8>>, key: &[u8]) -> Result<(), Error> {
-        if device_key.is_none() || self.peer(key).is_none_or(|known| known.device_key == device_key) {
+        if device_key.is_none()
+            || self
+                .peer(key)
+                .is_none_or(|known| known.device_key == device_key)
+        {
             return Ok(());
         }
         self.update(|peers| {
@@ -118,21 +143,46 @@ impl PeerStore {
     }
 }
 
-pub(crate) fn load<T: serde::de::DeserializeOwned>(storage: &dyn Storage, name: &str) -> Result<Option<T>, Error> {
-    let Some(bytes) = storage.load(name.into())? else { return Ok(None) };
-    serde_json::from_slice(&bytes).map(Some).map_err(|error| Error::Platform { why: format!("{name} can't be read: {error}") })
+pub(crate) fn load<T: serde::de::DeserializeOwned>(
+    storage: &dyn Storage,
+    name: &str,
+) -> Result<Option<T>, Error> {
+    let Some(bytes) = storage.load(name.into())? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| Error::Platform {
+            why: format!("{name} can't be read: {error}"),
+        })
 }
 
 pub(crate) fn save(storage: &dyn Storage, name: &str, value: &impl Serialize) -> Result<(), Error> {
-    let bytes = serde_json::to_vec(value).map_err(|error| Error::Platform { why: error.to_string() })?;
+    let bytes = serde_json::to_vec(value).map_err(|error| Error::Platform {
+        why: error.to_string(),
+    })?;
     Ok(storage.save(name.into(), bytes)?)
 }
 
 /// Names come from the other side: keep them short and free of control characters. Same rule as `asDeviceName` in Swift.
 pub(crate) fn device_name(name: &str) -> String {
-    let clean: String = name.chars().filter(|c| !is_invisible(*c)).take(48).collect();
-    let clean = clean.trim_matches(|c| matches!(c, ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'));
-    if clean.is_empty() { "Unnamed device".into() } else { clean.into() }
+    let clean: String = name
+        .chars()
+        .filter(|c| !is_invisible(*c))
+        .take(48)
+        .collect();
+    let clean = clean.trim_matches(|c| {
+        matches!(
+            c,
+            ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        )
+    });
+    if clean.is_empty() {
+        "Unnamed device".into()
+    } else {
+        clean.into()
+    }
 }
 
 /// Unicode's control and format characters (Cc and Cf), which include everything that changes text direction.
@@ -159,7 +209,13 @@ mod tests {
     #[test]
     fn ids_match_what_hosts_advertise() {
         // `printf abc | shasum -a 256`, first 16 bytes.
-        let peer = Peer { key: b"abc".to_vec(), name: String::new(), added: 0, device_key: None, look: None };
+        let peer = Peer {
+            key: b"abc".to_vec(),
+            name: String::new(),
+            added: 0,
+            device_key: None,
+            look: None,
+        };
         assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");
     }
 }

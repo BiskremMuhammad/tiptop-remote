@@ -41,7 +41,11 @@ impl ViewerSession {
     pub fn start(opened: Opened, events: Arc<dyn SessionEvents>) -> Self {
         let Opened { channel, peer } = opened;
         let pictures = Arc::new(Pictures::new(channel.sender.clone()));
-        let session = Self { host: peer, sender: channel.sender.clone(), pictures: pictures.clone() };
+        let session = Self {
+            host: peer,
+            sender: channel.sender.clone(),
+            pictures: pictures.clone(),
+        };
         tokio::spawn(async move {
             let _ = read(channel.receiver, &channel.sender, &pictures, &*events).await;
             // Already over means that this side left.
@@ -70,7 +74,12 @@ impl ViewerSession {
     }
 
     pub fn button(&self, button: Button) {
-        if let Some(Pointer { x, y }) = (Pointer { x: button.x, y: button.y }).bounded() {
+        if let Some(Pointer { x, y }) = (Pointer {
+            x: button.x,
+            y: button.y,
+        })
+        .bounded()
+        {
             self.post(MessageType::Button, &Button { x, y, ..button });
         }
     }
@@ -113,7 +122,12 @@ impl Drop for ViewerSession {
 }
 
 /// Reads until something ends it. A failure closes the connection.
-async fn read(mut receiver: Receiver, sender: &Sender, pictures: &Pictures, events: &dyn SessionEvents) -> Result<(), Error> {
+async fn read(
+    mut receiver: Receiver,
+    sender: &Sender,
+    pictures: &Pictures,
+    events: &dyn SessionEvents,
+) -> Result<(), Error> {
     let started = Instant::now();
     let mut ticks = interval(PING_EVERY);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -136,14 +150,17 @@ async fn read(mut receiver: Receiver, sender: &Sender, pictures: &Pictures, even
                 Ok(())
             }
             MessageType::Pong => match payload[..].try_into().map(u64::from_be_bytes) {
-                Ok(sent) if sent <= started.elapsed().as_nanos() as u64 => {
-                    events.round_trip((started.elapsed().as_nanos() as u64 - sent) as f64 / 1_000_000.0)
-                }
+                Ok(sent) if sent <= started.elapsed().as_nanos() as u64 => events
+                    .round_trip((started.elapsed().as_nanos() as u64 - sent) as f64 / 1_000_000.0),
                 _ => Ok(()),
             },
             MessageType::Clipboard => {
                 let Clipboard { text } = decode(&payload)?;
-                if text.len() <= Clipboard::LIMIT { events.clipboard(text) } else { Ok(()) }
+                if text.len() <= Clipboard::LIMIT {
+                    events.clipboard(text)
+                } else {
+                    Ok(())
+                }
             }
             _ => return Err(Error::unexpected(kind)),
         };
@@ -171,7 +188,11 @@ pub struct HostSession {
 impl HostSession {
     pub fn new(opened: Opened) -> Self {
         let Opened { channel, peer } = opened;
-        Self { viewer: peer, sender: channel.sender, receiver: channel.receiver }
+        Self {
+            viewer: peer,
+            sender: channel.sender,
+            receiver: channel.receiver,
+        }
     }
 
     /// For [`VideoSender::start`], and to end the session from elsewhere: `close` takes effect at once.
@@ -180,11 +201,17 @@ impl HostSession {
     }
 
     /// Applies input until the viewer leaves or something breaks, and returns why it ended.
-    pub async fn run<P: Send + Sync + 'static>(mut self, video: &VideoSender<P>, input: &mut dyn HostInput) -> Error {
+    pub async fn run<P: Send + Sync + 'static>(
+        mut self,
+        video: &VideoSender<P>,
+        input: &mut dyn HostInput,
+    ) -> Error {
         let input = ReleaseWhenDone(input);
         loop {
             let message = self.receiver.receive().await;
-            if let Err(error) = message.and_then(|(kind, payload)| apply(kind, &payload, &self.sender, video, input.0)) {
+            if let Err(error) = message
+                .and_then(|(kind, payload)| apply(kind, &payload, &self.sender, video, input.0))
+            {
                 return error;
             }
         }
@@ -211,10 +238,17 @@ fn apply<P: Send + Sync + 'static>(
     match kind {
         MessageType::VideoAck => video.confirm(decode::<VideoAck>(payload)?.sequence),
         MessageType::KeyframeRequest => video.request_keyframe(),
-        MessageType::Pointer => input.pointer(decode::<Pointer>(payload)?.bounded().ok_or_else(outside)?),
+        MessageType::Pointer => {
+            input.pointer(decode::<Pointer>(payload)?.bounded().ok_or_else(outside)?)
+        }
         MessageType::Button => {
             let button: Button = decode(payload)?;
-            let Pointer { x, y } = (Pointer { x: button.x, y: button.y }).bounded().ok_or_else(outside)?;
+            let Pointer { x, y } = (Pointer {
+                x: button.x,
+                y: button.y,
+            })
+            .bounded()
+            .ok_or_else(outside)?;
             input.button(Button { x, y, ..button });
         }
         MessageType::Scroll => input.scroll(decode(payload)?),
@@ -234,7 +268,10 @@ fn apply<P: Send + Sync + 'static>(
 
 impl Pointer {
     fn bounded(self) -> Option<Self> {
-        (self.x.is_finite() && self.y.is_finite()).then(|| Self { x: self.x.clamp(0.0, 1.0), y: self.y.clamp(0.0, 1.0) })
+        (self.x.is_finite() && self.y.is_finite()).then(|| Self {
+            x: self.x.clamp(0.0, 1.0),
+            y: self.y.clamp(0.0, 1.0),
+        })
     }
 }
 
@@ -242,6 +279,8 @@ impl Sender {
     /// Never call it for text a password manager marked as secret. `false` if it is empty or too long to send.
     pub fn send_clipboard(&self, text: String) -> bool {
         let fits = !text.is_empty() && text.len() <= Clipboard::LIMIT;
-        fits && self.send_json(MessageType::Clipboard, &Clipboard { text }).is_ok()
+        fits && self
+            .send_json(MessageType::Clipboard, &Clipboard { text })
+            .is_ok()
     }
 }

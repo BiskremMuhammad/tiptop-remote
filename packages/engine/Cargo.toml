@@ -13,7 +13,7 @@ default = ["uniffi"]
 # The Kotlin bindings in src/bindings.rs.
 uniffi = ["dep:uniffi"]
 # Only for generate-kotlin.sh.
-bindgen = ["uniffi", "uniffi/cli"]
+bindgen = ["uniffi", "uniffi/cargo-metadata", "uniffi/cli"]
 
 [[bin]]
 name = "uniffi-bindgen"
@@ -36,7 +36,7 @@ sha2 = "0.11"
 socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-uniffi = { version = "0.33", optional = true }
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"], optional = true }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1.9"
 

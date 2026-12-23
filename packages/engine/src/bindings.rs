@@ -24,21 +24,33 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
-    Error, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    Error, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage,
+    ViewerAuthenticator, ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     tcp,
 };
 
 /// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
-static RUNTIME: LazyLock<Result<Runtime, String>> =
-    LazyLock::new(|| Builder::new_multi_thread().worker_threads(2).thread_name("tiptop").enable_all().build().map_err(|error| error.to_string()));
+static RUNTIME: LazyLock<Result<Runtime, String>> = LazyLock::new(|| {
+    Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("tiptop")
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+});
 
 fn runtime() -> Result<&'static Handle, Error> {
-    RUNTIME.as_ref().map(Runtime::handle).map_err(|why| Error::Platform { why: why.clone() })
+    RUNTIME
+        .as_ref()
+        .map(Runtime::handle)
+        .map_err(|why| Error::Platform { why: why.clone() })
 }
 
 /// Runs work on the runtime from whichever thread the app waits on. If the app stops waiting, the work is cancelled.
-async fn run<T: Send + 'static>(work: impl Future<Output = Result<T, Error>> + Send + 'static) -> Result<T, Error> {
+async fn run<T: Send + 'static>(
+    work: impl Future<Output = Result<T, Error>> + Send + 'static,
+) -> Result<T, Error> {
     struct CancelOnDrop(tokio::task::AbortHandle);
     impl Drop for CancelOnDrop {
         fn drop(&mut self) {
@@ -47,7 +59,11 @@ async fn run<T: Send + 'static>(work: impl Future<Output = Result<T, Error>> + S
     }
     let task = runtime()?.spawn(work);
     let _cancel = CancelOnDrop(task.abort_handle());
-    task.await.unwrap_or_else(|error| Err(Error::Platform { why: error.to_string() }))
+    task.await.unwrap_or_else(|error| {
+        Err(Error::Platform {
+            why: error.to_string(),
+        })
+    })
 }
 
 /// This device. Make one and keep it.
@@ -64,8 +80,19 @@ pub struct Tiptop {
 impl Tiptop {
     /// `key` must need a person for every signature. `device_key` signs unattended. Reads the storage, and fails if that fails.
     #[uniffi::constructor]
-    pub fn new(name: String, key: Arc<dyn SigningKey>, device_key: Arc<dyn SigningKey>, storage: Arc<dyn Storage>) -> Result<Self, Error> {
-        Ok(Self { name, key, device_key, hosts: Arc::new(PeerStore::hosts(storage.clone())?), pin: Arc::new(PinStore::open(storage)?) })
+    pub fn new(
+        name: String,
+        key: Arc<dyn SigningKey>,
+        device_key: Arc<dyn SigningKey>,
+        storage: Arc<dyn Storage>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            name,
+            key,
+            device_key,
+            hosts: Arc::new(PeerStore::hosts(storage.clone())?),
+            pin: Arc::new(PinStore::open(storage)?),
+        })
     }
 
     /// The computers this device has paired with.
@@ -85,7 +112,14 @@ impl Tiptop {
     /// Ask for the biometric before calling this.
     pub async fn set_pin(&self, pin: String) -> Result<(), Error> {
         let store = self.pin.clone();
-        run(async move { tokio::task::spawn_blocking(move || store.set(&pin)).await.map_err(|error| Error::Platform { why: error.to_string() })? }).await
+        run(async move {
+            tokio::task::spawn_blocking(move || store.set(&pin))
+                .await
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })?
+        })
+        .await
     }
 
     /// Opens a computer, or pairs with a new one. `expected`: the stored key whenever the person picked a computer they
@@ -109,8 +143,13 @@ impl Tiptop {
         };
         run(async move {
             let stream = tcp::connect(&address, port).await?;
-            let opened = authenticator.authenticate(stream, expected.as_deref()).await?;
-            Ok(Session { inner: ViewerSession::start(opened, events), current: Mutex::default() })
+            let opened = authenticator
+                .authenticate(stream, expected.as_deref())
+                .await?;
+            Ok(Session {
+                inner: ViewerSession::start(opened, events),
+                current: Mutex::default(),
+            })
         })
         .await
     }
@@ -169,9 +208,15 @@ impl Session {
     /// Writes the picture `next_picture` announced into the decoder's own buffer. `false` if it doesn't fit: call
     /// `restart_video`, because the ones after it can't be decoded without it.
     pub fn read_picture(&self, into: &mut [u8]) -> bool {
-        let picture = self.current.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let picture = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let Some(picture) = picture else { return false };
-        let Some(space) = into.get_mut(..picture.data.len()) else { return false };
+        let Some(space) = into.get_mut(..picture.data.len()) else {
+            return false;
+        };
         space.copy_from_slice(&picture.data);
         true
     }
@@ -189,17 +234,34 @@ impl Session {
     /// `button`: 0 left, 1 right, 2 middle. `clicks`: 2 for a double click.
     /// `modifiers`: the sum of 1 shift, 2 control, 4 alt, 8 command or Windows, 16 caps lock, 32 fn.
     pub fn button(&self, x: f64, y: f64, button: u8, down: bool, clicks: u32, modifiers: u8) {
-        self.inner.button(Button { x, y, button, down, clicks, modifiers });
+        self.inner.button(Button {
+            x,
+            y,
+            button,
+            down,
+            clicks,
+            modifiers,
+        });
     }
 
     /// `precise`: in pixels, as from a finger. Otherwise in lines, as from a wheel.
     pub fn scroll(&self, dx: f64, dy: f64, precise: bool, modifiers: u8) {
-        self.inner.scroll(Scroll { dx, dy, precise, modifiers });
+        self.inner.scroll(Scroll {
+            dx,
+            dy,
+            precise,
+            modifiers,
+        });
     }
 
     /// `usage`: USB HID keyboard page.
     pub fn key(&self, usage: u16, down: bool, is_repeat: bool, modifiers: u8) {
-        self.inner.key(Key { usage, down, is_repeat, modifiers });
+        self.inner.key(Key {
+            usage,
+            down,
+            is_repeat,
+            modifiers,
+        });
     }
 
     /// Lets go of every key and button. Call it when the app loses focus.

@@ -49,13 +49,27 @@ impl PinRecord {
     /// Slow. `changed` is what [`PinRecord::now`] says.
     pub fn new(pin: &str, changed: f64, rounds: i64) -> Result<Self, Error> {
         let mut salt = vec![0; 16];
-        getrandom::fill(&mut salt).map_err(|error| Error::Platform { why: error.to_string() })?;
-        let public_key = key(pin, &salt, rounds)?.verifying_key().to_sec1_point(false).as_bytes().to_vec();
-        Ok(Self { salt, rounds, public_key, changed })
+        getrandom::fill(&mut salt).map_err(|error| Error::Platform {
+            why: error.to_string(),
+        })?;
+        let public_key = key(pin, &salt, rounds)?
+            .verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .to_vec();
+        Ok(Self {
+            salt,
+            rounds,
+            public_key,
+            changed,
+        })
     }
 
     pub fn now() -> f64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |time| time.as_secs_f64()) - APPLE_EPOCH
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |time| time.as_secs_f64())
+            - APPLE_EPOCH
     }
 
     /// Slow. Always made with this device's own salt, never one the other side picked.
@@ -68,7 +82,8 @@ impl PinRecord {
 /// The stretched PIN is the private key. (One salt in four billion gives no valid key; setting the PIN then fails and can be
 /// repeated.)
 fn key(pin: &str, salt: &[u8], rounds: i64) -> Result<SigningKey, Error> {
-    SigningKey::from_slice(&*stretch(pin, salt, rounds)?).map_err(|_| Error::broken("no key for this PIN"))
+    SigningKey::from_slice(&*stretch(pin, salt, rounds)?)
+        .map_err(|_| Error::broken("no key for this PIN"))
 }
 
 /// Slow on purpose: a PIN has few possibilities. PBKDF2-HMAC-SHA256, 32 bytes.
@@ -106,7 +121,10 @@ impl PinStore {
     const NAME: &str = "pin";
 
     pub fn open(storage: Arc<dyn Storage>) -> Result<Self, Error> {
-        Ok(Self { state: Mutex::new(load(&*storage, Self::NAME)?.unwrap_or_default()), storage })
+        Ok(Self {
+            state: Mutex::new(load(&*storage, Self::NAME)?.unwrap_or_default()),
+            storage,
+        })
     }
 
     pub fn is_set(&self) -> bool {
@@ -124,12 +142,21 @@ impl PinStore {
     /// Slow. Ask for the biometric before calling this.
     pub fn set(&self, pin: &str) -> Result<(), Error> {
         if !pin_is_allowed(pin) {
-            return Err(Error::Platform { why: "a PIN is six digits".into() });
+            return Err(Error::Platform {
+                why: "a PIN is six digits".into(),
+            });
         }
         // Later than the PIN it replaces, even if another device's clock runs ahead.
-        let after = self.record().map_or(f64::NEG_INFINITY, |old| old.changed + 1.0);
+        let after = self
+            .record()
+            .map_or(f64::NEG_INFINITY, |old| old.changed + 1.0);
         let record = PinRecord::new(pin, PinRecord::now().max(after), PinRecord::ROUNDS)?;
-        self.update(|state| *state = State { record: Some(record), failures: 0 })
+        self.update(|state| {
+            *state = State {
+                record: Some(record),
+                failures: 0,
+            }
+        })
     }
 
     /// The newest PIN wins. Only for a record from a paired device that just passed the biometric.
@@ -143,8 +170,15 @@ impl PinStore {
             return Ok(());
         }
         self.update(|state| {
-            if state.record.as_ref().is_none_or(|own| other.changed > own.changed) {
-                *state = State { record: Some(other), failures: 0 };
+            if state
+                .record
+                .as_ref()
+                .is_none_or(|own| other.changed > own.changed)
+            {
+                *state = State {
+                    record: Some(other),
+                    failures: 0,
+                };
             }
         })
     }
@@ -168,12 +202,18 @@ impl PinStore {
                 counted = Some((record.public_key.clone(), Self::MAX_TRIES - state.failures));
             }
         })?;
-        let Some((public_key, left)) = counted else { return Ok(Verdict::Locked) };
+        let Some((public_key, left)) = counted else {
+            return Ok(Verdict::Locked);
+        };
         if is_valid(proof, message, &public_key) {
             self.forgive()?;
             return Ok(Verdict::Right);
         }
-        Ok(if left == 0 { Verdict::Locked } else { Verdict::Wrong { left } })
+        Ok(if left == 0 {
+            Verdict::Locked
+        } else {
+            Verdict::Wrong { left }
+        })
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) -> Result<(), Error> {
@@ -198,8 +238,15 @@ mod tests {
     fn stretching_matches_pythons_hashlib() {
         // The same answer as in PINTests.swift.
         let salt: Vec<u8> = (0..16).collect();
-        let hex: String = stretch("246810", &salt, 1000).unwrap().iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(hex, "5f24ead33ae7a13106e8b40eee798dbef1c6ee6e35904e51c3b8dfd32a7d3f24");
+        let hex: String = stretch("246810", &salt, 1000)
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "5f24ead33ae7a13106e8b40eee798dbef1c6ee6e35904e51c3b8dfd32a7d3f24"
+        );
     }
 
     #[test]

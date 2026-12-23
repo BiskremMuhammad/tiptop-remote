@@ -64,7 +64,10 @@ pub fn is_valid(signature: &[u8], message: &[u8], public_key: &[u8]) -> bool {
     if public_key.len() != 65 {
         return false;
     }
-    let (Ok(key), Ok(signature)) = (VerifyingKey::from_sec1_bytes(public_key), Signature::from_slice(signature)) else {
+    let (Ok(key), Ok(signature)) = (
+        VerifyingKey::from_sec1_bytes(public_key),
+        Signature::from_slice(signature),
+    ) else {
         return false;
     };
     key.verify(message, &signature).is_ok()
@@ -73,11 +76,15 @@ pub fn is_valid(signature: &[u8], message: &[u8], public_key: &[u8]) -> bool {
 /// Android Keystore and OpenSSL sign in DER; the protocol wants raw `r|s`. `None` if it isn't a P-256 signature.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn signature_from_der(der: Vec<u8>) -> Option<Vec<u8>> {
-    Signature::from_der(&der).ok().map(|signature| signature.to_bytes().to_vec())
+    Signature::from_der(&der)
+        .ok()
+        .map(|signature| signature.to_bytes().to_vec())
 }
 
 /// Java's `PublicKey.getEncoded()` is an X.509 SubjectPublicKeyInfo; the protocol wants X9.63. `None` if it isn't a P-256 key.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn public_key_from_spki(der: Vec<u8>) -> Option<Vec<u8>> {
-    VerifyingKey::from_public_key_der(&der).ok().map(|key| key.to_sec1_point(false).as_bytes().to_vec())
+    VerifyingKey::from_public_key_der(&der)
+        .ok()
+        .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
 }

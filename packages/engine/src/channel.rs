@@ -53,9 +53,14 @@ impl Ephemeral {
     fn new() -> Result<Self, Error> {
         let (mut key, mut nonce) = (Zeroizing::new([0; 32]), [0; 32]);
         for bytes in [&mut *key, &mut nonce] {
-            getrandom::fill(bytes).map_err(|error| Error::Platform { why: error.to_string() })?;
+            getrandom::fill(bytes).map_err(|error| Error::Platform {
+                why: error.to_string(),
+            })?;
         }
-        Ok(Self { key: StaticSecret::from(*key), nonce })
+        Ok(Self {
+            key: StaticSecret::from(*key),
+            nonce,
+        })
     }
 
     fn reveal(&self) -> [u8; 64] {
@@ -66,11 +71,16 @@ impl Ephemeral {
 impl Channel {
     /// The viewer commits to its key before seeing the host's. That is what makes a six-digit code enough:
     /// an attacker in the middle gets one blind guess instead of unlimited offline tries.
-    pub async fn connect<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S) -> Result<Self, Error> {
+    pub async fn connect<S: AsyncRead + AsyncWrite + Send + 'static>(
+        stream: S,
+    ) -> Result<Self, Error> {
         Self::connect_as(stream, Ephemeral::new()?).await
     }
 
-    async fn connect_as<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, own: Ephemeral) -> Result<Self, Error> {
+    async fn connect_as<S: AsyncRead + AsyncWrite + Send + 'static>(
+        stream: S,
+        own: Ephemeral,
+    ) -> Result<Self, Error> {
         let (mut reader, mut writer) = tokio::io::split(stream);
         let reveal = own.reveal();
         let hello: [u8; 37] = join(&HEADER, &commitment(&reveal));
@@ -78,14 +88,26 @@ impl Channel {
         let answer: [u8; 69] = read(&mut reader).await?;
         let theirs = body(&answer)?;
         write(&mut writer, &reveal).await?;
-        Self::start(reader, writer, &own, theirs, [&hello, &answer, &reveal], false)
+        Self::start(
+            reader,
+            writer,
+            &own,
+            theirs,
+            [&hello, &answer, &reveal],
+            false,
+        )
     }
 
-    pub async fn accept<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S) -> Result<Self, Error> {
+    pub async fn accept<S: AsyncRead + AsyncWrite + Send + 'static>(
+        stream: S,
+    ) -> Result<Self, Error> {
         Self::accept_as(stream, Ephemeral::new()?).await
     }
 
-    async fn accept_as<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, own: Ephemeral) -> Result<Self, Error> {
+    async fn accept_as<S: AsyncRead + AsyncWrite + Send + 'static>(
+        stream: S,
+        own: Ephemeral,
+    ) -> Result<Self, Error> {
         let (mut reader, mut writer) = tokio::io::split(stream);
         let hello: [u8; 37] = read(&mut reader).await?;
         let promised = body(&hello)?;
@@ -95,7 +117,14 @@ impl Channel {
         if commitment(&reveal) != promised {
             return Err(Error::broken("the viewer changed its key"));
         }
-        Self::start(reader, writer, &own, &reveal, [&hello, &answer, &reveal], true)
+        Self::start(
+            reader,
+            writer,
+            &own,
+            &reveal,
+            [&hello, &answer, &reveal],
+            true,
+        )
     }
 
     fn start<S: AsyncRead + AsyncWrite + Send + 'static>(
@@ -106,27 +135,57 @@ impl Channel {
         handshake: [&[u8]; 3],
         is_host: bool,
     ) -> Result<Self, Error> {
-        let theirs: [u8; 32] = theirs.get(..32).and_then(|key| key.try_into().ok()).ok_or(Error::broken("no key"))?;
+        let theirs: [u8; 32] = theirs
+            .get(..32)
+            .and_then(|key| key.try_into().ok())
+            .ok_or(Error::broken("no key"))?;
         let secret = own.key.diffie_hellman(&PublicKey::from(theirs));
         if !secret.was_contributory() {
             return Err(Error::broken("not a usable key"));
         }
-        let transcript = sha256(&[b"tiptop handshake v1", handshake[0], handshake[1], handshake[2]]);
+        let transcript = sha256(&[
+            b"tiptop handshake v1",
+            handshake[0],
+            handshake[1],
+            handshake[2],
+        ]);
         let keys = Hkdf::<Sha256>::new(Some(&transcript), secret.as_bytes());
-        let (to_host, to_viewer) = (cipher(&keys, b"tiptop viewer-to-host v1")?, cipher(&keys, b"tiptop host-to-viewer v1")?);
-        let (seal, open) = if is_host { (to_viewer, to_host) } else { (to_host, to_viewer) };
+        let (to_host, to_viewer) = (
+            cipher(&keys, b"tiptop viewer-to-host v1")?,
+            cipher(&keys, b"tiptop host-to-viewer v1")?,
+        );
+        let (seal, open) = if is_host {
+            (to_viewer, to_host)
+        } else {
+            (to_host, to_viewer)
+        };
         let digits = u64::from_be_bytes(*derive::<8>(&keys, b"tiptop code v1")?);
 
-        let shared = Arc::new(Shared { outbox: Mutex::default(), wake: Notify::new(), closed: watch::Sender::new(false) });
+        let shared = Arc::new(Shared {
+            outbox: Mutex::default(),
+            wake: Notify::new(),
+            closed: watch::Sender::new(false),
+        });
         let (give_back, reader_back) = oneshot::channel();
-        tokio::spawn(write_frames(shared.clone(), writer, Cipher { cipher: seal, counter: 0 }, reader_back));
+        tokio::spawn(write_frames(
+            shared.clone(),
+            writer,
+            Cipher {
+                cipher: seal,
+                counter: 0,
+            },
+            reader_back,
+        ));
         Ok(Self {
             sender: Sender(shared.clone()),
             receiver: Receiver {
                 stream: Some(Box::new(reader)),
                 give_back: Some(give_back),
                 buffer: BytesMut::new(),
-                cipher: Cipher { cipher: open, counter: 0 },
+                cipher: Cipher {
+                    cipher: open,
+                    counter: 0,
+                },
                 limit: SMALL_FRAMES,
                 closed: shared.closed.subscribe(),
                 shared,
@@ -181,7 +240,9 @@ impl Sender {
 
     pub fn send_json(&self, kind: MessageType, message: &impl Serialize) -> Result<(), Error> {
         let mut frame = start_frame(kind, 256);
-        serde_json::to_writer(&mut frame, message).map_err(|error| Error::Platform { why: error.to_string() })?;
+        serde_json::to_writer(&mut frame, message).map_err(|error| Error::Platform {
+            why: error.to_string(),
+        })?;
         self.send_frame(frame)
     }
 
@@ -203,7 +264,11 @@ impl Sender {
         outbox.waiting.push_back(frame);
         let stuck = outbox.bytes > MAX_WAITING;
         drop(outbox);
-        if stuck { self.close() } else { self.0.wake.notify_one() }
+        if stuck {
+            self.close()
+        } else {
+            self.0.wake.notify_one()
+        }
         Ok(())
     }
 
@@ -272,7 +337,10 @@ async fn write_frames<S: AsyncRead + AsyncWrite + Send + 'static>(
     tokio::select! { () = write_all => {}, () = out_of_patience => {} }
     {
         let mut outbox = shared.outbox();
-        *outbox = Outbox { stopped: true, ..Default::default() };
+        *outbox = Outbox {
+            stopped: true,
+            ..Default::default()
+        };
     }
     // Closing a socket with unread bytes in it resets the connection, and the other side would never read our last message.
     let _ = timeout(LINGER, async {
@@ -339,7 +407,12 @@ impl Receiver {
         let stream = self.stream.as_mut().ok_or(Error::Closed)?;
         while self.buffer.len() < count {
             self.buffer.reserve((count - self.buffer.len()).max(4096));
-            if stream.read_buf(&mut self.buffer).await.map_err(|_| Error::Closed)? == 0 {
+            if stream
+                .read_buf(&mut self.buffer)
+                .await
+                .map_err(|_| Error::Closed)?
+                == 0
+            {
                 return Err(Error::Closed);
             }
         }
@@ -377,7 +450,9 @@ impl Cipher {
     }
 
     fn seal(&mut self, frame: &mut Vec<u8>) -> Result<(), Error> {
-        let length = u32::try_from(frame.len() - 4 + TAG).map_err(|_| Error::broken("message too large to send"))?.to_be_bytes();
+        let length = u32::try_from(frame.len() - 4 + TAG)
+            .map_err(|_| Error::broken("message too large to send"))?
+            .to_be_bytes();
         let nonce = self.nonce();
         let tag = self
             .cipher
@@ -390,13 +465,16 @@ impl Cipher {
 
     fn open(&mut self, length: &[u8; 4], frame: &mut BytesMut) -> Result<(), Error> {
         let nonce = self.nonce();
-        self.cipher.decrypt_in_place(&nonce, length, frame).map_err(|_| Error::broken("tampered frame"))
+        self.cipher
+            .decrypt_in_place(&nonce, length, frame)
+            .map_err(|_| Error::broken("tampered frame"))
     }
 }
 
 fn derive<const N: usize>(keys: &Hkdf<Sha256>, label: &[u8]) -> Result<Zeroizing<[u8; N]>, Error> {
     let mut out = Zeroizing::new([0; N]);
-    keys.expand(label, &mut *out).map_err(|_| Error::broken("couldn't derive a key"))?;
+    keys.expand(label, &mut *out)
+        .map_err(|_| Error::broken("couldn't derive a key"))?;
     Ok(out)
 }
 
@@ -437,6 +515,202 @@ async fn write(stream: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> Result<(
 
 async fn read<const N: usize>(stream: &mut (impl AsyncRead + Unpin)) -> Result<[u8; N], Error> {
     let mut out = [0; N];
-    stream.read_exact(&mut out).await.map_err(|_| Error::Closed)?;
+    stream
+        .read_exact(&mut out)
+        .await
+        .map_err(|_| Error::Closed)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// `packages/protocol/vectors/handshake-v1.json`, byte for byte, with everything both sides put on the wire.
+    #[tokio::test]
+    async fn handshake_matches_the_published_vector() {
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../../protocol/vectors/handshake-v1.json")).unwrap();
+        let (viewer_end, viewer_wire) = tokio::io::duplex(1024);
+        let (host_end, host_wire) = tokio::io::duplex(1024);
+        // Passes everything along and writes it down.
+        async fn tap(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin) -> Vec<u8> {
+            let (mut seen, mut byte) = (Vec::new(), [0]);
+            while from.read_exact(&mut byte).await.is_ok() {
+                seen.push(byte[0]);
+                let _ = to.write_all(&byte).await;
+            }
+            seen
+        }
+        let ((from_viewer, to_viewer), (from_host, to_host)) =
+            (tokio::io::split(viewer_wire), tokio::io::split(host_wire));
+        let taps = (
+            tokio::spawn(tap(from_viewer, to_host)),
+            tokio::spawn(tap(from_host, to_viewer)),
+        );
+
+        let side = |key: u8, nonce: u8| Ephemeral {
+            key: StaticSecret::from([key; 32]),
+            nonce: [nonce; 32],
+        };
+        let (mut viewer, mut host) = tokio::try_join!(
+            Channel::connect_as(viewer_end, side(0x11, 0x22)),
+            Channel::accept_as(host_end, side(0x33, 0x44))
+        )
+        .unwrap();
+        for channel in [&viewer, &host] {
+            assert_eq!(hex(channel.transcript()), vector["transcript"]);
+            assert_eq!(channel.code(), vector["code"]);
+            channel.sender.send(MessageType::Ping, b"hello").unwrap();
+        }
+        for channel in [&mut viewer, &mut host] {
+            let (kind, payload) = channel.receiver.receive().await.unwrap();
+            assert_eq!((kind, &payload[..]), (MessageType::Ping, &b"hello"[..]));
+        }
+        drop((viewer, host));
+        let (viewer_sent, host_sent) = (taps.0.await.unwrap(), taps.1.await.unwrap());
+        assert_eq!(hex(&viewer_sent[..101]), vector["viewerBytes"]);
+        assert_eq!(hex(&viewer_sent[101..]), vector["firstViewerFrame"]);
+        assert_eq!(hex(&host_sent[..69]), vector["hostBytes"]);
+        assert_eq!(hex(&host_sent[69..]), vector["firstHostFrame"]);
+    }
+
+    #[tokio::test]
+    async fn a_viewer_that_changes_its_key_after_seeing_the_hosts_is_refused() {
+        let (mut attacker, far) = tokio::io::duplex(1024);
+        let own = Ephemeral::new().unwrap();
+        let attack = async {
+            write(
+                &mut attacker,
+                &join::<37>(&HEADER, &commitment(&own.reveal())),
+            )
+            .await
+            .unwrap();
+            let _: [u8; 69] = read(&mut attacker).await.unwrap();
+            write(&mut attacker, &Ephemeral::new().unwrap().reveal())
+                .await
+                .unwrap();
+        };
+        let (host, ()) = tokio::join!(Channel::accept(far), attack);
+        assert_eq!(
+            host.err(),
+            Some(Error::broken("the viewer changed its key"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_that_makes_the_secret_known_is_refused() {
+        let (mut attacker, near) = tokio::io::duplex(1024);
+        let attack = async {
+            let _: [u8; 37] = read(&mut attacker).await.unwrap();
+            write(&mut attacker, &join::<69>(&HEADER, &[0; 64]))
+                .await
+                .unwrap();
+            attacker
+        };
+        let (viewer, _attacker) = tokio::join!(Channel::connect(near), attack);
+        assert_eq!(viewer.err(), Some(Error::broken("not a usable key")));
+    }
+
+    #[tokio::test]
+    async fn other_programs_and_other_versions_are_told_apart() {
+        for (answer, error) in [
+            (*b"HTTP/", Error::NotTiptop),
+            (*b"TTOP\x02", Error::WrongVersion),
+        ] {
+            let (mut other, near) = tokio::io::duplex(1024);
+            let (viewer, ()) = tokio::join!(Channel::connect(near), async {
+                write(&mut other, &join::<69>(&answer, &[9; 64]))
+                    .await
+                    .unwrap()
+            });
+            assert_eq!(viewer.err(), Some(error));
+        }
+    }
+
+    #[tokio::test]
+    async fn message_types_from_the_future_are_skipped() {
+        let (near, far) = tokio::io::duplex(1024);
+        let (viewer, mut host) =
+            tokio::try_join!(Channel::connect(near), Channel::accept(far)).unwrap();
+        viewer
+            .sender
+            .send_frame([&[0, 0, 0, 0, 200], &b"new"[..]].concat())
+            .unwrap();
+        viewer.sender.send(MessageType::Pong, b"").unwrap();
+        assert_eq!(host.receiver.receive().await.unwrap().0, MessageType::Pong);
+    }
+
+    #[tokio::test]
+    async fn a_receive_that_was_given_up_loses_nothing() {
+        let (near, far) = tokio::io::duplex(8); // so small that every message arrives in pieces
+        let (viewer, mut host) =
+            tokio::try_join!(Channel::connect(near), Channel::accept(far)).unwrap();
+        for number in 0..50_u8 {
+            viewer
+                .sender
+                .send(MessageType::Ping, &[number; 100])
+                .unwrap();
+        }
+        let mut next = 0;
+        while next < 50 {
+            tokio::select! {
+                biased;
+                message = host.receiver.receive() => {
+                    assert_eq!(message.unwrap().1, vec![next; 100]);
+                    next += 1;
+                }
+                () = tokio::task::yield_now() => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_pointer_position_waits() {
+        let (near, far) = tokio::io::duplex(64);
+        let (viewer, mut host) =
+            tokio::try_join!(Channel::connect(near), Channel::accept(far)).unwrap();
+        let mut moved = 0;
+        for position in 0..1000_u32 {
+            viewer
+                .sender
+                .send(MessageType::Pointer, &position.to_be_bytes())
+                .unwrap();
+        }
+        viewer.sender.send(MessageType::Key, b"").unwrap();
+        let mut last = 0;
+        while let (MessageType::Pointer, position) = host.receiver.receive().await.unwrap() {
+            moved += 1;
+            last = u32::from_be_bytes(position[..].try_into().unwrap());
+        }
+        assert_eq!((moved, last), (1, 999));
+    }
+
+    #[tokio::test]
+    async fn the_last_message_arrives_even_if_the_other_side_was_still_talking() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        for _ in 0..50 {
+            let (near, far) =
+                tokio::join!(tokio::net::TcpStream::connect(address), listener.accept());
+            let (mut viewer, host) = tokio::try_join!(
+                Channel::connect(near.unwrap()),
+                Channel::accept(far.unwrap().0)
+            )
+            .unwrap();
+            viewer.sender.send(MessageType::Ping, &[0; 10_000]).unwrap(); // never read
+            tokio::task::yield_now().await;
+            host.sender.send(MessageType::Denied, b"no").unwrap();
+            drop(host);
+            assert_eq!(
+                viewer.receiver.receive().await.unwrap().0,
+                MessageType::Denied
+            );
+            assert_eq!(viewer.receiver.receive().await.err(), Some(Error::Closed));
+        }
+    }
 }

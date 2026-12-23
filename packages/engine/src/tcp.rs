@@ -20,6 +20,9 @@ pub async fn connect(address: &str, port: u16) -> std::result::Result<TcpStream,
 /// For connections a host accepted. [`connect`] does it by itself.
 pub fn prepare(stream: &TcpStream) -> Result<()> {
     stream.set_nodelay(true)?;
-    let keepalive = TcpKeepalive::new().with_time(Duration::from_secs(5)).with_interval(Duration::from_secs(2)).with_retries(4);
+    let keepalive = TcpKeepalive::new()
+        .with_time(Duration::from_secs(5))
+        .with_interval(Duration::from_secs(2))
+        .with_retries(4);
     SockRef::from(stream).set_tcp_keepalive(&keepalive)
 }

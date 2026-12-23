@@ -27,7 +27,9 @@ pub mod option {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<u8>>, D::Error> {
-        Option::<String>::deserialize(from)?.map(|text| decode(&text)).transpose()
+        Option::<String>::deserialize(from)?
+            .map(|text| decode(&text))
+            .transpose()
     }
 }
 
@@ -39,6 +41,9 @@ pub mod list {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Vec<u8>>, D::Error> {
-        Vec::<String>::deserialize(from)?.iter().map(|text| decode(text)).collect()
+        Vec::<String>::deserialize(from)?
+            .iter()
+            .map(|text| decode(text))
+            .collect()
     }
 }

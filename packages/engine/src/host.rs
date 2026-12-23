@@ -10,7 +10,10 @@ use crate::{
     channel::{Channel, decode},
     error::{Error, PlatformError},
     keys::{SignReason, SigningKey, is_valid, proof},
-    message::{Accepted, DenialReason, Denied, HostAuth, MessageType, PairConfirm, PairRequest, PinChallenge, PinProof, PinRequest, PinWrong, Unlock},
+    message::{
+        Accepted, DenialReason, Denied, HostAuth, MessageType, PairConfirm, PairRequest,
+        PinChallenge, PinProof, PinRequest, PinWrong, Unlock,
+    },
     peers::{Peer, PeerStore, device_name},
     pin::{PinRecord, PinStore, Verdict},
 };
@@ -50,7 +53,9 @@ impl HostAuthenticator {
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
         let deadline = Instant::now() + self.timeout;
-        tokio::time::timeout_at(deadline, self.open(stream, deadline)).await.unwrap_or(Err(Error::TimedOut))
+        tokio::time::timeout_at(deadline, self.open(stream, deadline))
+            .await
+            .unwrap_or(Err(Error::TimedOut))
     }
 
     async fn open<S>(&self, stream: S, deadline: Instant) -> Result<Opened, Error>
@@ -59,8 +64,16 @@ impl HostAuthenticator {
     {
         let mut channel = Channel::accept(stream).await?;
         let host = self.key.public_key()?;
-        let signature = self.key.sign(proof::host(&channel), SignReason::Unattended).await?;
-        let auth = HostAuth { name: self.name.clone(), key: host.clone(), signature, look: self.look.clone() };
+        let signature = self
+            .key
+            .sign(proof::host(&channel), SignReason::Unattended)
+            .await?;
+        let auth = HostAuth {
+            name: self.name.clone(),
+            key: host.clone(),
+            signature,
+            look: self.look.clone(),
+        };
         channel.sender.send_json(MessageType::HostAuth, &auth)?;
 
         let mut asking: Option<Peer> = None; // someone we know who is typing a PIN
@@ -69,29 +82,49 @@ impl HostAuthenticator {
             match kind {
                 MessageType::Unlock => {
                     let unlock: Unlock = decode(&payload)?;
-                    let Some(known) = self.devices.peer(&unlock.key) else { return Err(deny(&channel, DenialReason::UnknownDevice)) };
-                    if !is_valid(&unlock.signature, &proof::unlock(&channel, &host), &known.key) {
+                    let Some(known) = self.devices.peer(&unlock.key) else {
+                        return Err(deny(&channel, DenialReason::UnknownDevice));
+                    };
+                    if !is_valid(
+                        &unlock.signature,
+                        &proof::unlock(&channel, &host),
+                        &known.key,
+                    ) {
                         return Err(deny(&channel, DenialReason::BadSignature));
                     }
                     self.devices.learn(unlock.device_key, &known.key)?;
                     return self.accept(channel, known, unlock.pin);
                 }
                 MessageType::PairRequest if asking.is_none() => {
-                    let (peer, theirs) = self.pair(&mut channel, decode(&payload)?, &host, deadline).await?;
+                    let (peer, theirs) = self
+                        .pair(&mut channel, decode(&payload)?, &host, deadline)
+                        .await?;
                     return self.accept(channel, peer, theirs);
                 }
                 MessageType::PinRequest if asking.is_none() => {
                     asking = Some(self.allow_pin(&channel, decode(&payload)?, &host)?);
                 }
                 MessageType::PinProof => {
-                    let Some(peer) = &asking else { return Err(Error::unexpected(kind)) };
-                    match self.pin.check(&decode::<PinProof>(&payload)?.proof, &proof::pin(&channel, &host))? {
+                    let Some(peer) = &asking else {
+                        return Err(Error::unexpected(kind));
+                    };
+                    match self.pin.check(
+                        &decode::<PinProof>(&payload)?.proof,
+                        &proof::pin(&channel, &host),
+                    )? {
                         Verdict::Right => {
                             channel.allow_large_frames();
-                            channel.sender.send_json(MessageType::Accepted, &Accepted::default())?;
-                            return Ok(Opened { peer: peer.clone(), channel });
+                            channel
+                                .sender
+                                .send_json(MessageType::Accepted, &Accepted::default())?;
+                            return Ok(Opened {
+                                peer: peer.clone(),
+                                channel,
+                            });
                         }
-                        Verdict::Wrong { left } => channel.sender.send_json(MessageType::PinWrong, &PinWrong { left })?,
+                        Verdict::Wrong { left } => channel
+                            .sender
+                            .send_json(MessageType::PinWrong, &PinWrong { left })?,
                         Verdict::Locked => return Err(deny(&channel, DenialReason::PinLocked)),
                     }
                 }
@@ -101,27 +134,54 @@ impl HostAuthenticator {
     }
 
     /// Only after a biometric signature: turns the PIN back on and settles which PIN is newest.
-    fn accept(&self, mut channel: Channel, peer: Peer, theirs: Option<PinRecord>) -> Result<Opened, Error> {
+    fn accept(
+        &self,
+        mut channel: Channel,
+        peer: Peer,
+        theirs: Option<PinRecord>,
+    ) -> Result<Opened, Error> {
         self.pin.forgive()?;
         self.pin.adopt(theirs)?;
         channel.allow_large_frames();
-        channel.sender.send_json(MessageType::Accepted, &Accepted { pin: self.pin.record() })?;
+        channel.sender.send_json(
+            MessageType::Accepted,
+            &Accepted {
+                pin: self.pin.record(),
+            },
+        )?;
         Ok(Opened { channel, peer })
     }
 
     /// A PIN alone is never enough: the request must be signed by a device this one already trusts.
-    fn allow_pin(&self, channel: &Channel, request: PinRequest, host: &[u8]) -> Result<Peer, Error> {
-        let Some(known) = self.devices.peer(&request.key) else { return Err(deny(channel, DenialReason::UnknownDevice)) };
+    fn allow_pin(
+        &self,
+        channel: &Channel,
+        request: PinRequest,
+        host: &[u8],
+    ) -> Result<Peer, Error> {
+        let Some(known) = self.devices.peer(&request.key) else {
+            return Err(deny(channel, DenialReason::UnknownDevice));
+        };
         let (Some(device_key), Some(record)) = (&known.device_key, self.pin.record()) else {
             return Err(deny(channel, DenialReason::PinNotSet));
         };
-        if !is_valid(&request.signature, &proof::pin_request(channel, host), device_key) {
+        if !is_valid(
+            &request.signature,
+            &proof::pin_request(channel, host),
+            device_key,
+        ) {
             return Err(deny(channel, DenialReason::BadSignature));
         }
         if self.pin.is_locked() {
             return Err(deny(channel, DenialReason::PinLocked));
         }
-        channel.sender.send_json(MessageType::PinChallenge, &PinChallenge { salt: record.salt, rounds: record.rounds })?;
+        channel.sender.send_json(
+            MessageType::PinChallenge,
+            &PinChallenge {
+                salt: record.salt,
+                rounds: record.rounds,
+            },
+        )?;
         Ok(known)
     }
 
@@ -157,15 +217,26 @@ impl HostAuthenticator {
         if Instant::now() >= deadline {
             return Err(Error::TimedOut);
         }
-        if !is_valid(&confirm.signature, &proof::pair(channel, host), &request.key) {
+        if !is_valid(
+            &confirm.signature,
+            &proof::pair(channel, host),
+            &request.key,
+        ) {
             return Err(deny(channel, DenialReason::BadSignature));
         }
-        Ok((self.devices.trust(&request.key, name, confirm.device_key, None)?, confirm.pin))
+        Ok((
+            self.devices
+                .trust(&request.key, name, confirm.device_key, None)?,
+            confirm.pin,
+        ))
     }
 }
 
 fn deny(channel: &Channel, reason: DenialReason) -> Error {
-    match channel.sender.send_json(MessageType::Denied, &Denied { reason }) {
+    match channel
+        .sender
+        .send_json(MessageType::Denied, &Denied { reason })
+    {
         Ok(()) => Error::Denied { reason },
         Err(error) => error,
     }
