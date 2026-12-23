@@ -13,6 +13,7 @@ use std::{
 };
 
 use support::*;
+use tiptop_account::{AccountLog, Change, Entry, entry_message};
 use tiptop_engine::{message::MessageType, *};
 use tiptop_server::{Config, serve};
 use tokio::{
@@ -815,6 +816,55 @@ async fn a_recovery_code_outlives_a_bad_connection() {
     last.sign_in("me").await;
     last.account.recover(third).await;
     assert_eq!(last.phase(), AccountPhase::Active);
+}
+
+/// The server sends about 64 KiB of entries at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_is_read_to_the_end() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let saved = mac.storage.0.lock().unwrap()["account"].clone();
+    let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let account = saved["account"].as_str().unwrap().parse().unwrap();
+    let entries: Vec<Entry> = serde_json::from_value(saved["entries"].clone()).unwrap();
+    let mut log = AccountLog::read(account, entries).unwrap();
+    let (mut size, mut sql) = (0, String::new());
+    for number in 1..=300 {
+        let recovery_key = SoftwareKey::new().public().try_into().unwrap();
+        let change = Change::Recovery {
+            recovery_key: &recovery_key,
+        };
+        let body = log.write(&change, 0);
+        let entry = Entry {
+            signer: mac.viewer_key.public().try_into().unwrap(),
+            signature: (mac.viewer_key.signature(&entry_message(&body)))
+                .try_into()
+                .unwrap(),
+            body,
+        };
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        sql += &format!(
+            "INSERT INTO entries VALUES (X'{account}', {number}, X'{}', X'{}', X'{}');",
+            hex(&entry.body),
+            hex(&entry.signer),
+            hex(&entry.signature),
+        );
+        size += entry.body.len();
+        log.append(entry).unwrap();
+    }
+    assert!(size > 64 * 1024, "{size} bytes are only one page");
+    server.sql(&sql);
+
+    // One device goes on from what it has, and the other starts from nothing.
+    let mac = mac.restarted(&server);
+    mac.account.start();
+    until("the Mac has read on", || {
+        !mac.state().is_recovery_code_unsaved
+    })
+    .await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    assert_eq!(laptop.names(), ["Studio", "Laptop"]);
 }
 
 /// A wrong proxy setting must not take every device of every owner off their account.
