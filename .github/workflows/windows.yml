@@ -1,11 +1,17 @@
 name: Windows
+
 on:
   pull_request:
-  push: { branches: [main, windows] }
-permissions: { contents: read }
-concurrency: { group: "windows-${{ github.ref }}", cancel-in-progress: true }
+  push:
+    branches: [main, windows]
 
-# Actions are pinned to exact commits: a tag can be moved, a commit can't.
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   engine:
     runs-on: windows-2025
@@ -13,7 +19,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: "~/.cargo/registry\ntarget", key: "windows-engine-${{ hashFiles('Cargo.lock') }}" }
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-engine-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-engine-
       - name: Media Foundation, which every normal Windows has
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
-      - run: cargo test --locked -p tiptop-engine -p tiptop-account --target x86_64-pc-windows-msvc -- --nocapture
+      - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
+      - run: cargo clippy --locked -p tiptop-engine --all-targets --features demo --target x86_64-pc-windows-msvc -- -D warnings
+
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nuget/packages
+            target
+          key: windows-app-${{ hashFiles('Cargo.lock', 'apps/windows/*.csproj') }}
+          restore-keys: windows-app-
+      - run: apps\windows\build.ps1 -Demo -EngineOnly
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-for-csharp
+          path: apps/windows/obj/engine/*.cs
+          retention-days: 3
