@@ -1,3 +1,36 @@
 # Windows app
 
-Not started (stage 4). Opens other devices with Windows Hello, and can be opened. Implements `packages/protocol`; start with the test vectors.
+Opens your other computers with Windows Hello, and can be opened by them. Windows 11 on a 64-bit Intel or AMD PC with a security chip (TPM 2.0) and Windows Hello set up.
+
+## Build
+
+`apps\windows\build.ps1` needs Rust, the .NET 10 SDK and the C++ build tools. It makes a folder that runs anywhere: no store, no certificate, nothing to install first. `-Demo` adds pretend computers: start it with `--demo`. GitHub builds both on every push (`.github/workflows/windows.yml`), and `look.ps1` takes a picture of every screen there.
+
+An installer package (MSIX) would need a certificate that the person has to trust first, or the Microsoft Store. That is why this is a plain folder. Windows warns about programs without a known signature, so before a release the files need a code signing certificate.
+
+## What is where
+
+- `src/`: the screens, in C# with WinUI 3 and without XAML files. Nothing here knows the network or the security rules.
+- `packages/engine/src/windows`: what C# does badly, in Rust: the keys, the screen, video, input, the keyboard and mDNS.
+- `packages/engine`: everything that is the same on every system.
+- `obj/engine/tiptop.cs`: the engine in C#, made by the build and never committed.
+
+## Who asks for Windows Hello
+
+Windows Hello can't make the kind of key the protocol needs (P-256; it answers "not supported"). So there are two:
+
+1. The key that opens computers is made inside the security chip. It can't be copied, and the chip refuses to sign without a 32 byte secret.
+2. That secret is encrypted with a key of Windows Hello whose cache is off, so Windows gives it back only after a face, a fingerprint or the Windows PIN, each time.
+
+So it is Windows and the chip that ask, not the app. What this doesn't stop: a program that already runs as you and reads Tiptop's memory in the moment of signing could keep the secret and use the key on this PC without asking. The key itself still can't leave the PC. If the protocol accepted RSA keys from Windows, the key of Windows Hello could sign by itself, and this gap would close.
+
+Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
+
+## Known limits
+
+- Windows shows its lock screen, its administrator questions and Ctrl+Alt+Del only to itself. A viewer sees nothing there and can't click it. That needs a Windows service.
+- Windows Hello's window can't be closed by the app. To use the Tiptop PIN, close that window.
+- While the PIN is typed, other programs of the same person could read the keyboard. Windows has nothing like macOS' secure keyboard entry.
+- One screen is shared: the main one, and only when it isn't rotated.
+- Windows Firewall asks once, the first time this PC is made openable.
+- Signing in with Apple or Google isn't there yet, only the test account of a development server.
