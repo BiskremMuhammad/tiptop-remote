@@ -15,7 +15,7 @@ struct RustInteropTests {
     @Test func swiftUnlocksRust() async throws {
         let rust = try RustPeer(scenario(knowsMe: true))
         let (channel, peer) = try await open(rust, hosts: knowingRust())
-        #expect(peer.name == "Rust")
+        #expect(peer.key == theirs.publicKey)
         try await exchangeEverything(channel)
         #expect(try await rust.report().opened == "Swift")
     }
@@ -23,10 +23,10 @@ struct RustInteropTests {
     @Test func swiftPairsWithRust() async throws {
         let hosts = try temporaryStore(), codes = Codes(), pin = try temporaryPINs("246810")
         let rust = try RustPeer(scenario(agrees: true))
-        let (channel, _) = try await open(rust, hosts: hosts, pin: pin, confirmCode: { codes.add($1); return true })
+        let (channel, peer) = try await open(rust, hosts: hosts, pin: pin, confirmCode: { codes.add($1); return true })
         try await exchangeEverything(channel)
         let report = try await rust.report()
-        #expect(codes.all == [report.code])
+        #expect(codes.all == [report.code] && peer.name == "Rust")
         #expect(report.peers.first?.key == mine.publicKey && report.peers.first?.deviceKey == myDevice.publicKey)
         #expect(hosts.peer(withKey: theirs.publicKey)?.look == "desktop")
         // The PIN crossed over without losing a bit, its date included.
@@ -209,7 +209,11 @@ final class RustPeer: @unchecked Sendable {
         var secret: Data, deviceSecret: Data, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?
     }
     struct Report: Decodable {
-        var opened: String?, error: String?, code: String?, asked: Int, pin: PINRecord?, peers: [Known], bytes: Int?
+        var opened, error, code: String?
+        var asked: Int
+        var pin: PINRecord?
+        var peers: [Known]
+        var bytes: Int?
     }
 
     /// The newest one built, wherever cargo was told to put it.

@@ -138,6 +138,8 @@ async fn main() {
         }
     }
     say(&report);
+    // Exiting now would take the last message with it. An app that keeps running doesn't have to think about this.
+    tokio::time::sleep(Duration::from_secs(2)).await;
 }
 
 fn say(line: &impl Serialize) {
