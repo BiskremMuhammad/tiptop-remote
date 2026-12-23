@@ -14,7 +14,7 @@
 //!     val picture = session.nextPicture() ?: break
 //!     picture.format?.let { decoder.configure(it) }        // csd-0, width, height
 //!     val index = codec.dequeueInputBuffer(-1)
-//!     session.readPicture(codec.getInputBuffer(index)!!)   // decrypted bytes go straight into the decoder's memory
+//!     codec.getInputBuffer(index)!!.put(session.readPicture()!!)
 //!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
 //! }
 //! ```
@@ -158,7 +158,7 @@ impl Tiptop {
 /// What a decoder needs to know before the picture itself.
 #[derive(uniffi::Record)]
 pub struct PictureInfo {
-    /// Bytes `read_picture` will write.
+    /// Bytes `read_picture` will return.
     pub size: u32,
     pub is_keyframe: bool,
     /// Set when the decoder must be set up: on the first picture, when the size changes, and after `restart_video`.
@@ -205,20 +205,11 @@ impl Session {
         Some(info)
     }
 
-    /// Writes the picture `next_picture` announced into the decoder's own buffer. `false` if it doesn't fit: call
-    /// `restart_video`, because the ones after it can't be decoded without it.
-    pub fn read_picture(&self, into: &mut [u8]) -> bool {
-        let picture = self
-            .current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let Some(picture) = picture else { return false };
-        let Some(space) = into.get_mut(..picture.data.len()) else {
-            return false;
-        };
-        space.copy_from_slice(&picture.data);
-        true
+    /// The picture `next_picture` announced, with start codes. `None` if it was read already. If it can't be decoded, call
+    /// `restart_video`, because the ones after it can't be either.
+    pub fn read_picture(&self) -> Option<Vec<u8>> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        current.take().map(|picture| picture.data.into())
     }
 
     /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.

@@ -9,24 +9,44 @@ public enum VideoError: LocalizedError {
 
 private func check(_ status: OSStatus) throws { if status != noErr { throw VideoError.codec(status) } }
 
-/// Hardware HEVC, tuned for delay: real time, no frame reordering, nothing held back.
+/// Every device can make and show H.264. HEVC looks better at the same size, so it is the usual choice.
+public enum VideoCodec: String, Sendable {
+    case hevc, h264
+
+    fileprivate var type: CMVideoCodecType { self == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264 }
+    fileprivate var profile: CFString { self == .hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel }
+
+    /// The picture size to use for a screen. H.264 decoders stop at 4096 x 2304, so bigger screens are scaled down for it.
+    func fit(_ width: Int, _ height: Int) -> (width: Int, height: Int) {
+        let scale = self == .hevc ? 1 : min(1, 4096 / Double(width), 2304 / Double(height))
+        return (Int(Double(width) * scale) & ~1, Int(Double(height) * scale) & ~1)
+    }
+}
+
+/// Hardware video, tuned for delay: real time, no frame reordering, nothing held back.
 public final class VideoEncoder: @unchecked Sendable {
     public struct Output: Sendable { public let isKeyframe: Bool; public let config: VideoConfig; public let data: Data }
 
     private let session: VTCompressionSession
+    public let codec: VideoCodec
+    /// The size of the screen. The encoder scales the picture itself when the codec can't be that big.
+    let source: (width: Int, height: Int)
     private let width: Int, height: Int
 
-    public init(width: Int, height: Int, framesPerSecond: Int = 60, bitsPerSecond: Int = 40_000_000) throws {
+    public init(width: Int, height: Int, codec: VideoCodec = .hevc, framesPerSecond: Int = 60, bitsPerSecond: Int = 40_000_000) throws {
+        self.codec = codec
+        source = (width, height)
+        let (width, height) = codec.fit(width, height)
         self.width = width; self.height = height
         var created: VTCompressionSession?
-        try check(VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_HEVC,
+        try check(VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: codec.type,
                                              encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
                                              outputCallback: nil, refcon: nil, compressionSessionOut: &created))
         session = created!
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, true),
             (kVTCompressionPropertyKey_AllowFrameReordering, false),
-            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel),
+            (kVTCompressionPropertyKey_ProfileLevel, codec.profile),
             (kVTCompressionPropertyKey_ExpectedFrameRate, framesPerSecond),
             (kVTCompressionPropertyKey_AverageBitRate, bitsPerSecond),
             // Keyframes are big and cause a hitch; the viewer asks when it needs one.
@@ -46,28 +66,27 @@ public final class VideoEncoder: @unchecked Sendable {
     public func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
         let options = keyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         try check(VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
-                                                  duration: .invalid, frameProperties: options, infoFlagsOut: nil) { [width, height] status, _, sample in
-            completion(status == noErr ? sample.flatMap { Self.output($0, width: width, height: height) } : nil)
+                                                  duration: .invalid, frameProperties: options, infoFlagsOut: nil) { [codec, width, height] status, _, sample in
+            completion(status == noErr ? sample.flatMap { Self.output($0, codec: codec, width: width, height: height) } : nil)
         })
     }
 
-    private static func output(_ sample: CMSampleBuffer, width: Int, height: Int) -> Output? {
+    private static func output(_ sample: CMSampleBuffer, codec: VideoCodec, width: Int, height: Int) -> Output? {
         guard let block = sample.dataBuffer, let format = sample.formatDescription else { return nil }
         var data = Data(count: block.dataLength)
         guard data.withUnsafeMutableBytes({ CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }) == noErr else { return nil }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
         let isKeyframe = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
 
+        let read = codec == .hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
         var count = 0
-        CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
-                                                           parameterSetCountOut: &count, nalUnitHeaderLengthOut: nil)
+        _ = read(format, 0, nil, nil, &count, nil)
         let sets = (0..<count).compactMap { index -> Data? in
             var pointer: UnsafePointer<UInt8>?, size = 0
-            CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
-                                                               parameterSetSizeOut: &size, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil)
+            _ = read(format, index, &pointer, &size, nil, nil)
             return pointer.map { Data(bytes: $0, count: size) }
         }
-        return Output(isKeyframe: isKeyframe, config: VideoConfig(codec: "hevc", width: width, height: height, parameterSets: sets), data: data)
+        return Output(isKeyframe: isKeyframe, config: VideoConfig(codec: codec.rawValue, width: width, height: height, parameterSets: sets), data: data)
     }
 }
 
@@ -77,12 +96,15 @@ public struct VideoAssembler {
     public init() {}
 
     public mutating func configure(_ config: VideoConfig) throws {
-        guard config.codec == "hevc", !config.parameterSets.isEmpty, config.parameterSets.allSatisfy({ !$0.isEmpty }) else { throw ChannelError.malformed }
+        guard let codec = VideoCodec(rawValue: config.codec), !config.parameterSets.isEmpty, config.parameterSets.allSatisfy({ !$0.isEmpty }) else { throw ChannelError.malformed }
         let sets = config.parameterSets.map { $0 as NSData }
         try withExtendedLifetime(sets) {
-            try check(CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-                allocator: nil, parameterSetCount: sets.count, parameterSetPointers: sets.map { $0.bytes.assumingMemoryBound(to: UInt8.self) },
-                parameterSetSizes: sets.map(\.length), nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &format))
+            let pointers = sets.map { $0.bytes.assumingMemoryBound(to: UInt8.self) }, sizes = sets.map(\.length)
+            try check(codec == .hevc
+                ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: nil, parameterSetCount: sets.count, parameterSetPointers: pointers,
+                                                                      parameterSetSizes: sizes, nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &format)
+                : CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: sets.count, parameterSetPointers: pointers,
+                                                                      parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &format))
         }
     }
 
