@@ -1,0 +1,120 @@
+use crate::error::{Fail, Result};
+use axum::http::HeaderMap;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+use tiptop_account::Id;
+
+const MOST_REMEMBERED: usize = 200_000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// Anything at all, per address.
+    Request,
+    /// Challenges, sign-ins and tokens, per address.
+    SignIn,
+    /// Anything at all, per account.
+    Account,
+    Entry,
+    Join,
+    Call,
+}
+
+impl Rule {
+    /// How many at once, and how long until one more is allowed.
+    fn rate(self) -> (u32, Duration) {
+        match self {
+            Rule::Request => (300, Duration::from_millis(50)),
+            Rule::SignIn => (90, Duration::from_millis(700)),
+            Rule::Account => (300, Duration::from_millis(50)),
+            Rule::Entry => (60, Duration::from_secs(60)),
+            Rule::Join => (20, Duration::from_secs(30)),
+            Rule::Call => (30, Duration::from_secs(2)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Who {
+    Address(IpAddr),
+    Account(Id),
+}
+
+/// Rate limits. For each key it keeps one moment: when everything used so far will be paid back.
+#[derive(Default)]
+pub struct Limits(Mutex<HashMap<(Rule, Who), Instant>>);
+
+impl Limits {
+    pub fn check(&self, rule: Rule, who: Who) -> Result<()> {
+        let (most, each) = rule.rate();
+        let now = Instant::now();
+        let mut limits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if limits.len() >= MOST_REMEMBERED {
+            limits.retain(|_, paid| *paid > now);
+            if limits.len() >= MOST_REMEMBERED {
+                return Err(Fail::BUSY);
+            }
+        }
+        let paid = limits.entry((rule, who)).or_insert(now);
+        let next = (*paid).max(now) + each;
+        if next - now > each * most {
+            return Err(Fail::BUSY);
+        }
+        *paid = next;
+        Ok(())
+    }
+
+    pub fn clean(&self) {
+        let now = Instant::now();
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, paid| *paid > now);
+    }
+}
+
+/// Who to count a request against. Behind a proxy that is the last address it added, because a caller can
+/// write anything it likes before that one.
+pub fn caller(peer: IpAddr, headers: &HeaderMap, behind_proxy: bool) -> Who {
+    let forwarded = || {
+        let last = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
+        last.rsplit(',').next()?.trim().parse().ok()
+    };
+    let address = if behind_proxy { forwarded().unwrap_or(peer) } else { peer };
+    Who::Address(match address.to_canonical() {
+        // One customer usually has a whole /64.
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
+        v4 => v4,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_refuses_after_its_burst_and_only_for_that_caller() {
+        let limits = Limits::default();
+        let (a, b) = (Who::Account(Id([1; 16])), Who::Account(Id([2; 16])));
+        for _ in 0..20 {
+            assert_eq!(limits.check(Rule::Join, a), Ok(()));
+        }
+        assert_eq!(limits.check(Rule::Join, a), Err(Fail::BUSY));
+        assert_eq!(limits.check(Rule::Join, b), Ok(()));
+        assert_eq!(limits.check(Rule::Entry, a), Ok(()));
+    }
+
+    #[test]
+    fn only_the_proxys_own_word_counts() {
+        let who = |peer: &str, forwarded: &str, behind_proxy| {
+            let headers = [("x-forwarded-for".parse().unwrap(), forwarded.parse().unwrap())];
+            caller(peer.parse().unwrap(), &headers.into_iter().collect(), behind_proxy)
+        };
+        let address = |text: &str| Who::Address(text.parse().unwrap());
+        assert!(who("10.0.0.1", "1.1.1.1, 2.2.2.2", true) == address("2.2.2.2"));
+        assert!(who("10.0.0.1", "1.1.1.1, 2.2.2.2", false) == address("10.0.0.1"));
+        assert!(who("10.0.0.1", "rubbish", true) == address("10.0.0.1"));
+        assert!(who("10.0.0.1", "2001:db8:1:2:3:4:5:6", true) == address("2001:db8:1:2::"));
+        assert!(who("::ffff:10.0.0.1", "", false) == address("10.0.0.1"));
+    }
+}
