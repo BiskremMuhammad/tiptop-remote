@@ -21,7 +21,11 @@ pub struct Challenges {
 
 impl Challenges {
     pub fn new() -> Self {
-        Challenges { started: Instant::now(), key: random(), used: Mutex::default() }
+        Challenges {
+            started: Instant::now(),
+            key: random(),
+            used: Mutex::default(),
+        }
     }
 
     pub fn make(&self) -> Nonce {
@@ -34,14 +38,24 @@ impl Challenges {
 
     /// Look first, and [`spend`](Self::spend) only when everything else about the request is right.
     pub fn check(&self, nonce: &Nonce) -> Result<()> {
-        self.seal(nonce).verify_truncated_left(&nonce[16..]).map_err(|_| Fail::NONCE)?;
-        if expiry(nonce) <= self.now() || self.used().contains_key(nonce) { Err(Fail::NONCE) } else { Ok(()) }
+        self.seal(nonce)
+            .verify_truncated_left(&nonce[16..])
+            .map_err(|_| Fail::NONCE)?;
+        if expiry(nonce) <= self.now() || self.used().contains_key(nonce) {
+            Err(Fail::NONCE)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn spend(&self, nonce: &Nonce) -> Result<()> {
         self.check(nonce)?;
         // Of two requests at the same moment, only one gets here first.
-        if self.used().insert(*nonce, expiry(nonce)).is_some() { Err(Fail::NONCE) } else { Ok(()) }
+        if self.used().insert(*nonce, expiry(nonce)).is_some() {
+            Err(Fail::NONCE)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn clean(&self) {
@@ -91,7 +105,10 @@ mod tests {
         longer[12] = 0xff;
         assert_eq!(challenges.check(&longer), Err(Fail::NONCE));
         assert_eq!(challenges.check(&random()), Err(Fail::NONCE));
-        assert_eq!(Challenges::new().check(&challenges.make()), Err(Fail::NONCE));
+        assert_eq!(
+            Challenges::new().check(&challenges.make()),
+            Err(Fail::NONCE)
+        );
     }
 
     #[test]

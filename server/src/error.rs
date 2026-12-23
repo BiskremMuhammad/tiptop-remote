@@ -36,7 +36,12 @@ impl Fail {
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
-        (self.0, [(CONTENT_TYPE, "application/json")], format!(r#"{{"error":"{}"}}"#, self.1)).into_response()
+        (
+            self.0,
+            [(CONTENT_TYPE, "application/json")],
+            format!(r#"{{"error":"{}"}}"#, self.1),
+        )
+            .into_response()
     }
 }
 

@@ -18,7 +18,9 @@ async fn main() -> ExitCode {
     let result = match arguments[..] {
         [] => run(false).await,
         ["--test-provider"] => run(true).await,
-        ["--backup", file] => Store::backup(&database(), Path::new(file)).map_err(|error| error.to_string()),
+        ["--backup", file] => {
+            Store::backup(&database(), Path::new(file)).map_err(|error| error.to_string())
+        }
         _ => Err(HELP.into()),
     };
     match result {
@@ -33,8 +35,12 @@ async fn main() -> ExitCode {
 async fn run(test_provider: bool) -> Result<(), String> {
     let config = Config::from_env(test_provider)?;
     let address = env::var("TIPTOP_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    let address: SocketAddr = address.parse().map_err(|_| "TIPTOP_LISTEN is an address and port, such as 127.0.0.1:8080.")?;
-    let listener = TcpListener::bind(address).await.map_err(|error| format!("Can't listen on {address}: {error}"))?;
+    let address: SocketAddr = address
+        .parse()
+        .map_err(|_| "TIPTOP_LISTEN is an address and port, such as 127.0.0.1:8080.")?;
+    let listener = TcpListener::bind(address)
+        .await
+        .map_err(|error| format!("Can't listen on {address}: {error}"))?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     let stop = async move {
         tokio::select! {

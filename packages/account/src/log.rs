@@ -260,7 +260,8 @@ impl AccountLog {
                 let id = body.device_id.as_deref().ok_or(Refusal::Malformed)?;
                 let id: Id = id.parse().map_err(|_| Refusal::Malformed)?;
                 let device = self.device(id);
-                let by_itself = device.is_some_and(|device| device.record.device_key == entry.signer);
+                let by_itself =
+                    device.is_some_and(|device| device.record.device_key == entry.signer);
                 allow(by_device || by_itself)?;
                 device.ok_or(Refusal::UnknownDevice)?;
                 self.devices

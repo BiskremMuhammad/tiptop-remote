@@ -62,7 +62,11 @@ struct App {
 }
 
 /// Serves until `stop` finishes. Plain HTTP: put a proxy with TLS in front.
-pub async fn serve(listener: TcpListener, config: Config, stop: impl Future<Output = ()>) -> Result<(), String> {
+pub async fn serve(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()>,
+) -> Result<(), String> {
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     if config.test_provider {
         if !is_private(address.ip()) {
@@ -70,15 +74,28 @@ pub async fn serve(listener: TcpListener, config: Config, stop: impl Future<Outp
                 "The test provider lets anyone sign in as anyone, so it only runs on a private address, not {address}."
             ));
         }
-        tracing::warn!("TEST PROVIDER IS ON: anyone who can reach {address} can sign in as anyone. Never use real accounts here.");
+        tracing::warn!(
+            "TEST PROVIDER IS ON: anyone who can reach {address} can sign in as anyone. Never use real accounts here."
+        );
     }
     if !is_private(address.ip()) && !config.behind_proxy {
-        tracing::warn!("Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit.");
+        tracing::warn!(
+            "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit."
+        );
     }
-    let store = Store::open(&config.database)
-        .map_err(|error| format!("Can't open the database {}: {error}", config.database.display()))?;
+    let store = Store::open(&config.database).map_err(|error| {
+        format!(
+            "Can't open the database {}: {error}",
+            config.database.display()
+        )
+    })?;
     let app = Arc::new(App {
-        providers: config.providers.iter().cloned().map(idtoken::Provider::new).collect(),
+        providers: config
+            .providers
+            .iter()
+            .cloned()
+            .map(idtoken::Provider::new)
+            .collect(),
         config,
         store,
         challenges: challenge::Challenges::new(),
@@ -104,7 +121,8 @@ pub async fn serve(listener: TcpListener, config: Config, stop: impl Future<Outp
         };
         match accepted {
             Ok((stream, peer)) => {
-                let connection = serve_connection(stream, peer.ip(), router.clone(), app.config.behind_proxy);
+                let connection =
+                    serve_connection(stream, peer.ip(), router.clone(), app.config.behind_proxy);
                 tokio::spawn(async move {
                     let _slot = slot;
                     connection.await;
@@ -140,9 +158,14 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, router: Router, behin
     // A proxy deals with slow callers itself, and keeps idle connections open to use again.
     let patience = Duration::from_secs(if behind_proxy { 150 } else { 15 });
     let mut http = http1::Builder::new();
-    http.timer(TokioTimer::new()).header_read_timeout(patience).max_buf_size(32 * 1024);
+    http.timer(TokioTimer::new())
+        .header_read_timeout(patience)
+        .max_buf_size(32 * 1024);
     // Errors here are callers that left or don't speak HTTP.
-    let _ = http.serve_connection(TokioIo::new(stream), service).with_upgrades().await;
+    let _ = http
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 fn router(app: Arc<App>) -> Router {
@@ -173,7 +196,11 @@ fn router(app: Arc<App>) -> Router {
 struct Peer(IpAddr);
 
 /// Every request passes here first.
-async fn front_door(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Result<Response> {
+async fn front_door(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response> {
     let Peer(peer) = *request.extensions().get::<Peer>().ok_or(Fail::BROKEN)?;
     let who = limits::caller(peer, request.headers(), app.config.behind_proxy);
     app.limits.check(Rule::Request, who)?;
@@ -181,7 +208,9 @@ async fn front_door(State(app): State<Arc<App>>, mut request: Request, next: Nex
     // WebSockets are answered at once and carry on outside of this.
     let answer = timeout(Duration::from_secs(20), next.run(request)).await;
     let mut answer = answer.map_err(|_| Fail(StatusCode::REQUEST_TIMEOUT, "timeout"))?;
-    answer.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(answer)
 }
 
@@ -200,7 +229,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Token {
     type Rejection = Fail;
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self> {
         let header = parts.headers.get(AUTHORIZATION).ok_or(Fail::TOKEN)?;
-        let token = header.as_bytes().strip_prefix(b"Bearer ").ok_or(Fail::TOKEN)?;
+        let token = header
+            .as_bytes()
+            .strip_prefix(b"Bearer ")
+            .ok_or(Fail::TOKEN)?;
         Ok(Token(sha256(&[token])))
     }
 }
@@ -216,7 +248,8 @@ impl App {
         let app = self.clone();
         let run = self.store.run(move |db| {
             let caller = store::caller(db, &token.0)?;
-            app.limits.check(Rule::Account, Who::Account(caller.account))?;
+            app.limits
+                .check(Rule::Account, Who::Account(caller.account))?;
             work(db, caller)
         });
         run.await
@@ -232,10 +265,17 @@ impl App {
                 nonce: Nonce,
             }
             let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
-            return if token.nonce == *nonce { Ok(token.sub) } else { Err(Fail::SIGN_IN) };
+            return if token.nonce == *nonce {
+                Ok(token.sub)
+            } else {
+                Err(Fail::SIGN_IN)
+            };
         }
         let provider = self.providers.iter().find(|known| known.name() == provider);
-        provider.ok_or(Fail::bad("provider"))?.subject(id_token, &BASE64_STANDARD.encode(nonce)).await
+        provider
+            .ok_or(Fail::bad("provider"))?
+            .subject(id_token, &BASE64_STANDARD.encode(nonce))
+            .await
     }
 }
 

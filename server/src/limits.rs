@@ -69,7 +69,10 @@ impl Limits {
 
     pub fn clean(&self) {
         let now = Instant::now();
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, paid| *paid > now);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, paid| *paid > now);
     }
 }
 
@@ -77,10 +80,19 @@ impl Limits {
 /// write anything it likes before that one.
 pub fn caller(peer: IpAddr, headers: &HeaderMap, behind_proxy: bool) -> Who {
     let forwarded = || {
-        let last = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
+        let last = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()?
+            .to_str()
+            .ok()?;
         last.rsplit(',').next()?.trim().parse().ok()
     };
-    let address = if behind_proxy { forwarded().unwrap_or(peer) } else { peer };
+    let address = if behind_proxy {
+        forwarded().unwrap_or(peer)
+    } else {
+        peer
+    };
     Who::Address(match address.to_canonical() {
         // One customer usually has a whole /64.
         IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
@@ -107,8 +119,15 @@ mod tests {
     #[test]
     fn only_the_proxys_own_word_counts() {
         let who = |peer: &str, forwarded: &str, behind_proxy| {
-            let headers = [("x-forwarded-for".parse().unwrap(), forwarded.parse().unwrap())];
-            caller(peer.parse().unwrap(), &headers.into_iter().collect(), behind_proxy)
+            let headers = [(
+                "x-forwarded-for".parse().unwrap(),
+                forwarded.parse().unwrap(),
+            )];
+            caller(
+                peer.parse().unwrap(),
+                &headers.into_iter().collect(),
+                behind_proxy,
+            )
         };
         let address = |text: &str| Who::Address(text.parse().unwrap());
         assert!(who("10.0.0.1", "1.1.1.1, 2.2.2.2", true) == address("2.2.2.2"));

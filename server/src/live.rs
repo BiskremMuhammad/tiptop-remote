@@ -9,7 +9,9 @@ use crate::{
 use axum::{
     extract::{
         State,
-        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
+        ws::{
+            CloseFrame, Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection,
+        },
     },
     response::Response,
 };
@@ -31,18 +33,35 @@ pub const NOT_A_WEBSOCKET: Fail = Fail::bad("notWebSocket");
 pub async fn open(State(app): State<Arc<App>>, token: Token, ws: Upgrade) -> Result<Response> {
     let caller = app.signed_in(token, |_, caller| Ok(caller)).await?;
     let ws = ws.map_err(|_| NOT_A_WEBSOCKET)?;
-    let slot = app.live_slots.clone().try_acquire_owned().map_err(|_| Fail::FULL)?;
-    let ws = ws.max_message_size(LARGEST_MESSAGE).max_frame_size(LARGEST_MESSAGE).read_buffer_size(LARGEST_MESSAGE);
-    Ok(ws.write_buffer_size(0).max_write_buffer_size(64 * 1024).on_upgrade(async move |mut socket| {
-        let _slot = slot;
-        let (connection, closed) = app.hub.connect(caller.account, caller.device);
-        let code = stay(&app, caller, &connection, closed, &mut socket).await;
-        app.hub.disconnect(caller.account, caller.device, &connection);
-        let _ = app.store.run(move |db| store::seen(db, caller.device)).await;
-        app.hub.hint(caller.account, Hint::Devices, None);
-        let bye = Message::Close(Some(CloseFrame { code, reason: "".into() }));
-        let _ = timeout(Duration::from_secs(1), socket.send(bye)).await;
-    }))
+    let slot = app
+        .live_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Fail::FULL)?;
+    let ws = ws
+        .max_message_size(LARGEST_MESSAGE)
+        .max_frame_size(LARGEST_MESSAGE)
+        .read_buffer_size(LARGEST_MESSAGE);
+    Ok(ws
+        .write_buffer_size(0)
+        .max_write_buffer_size(64 * 1024)
+        .on_upgrade(async move |mut socket| {
+            let _slot = slot;
+            let (connection, closed) = app.hub.connect(caller.account, caller.device);
+            let code = stay(&app, caller, &connection, closed, &mut socket).await;
+            app.hub
+                .disconnect(caller.account, caller.device, &connection);
+            let _ = app
+                .store
+                .run(move |db| store::seen(db, caller.device))
+                .await;
+            app.hub.hint(caller.account, Hint::Devices, None);
+            let bye = Message::Close(Some(CloseFrame {
+                code,
+                reason: "".into(),
+            }));
+            let _ = timeout(Duration::from_secs(1), socket.send(bye)).await;
+        }))
 }
 
 async fn stay(
@@ -119,7 +138,9 @@ fn hear(app: &App, caller: Caller, connection: &Arc<Outbox>, text: &str) {
         hosting: bool,
     }
     if let Ok(Status { hosting }) = serde_json::from_str(text)
-        && app.hub.set_hosting(caller.account, caller.device, connection, hosting)
+        && app
+            .hub
+            .set_hosting(caller.account, caller.device, connection, hosting)
     {
         app.hub.hint(caller.account, Hint::Devices, None);
     }

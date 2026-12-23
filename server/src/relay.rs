@@ -50,23 +50,46 @@ pub async fn open(
     let caller = app.signed_in(token, |_, caller| caller.active()).await?;
     let Query(target) = target.map_err(|_| Fail::MALFORMED)?;
     let ws = ws.map_err(|_| NOT_A_WEBSOCKET)?;
-    let ws = ws.max_message_size(LARGEST_MESSAGE).max_frame_size(LARGEST_MESSAGE).read_buffer_size(LARGEST_MESSAGE);
-    let ws = ws.write_buffer_size(0).max_write_buffer_size(4 * LARGEST_MESSAGE);
+    let ws = ws
+        .max_message_size(LARGEST_MESSAGE)
+        .max_frame_size(LARGEST_MESSAGE)
+        .read_buffer_size(LARGEST_MESSAGE);
+    let ws = ws
+        .write_buffer_size(0)
+        .max_write_buffer_size(4 * LARGEST_MESSAGE);
     match target {
-        Target { to: Some(host), call: None } => {
+        Target {
+            to: Some(host),
+            call: None,
+        } => {
             app.limits.check(Rule::Call, Who::Account(caller.account))?;
-            let slot = app.relay_slots.clone().try_acquire_owned().map_err(|_| Fail::FULL)?;
+            let slot = app
+                .relay_slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| Fail::FULL)?;
             let id = Id(random());
             let called = app.hub.call(caller.account, caller.device, host, id);
             let (host_comes, closed) = called.ok_or(Fail::missing("offline"))?;
-            let call = Call { app, caller, host, id };
+            let call = Call {
+                app,
+                caller,
+                host,
+                id,
+            };
             Ok(ws.on_upgrade(async move |viewer| {
                 let _slot = slot;
                 call.serve(viewer, host_comes, closed).await;
             }))
         }
-        Target { to: None, call: Some(id) } => {
-            let viewer = app.hub.take_call(caller.account, caller.device, id).ok_or(Fail::missing("noCall"))?;
+        Target {
+            to: None,
+            call: Some(id),
+        } => {
+            let viewer = app
+                .hub
+                .take_call(caller.account, caller.device, id)
+                .ok_or(Fail::missing("noCall"))?;
             Ok(ws.on_upgrade(async move |host| drop(viewer.send(host))))
         }
         _ => Err(Fail::MALFORMED),
@@ -88,7 +111,12 @@ impl Drop for Call {
 
 impl Call {
     /// What the viewer sends before the computer comes stays in its own network buffers.
-    async fn serve(self, viewer: WebSocket, host_comes: oneshot::Receiver<WebSocket>, mut closed: Closed) {
+    async fn serve(
+        self,
+        viewer: WebSocket,
+        host_comes: oneshot::Receiver<WebSocket>,
+        mut closed: Closed,
+    ) {
         let (mut to_viewer, mut from_viewer) = viewer.split();
         let host = select! {
             biased;
@@ -111,14 +139,20 @@ impl Call {
         } else {
             NOT_ALLOWED
         };
-        join!(bye(&mut to_viewer, &mut from_viewer, code), bye(&mut to_host, &mut from_host, code));
+        join!(
+            bye(&mut to_viewer, &mut from_viewer, code),
+            bye(&mut to_host, &mut from_host, code)
+        );
     }
 
     /// Once more, for a removal that came between the first check and the call.
     async fn is_allowed(&self) -> bool {
         let (account, viewer, host) = (self.caller.account, self.caller.device, self.host);
         let both = self.app.store.run(move |db| {
-            Ok((store::standing(db, account, viewer)?, store::standing(db, account, host)?))
+            Ok((
+                store::standing(db, account, viewer)?,
+                store::standing(db, account, host)?,
+            ))
         });
         both.await == Ok((Standing::Active, Standing::Active))
     }
@@ -167,8 +201,14 @@ async fn deliver(to: &mut Sink, message: Message, patience: Duration) -> bool {
 
 /// Says why, then waits a moment for the other side to close. Closing first could destroy the last bytes on their way.
 async fn bye(to: &mut Sink, from: &mut Stream, code: u16) {
-    let close = Message::Close(Some(CloseFrame { code, reason: "".into() }));
+    let close = Message::Close(Some(CloseFrame {
+        code,
+        reason: "".into(),
+    }));
     if deliver(to, close, Duration::from_secs(1)).await {
-        let _ = timeout(Duration::from_secs(2), async { while let Some(Ok(_)) = from.next().await {} }).await;
+        let _ = timeout(Duration::from_secs(2), async {
+            while let Some(Ok(_)) = from.next().await {}
+        })
+        .await;
     }
 }

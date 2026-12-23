@@ -32,11 +32,15 @@ pub struct Json<T>(T);
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
     type Rejection = Fail;
     async fn from_request(request: Request, state: &S) -> Result<Self> {
-        let body = Bytes::from_request(request, state).await.map_err(|error| match error.into_response().status() {
-            StatusCode::PAYLOAD_TOO_LARGE => Fail(StatusCode::PAYLOAD_TOO_LARGE, "tooLong"),
-            _ => Fail::MALFORMED,
+        let body = Bytes::from_request(request, state).await.map_err(|error| {
+            match error.into_response().status() {
+                StatusCode::PAYLOAD_TOO_LARGE => Fail(StatusCode::PAYLOAD_TOO_LARGE, "tooLong"),
+                _ => Fail::MALFORMED,
+            }
         })?;
-        serde_json::from_slice(&body).map(Json).map_err(|_| Fail::MALFORMED)
+        serde_json::from_slice(&body)
+            .map(Json)
+            .map_err(|_| Fail::MALFORMED)
     }
 }
 
@@ -61,9 +65,14 @@ pub struct Challenge {
     nonce: Nonce,
 }
 
-pub async fn challenge(State(app): Server, Extension(who): Extension<Who>) -> Result<Json<Challenge>> {
+pub async fn challenge(
+    State(app): Server,
+    Extension(who): Extension<Who>,
+) -> Result<Json<Challenge>> {
     app.limits.check(Rule::SignIn, who)?;
-    Ok(Json(Challenge { nonce: app.challenges.make() }))
+    Ok(Json(Challenge {
+        nonce: app.challenges.make(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -97,22 +106,40 @@ pub async fn sign_in(
     let record = Record::read(&request.device).map_err(|_| Fail::bad("record"))?;
     app.challenges.check(&request.nonce)?;
     let signed = |host: &String| {
-        verify(&record.device_key, &signin_message(host, &request.nonce, &request.device), &request.signature)
+        verify(
+            &record.device_key,
+            &signin_message(host, &request.nonce, &request.device),
+            &request.signature,
+        )
     };
     if !app.config.hosts.iter().any(signed) {
         return Err(Fail::SIGN_IN);
     }
-    let subject = app.subject(&request.provider, &request.id_token, &request.nonce).await?;
+    let subject = app
+        .subject(&request.provider, &request.id_token, &request.nonce)
+        .await?;
     app.challenges.spend(&request.nonce)?;
 
     let (token, hash) = Token::make();
-    let platform = serde_json::to_value(record.platform).ok().and_then(|name| Some(name.as_str()?.to_owned()));
+    let platform = serde_json::to_value(record.platform)
+        .ok()
+        .and_then(|name| Some(name.as_str()?.to_owned()));
     let platform = platform.ok_or(Fail::BROKEN)?;
     let limits = app.clone();
     let signed_in = app.store.run(move |db| {
         let (id, key) = (record.id(), &record.device_key);
-        let signed_in = store::sign_in(db, &request.provider, &subject, id, key, &platform, Id(random()))?;
-        limits.limits.check(Rule::Account, Who::Account(signed_in.caller.account))?;
+        let signed_in = store::sign_in(
+            db,
+            &request.provider,
+            &subject,
+            id,
+            key,
+            &platform,
+            Id(random()),
+        )?;
+        limits
+            .limits
+            .check(Rule::Account, Who::Account(signed_in.caller.account))?;
         store::add_token(db, id, &hash)?;
         Ok(signed_in)
     });
@@ -120,7 +147,12 @@ pub async fn sign_in(
     if let Some(left) = left {
         app.hub.close(left, Some(caller.device));
     }
-    Ok(Json(SignedIn { account: caller.account, device_id: caller.device, state: caller.standing.name(), token }))
+    Ok(Json(SignedIn {
+        account: caller.account,
+        device_id: caller.device,
+        state: caller.standing.name(),
+        token,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -150,7 +182,13 @@ pub async fn token(
     let inside = app.clone();
     let standing = app.store.run(move |db| {
         let (account, key) = store::device(db, request.device_id)?.ok_or(Fail::SIGN_IN)?;
-        let signed = |host: &String| verify(&key, &token_message(host, &request.nonce), &request.signature);
+        let signed = |host: &String| {
+            verify(
+                &key,
+                &token_message(host, &request.nonce),
+                &request.signature,
+            )
+        };
         if !inside.config.hosts.iter().any(signed) {
             return Err(Fail::SIGN_IN);
         }
@@ -158,7 +196,10 @@ pub async fn token(
         store::add_token(db, request.device_id, &hash)?;
         store::standing(db, account, request.device_id)
     });
-    Ok(Json(NewToken { state: standing.await?.name(), token }))
+    Ok(Json(NewToken {
+        state: standing.await?.name(),
+        token,
+    }))
 }
 
 // MARK: The list
@@ -171,7 +212,9 @@ pub struct Head {
 }
 
 pub async fn head(State(app): Server, token: Token) -> Result<Json<Head>> {
-    let (sequence, previous) = app.signed_in(token, |db, caller| store::head(db, caller.account)).await?;
+    let (sequence, previous) = app
+        .signed_in(token, |db, caller| store::head(db, caller.account))
+        .await?;
     Ok(Json(Head { sequence, previous }))
 }
 
@@ -197,7 +240,9 @@ pub async fn entries(
         }
         store::entries(db, caller.account, after.unwrap_or(-1))
     });
-    Ok(Json(Entries { entries: entries.await? }))
+    Ok(Json(Entries {
+        entries: entries.await?,
+    }))
 }
 
 /// Whether this device's request to join is open and someone on the list chose to look at it.
@@ -210,12 +255,18 @@ fn is_answered(db: &Transaction, caller: Caller) -> Result<bool> {
     )?)
 }
 
-pub async fn add_entry(State(app): Server, token: Token, Json(entry): Json<Entry>) -> Result<Json<Nothing>> {
+pub async fn add_entry(
+    State(app): Server,
+    token: Token,
+    Json(entry): Json<Entry>,
+) -> Result<Json<Nothing>> {
     let inside = app.clone();
     let hash = token.0;
     let (caller, entries) = app
         .signed_in(token, move |db, caller| {
-            inside.limits.check(Rule::Entry, Who::Account(caller.account))?;
+            inside
+                .limits
+                .check(Rule::Entry, Who::Account(caller.account))?;
             Ok((caller, store::entries(db, caller.account, -1)?))
         })
         .await?;
@@ -242,7 +293,9 @@ pub async fn add_entry(State(app): Server, token: Token, Json(entry): Json<Entry
         }
         Ok(log)
     };
-    let log = tokio::task::spawn_blocking(check).await.unwrap_or(Err(Fail::BROKEN))?;
+    let log = tokio::task::spawn_blocking(check)
+        .await
+        .unwrap_or(Err(Fail::BROKEN))?;
     let list: Vec<Id> = log.devices().iter().map(|device| device.id).collect();
     app.store
         .run(move |db| {
@@ -278,9 +331,16 @@ pub async fn devices(State(app): Server, token: Token) -> Result<Json<Devices>> 
     let (account, seen) = read.await?;
     let presence = |(id, last_seen)| {
         let (online, hosting) = app.hub.presence(account, id);
-        Presence { id, online, hosting, last_seen }
+        Presence {
+            id,
+            online,
+            hosting,
+            last_seen,
+        }
     };
-    Ok(Json(Devices { devices: seen.into_iter().map(presence).collect() }))
+    Ok(Json(Devices {
+        devices: seen.into_iter().map(presence).collect(),
+    }))
 }
 
 pub async fn delete_account(
@@ -294,7 +354,11 @@ pub async fn delete_account(
         inside.challenges.check(&request.nonce)?;
         let key = store::viewer_key(db, caller)?;
         let signed = |host: &String| {
-            verify(&key, &delete_message(host, &request.nonce, caller.account), &request.signature)
+            verify(
+                &key,
+                &delete_message(host, &request.nonce, caller.account),
+                &request.signature,
+            )
         };
         if !inside.config.hosts.iter().any(signed) {
             return Err(Fail::bad("signature"));
@@ -328,7 +392,11 @@ pub struct Asked {
     id: Id,
 }
 
-pub async fn ask(State(app): Server, token: Token, Json(Ask { commit }): Json<Ask>) -> Result<Json<Asked>> {
+pub async fn ask(
+    State(app): Server,
+    token: Token,
+    Json(Ask { commit }): Json<Ask>,
+) -> Result<Json<Asked>> {
     let inside = app.clone();
     let id = Id(random());
     let account = app.signed_in(token, move |db, caller| {
@@ -401,14 +469,27 @@ pub async fn joins(State(app): Server, token: Token) -> Result<Json<Joins>> {
         let rows = query.query_map(params![caller.account.0, now(), everyone, caller.device.0], read_join)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     });
-    Ok(Json(Joins { joins: joins.await? }))
+    Ok(Json(Joins {
+        joins: joins.await?,
+    }))
 }
 
 fn read_join(row: &Row) -> rusqlite::Result<Join> {
     let answer = row.get::<_, Option<Nonce>>(3)?;
     let reveal = row.get::<_, Option<Nonce>>(6)?;
-    let answer = answer.map(|nonce| Ok::<_, rusqlite::Error>(Answer { nonce, head: row.get(4)?, by: row.get::<_, Option<_>>(5)?.map(Id) }));
-    let reveal = reveal.map(|nonce| Ok::<_, rusqlite::Error>(Reveal { nonce, device: row.get(7)? }));
+    let answer = answer.map(|nonce| {
+        Ok::<_, rusqlite::Error>(Answer {
+            nonce,
+            head: row.get(4)?,
+            by: row.get::<_, Option<_>>(5)?.map(Id),
+        })
+    });
+    let reveal = reveal.map(|nonce| {
+        Ok::<_, rusqlite::Error>(Reveal {
+            nonce,
+            device: row.get(7)?,
+        })
+    });
     Ok(Join {
         id: Id(row.get(0)?),
         commit: row.get(1)?,
@@ -488,7 +569,8 @@ pub async fn reveal(
             return Err(Fail::conflict("revealed"));
         }
         let record = Record::read(&reveal.device).map_err(|_| Fail::bad("record"))?;
-        if record.id() != caller.device || join_commit(&reveal.nonce, &reveal.device) != join.commit {
+        if record.id() != caller.device || join_commit(&reveal.nonce, &reveal.device) != join.commit
+        {
             return Err(Fail::bad("commit"));
         }
         db.execute(
@@ -501,7 +583,11 @@ pub async fn reveal(
     Ok(OK)
 }
 
-pub async fn decline(State(app): Server, token: Token, Path(id): Path<String>) -> Result<Json<Nothing>> {
+pub async fn decline(
+    State(app): Server,
+    token: Token,
+    Path(id): Path<String>,
+) -> Result<Json<Nothing>> {
     let declined = app.signed_in(token, move |db, caller| {
         let (id, join) = open_join(db, caller, &id)?;
         db.execute("UPDATE joins SET declined = 1 WHERE id = ?1", [id.0])?;
