@@ -30,6 +30,7 @@ mod keys;
 pub mod message;
 mod peers;
 mod pin;
+mod reach;
 mod session;
 pub mod tcp;
 mod video;
@@ -48,11 +49,12 @@ pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
+pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{EncodedPicture, Encoder, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Where hosts listen.
 pub const PORT: u16 = 47110;
@@ -64,6 +66,8 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Opened {
     channel: Channel,
     pub peer: Peer,
+    /// Where the peer is trusted. The session ends when it is removed there.
+    trusted: Arc<PeerStore>,
 }
 
 impl Opened {

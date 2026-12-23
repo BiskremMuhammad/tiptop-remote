@@ -7,7 +7,7 @@
 //!
 //! ```kotlin
 //! val tiptop = Tiptop("Pixel", viewerKey, deviceKey, storage)
-//! val session = tiptop.open(address, PORT, expected = host.key, prompts, events) // suspends; cancelling it cancels the opening
+//! val session = tiptop.openHost(host.key, address, PORT, prompts, events) // suspends; cancelling it cancels the opening
 //!
 //! // On the decoder's own thread:
 //! while (true) {
@@ -32,16 +32,16 @@
 //! account.approve()                                   // after the person compared the codes
 //! ```
 
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
     AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, OPEN_TIMEOUT, Peer,
-    PeerStore, Picture, PinStore, RelayStream, SessionEvents, SigningKey, Storage,
+    PeerStore, Picture, PinStore, RelayStream, SessionEvents, SigningKey, Storage, Stream,
     ViewerAuthenticator, ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
-    tcp,
+    reach,
 };
 
 /// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
@@ -108,6 +108,8 @@ pub struct Tiptop {
     hosts: Arc<PeerStore>,
     pub(crate) devices: Arc<PeerStore>,
     pub(crate) pin: Arc<PinStore>,
+    /// The one the app holds.
+    account: Mutex<Weak<AccountService>>,
     /// Empty on a device that can't be opened.
     door: Arc<OnceLock<Box<Door>>>,
 }
@@ -137,6 +139,7 @@ impl Tiptop {
             hosts: Arc::new(PeerStore::hosts(storage.clone())?),
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
+            account: Mutex::default(),
             storage,
             door: Arc::default(),
         })
@@ -154,7 +157,7 @@ impl Tiptop {
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
         let door = self.door.clone();
-        let account = AccountService::new(AccountSetup {
+        let account = Arc::new(AccountService::new(AccountSetup {
             server,
             name: self.name.clone(),
             platform,
@@ -170,8 +173,9 @@ impl Tiptop {
                     open(stream);
                 }
             }),
-        })?;
-        Ok(Arc::new(account))
+        })?);
+        *self.account.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&account);
+        Ok(account)
     }
 
     /// The computers this device may open: paired by hand, or on the account.
@@ -201,12 +205,47 @@ impl Tiptop {
         .await
     }
 
-    /// Opens a computer, or pairs with a new one. `expected`: the stored key whenever the person picked a computer they
-    /// already paired, so that nothing else can answer in its place.
+    /// Opens one of `hosts`. `address`: where it was found on this network, if it was: its advertisement carries `Peer.id`.
+    /// Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
+    pub async fn open_host(
+        &self,
+        host: Vec<u8>,
+        address: Option<String>,
+        port: u16,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let peer = self.hosts.peer(&host).ok_or(Error::HostChanged)?;
+        let account = (self.account.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade();
+        let way = async move {
+            let id = peer.id();
+            let relay = account.as_deref().map(|account| (account, id.as_str()));
+            reach(address.as_deref().map(|address| (address, port)), relay).await
+        };
+        self.start(way, Some(host), prompts, events).await
+    }
+
+    /// Opens a computer by its address, or pairs with a new one. `expected`: the stored key whenever the person picked a
+    /// computer they already paired, so that nothing else can answer in its place.
     pub async fn open(
         &self,
         address: String,
         port: u16,
+        expected: Option<Vec<u8>>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let way = async move { reach(Some((&address, port)), None).await };
+        self.start(way, expected, prompts, events).await
+    }
+}
+
+impl Tiptop {
+    async fn start(
+        &self,
+        way: impl Future<Output = Result<Box<dyn Stream>, Error>> + Send + 'static,
         expected: Option<Vec<u8>>,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
@@ -221,9 +260,8 @@ impl Tiptop {
             timeout: OPEN_TIMEOUT,
         };
         run(async move {
-            let stream = tcp::connect(&address, port).await?;
             let opened = authenticator
-                .authenticate(stream, expected.as_deref())
+                .authenticate(way.await?, expected.as_deref())
                 .await?;
             Ok(Session {
                 inner: ViewerSession::start(opened, events),

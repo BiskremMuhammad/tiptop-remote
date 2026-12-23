@@ -117,7 +117,6 @@ struct Stranger {
 
 struct Viewer {
     id: u64,
-    key: Vec<u8>,
     name: String,
     sender: Sender,
 }
@@ -229,19 +228,10 @@ impl Host {
     }
 
     pub fn remove(&self, device: Vec<u8>) -> Result<(), Error> {
+        // Ends its session too.
         self.0.tiptop.devices.remove(&device)?;
-        self.devices_changed();
-        Ok(())
-    }
-
-    /// The account's list may have changed: a device that isn't on it any more has to go.
-    pub fn devices_changed(&self) {
-        if let Some(viewer) = &self.0.lock().viewer
-            && self.0.tiptop.devices.peer(&viewer.key).is_none()
-        {
-            viewer.sender.close();
-        }
         self.0.changed();
+        Ok(())
     }
 
     /// Never call it for text marked as sensitive.
@@ -372,7 +362,6 @@ impl Inner {
             let id = state.next();
             state.viewer = Some(Viewer {
                 id,
-                key: session.viewer.key.clone(),
                 name: session.viewer.name.clone(),
                 sender: session.sender(),
             });

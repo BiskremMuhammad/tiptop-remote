@@ -23,6 +23,7 @@ pub enum EngineError {
     Away,
     #[error("that device couldn't prove who it is")]
     HostNotGenuine,
+    /// Or it was removed while it was being opened.
     #[error("this isn't the device that was paired")]
     HostChanged,
     #[error("the codes don't match, or pairing was cancelled")]

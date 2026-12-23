@@ -57,6 +57,7 @@ zeroize = "1.9"
 # Only what C# does badly: keys, video, the screen, the keyboard. See src/windows.
 [target.'cfg(windows)'.dependencies]
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+image-webp = "0.2"
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
@@ -84,6 +85,7 @@ windows = { version = "0.101", features = [
 [dev-dependencies]
 rusqlite = "0.44"
 tiptop-server = { path = "../../server" }
+tokio = { version = "1", features = ["test-util"] }
 
 [lints]
 workspace = true

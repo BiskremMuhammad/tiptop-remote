@@ -417,6 +417,47 @@ async fn devices_find_each_other_and_open_through_the_relay() {
     assert!(phone.news.0.load(Ordering::SeqCst) > 0);
 }
 
+/// What an app does: this network first, else the relay.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_nearest_way_is_taken() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &mac).await;
+    let id = mac.id();
+    let relay = || Some((&phone.account, id.as_str()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (near, closed) = {
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        (
+            listener.local_addr().unwrap().port(),
+            other.local_addr().unwrap().port(),
+        )
+    };
+    assert_eq!(reach(None, relay()).await.err(), Some(Error::Away));
+    let refused = reach(Some(("127.0.0.1", closed)), relay()).await.err();
+    assert!(matches!(refused, Some(Error::Unreachable { .. })));
+
+    mac.account.set_hosting(true);
+    until("the phone sees that remote access is on", || {
+        phone.account.is_ready(&id)
+    })
+    .await;
+    let calls = || mac.calls.lock().unwrap().len();
+    let _direct = reach(Some(("127.0.0.1", near)), relay()).await.unwrap();
+    let _accepted = listener.accept().await.unwrap();
+    assert_eq!(calls(), 0);
+    for address in [None, Some(("127.0.0.1", closed))] {
+        let before = calls();
+        let _far = reach(address, relay()).await.unwrap();
+        until("the Mac is called", || calls() == before + 1).await;
+    }
+    // A device this one doesn't know isn't looked for.
+    let stranger = "0".repeat(32);
+    let nobody = reach(None, Some((&phone.account, &stranger))).await;
+    assert_eq!(nobody.err(), Some(Error::Away));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_on_the_relay_gets_nowhere() {
     let server = Server::start().await;
@@ -715,6 +756,46 @@ async fn a_lost_reply_is_found_out() {
     assert!(new.state().recovery_code.is_some());
 }
 
+/// The server saves everything, but not one answer comes back. No code may be lost over that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_code_outlives_a_bad_connection() {
+    let server = Server::start().await;
+    let lose = |count| server.network.lose_replies.store(count, Ordering::SeqCst);
+    let mac = Machine::new(&server, "Studio", DevicePlatform::Mac);
+    lose(u32::MAX);
+    mac.sign_in("me").await;
+    assert!(mac.is_out() && mac.state().recovery_code.is_none());
+    lose(0);
+    mac.sign_in("me").await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+    let first = mac.state().recovery_code.unwrap();
+
+    until("it connects", || mac.state().is_connected).await;
+    lose(u32::MAX);
+    mac.account.new_recovery_code().await;
+    until("the next one is shown", || {
+        let code = mac.state().recovery_code;
+        code.is_some_and(|code| code != first)
+    })
+    .await;
+    let second = mac.state().recovery_code.unwrap().join("-");
+
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    new.account.recover(second.clone()).await;
+    until("it has recovered the account", || {
+        new.phase() == AccountPhase::Active
+    })
+    .await;
+    let third = new.state().recovery_code.unwrap().join("-");
+    assert_ne!(second, third);
+    lose(0);
+    let last = Machine::new(&server, "Last Mac", DevicePlatform::Mac);
+    last.sign_in("me").await;
+    last.account.recover(third).await;
+    assert_eq!(last.phase(), AccountPhase::Active);
+}
+
 /// A wrong proxy setting must not take every device of every owner off their account.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_server_itself_can_say_that_a_device_is_out() {
@@ -751,8 +832,21 @@ async fn lost_files_dont_lock_the_owner_out() {
         (mac.phase(), mac.state().problem),
         (AccountPhase::Active, None)
     );
+    // Nobody knows whether the owner has the code, so the app offers a new one until the owner says so.
+    let state = mac.state();
+    assert!(state.recovery_code.is_none() && state.is_recovery_code_unsaved);
+    let mac = mac.restarted(&server);
+    assert!(mac.state().is_recovery_code_unsaved);
+    mac.account.start();
+    mac.account.new_recovery_code().await;
     let code = mac.state().recovery_code.unwrap().join("-");
     assert_ne!(code, old_code);
+    assert!(mac.state().is_recovery_code_unsaved);
+    mac.account.recovery_code_saved();
+    assert!(!mac.state().is_recovery_code_unsaved);
+    let mac = mac.restarted(&server);
+    assert!(!mac.state().is_recovery_code_unsaved);
+    mac.account.start();
 
     // One of two: the server's word isn't enough to trust the other one, so this one starts over.
     let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
@@ -794,9 +888,11 @@ async fn changes_at_the_same_time_all_arrive() {
         laptop.account.new_recovery_code()
     );
     assert_eq!((mac.state().problem, laptop.state().problem), (None, None));
-    for machine in [&mac, &laptop] {
-        assert!(machine.state().recovery_code.is_some());
-    }
+    // Only the last one works, so only that one may stay on a screen.
+    until("one code is left", || {
+        mac.state().recovery_code.is_some() != laptop.state().recovery_code.is_some()
+    })
+    .await;
 }
 
 /// The server hands the new device something else than the other one sent.

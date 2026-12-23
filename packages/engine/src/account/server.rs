@@ -33,8 +33,8 @@ pub(super) type Socket = WebSocketStream<TokioIo<MaybeHttpsStream<TokioIo<TcpStr
 
 /// The largest message either WebSocket carries.
 pub(super) const LARGEST_MESSAGE: usize = 64 * 1024;
-/// A full log is about 6 MB.
-const LARGEST_REPLY: usize = 16 * 1024 * 1024;
+/// The list comes in pages of about 64 KiB.
+const LARGEST_REPLY: usize = 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(15);
 /// Tokens last an hour.
 const TOKEN_LIFE: Duration = Duration::from_secs(45 * 60);

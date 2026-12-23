@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf},
     sync::{Notify, oneshot, watch},
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
@@ -187,6 +187,7 @@ impl Channel {
                     counter: 0,
                 },
                 limit: SMALL_FRAMES,
+                heard: Instant::now(),
                 closed: shared.closed.subscribe(),
                 shared,
             },
@@ -361,6 +362,7 @@ pub struct Receiver {
     buffer: BytesMut,
     cipher: Cipher,
     limit: usize,
+    heard: Instant,
     closed: watch::Receiver<bool>,
     shared: Arc<Shared>,
 }
@@ -379,6 +381,11 @@ impl Receiver {
             self.shared.close();
         }
         result
+    }
+
+    /// When the last bytes arrived, also in the middle of a message.
+    pub(crate) fn heard(&self) -> Instant {
+        self.heard
     }
 
     async fn next(&mut self) -> Result<(MessageType, BytesMut), Error> {
@@ -415,6 +422,7 @@ impl Receiver {
             {
                 return Err(Error::Closed);
             }
+            self.heard = Instant::now();
         }
         Ok(())
     }

@@ -4,7 +4,7 @@
 //! var pc = new WindowsPc("Office PC", folder);          // keys and sealed files
 //! pc.Browse(finder);                                    // computers on this network
 //! pc.SetWindow(hwnd); await pc.Prepare();               // Windows Hello, once, to make the key
-//! var session = await pc.Tiptop().Open(address, port, key, prompts, events);   // asks every time
+//! var session = await pc.Open(key, address, port, attempt, prompts, events);   // asks every time
 //! var screen = new RemoteScreen(session, panel, hwnd, …);                      // pictures out, keys in
 //! ```
 #![allow(unsafe_code)]
@@ -36,11 +36,13 @@ use windows::Win32::{
     System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
 };
 
+use tokio::sync::watch;
+
 pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 
 use crate::{
-    Error, PlatformError,
+    Error, PlatformError, SessionEvents, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     peers::Storage,
 };
@@ -73,6 +75,40 @@ pub fn is_plugged_in() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 1
 }
 
+/// Blue, green, red and opacity for each pixel, with the colours already dimmed by the opacity.
+#[derive(uniffi::Record)]
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Reads one of the app's own pictures. Not every Windows can read WebP. `None` if it isn't there.
+#[uniffi::export]
+pub fn read_webp(path: String) -> Option<Bitmap> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let (width, height) = decoder.dimensions();
+    let mut from = vec![0; decoder.output_buffer_size()?];
+    decoder.read_image(&mut from).ok()?;
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for pixel in from.chunks_exact(if decoder.has_alpha() { 4 } else { 3 }) {
+        let alpha = u16::from(*pixel.get(3).unwrap_or(&255));
+        let dimmed = |colour: u8| ((u16::from(colour) * alpha + 127) / 255) as u8;
+        pixels.extend([
+            dimmed(pixel[2]),
+            dimmed(pixel[1]),
+            dimmed(pixel[0]),
+            alpha as u8,
+        ]);
+    }
+    Some(Bitmap {
+        width,
+        height,
+        pixels,
+    })
+}
+
 /// Keeps this PC from sleeping until it is let go. The screen still turns off.
 #[derive(uniffi::Object)]
 pub struct KeepAwake(#[allow(dead_code)] Option<host::Awake>);
@@ -86,7 +122,25 @@ impl KeepAwake {
     }
 }
 
-/// Computers on this network. Returns quickly.
+/// One try to open a computer, for when the person changes their mind.
+#[derive(uniffi::Object)]
+pub struct Attempt(watch::Sender<bool>);
+
+#[uniffi::export]
+impl Attempt {
+    #[allow(clippy::new_without_default)]
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self(watch::Sender::new(false))
+    }
+
+    /// `open` then ends with `Cancelled`. Windows Hello may stay on the screen, but it no longer opens anything.
+    pub fn cancel(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+/// Return quickly.
 #[uniffi::export(foreign)]
 pub trait NearbyEvents: Send + Sync {
     fn found(&self, computers: Vec<Nearby>) -> Result<(), PlatformError>;
@@ -147,6 +201,37 @@ impl WindowsPc {
             return Ok(());
         };
         blocking(move || Ok(key.prepare()?)).await
+    }
+
+    /// Opens a computer, which asks for Windows Hello every time. `host`: the key of one in `Tiptop.hosts()`, which also works
+    /// through the account's relay. Without it, this pairs with the computer at `address`.
+    pub async fn open(
+        &self,
+        host: Option<Vec<u8>>,
+        address: Option<String>,
+        port: u16,
+        attempt: Arc<Attempt>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Session>, Error> {
+        let open = async {
+            match (host, address) {
+                (Some(host), address) => {
+                    let tiptop = &self.tiptop;
+                    tiptop.open_host(host, address, port, prompts, events).await
+                }
+                (None, Some(address)) => {
+                    let tiptop = &self.tiptop;
+                    tiptop.open(address, port, None, prompts, events).await
+                }
+                (None, None) => Err(Error::Away),
+            }
+        };
+        let mut given_up = attempt.0.subscribe();
+        tokio::select! {
+            session = open => session.map(Arc::new),
+            _ = given_up.wait_for(|given_up| *given_up) => Err(Error::Cancelled),
+        }
     }
 
     /// Tells about computers on this network, now and whenever that changes.
@@ -300,4 +385,25 @@ fn next(session: &Session) -> Option<Coming> {
     });
     data.extend(session.read_picture()?);
     Some(Coming { format, data })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_apps_pictures_can_be_read() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/mac/Resources/Devices/"
+        );
+        let picture = super::read_webp(format!("{folder}laptop-slim-sand-08.webp")).unwrap();
+        assert_eq!((picture.width, picture.height), (900, 720));
+        assert_eq!(picture.pixels.len(), 900 * 720 * 4);
+        let (corner, middle) = (
+            &picture.pixels[..4],
+            &picture.pixels[(360 * 900 + 450) * 4..][..4],
+        );
+        assert_eq!(corner, [0; 4], "nothing around the laptop");
+        assert_eq!(middle[3], 255);
+        assert!(super::read_webp("nothing".into()).is_none());
+    }
 }

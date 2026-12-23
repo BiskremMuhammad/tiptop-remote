@@ -96,7 +96,7 @@ impl Inner {
                 }
                 () = sleep_until(answer_by.unwrap_or_else(Instant::now)), if answer_by.is_some() => return Ok(()),
                 _ = looks.tick(), if greeted => {
-                    let is_waiting = self.change(era, |state| Ok(state.is_behind || state.joining.is_some() || state.request.is_some()))?;
+                    let is_waiting = self.change(era, |state| Ok(state.is_behind || state.joining.is_some() || !state.held.is_empty() || state.request.is_some()))?;
                     if is_waiting || looked.elapsed() > LOOK_ANYWAY {
                         looked = Instant::now();
                         self.wake.notify_one();
@@ -214,15 +214,11 @@ impl Inner {
     }
 
     pub(super) async fn fetch_entries(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
-        let mut log = self.log(era)?;
+        let log = self.log(era)?;
         let known = log.entries().len();
-        let new = self.entries(era, (known as u64).checked_sub(1)).await?;
-        if new.is_empty() {
+        let log = self.read_on(era, log).await?;
+        if log.entries().len() == known {
             return Ok(());
-        }
-        // Checked one by one. What was already verified is never replaced.
-        for entry in new {
-            log.append(entry)?;
         }
         if log.device(self.id).is_none() {
             return Err(Fault::NOT_ON_ACCOUNT);
