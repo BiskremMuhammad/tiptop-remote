@@ -55,7 +55,7 @@ impl Browser {
         });
         let mut cancel = DNS_SERVICE_CANCEL::default();
         let request = DNS_SERVICE_BROWSE_REQUEST {
-            Version: DNS_QUERY_REQUEST_VERSION1.0 as u32,
+            Version: DNS_QUERY_REQUEST_VERSION1.0,
             QueryName: SERVICE,
             Anonymous: DNS_SERVICE_BROWSE_REQUEST_0 {
                 pBrowseCallback: Some(on_found),
@@ -231,7 +231,7 @@ impl Announcement {
             }
         }
         DNS_SERVICE_REGISTER_REQUEST {
-            Version: DNS_QUERY_REQUEST_VERSION1.0 as u32,
+            Version: DNS_QUERY_REQUEST_VERSION1.0,
             pServiceInstance: self.instance,
             pRegisterCompletionCallback: Some(done),
             ..Default::default()

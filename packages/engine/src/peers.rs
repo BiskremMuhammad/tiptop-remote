@@ -48,11 +48,15 @@ pub struct Peer {
 impl Peer {
     /// Short public name for its key, advertised on the local network. Never proof of anything.
     pub fn id(&self) -> String {
-        sha256(&[&self.key])[..16]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        id(&self.key)
     }
+}
+
+pub(crate) fn id(key: &[u8]) -> String {
+    sha256(&[key])[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The devices this one trusts, by public key.

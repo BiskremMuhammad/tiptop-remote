@@ -67,9 +67,9 @@ pub fn pair(high: u32, low: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)
 }
 
-/// A decoded picture, in textures that stay the decoder's: draw it before decoding the next.
-pub struct Decoded<'a> {
-    pub planes: &'a [ID3D11ShaderResourceView; 2],
+/// A decoded picture. The decoder draws the next one into the same textures.
+pub struct Decoded {
+    pub planes: [ID3D11ShaderResourceView; 2],
     /// Of the textures.
     pub size: (u32, u32),
 }
@@ -180,7 +180,7 @@ impl Decoder {
     }
 
     /// `None`: it needs more before it can show something.
-    pub fn decode(&mut self, gpu: &Gpu, data: &[u8]) -> Result<Option<Decoded<'_>>> {
+    pub fn decode(&mut self, gpu: &Gpu, data: &[u8]) -> Result<Option<Decoded>> {
         unsafe {
             let buffer = MFCreateMemoryBuffer(data.len() as u32)?;
             let mut place = std::ptr::null_mut();
@@ -212,7 +212,7 @@ impl Decoder {
             let output = self.output.as_mut().expect("chosen when it started");
             output.keep(gpu, &sample)?;
             Ok(output.planes.as_ref().map(|planes| Decoded {
-                planes: &planes.views,
+                planes: planes.views.clone(),
                 size: output.size,
             }))
         }

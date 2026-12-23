@@ -62,7 +62,7 @@ impl Picture {
 impl VideoConfig {
     pub(crate) fn check(self) -> Result<Self, Error> {
         let fits = |side: u32| (1..=16_384).contains(&side);
-        if self.codec == "hevc"
+        if matches!(&*self.codec, "hevc" | "h264")
             && fits(self.width)
             && fits(self.height)
             && !self.parameter_sets.is_empty()

@@ -4,10 +4,9 @@
 use std::{
     ffi::c_void,
     sync::{
-        Mutex, PoisonError,
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, Ordering::Relaxed},
     },
-    time::Duration,
 };
 
 use windows::{
@@ -21,7 +20,10 @@ use windows::{
     core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, Result},
 };
 
-use super::{decode::Decoder, gpu::Gpu};
+use super::{
+    decode::{Decoded, Decoder},
+    gpu::Gpu,
+};
 
 /// `ISwapChainPanelNative` in WinUI 3's `microsoft.ui.xaml.media.dxinterop.h`. The older UWP one has another id.
 const PANEL: GUID = GUID::from_u128(0x63aad0b8_7c24_40ff_85a8_640d944cc325);
@@ -36,9 +38,16 @@ struct PanelMethods {
 pub struct Glass {
     gpu: Gpu,
     chain: IDXGISwapChain1,
-    /// What the app wants, and what the buffers have.
-    wanted: Mutex<Shape>,
-    pub shown: AtomicU32,
+    paint: Mutex<Paint>,
+    shown: AtomicU32,
+}
+
+struct Paint {
+    shape: Shape,
+    /// Made for `shape`.
+    target: Option<ID3D11RenderTargetView>,
+    /// The last picture, for when the window changes and the other screen is still.
+    last: Option<(Decoded, (u32, u32))>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,7 +59,7 @@ pub struct Shape {
     pub scale: f32,
 }
 
-// Its parts may be used from any thread; `connect` alone must run on the app's.
+// Drawing happens under the lock; `connect` alone must run on the app's thread.
 unsafe impl Send for Glass {}
 unsafe impl Sync for Glass {}
 
@@ -85,7 +94,11 @@ impl Glass {
         Ok(Self {
             gpu,
             chain,
-            wanted: Mutex::new(shape),
+            paint: Mutex::new(Paint {
+                shape,
+                target: None,
+                last: None,
+            }),
             shown: AtomicU32::new(0),
         })
     }
@@ -107,74 +120,107 @@ impl Glass {
         }
     }
 
+    /// Pictures shown since the last call.
+    pub fn count(&self) -> u32 {
+        self.shown.swap(0, Relaxed)
+    }
+
     pub fn resize(&self, shape: Shape) {
-        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = shape;
+        let mut paint = self.lock();
+        if paint.shape != shape {
+            paint.shape = shape;
+            paint.target = None;
+            // The next picture tries again.
+            let _ = self.draw(&mut paint);
+        }
     }
 
-    fn wanted(&self) -> Shape {
-        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
+    fn show(&self, picture: Decoded, size: (u32, u32)) -> Result<()> {
+        let mut paint = self.lock();
+        paint.last = Some((picture, size));
+        self.shown.fetch_add(1, Relaxed);
+        self.draw(&mut paint)
+    }
+
+    fn draw(&self, paint: &mut Paint) -> Result<()> {
+        let Some((picture, size)) = &paint.last else {
+            return Ok(());
+        };
+        let shape = paint.shape;
+        if paint.target.is_none() {
+            paint.target = Some(self.buffer(shape)?);
+        }
+        let target = paint.target.as_ref().expect("made above");
+        let place = place(*size, (shape.width, shape.height));
+        self.gpu
+            .show(&picture.planes, picture.size, *size, target, place);
+        // Right away. If two come within one refresh, the newer one wins.
+        unsafe { self.chain.Present(0, DXGI_PRESENT(0)).ok() }
+    }
+
+    fn buffer(&self, shape: Shape) -> Result<ID3D11RenderTargetView> {
+        unsafe {
+            // Nothing may hold the old buffers.
+            self.gpu.context.ClearState();
+            self.gpu.context.Flush();
+            self.chain.ResizeBuffers(
+                0,
+                shape.width.max(1),
+                shape.height.max(1),
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            )?;
+            // The panel measures in the app's pixels, the buffers in the screen's.
+            self.chain
+                .cast::<IDXGISwapChain2>()?
+                .SetMatrixTransform(&DXGI_MATRIX_3X2_F {
+                    _11: 1.0 / shape.scale,
+                    _22: 1.0 / shape.scale,
+                    ..Default::default()
+                })?;
+            self.gpu
+                .target(&self.chain.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Paint> {
+        self.paint.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// What comes next, or why nothing does.
-pub enum Next {
-    Picture {
-        /// Set when the decoder must be set up.
-        format: Option<(String, u32, u32)>,
-        /// Parameter sets in front if there are any, all with start codes.
-        data: Vec<u8>,
-    },
-    /// The window may have changed.
-    Nothing,
-    Over,
+pub struct Coming {
+    /// Codec, width and height, when the decoder must be set up.
+    pub format: Option<(String, u32, u32)>,
+    /// Parameter sets in front when there is a format, all with start codes.
+    pub data: Vec<u8>,
 }
 
-/// Draws until the pictures end. `next` waits a little for one; `restart` asks for a fresh start after the decoder failed.
+/// Shows pictures until `next` says there are no more. `restart` asks for a fresh start after the decoder failed.
 /// Returns an error when this PC can't show them at all.
 pub fn play(
     glass: &Glass,
-    mut next: impl FnMut(Duration) -> Next,
+    mut next: impl FnMut() -> Option<Coming>,
     restart: impl Fn(),
     first: impl Fn((u32, u32)),
 ) -> Result<()> {
     let mut decoder: Option<Decoder> = None;
-    let mut size = (16, 10);
-    let mut buffers: Option<(Shape, ID3D11RenderTargetView)> = None;
-    let mut failures = 0;
-    loop {
-        let (format, data) = match next(Duration::from_millis(50)) {
-            Next::Over => return Ok(()),
-            // Redrawing needs the last picture, which the next one brings. DXGI stretches the old one meanwhile.
-            Next::Nothing => continue,
-            Next::Picture { format, data } => (format, data),
-        };
+    let (mut size, mut announced, mut failures) = ((0, 0), (0, 0), 0);
+    while let Some(Coming { format, data }) = next() {
         if let Some((codec, width, height)) = format {
-            // The old one first: a graphics card may have room for few.
-            decoder = None;
+            // The old one first: a graphics card has room for few.
+            drop(decoder.take());
             decoder = Some(Decoder::new(&glass.gpu, &codec, (width, height))?);
             size = (width, height);
-            first(size);
         }
         let Some(own) = &mut decoder else { continue };
         match own.decode(&glass.gpu, &data) {
             Ok(Some(picture)) => {
                 failures = 0;
-                let wanted = glass.wanted();
-                if buffers.as_ref().is_none_or(|(shape, _)| *shape != wanted) {
-                    buffers = None;
-                    buffers = Some((wanted, buffer(glass, wanted)?));
+                glass.show(picture, size)?;
+                if announced != size {
+                    announced = size;
+                    first(size);
                 }
-                let (shape, target) = buffers.as_ref().expect("made above");
-                glass.gpu.show(
-                    picture.planes,
-                    picture.size,
-                    size,
-                    target,
-                    place(size, (shape.width, shape.height)),
-                );
-                // Right away. If two come within one refresh, the newer one wins.
-                unsafe { glass.chain.Present(0, DXGI_PRESENT(0)).ok()? };
-                glass.shown.fetch_add(1, Relaxed);
             }
             Ok(None) => {}
             Err(error) => {
@@ -187,32 +233,7 @@ pub fn play(
             }
         }
     }
-}
-
-fn buffer(glass: &Glass, shape: Shape) -> Result<ID3D11RenderTargetView> {
-    unsafe {
-        glass.gpu.context.ClearState();
-        glass.gpu.context.Flush();
-        glass.chain.ResizeBuffers(
-            0,
-            shape.width.max(1),
-            shape.height.max(1),
-            DXGI_FORMAT_UNKNOWN,
-            DXGI_SWAP_CHAIN_FLAG(0),
-        )?;
-        // The panel measures in the app's pixels, the buffers in the screen's.
-        glass
-            .chain
-            .cast::<IDXGISwapChain2>()?
-            .SetMatrixTransform(&DXGI_MATRIX_3X2_F {
-                _11: 1.0 / shape.scale,
-                _22: 1.0 / shape.scale,
-                ..Default::default()
-            })?;
-        glass
-            .gpu
-            .target(&glass.chain.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)
-    }
+    Ok(())
 }
 
 /// As big as fits, in the middle: x, y, width, height.
@@ -231,7 +252,7 @@ pub fn place(picture: (u32, u32), room: (u32, u32)) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use super::*;
     use crate::video::Encoder;
@@ -317,7 +338,7 @@ mod tests {
                 .unwrap()
                 .expect("the decoder must show each picture at once");
             gpu.show(
-                decoded.planes,
+                &decoded.planes,
                 decoded.size,
                 size,
                 &shown,

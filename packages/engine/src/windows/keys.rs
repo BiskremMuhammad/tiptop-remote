@@ -467,6 +467,12 @@ impl SigningKey for ViewerKey {
         let why = match reason {
             SignReason::Open { device } => format!("Open {device}"),
             SignReason::Pair { device } => format!("Pair with {device}"),
+            SignReason::StartAccount => "Start your account with this PC".into(),
+            SignReason::AddDevice { device } => format!("Add {device} to your account"),
+            SignReason::RemoveDevice { device } => format!("Remove {device} from your account"),
+            SignReason::NewRecoveryCode => "Make a new recovery code".into(),
+            SignReason::Recover => "Make this your only device".into(),
+            SignReason::DeleteAccount => "Delete your account".into(),
             SignReason::Unattended => {
                 return Err(failed_because("The viewer key never signs unattended"));
             }

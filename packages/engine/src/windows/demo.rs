@@ -1,0 +1,226 @@
+//! Three computers that don't exist, for looking at every screen of the app on one PC, and for its tests.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use p256::ecdsa::{Signature, SigningKey as Secret, signature::Signer};
+use tokio::net::TcpListener;
+use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
+
+use super::{capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media};
+use crate::{
+    Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer,
+    PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
+    bindings::{Tiptop, runtime},
+    message::{Button, Key, Pointer, Scroll},
+    peers::Storage,
+    session::HostInput,
+};
+
+pub struct Demo(Vec<Nearby>);
+
+impl Demo {
+    pub fn nearby(&self) -> Vec<Nearby> {
+        self.0.clone()
+    }
+
+    pub fn start(uses_pin: bool) -> Result<(Arc<Tiptop>, Self), Error> {
+        let (me, mine) = (SoftKey::new(!uses_pin)?, SoftKey::new(true)?);
+        let storage = Arc::new(Memory::default());
+        PinStore::open(storage.clone())?.set("246810")?;
+        let same_pin = Arc::new(Memory::default());
+        if let Some(record) = storage.load("pin".into())? {
+            same_pin.save("pin".into(), record)?;
+        }
+        let trusted = Arc::new(PeerStore::devices(Arc::new(Memory::default()))?);
+        trusted.trust(
+            &me.public_key()?,
+            "This PC".into(),
+            Some(mine.public_key()?),
+            None,
+        )?;
+        let known = PeerStore::hosts(storage.clone())?;
+
+        let runtime = runtime()?;
+        let mut nearby = Vec::new();
+        for (name, look, is_paired) in [
+            ("MacBook Air", "laptop-slim", true),
+            ("Studio Mac", "desktop-studio", true),
+            ("Tower PC", "tower-classic", false),
+        ] {
+            let key = SoftKey::new(true)?;
+            let public = key.public_key()?;
+            if is_paired {
+                known.trust(&public, name.into(), None, Some(look.into()))?;
+            }
+            let authenticator = Arc::new(HostAuthenticator {
+                key,
+                name: name.into(),
+                look: Some(look.into()),
+                devices: trusted.clone(),
+                pin: Arc::new(PinStore::open(same_pin.clone())?),
+                prompts: Arc::new(AlwaysYes),
+                timeout: OPEN_TIMEOUT,
+            });
+            let listener = runtime
+                .block_on(TcpListener::bind(("127.0.0.1", 0)))
+                .map_err(|error| super::failed("The demo can't listen", error))?;
+            nearby.push(Nearby {
+                id: crate::peers::id(&public),
+                name: name.into(),
+                look: Some(look.into()),
+                address: "127.0.0.1".into(),
+                port: listener.local_addr().map_or(0, |address| address.port()),
+            });
+            runtime.spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let authenticator = authenticator.clone();
+                    tokio::spawn(async move {
+                        if let Ok(opened) = authenticator.authenticate(stream).await {
+                            let _ = show_bands(opened).await;
+                        }
+                    });
+                }
+            });
+        }
+        let tiptop = Tiptop::new("This PC".into(), me, mine, storage)?;
+        Ok((Arc::new(tiptop), Self(nearby)))
+    }
+}
+
+/// Slow warm bands, enough to see that the picture is alive.
+async fn show_bands(opened: Opened) -> windows::core::Result<()> {
+    const SIZE: (u32, u32) = (1600, 1000);
+    start_media()?;
+    let session = HostSession::new(opened);
+    let gpu = Arc::new(Gpu::new(None)?);
+    let encoder = ScreenEncoder::new(gpu.clone(), "h264");
+    let Ok(video) = VideoSender::start(encoder, session.sender()) else {
+        return Ok(());
+    };
+    let video = Arc::new(video);
+    let weak = Arc::downgrade(&video);
+    let painter = std::thread::spawn(move || -> windows::core::Result<()> {
+        let pool = Arc::default();
+        let screen = gpu.texture(SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+        let mut time = 0.0f32;
+        while let Some(video) = weak.upgrade() {
+            let pixels: Vec<u32> = (0..SIZE.1)
+                .flat_map(|y| {
+                    let wave = 0.5 + 0.5 * (y as f32 / 160.0 + time).sin();
+                    let part = |base: f32, more: f32| (base + more * wave) as u32;
+                    let colour = part(40.0, 130.0) << 16 | part(24.0, 70.0) << 8 | part(18.0, 40.0);
+                    std::iter::repeat_n(colour | 0xFF00_0000, SIZE.0 as usize)
+                })
+                .collect();
+            unsafe {
+                gpu.context.UpdateSubresource(
+                    &screen,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    SIZE.0 * 4,
+                    0,
+                )
+            };
+            video.submit(copy(&gpu, &screen, &pool)?);
+            time += 0.04;
+            std::thread::sleep(Duration::from_millis(33));
+        }
+        Ok(())
+    });
+    session.run(&video, &mut Ignored).await;
+    drop(video);
+    let _ = tokio::task::spawn_blocking(move || painter.join()).await;
+    Ok(())
+}
+
+struct Ignored;
+
+impl HostInput for Ignored {
+    fn pointer(&mut self, _: Pointer) {}
+    fn button(&mut self, _: Button) {}
+    fn scroll(&mut self, _: Scroll) {}
+    fn key(&mut self, _: Key) {}
+    fn release_all(&mut self) {}
+    fn clipboard(&mut self, _: String) {}
+}
+
+struct AlwaysYes;
+
+#[async_trait::async_trait]
+impl HostPrompts for AlwaysYes {
+    async fn approve(&self, _: String, _: String) -> Result<PairingAnswer, PlatformError> {
+        Ok(PairingAnswer::Allow)
+    }
+}
+
+pub struct SoftKey {
+    key: Secret,
+    says_yes: bool,
+}
+
+impl SoftKey {
+    pub fn new(says_yes: bool) -> Result<Arc<Self>, Error> {
+        loop {
+            let mut bytes = [0; 32];
+            getrandom::fill(&mut bytes)
+                .map_err(|error| super::failed("No random numbers", error))?;
+            if let Ok(key) = Secret::from_slice(&bytes) {
+                return Ok(Arc::new(Self { key, says_yes }));
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl SigningKey for SoftKey {
+    fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
+        Ok(self
+            .key
+            .verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .to_vec())
+    }
+
+    async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
+        // Long enough to see the Windows Hello step.
+        if reason != SignReason::Unattended {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if !self.says_yes {
+            return Err(PlatformError::Cancelled);
+        }
+        let signature: Signature = self.key.sign(&message);
+        Ok(signature.to_bytes().to_vec())
+    }
+}
+
+#[derive(Default)]
+pub struct Memory(Mutex<Vec<(String, Vec<u8>)>>);
+
+impl Storage for Memory {
+    fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
+        let files = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(files
+            .iter()
+            .find(|file| file.0 == name)
+            .map(|file| file.1.clone()))
+    }
+
+    fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
+        let mut files = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.retain(|file| file.0 != name);
+        files.push((name, bytes));
+        Ok(())
+    }
+}

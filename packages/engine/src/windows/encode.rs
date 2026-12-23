@@ -325,6 +325,7 @@ impl Running {
     }
 
     /// `false` when the encoder said nothing for too long.
+    #[allow(non_upper_case_globals)]
     unsafe fn wait(&mut self, done: impl Fn(&Self) -> bool) -> Result<bool> {
         let start = Instant::now();
         while !done(self) {

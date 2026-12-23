@@ -27,13 +27,15 @@ const MODIFIERS: [(u8, u16, u16); 4] = [
     (modifier::COMMAND, 0xE3, 0xE7),
 ];
 
+type Post = Box<dyn Fn(&[INPUT]) + Send>;
+
 pub struct Injector {
     keys: BTreeSet<u16>,
     buttons: BTreeSet<u8>,
     rest: (f64, f64),
     clipboard: Box<dyn Fn(String) + Send>,
     /// Where events go. Tests look at them instead.
-    post: Box<dyn Fn(&[INPUT]) + Send>,
+    post: Post,
 }
 
 impl Injector {

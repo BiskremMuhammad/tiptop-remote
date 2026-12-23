@@ -19,14 +19,14 @@
 //! }
 //! ```
 
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
     AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, OPEN_TIMEOUT, Peer,
-    PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, ViewerAuthenticator,
-    ViewerPrompts, ViewerSession,
+    PeerStore, Picture, PinStore, RelayStream, SessionEvents, SigningKey, Storage,
+    ViewerAuthenticator, ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     tcp,
 };
@@ -41,7 +41,7 @@ static RUNTIME: LazyLock<Result<Runtime, String>> = LazyLock::new(|| {
         .map_err(|error| error.to_string())
 });
 
-fn runtime() -> Result<&'static Handle, Error> {
+pub(crate) fn runtime() -> Result<&'static Handle, Error> {
     RUNTIME
         .as_ref()
         .map(Runtime::handle)
@@ -67,16 +67,44 @@ async fn run<T: Send + 'static>(
     })
 }
 
+/// Work that waits for the person or the disk, away from the threads the network needs.
+#[cfg(windows)]
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    run(async move {
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|error| Error::Platform {
+                why: error.to_string(),
+            })?
+    })
+    .await
+}
+
+/// Gets devices that come through the relay.
+type Door = dyn Fn(RelayStream) + Send + Sync;
+
 /// This device. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct Tiptop {
-    name: String,
+    pub(crate) name: String,
     key: Arc<dyn SigningKey>,
-    device_key: Arc<dyn SigningKey>,
+    pub(crate) device_key: Arc<dyn SigningKey>,
     storage: Arc<dyn Storage>,
     hosts: Arc<PeerStore>,
-    devices: Arc<PeerStore>,
-    pin: Arc<PinStore>,
+    pub(crate) devices: Arc<PeerStore>,
+    pub(crate) pin: Arc<PinStore>,
+    /// Empty on a device that can't be opened.
+    door: Arc<OnceLock<Box<Door>>>,
+}
+
+#[cfg(windows)]
+impl Tiptop {
+    /// Another of the owner's devices is at the door, through the relay. Only the first call counts.
+    pub(crate) fn on_call(&self, door: impl Fn(RelayStream) + Send + Sync + 'static) {
+        let _ = self.door.set(Box::new(door));
+    }
 }
 
 #[uniffi::export]
@@ -97,6 +125,7 @@ impl Tiptop {
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
             storage,
+            door: Arc::default(),
         })
     }
 
@@ -111,6 +140,7 @@ impl Tiptop {
         events: Arc<dyn AccountEvents>,
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
+        let door = self.door.clone();
         let account = AccountService::new(AccountSetup {
             server,
             name: self.name.clone(),
@@ -122,7 +152,11 @@ impl Tiptop {
             hosts: self.hosts.clone(),
             devices: self.devices.clone(),
             events,
-            called: Arc::new(|_| {}),
+            called: Arc::new(move |stream| {
+                if let Some(open) = door.get() {
+                    open(stream);
+                }
+            }),
         })?;
         Ok(Arc::new(account))
     }
@@ -200,6 +234,8 @@ pub struct PictureInfo {
 /// HEVC, with start codes (Annex B).
 #[derive(uniffi::Record)]
 pub struct PictureFormat {
+    /// `hevc` or `h264`.
+    pub codec: String,
     pub width: u32,
     pub height: u32,
     /// VPS, SPS and PPS: Android's `csd-0`.
@@ -228,6 +264,7 @@ impl Session {
             size: picture.data.len() as u32,
             is_keyframe: picture.is_keyframe,
             format: picture.config.as_ref().map(|config| PictureFormat {
+                codec: config.codec.clone(),
                 width: config.width,
                 height: config.height,
                 parameter_sets: config.annex_b(),
