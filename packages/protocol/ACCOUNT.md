@@ -109,10 +109,10 @@ A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. T
 
 **Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
 
-**Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. It is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
+**Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. `/relay?to=` is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
 
 Both WebSockets are pinged, and end when nothing comes back.
 
-The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. An account holds 1,000 entries; after that only `remove` works. Not the email address, not the name of the person, nothing about sessions.
+The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. Not the email address, not the name of the person, nothing about sessions. An account holds 1,000 entries; after that only `remove` works.
 
 `test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, and is never on in production.

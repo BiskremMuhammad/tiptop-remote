@@ -1,4 +1,4 @@
-use std::{env, net::SocketAddr, path::Path, process::ExitCode};
+use std::{env, io::IsTerminal, net::SocketAddr, path::Path, process::ExitCode};
 use tiptop_server::{Config, Store, database, serve};
 use tokio::{net::TcpListener, signal::ctrl_c};
 
@@ -9,7 +9,10 @@ tiptop-server --backup <file>   copy the database to a new file, also while the 
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt().with_target(false).init();
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
     let arguments: Vec<String> = env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {

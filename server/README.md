@@ -7,7 +7,7 @@ One program, one SQLite file, one process.
 ## Try it
 
 ```bash
-TIPTOP_HOST=127.0.0.1,localhost cargo run -p tiptop-server -- --test-provider
+TIPTOP_HOST=127.0.0.1,localhost TIPTOP_DATABASE=/tmp/tiptop-test.db cargo run -p tiptop-server -- --test-provider
 ```
 
 It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
@@ -48,7 +48,7 @@ The relay can use a lot of traffic: a screen is some megabits per second, and it
 tiptop-server --backup /somewhere/tiptop-2026-01-31.db
 ```
 
-This is safe while the server runs. Copying the file yourself is only safe while it is stopped.
+Run it with the server's `TIPTOP_DATABASE`. It is safe while the server runs; copying the file yourself is only safe while it is stopped. With Docker: `docker exec <container> /tiptop-server --backup /data/copy.db`.
 
 Restore by putting the copy in place of `TIPTOP_DATABASE` with the server stopped. Use the newest one: devices remember every change they have seen, and a device that saw one the copy doesn't have can't change the list any more.
 
