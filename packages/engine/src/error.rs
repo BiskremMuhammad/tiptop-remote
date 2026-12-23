@@ -33,6 +33,9 @@ pub enum EngineError {
     PinDiffers,
     #[error("the other device refused: {reason:?}")]
     Denied { reason: DenialReason },
+    /// It only sends video that this device can't show.
+    #[error("Tiptop on that computer needs an update")]
+    NeedsUpdate,
     #[error("took too long")]
     TimedOut,
     #[error("cancelled")]

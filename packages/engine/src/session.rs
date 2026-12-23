@@ -1,6 +1,10 @@
 //! What happens after a device was opened.
 
-use std::{pin::pin, sync::Arc, time::Duration};
+use std::{
+    pin::pin,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
@@ -10,9 +14,10 @@ use crate::{
     error::{Error, PlatformError},
     message::{
         Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, VideoAck, VideoConfig,
+        VideoRequest,
     },
     peers::{Peer, PeerStore},
-    video::{Picture, Pictures, VideoSender},
+    video::{H264, HEVC, Picture, Pictures, VideoSender},
 };
 
 const PING_EVERY: Duration = Duration::from_secs(1);
@@ -36,35 +41,54 @@ pub struct ViewerSession {
     pub host: Peer,
     sender: Sender,
     pictures: Arc<Pictures>,
+    problem: Arc<OnceLock<Error>>,
 }
 
 impl ViewerSession {
-    /// Must run inside a tokio runtime.
+    /// For an app that can show every codec. Must run inside a tokio runtime.
     pub fn start(opened: Opened, events: Arc<dyn SessionEvents>) -> Self {
+        Self::showing(opened, vec![HEVC.into(), H264.into()], events)
+    }
+
+    /// `codecs`: what the app can show, best first. [`H264`] always belongs on it, because not every computer can make another.
+    pub fn showing(opened: Opened, codecs: Vec<String>, events: Arc<dyn SessionEvents>) -> Self {
         let Opened {
             channel,
             peer,
             trusted,
         } = opened;
         let key = peer.key.clone();
-        let pictures = Arc::new(Pictures::new(channel.sender.clone()));
+        // Hosts send HEVC unless told otherwise. This goes out before anything else.
+        if !codecs.iter().any(|codec| codec == HEVC) {
+            let codecs = codecs.clone();
+            let _ = (channel.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs });
+        }
+        let pictures = Arc::new(Pictures::new(channel.sender.clone(), codecs));
+        let problem = Arc::new(OnceLock::new());
         let session = Self {
             host: peer,
             sender: channel.sender.clone(),
             pictures: pictures.clone(),
+            problem: problem.clone(),
         };
         tokio::spawn(async move {
-            tokio::select! {
-                _ = read(channel.receiver, &channel.sender, &pictures, &*events) => {}
-                () = trusted.removal(&key) => {}
-            }
+            let why = tokio::select! {
+                why = read(channel.receiver, &channel.sender, &pictures, &*events) => why,
+                () = trusted.removal(&key) => Error::HostChanged,
+            };
             channel.sender.close();
+            let _ = problem.set(why);
             // Already over means that this side left.
             if pictures.end() {
                 let _ = events.ended();
             }
         });
         session
+    }
+
+    /// Why it ended, or `None` while it is open. Usually `Closed`.
+    pub fn problem(&self) -> Option<Error> {
+        self.problem.get().cloned()
     }
 
     /// The next picture in order, waiting for it if needed. `None` when the session is over. One caller at a time.
@@ -138,6 +162,16 @@ async fn read(
     sender: &Sender,
     pictures: &Pictures,
     events: &dyn SessionEvents,
+) -> Error {
+    let result = keep_reading(&mut receiver, sender, pictures, events).await;
+    result.err().unwrap_or(Error::Closed)
+}
+
+async fn keep_reading(
+    receiver: &mut Receiver,
+    sender: &Sender,
+    pictures: &Pictures,
+    events: &dyn SessionEvents,
 ) -> Result<(), Error> {
     let started = Instant::now();
     let mut ticks = interval(PING_EVERY);
@@ -150,6 +184,9 @@ async fn read(
             _ = ticks.tick() => {
                 if receiver.heard().max(busy).elapsed() > SILENCE {
                     return Err(Error::TimedOut);
+                }
+                if pictures.is_useless() {
+                    return Err(Error::NeedsUpdate);
                 }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
                 continue;
@@ -277,6 +314,7 @@ fn apply<P: Send + Sync + 'static>(
     match kind {
         MessageType::VideoAck => video.confirm(decode::<VideoAck>(payload)?.sequence),
         MessageType::KeyframeRequest => video.request_keyframe(),
+        MessageType::VideoRequest => video.request(decode::<VideoRequest>(payload)?.codecs),
         MessageType::Pointer => {
             input.pointer(decode::<Pointer>(payload)?.bounded().ok_or_else(outside)?)
         }

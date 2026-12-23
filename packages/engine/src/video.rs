@@ -3,10 +3,11 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use bytes::{Buf, BytesMut};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 use crate::{
     channel::{Sender, start_frame},
@@ -16,13 +17,21 @@ use crate::{
 
 /// Unconfirmed pictures a host may have on the way.
 pub const WINDOW: usize = 3;
+/// The usual one: it looks better at the same size.
+pub const HEVC: &str = "hevc";
+/// Every device can make and show it, up to 4096 x 2304.
+pub const H264: &str = "h264";
+/// How long pictures in the wrong codec may still come after asking for another one.
+const SWITCH: Duration = Duration::from_secs(5);
+/// Nobody knows more codecs than this.
+const CODECS: usize = 8;
 
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
 // MARK: Viewer
 
-/// One encoded picture, ready for a decoder: HEVC with start codes (Annex B).
+/// One encoded picture, ready for a decoder: HEVC or H.264 with start codes (Annex B).
 pub struct Picture {
     pub sequence: u32,
     pub is_keyframe: bool,
@@ -62,7 +71,7 @@ impl Picture {
 impl VideoConfig {
     pub(crate) fn check(self) -> Result<Self, Error> {
         let fits = |side: u32| (1..=16_384).contains(&side);
-        if self.codec == "hevc"
+        if matches!(self.codec.as_str(), HEVC | H264)
             && fits(self.width)
             && fits(self.height)
             && !self.parameter_sets.is_empty()
@@ -74,7 +83,7 @@ impl VideoConfig {
         }
     }
 
-    /// The parameter sets with start codes: Android's `csd-0`.
+    /// The parameter sets with start codes. For HEVC this is Android's `csd-0`.
     pub fn annex_b(&self) -> Vec<u8> {
         self.parameter_sets
             .iter()
@@ -89,6 +98,8 @@ impl VideoConfig {
 /// A picture is confirmed when it is taken, so a slow decoder makes the host send fewer instead of adding delay.
 pub(crate) struct Pictures {
     sender: Sender,
+    /// What the app can show.
+    codecs: Vec<String>,
     state: Mutex<Waiting>,
     arrived: Notify,
     taken: Notify,
@@ -96,8 +107,10 @@ pub(crate) struct Pictures {
 
 struct Waiting {
     pictures: VecDeque<Picture>,
-    /// Sent just before each keyframe.
+    /// Sent just before each keyframe. `None` also while it is one the app can't show.
     config: Option<VideoConfig>,
+    /// Since when there has been nothing but pictures the app can't show.
+    useless_since: Option<Instant>,
     /// What the decoder was last set up with.
     current: Option<VideoConfig>,
     /// Nothing can be decoded until one arrives.
@@ -107,10 +120,11 @@ struct Waiting {
 }
 
 impl Pictures {
-    pub fn new(sender: Sender) -> Self {
+    pub fn new(sender: Sender, codecs: Vec<String>) -> Self {
         let state = Waiting {
             pictures: VecDeque::new(),
             config: None,
+            useless_since: None,
             current: None,
             needs_keyframe: true,
             asked: false,
@@ -118,6 +132,7 @@ impl Pictures {
         };
         Self {
             sender,
+            codecs,
             state: Mutex::new(state),
             arrived: Notify::new(),
             taken: Notify::new(),
@@ -125,7 +140,22 @@ impl Pictures {
     }
 
     pub fn configure(&self, config: VideoConfig) {
-        self.lock().config = Some(config);
+        let mut state = self.lock();
+        if self.codecs.contains(&config.codec) {
+            state.config = Some(config);
+            state.useless_since = None;
+        } else {
+            state.config = None;
+            state.needs_keyframe = true;
+            state.useless_since.get_or_insert_with(Instant::now);
+        }
+    }
+
+    /// The host was asked for another codec and doesn't care, because it is too old to know the question.
+    pub fn is_useless(&self) -> bool {
+        self.lock()
+            .useless_since
+            .is_some_and(|since| since.elapsed() > SWITCH)
     }
 
     /// Waits only if the host ignores the window, which pushes back on it through the network.
@@ -145,7 +175,7 @@ impl Pictures {
                     picture.config = state.config.clone();
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
-                    if !state.asked {
+                    if !state.asked && state.useless_since.is_none() {
                         state.asked = true;
                         self.ask();
                     }
@@ -231,6 +261,10 @@ pub trait Encoder: Send + 'static {
     /// A captured screen, such as a texture handle. Dropping it gives it back.
     type Picture: Send + Sync + 'static;
 
+    /// Whether this computer can make `codec`, [`HEVC`] or [`H264`]. If so, it uses it from the next picture on, which will be a
+    /// keyframe. Pictures bigger than 4096 x 2304 are scaled down for H.264. Called on the same thread as `encode`.
+    fn use_codec(&mut self, codec: &str) -> bool;
+
     /// Always called on the same thread. `None`: the encoder dropped it.
     fn encode(&mut self, picture: &Self::Picture, keyframe: bool) -> Option<EncodedPicture>;
 }
@@ -254,6 +288,8 @@ struct Desk<P> {
 }
 
 struct Slot<P> {
+    /// What the viewer asked for, until the encoder's thread sees it.
+    codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
     latest_is_sent: bool,
     needs_keyframe: bool,
@@ -265,6 +301,7 @@ struct Slot<P> {
 impl<P: Send + Sync + 'static> VideoSender<P> {
     pub fn start(encoder: impl Encoder<Picture = P>, sender: Sender) -> std::io::Result<Self> {
         let slot = Slot {
+            codecs: None,
             latest: None,
             latest_is_sent: true,
             needs_keyframe: true,
@@ -298,10 +335,12 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
 
     /// The screen may be still, so this sends the last picture again.
     pub(crate) fn request_keyframe(&self) {
-        self.0.change(|slot| {
-            slot.needs_keyframe = true;
-            slot.latest_is_sent = false;
-        });
+        self.0.change(Slot::start_over);
+    }
+
+    /// Uses the first of these that this computer can make. If there is none, the session ends.
+    pub(crate) fn request(&self, codecs: Vec<String>) {
+        self.0.change(|slot| slot.codecs = Some(codecs));
     }
 }
 
@@ -312,6 +351,18 @@ impl<P> Drop for VideoSender<P> {
             slot.latest = None;
         });
     }
+}
+
+impl<P> Slot<P> {
+    fn start_over(&mut self) {
+        self.needs_keyframe = true;
+        self.latest_is_sent = self.latest.is_none();
+    }
+}
+
+enum Work<P> {
+    Use(Vec<String>),
+    Encode(Arc<P>, u32, bool),
 }
 
 impl<P> Desk<P> {
@@ -325,7 +376,18 @@ impl<P> Desk<P> {
     }
 
     fn work(&self, mut encoder: impl Encoder<Picture = P>, sender: &Sender) {
-        while let Some((picture, sequence, keyframe)) = self.next() {
+        while let Some(work) = self.next() {
+            let (picture, sequence, keyframe) = match work {
+                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe),
+                Work::Use(codecs) => {
+                    let mut wanted = codecs.iter().take(CODECS);
+                    if !wanted.any(|codec| encoder.use_codec(codec)) {
+                        return sender.close();
+                    }
+                    self.lock().start_over();
+                    continue;
+                }
+            };
             match encoder.encode(&picture, keyframe) {
                 Some(encoded) => {
                     if encoded.is_keyframe {
@@ -347,21 +409,27 @@ impl<P> Desk<P> {
     }
 
     /// Waits until there is a new picture and room for it.
-    fn next(&self) -> Option<(Arc<P>, u32, bool)> {
+    fn next(&self) -> Option<Work<P>> {
         let mut slot = self
             .changed
             .wait_while(self.lock(), |slot| {
-                !slot.over && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW)
+                !slot.over
+                    && slot.codecs.is_none()
+                    && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW)
             })
             .unwrap_or_else(PoisonError::into_inner);
         if slot.over {
             return None;
+        }
+        if let Some(codecs) = slot.codecs.take() {
+            return Some(Work::Use(codecs));
         }
         let picture = slot.latest.clone()?;
         slot.sequence = slot.sequence.wrapping_add(1);
         let sequence = slot.sequence;
         slot.unconfirmed.push(sequence);
         slot.latest_is_sent = true;
-        Some((picture, sequence, std::mem::take(&mut slot.needs_keyframe)))
+        let keyframe = std::mem::take(&mut slot.needs_keyframe);
+        Some(Work::Encode(picture, sequence, keyframe))
     }
 }

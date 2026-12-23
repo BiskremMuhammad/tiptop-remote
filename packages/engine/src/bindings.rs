@@ -37,9 +37,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::{
-    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, OPEN_TIMEOUT, Peer,
-    PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator,
-    ViewerPrompts, ViewerSession,
+    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, OPEN_TIMEOUT,
+    Peer, PeerStore, Picture, PinStore, SessionEvents, SigningKey, Storage, Stream,
+    ViewerAuthenticator, ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     reach,
 };
@@ -90,6 +90,7 @@ pub struct Tiptop {
     hosts: Arc<PeerStore>,
     devices: Arc<PeerStore>,
     pin: Arc<PinStore>,
+    codecs: Mutex<Vec<String>>,
     /// The one the app holds.
     account: Mutex<Weak<AccountService>>,
 }
@@ -111,6 +112,7 @@ impl Tiptop {
             hosts: Arc::new(PeerStore::hosts(storage.clone())?),
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
+            codecs: Mutex::new(vec![HEVC.into(), H264.into()]),
             account: Mutex::default(),
             storage,
         })
@@ -142,6 +144,12 @@ impl Tiptop {
         })?);
         *self.account.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&account);
         Ok(account)
+    }
+
+    /// What this device can show, best first: `hevc`, `h264` or both, which is what it starts with. Every computer can make
+    /// `h264`, so it always belongs on the list. Counts for sessions opened afterwards.
+    pub fn set_codecs(&self, codecs: Vec<String>) {
+        *self.codecs.lock().unwrap_or_else(PoisonError::into_inner) = codecs;
     }
 
     /// The computers this device may open: paired by hand, or on the account.
@@ -225,12 +233,14 @@ impl Tiptop {
             prompts,
             timeout: OPEN_TIMEOUT,
         };
+        let codecs = self.codecs.lock();
+        let codecs = codecs.unwrap_or_else(PoisonError::into_inner).clone();
         run(async move {
             let opened = authenticator
                 .authenticate(way.await?, expected.as_deref())
                 .await?;
             Ok(Session {
-                inner: ViewerSession::start(opened, events),
+                inner: ViewerSession::showing(opened, codecs, events),
                 current: Mutex::default(),
             })
         })
@@ -248,12 +258,14 @@ pub struct PictureInfo {
     pub format: Option<PictureFormat>,
 }
 
-/// HEVC, with start codes (Annex B).
+/// With start codes (Annex B).
 #[derive(uniffi::Record)]
 pub struct PictureFormat {
+    /// `hevc` or `h264`.
+    pub codec: String,
     pub width: u32,
     pub height: u32,
-    /// VPS, SPS and PPS: Android's `csd-0`.
+    /// VPS, SPS and PPS for `hevc`, which is Android's `csd-0`. SPS and PPS for `h264`, which Android also takes in one piece.
     pub parameter_sets: Vec<u8>,
 }
 
@@ -271,6 +283,11 @@ impl Session {
         self.inner.host.clone()
     }
 
+    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`.
+    pub fn problem(&self) -> Option<Error> {
+        self.inner.problem()
+    }
+
     /// Waits for the next picture and blocks the thread meanwhile, so call it on the decoder's own thread, once the decoder
     /// has room. Skipping `read_picture` skips that picture. `None`: the session is over.
     pub fn next_picture(&self) -> Option<PictureInfo> {
@@ -279,6 +296,7 @@ impl Session {
             size: picture.data.len() as u32,
             is_keyframe: picture.is_keyframe,
             format: picture.config.as_ref().map(|config| PictureFormat {
+                codec: config.codec.clone(),
                 width: config.width,
                 height: config.height,
                 parameter_sets: config.annex_b(),

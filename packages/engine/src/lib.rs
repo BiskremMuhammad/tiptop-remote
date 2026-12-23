@@ -49,7 +49,7 @@ pub use peers::{Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
-pub use video::{EncodedPicture, Encoder, Picture, VideoSender};
+pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
 
 use std::{sync::Arc, time::Duration};
