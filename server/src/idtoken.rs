@@ -16,6 +16,7 @@ const USABLE: Duration = Duration::from_secs(24 * 60 * 60);
 const ASK_AGAIN: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: u64 = 256 * 1024;
 
+const ALGORITHMS: [Algorithm; 2] = [Algorithm::RS256, Algorithm::ES256];
 const REFUSED: Fail = Fail::SIGN_IN;
 const UNREACHABLE: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "provider");
 
@@ -44,7 +45,6 @@ struct Claims {
 impl Provider {
     pub fn new(config: ProviderConfig) -> Self {
         let mut validation = Validation::new(Algorithm::RS256);
-        validation.algorithms = vec![Algorithm::RS256, Algorithm::ES256];
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.set_issuer(&config.issuers);
         validation.set_audience(&config.audiences);
@@ -70,11 +70,16 @@ impl Provider {
     /// The provider's own, unchanging id for this person.
     pub async fn subject(&self, token: &str, nonce: &str) -> Result<String> {
         let header = decode_header(token).map_err(|_| REFUSED)?;
-        if !self.validation.algorithms.contains(&header.alg) {
+        if !ALGORITHMS.contains(&header.alg) {
             return Err(REFUSED);
         }
         let key = self.key(&header.kid.ok_or(REFUSED)?).await?;
-        let claims = decode::<Claims>(token, &key, &self.validation)
+        // The library wants a list that fits the key, not every algorithm we allow. A key of another kind fails.
+        let validation = Validation {
+            algorithms: vec![header.alg],
+            ..self.validation.clone()
+        };
+        let claims = decode::<Claims>(token, &key, &validation)
             .map_err(|_| REFUSED)?
             .claims;
         let right = claims.nonce == nonce && !claims.sub.is_empty() && claims.sub.len() <= 255;
@@ -114,6 +119,9 @@ impl Provider {
         let (http, url) = (self.http.clone(), self.config.keys_url.clone());
         let get = move || {
             let mut answer = http.get(&url).call().map_err(|error| error.to_string())?;
+            if answer.status() != StatusCode::OK {
+                return Err(format!("status {}", answer.status()));
+            }
             let body = answer
                 .body_mut()
                 .with_config()
