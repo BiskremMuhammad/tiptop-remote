@@ -37,6 +37,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 switch type {
                 case .videoAck: sender?.confirm(try decode(payload, VideoAck.self).sequence)
                 case .keyframeRequest: sender?.requestKeyframe()
+                case .videoRequest: try sender?.use(try decode(payload))
                 case .pointer: input.move(try decode(payload))
                 case .button: input.press(try decode(payload))
                 case .scroll: input.scroll(try decode(payload))
