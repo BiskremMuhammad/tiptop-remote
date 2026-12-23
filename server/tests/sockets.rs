@@ -438,20 +438,22 @@ async fn forgotten_sign_ins_go_and_lists_stay() {
     let database = server.stop().await;
     // It cleans when it starts, and every minute after.
     let server = Server::start_with(|config| config.database = database).await;
-    for _ in 0..100 {
-        if waiting.ask_token(&server).await.0 == 401 {
+    let db = rusqlite::Connection::open(&server.database).unwrap();
+    let accounts = || -> i64 {
+        db.query_row("SELECT count(*) FROM accounts", [], |row| row.get(0))
+            .unwrap()
+    };
+    for _ in 0..1000 {
+        if accounts() == 1 {
             break;
         }
         sleep(Duration::from_millis(5)).await;
     }
+    assert_eq!(accounts(), 1);
     assert_eq!(waiting.ask_token(&server).await.0, 401);
     assert_eq!(nobody.ask_token(&server).await.0, 401);
     assert_eq!(phone.ask_token(&server).await.1["state"], "active");
-    let db = rusqlite::Connection::open(&server.database).unwrap();
-    let accounts: i64 = db
-        .query_row("SELECT count(*) FROM accounts", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(accounts, 1);
+    assert_eq!(pc.ask_token(&server).await.1["state"], "active");
 }
 
 #[tokio::test]
