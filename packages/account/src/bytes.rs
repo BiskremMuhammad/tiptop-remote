@@ -31,7 +31,7 @@ impl FromStr for Id {
         };
         let digits: &[u8; 32] = text.as_bytes().try_into().map_err(|_| NotAnId)?;
         let mut id = [0; 16];
-        for (byte, pair) in id.iter_mut().zip(digits.chunks_exact(2)) {
+        for (byte, pair) in id.iter_mut().zip(digits.as_chunks::<2>().0) {
             *byte = digit(pair[0])? << 4 | digit(pair[1])?;
         }
         Ok(Id(id))
