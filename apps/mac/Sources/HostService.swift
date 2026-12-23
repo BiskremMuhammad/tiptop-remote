@@ -127,7 +127,8 @@ final class HostService {
     private func answer(_ connection: NWConnection) async {
         let stream = NetworkStream(connection)
         guard (try? await stream.start()) != nil else { return }
-        await welcome(stream, from: if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" })
+        let address = if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" }
+        await welcome(stream, from: address)
     }
 
     /// Someone is at the door, over this network or through the relay. Nobody gets further than `HostAuthenticator` without proof.
