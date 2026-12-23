@@ -18,6 +18,9 @@ pub enum EngineError {
     Closed,
     #[error("can't reach that device: {why}")]
     Unreachable { why: String },
+    /// On the account, but remote access is off there, or it isn't connected.
+    #[error("that device isn't online")]
+    Away,
     #[error("that device couldn't prove who it is")]
     HostNotGenuine,
     #[error("this isn't the device that was paired")]

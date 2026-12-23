@@ -18,6 +18,7 @@ uniffi::setup_scaffolding!("tiptop");
 #[cfg(feature = "uniffi")]
 pub mod bindings;
 
+mod account;
 mod b64;
 mod channel;
 mod error;
@@ -33,6 +34,11 @@ mod viewer;
 #[cfg(all(windows, feature = "uniffi"))]
 pub mod windows;
 
+pub use account::{
+    AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
+    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
+    is_recovery_code, test_id_token,
+};
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};

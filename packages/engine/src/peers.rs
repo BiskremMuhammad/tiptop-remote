@@ -39,6 +39,9 @@ pub struct Peer {
     /// What it says it looks like, such as `laptop-pro`. Only for drawing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// The account's device list vouches for it, instead of a pairing code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -102,6 +105,7 @@ impl PeerStore {
             added,
             device_key,
             look,
+            from_account: false,
         };
         self.update(|peers| {
             peers.retain(|known| known.key != key);
@@ -123,6 +127,27 @@ impl PeerStore {
                 peer.device_key.clone_from(&device_key);
             }
         })
+    }
+
+    /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
+    pub(crate) fn match_account(&self, mut listed: Vec<Peer>) -> Result<(), Error> {
+        let mut peers = self.lock();
+        for new in &mut listed {
+            if let Some(old) = peers.iter().find(|old| old.key == new.key) {
+                new.added = old.added;
+            }
+        }
+        let is_listed = |peer: &Peer| listed.iter().any(|new| new.key == peer.key);
+        let by_hand = peers
+            .iter()
+            .filter(|peer| !peer.from_account && !is_listed(peer));
+        let next: Vec<Peer> = by_hand.chain(&listed).cloned().collect();
+        if next == *peers {
+            return Ok(());
+        }
+        // In memory even if saving fails: a removed device must be out now. The account's own file brings the rest back.
+        *peers = next;
+        save(&*self.storage, self.name, &*peers)
     }
 
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
@@ -215,6 +240,7 @@ mod tests {
             added: 0,
             device_key: None,
             look: None,
+            from_account: false,
         };
         assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");
     }
