@@ -1,12 +1,9 @@
 #if DEBUG
 import AppKit
-import CoreVideo
 import CryptoKit
-import Network
 import RemoteKit
 
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
-/// The connection, security and video are the real ones, over loopback; only the keys and the picture are pretend.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810.
 @MainActor
 struct Demo {
@@ -29,29 +26,11 @@ struct Demo {
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 
-        var found: [ViewerService.Nearby] = []
-        for (name, look, paired) in [("MacBook Air", "laptop-slim", true), ("Studio Mac", "desktop-studio", true), ("Tower Mac", "tower-classic", false)] {
-            let key = SoftKey()
-            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look) }
-            let listener = try NWListener(using: NetworkStream.parameters, on: .any)
-            listener.newConnectionHandler = { connection in
-                _ = Task {
-                    let stream = NetworkStream(connection)
-                    try await stream.start()
-                    let authenticator = HostAuthenticator(key: key, name: name, look: look, devices: trusted, pin: theirPIN) { _ in true }
-                    let (channel, _) = try await authenticator.authenticate(stream)
-                    try await Self.play(on: channel)
-                }
-            }
-            listener.start(queue: .main)
-            Self.listeners.append(listener)
-            found.append(.init(id: Peer.id(of: key.publicKey), name: name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } })
-        }
+        let found = try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
         let viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
     }
-    private static var listeners: [NWListener] = []
 
     /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
     static func act() async {
@@ -84,56 +63,6 @@ struct Demo {
         }
         NSApp.terminate(nil)
     }
-
-    /// Slow warm bands, enough to see that the picture is alive.
-    private nonisolated static func play(on channel: SecureChannel) async throws {
-        let width = 1600, height = 1000
-        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
-        let painter = Task {
-            var pool: CVPixelBufferPool?
-            CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pool)
-            var time = 0.0
-            while !Task.isCancelled {
-                var buffer: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool!, &buffer)
-                if let buffer {
-                    CVPixelBufferLockBaseAddress(buffer, [])
-                    let row = CVPixelBufferGetBytesPerRow(buffer), base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt32.self)
-                    for y in 0..<height {
-                        let wave = 0.5 + 0.5 * sin(Double(y) / 160 + time), color = UInt32(40 + 130 * wave) << 16 | UInt32(24 + 70 * wave) << 8 | UInt32(18 + 40 * wave) | 0xFF00_0000
-                        (base + y * row / 4).update(repeating: color, count: width)
-                    }
-                    CVPixelBufferUnlockBaseAddress(buffer, [])
-                    sender.submit(buffer)
-                }
-                time += 0.02
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-        }
-        defer { painter.cancel() }
-        while true {
-            let (type, payload) = try await channel.receive()
-            switch type {
-            case .videoAck: sender.confirm(try JSONDecoder().decode(VideoAck.self, from: payload).sequence)
-            case .keyframeRequest: sender.requestKeyframe()
-            case .ping: try channel.send(.pong, payload)
-            default: break
-            }
-        }
-    }
-}
-
-struct SoftKey: SigningKey {
-    let key: P256.Signing.PrivateKey
-    var refuses = false
-    init(_ key: P256.Signing.PrivateKey = .init(), refuses: Bool = false) { self.key = key; self.refuses = refuses }
-    var publicKey: Data { key.publicKey.x963Representation }
-    func sign(_ message: Data, reason: String) async throws -> Data {
-        // Long enough to see the Touch ID step.
-        if !reason.isEmpty, !reason.hasPrefix("prove") { try? await Task.sleep(for: .seconds(2)) }
-        if refuses || Task.isCancelled { throw IdentityError.cancelled }
-        return try key.signature(for: message).rawRepresentation
-    }
 }
 
 /// TIPTOP_COPY=<name> runs a separate copy with its own folder, port and software keys, so accounts can be tested with two "Macs" on one.
@@ -146,12 +75,7 @@ struct SecondCopy {
     }
     static func key(_ file: String) throws -> (any SigningKey)? {
         guard let copy = ifAsked else { return nil }
-        let url = copy.folder.appending(path: file)
-        if let saved = try? Data(contentsOf: url) { return SoftKey(try .init(rawRepresentation: saved)) }
-        let key = P256.Signing.PrivateKey()
-        try FileManager.default.createDirectory(at: copy.folder, withIntermediateDirectories: true)
-        try key.rawRepresentation.write(to: url)
-        return SoftKey(key)
+        return try SoftKey(file: copy.folder.appending(path: file))
     }
     static var hosts: Bool { ifAsked != nil && environment["TIPTOP_HOSTING"] == "1" }
     @MainActor static func play() { if ifAsked != nil { Task { await Demo.act() } } }

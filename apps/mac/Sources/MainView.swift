@@ -231,20 +231,12 @@ private struct PairingCards: View {
     var body: some View {
         ZStack {
             if let check = viewer.codeCheck {
-                card("Does \(check.hostName) show this code?", check.code, no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
+                PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
             } else if let request = host.request {
-                card("Let \(request.deviceName) open this Mac?", request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { $0 ? host.allow() : host.reply(false) }
+                PairingCard(title: "Let \(request.deviceName) open this Mac?", code: request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { $0 ? host.allow() : host.reply(false) }
             }
         }
         .animation(Theme.settle, value: viewer.codeCheck?.code).animation(Theme.settle, value: host.request?.code)
-    }
-
-    private func card(_ title: String, _ code: String, note: String = "", no: String, yes: String, answer: @escaping (Bool) -> Void) -> some View {
-        Card(title, note) {
-            CodeText(code: code)
-            Button(yes) { answer(true) }.buttonStyle(MainButton())
-            Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
-        }
     }
 }
 

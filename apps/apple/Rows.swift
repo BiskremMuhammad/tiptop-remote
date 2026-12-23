@@ -14,7 +14,7 @@ struct Choice<Value: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(options, id: \.0) { value, name in
                 Button { chosen = value } label: {
-                    Text(name).font(.system(size: 13)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(height: 30)
+                    Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(height: Theme.choiceHeight)
                         .background(value == chosen ? Theme.panel : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : [])
@@ -30,12 +30,12 @@ struct SmallRow: View {
     init(_ text: String, _ note: String = "", _ button: String?, _ action: @escaping () -> Void) { self.text = text; self.note = note; self.button = button; self.action = action }
     var body: some View {
         HStack(spacing: 8) {
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.soft).lineLimit(1)
+            Text(text).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).lineLimit(1)
             Spacer()
-            Text(note).font(.system(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).padding(.trailing, button == nil ? 10 : 0)
+            Text(note).font(.system(size: Theme.small - 1)).foregroundStyle(Theme.soft).lineLimit(1).padding(.trailing, button == nil ? 10 : 0)
             if let button { Button(button, action: action).buttonStyle(LinkButton()) }
         }
-        .frame(height: 32).padding(.leading, 14)
+        .frame(minHeight: Theme.rowHeight).padding(.leading, 14)
     }
 }
 
@@ -47,7 +47,7 @@ struct Row<Control: View>: View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
-                if !note.isEmpty { Text(note).font(.system(size: 13)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+                if !note.isEmpty { Text(note).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
             control
@@ -73,7 +73,7 @@ struct PINRow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Row("Your PIN", note.isEmpty ? (pin.isSet ? "One PIN for all your devices, if Touch ID can’t be used" : "Not set. Use it when Touch ID can’t be used") : note) {
+            Row("Your PIN", note.isEmpty ? (pin.isSet ? "One PIN for all your devices, if \(Biometric.name) can’t be used" : "Not set. Use it when \(Biometric.name) can’t be used") : note) {
                 if step == .idle { Button(pin.isSet ? "Change" : "Set") { Task { await start() } }.buttonStyle(LinkButton()) }
                 else { Button("Cancel") { step = .idle; note = "" }.buttonStyle(LinkButton()) }
             }
@@ -86,18 +86,18 @@ struct PINRow: View {
     }
 
     private func field(_ title: String, _ next: @escaping (String) -> Void) -> some View {
-        VStack(spacing: 8) { Text(title).font(.system(size: 13)).foregroundStyle(Theme.soft); PINField(label: title, done: next) }.padding(.bottom, 18)
+        VStack(spacing: 8) { Text(title).font(.system(size: Theme.small)).foregroundStyle(Theme.soft); PINField(label: title, done: next) }.padding(.bottom, 18)
     }
 
-    /// Someone at an unlocked Mac must not be able to give themselves a PIN.
+    /// Someone at an unlocked device must not be able to give themselves a PIN.
     private func start() async {
         note = ""
-        if await HostService.ownerIsHere(pin.isSet ? "change your PIN" : "set your PIN") { step = .new }
+        if await ThisDevice.ownerIsHere(pin.isSet ? "change your PIN" : "set your PIN") { step = .new }
     }
 
     private func finish(_ first: String, _ second: String) {
         guard first == second else { note = "Those didn’t match. Try again."; step = .new; return }
-        do { try pin.set(first); note = "Saved. Each computer gets it the next time you open it with Touch ID." } catch { note = error.localizedDescription }
+        do { try pin.set(first); note = "Saved. Each computer gets it the next time you open it with \(Biometric.name)." } catch { note = error.localizedDescription }
         step = .idle
     }
 }

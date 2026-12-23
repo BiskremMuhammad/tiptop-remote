@@ -1,0 +1,27 @@
+import UIKit
+
+/// Closes an open computer when nobody is touching this device, and keeps the screen on until then. Opening it again asks again.
+@MainActor
+final class IdleClose {
+    static let setting = "idleMinutes"
+    private static var lastTouch = ProcessInfo.processInfo.systemUptime
+    static func touched() { lastTouch = ProcessInfo.processInfo.systemUptime }
+
+    private var timer: Timer?
+
+    init(close: @escaping @MainActor (String?) -> Void) {
+        Self.touched()
+        UIApplication.shared.isIdleTimerDisabled = true
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let minutes = UserDefaults.standard.integer(forKey: Self.setting)
+                if minutes > 0, ProcessInfo.processInfo.systemUptime - Self.lastTouch > Double(minutes) * 60 { close("Closed, because nobody was using it.") }
+            }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+}

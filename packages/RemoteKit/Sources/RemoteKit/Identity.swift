@@ -20,6 +20,20 @@ public enum IdentityError: LocalizedError {
     }
 }
 
+/// What this device calls its biometric, for sentences.
+public enum Biometric {
+    public static var name: String {
+        #if os(macOS)
+        "Touch ID"
+        #else
+        let context = LAContext()
+        // The type is only known after asking.
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
+        #endif
+    }
+}
+
 /// A key that never leaves this device's Secure Enclave. The file only holds a blob this one chip can use.
 public struct EnclaveKey: SigningKey {
     public enum Protection: Sendable {
