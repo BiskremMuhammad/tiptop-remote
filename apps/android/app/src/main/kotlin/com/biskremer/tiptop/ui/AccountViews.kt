@@ -61,6 +61,8 @@ private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, Sig
 fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, codeLater: () -> Unit, close: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
     val phase = account.phase
+    // Any app can send such a link. It never opens the card, and is forgotten where that doesn't show.
+    SignIn.apple?.let { apple -> LaunchedEffect(apple.isLate, signingIn, phase) { if (!signingIn || phase != Phase.SignedOut) apple.lateSeen() } }
     LaunchedEffect(phase) { if (phase == Phase.Active) { close(); recovering = false } }
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
@@ -79,7 +81,7 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
             Shown.SignIn -> SignInCard(account) {
                 close()
                 SignIn.apple?.stop()
-                SignIn.apple?.problemSeen()
+                SignIn.apple?.run { problemSeen(); lateSeen() }
                 // Also in the moments when the browser isn't open yet, or has just answered.
                 if (account.phase == Phase.Working) account.cancelJoining()
                 account.problemSeen()
@@ -109,14 +111,18 @@ private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> U
     BackHandler(onBack = close)
     val activity = LocalActivity.current
     var linksAreOff by remember { mutableStateOf(false) }
-    fun signIn(provider: Account.Provider) { linksAreOff = false; SignIn.apple?.problemSeen(); scope.launch { account.signIn(provider) } }
-    Problem(if (linksAreOff) "First let Tiptop open its supported links." else SignIn.apple?.problem ?: account.problem)
+    fun signIn(provider: Account.Provider) { linksAreOff = false; SignIn.apple?.run { problemSeen(); lateSeen() }; scope.launch { account.signIn(provider) } }
+    Problem(when {
+        linksAreOff -> "First let Tiptop open its supported links."
+        SignIn.apple?.isLate == true -> "Signing in didn’t work. Try again."
+        else -> SignIn.apple?.problem ?: account.problem
+    })
     if (linksAreOff && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LinkButton("Open settings") { SignIn.openLinkSettings(activity) }
     if (account.phase == Phase.Working) Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
         SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) {
-            apple.problemSeen()
+            apple.problemSeen(); apple.lateSeen()
             linksAreOff = !SignIn.getsLinks(activity)
             if (!linksAreOff) scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } }
         } }

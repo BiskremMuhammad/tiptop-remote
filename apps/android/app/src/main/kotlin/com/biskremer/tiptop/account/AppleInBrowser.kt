@@ -27,10 +27,15 @@ class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAns
     var problem by mutableStateOf<String?>(null); private set
     fun problemSeen() { problem = null }
 
+    /** A link came that nobody waits for: the app was ended while the browser was in front. Any app can send one, so all it ever does is show a sentence. */
+    var isLate by mutableStateOf(false); private set
+    fun lateSeen() { isLate = false }
+
     /** The address that led back here. It has no code when the person said no. Cancelled when they changed their mind here, or took too long. */
     suspend fun ask(page: String, state: String, open: (String) -> Unit): String {
         require(page.startsWith("https://")) { "Only web pages" }
         stop()
+        lateSeen()
         val mine = Waiting(page, state)
         waiting = mine
         try {
@@ -53,10 +58,10 @@ class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAns
         try { open(now.page) } catch (error: Exception) { now.answer.completeExceptionally(error) }
     }
 
-    /** Somebody opened a link to this app. */
-    fun came(address: String) {
-        val now = waiting ?: return
-        if (isAnswer(address, now.state)) now.answer.complete(address)
+    /** Somebody opened a link to this app. Not `isNew`: Android only made the app's page again, with its old link. */
+    fun came(address: String, isNew: Boolean) {
+        val now = waiting
+        if (now == null) { if (isNew) isLate = true } else if (isAnswer(address, now.state)) now.answer.complete(address)
     }
 
     fun stop() { waiting?.answer?.cancel() }

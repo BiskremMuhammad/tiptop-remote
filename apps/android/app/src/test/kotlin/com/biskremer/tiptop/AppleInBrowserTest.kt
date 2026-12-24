@@ -32,10 +32,10 @@ class AppleInBrowserTest {
         yield()
         assertEquals(PAGE, opened.get())
         assertTrue(apple.isAsking)
-        for (other in listOf("", "$BACK?state=theirs", "$BACK?code=1&state=theirs", BACK)) apple.came(other)
+        for (other in listOf("", "$BACK?state=theirs", "$BACK?code=1&state=theirs", BACK)) apple.came(other, isNew = true)
         yield()
         assertTrue(apple.isAsking && !asking.isCompleted)
-        apple.came("$BACK?code=1&state=ours")
+        apple.came("$BACK?code=1&state=ours", isNew = true)
         assertEquals("$BACK?code=1&state=ours", asking.await())
         assertFalse(apple.isAsking)
     }
@@ -44,21 +44,21 @@ class AppleInBrowserTest {
         val apple = browser()
         val asking = async { apple.ask(PAGE, "ours") {} }
         yield()
-        apple.came("$BACK?state=ours")
+        apple.came("$BACK?state=ours", isNew = true)
         assertEquals("$BACK?state=ours", asking.await())
     }
 
     @Test fun `without a sign-in a link does nothing, also one that was used`() = runBlocking {
         val apple = browser()
-        apple.came("$BACK?code=1&state=ours")
+        apple.came("$BACK?code=1&state=ours", isNew = true)
         assertFalse(apple.isAsking)
         val asking = async { apple.ask(PAGE, "new") {} }
         yield()
-        apple.came("$BACK?code=1&state=ours")
+        apple.came("$BACK?code=1&state=ours", isNew = true)
         yield()
         assertFalse(asking.isCompleted)
         apple.stop()
-        apple.came("$BACK?code=1&state=new")
+        apple.came("$BACK?code=1&state=new", isNew = true)
         assertTrue(isCancelled(asking))
     }
 
@@ -81,6 +81,21 @@ class AppleInBrowserTest {
         }
     }
 
+    @Test fun `a new link that nobody waits for is late, an old one isn't`() = runBlocking {
+        val apple = browser()
+        apple.came("$BACK?code=1&state=ours", isNew = false)
+        assertFalse(apple.isLate)
+        apple.came("$BACK?code=1&state=ours", isNew = true)
+        assertTrue(apple.isLate && !apple.isAsking)
+        val asking = async { apple.ask(PAGE, "new") {} }
+        yield()
+        assertFalse("A new try forgets it", apple.isLate)
+        apple.came("$BACK?code=1&state=ours", isNew = true)
+        assertFalse("Somebody waits, for another one", apple.isLate)
+        apple.came("$BACK?code=1&state=new", isNew = false)
+        assertEquals("$BACK?code=1&state=new", asking.await())
+    }
+
     @Test fun `the page opens again for the same try`() = runBlocking {
         val apple = browser()
         val pages = mutableListOf<String>()
@@ -90,7 +105,7 @@ class AppleInBrowserTest {
         apple.openAgain(pages::add)
         assertEquals(listOf(PAGE, PAGE), pages)
         assertFalse(asking.isCompleted)
-        apple.came("$BACK?code=1&state=ours")
+        apple.came("$BACK?code=1&state=ours", isNew = true)
         assertEquals("$BACK?code=1&state=ours", asking.await())
         apple.openAgain(pages::add)
         assertEquals("Nobody waits any more", 2, pages.size)
@@ -140,7 +155,7 @@ class AppleInBrowserTest {
             unlocked.complete(Unit)
             yield()
             assertEquals(PAGE, opened.get())
-            apple.came("$BACK?code=1&state=ours")
+            apple.came("$BACK?code=1&state=ours", isNew = true)
             assertEquals("$BACK?code=1&state=ours", asking.await())
             opened.set(null)
             val never = browser(patience = 20).apply { untilUnlocked = { awaitCancellation() } }
