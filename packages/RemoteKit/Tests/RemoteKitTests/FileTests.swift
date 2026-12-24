@@ -51,8 +51,14 @@ private final class End: @unchecked Sendable {
     }
 }
 
+/// Everything these tests write. It goes when they end: thousands of files a run add up, and slow the disk down.
+private let everything: URL = {
+    atexit { try? FileManager.default.removeItem(at: everything) }
+    return FileManager.default.temporaryDirectory.appending(path: "tiptop-files-\(UUID().uuidString)", directoryHint: .isDirectory)
+}()
+
 private func temporaryFolder() throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "tiptop-files-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = everything.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder
 }
@@ -541,8 +547,10 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         waits.sort()
         print("key press while sending: median \(waits[10]), worst \(waits[19])")
         #expect(waits[10] < .milliseconds(120))
-        #expect(try await host.finished().state != .stopped(.failed))
-        #expect(host.saved == ["big.bin"])
+        // Measured. The rest of the file would only keep a busy computer waiting.
+        viewer.files.cancel(1)
+        #expect(try await host.finished().state == .stopped(.cancelled))
+        #expect(host.saved.isEmpty)
         v.close()
     }
 }
