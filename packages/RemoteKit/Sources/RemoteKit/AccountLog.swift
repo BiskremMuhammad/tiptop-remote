@@ -40,7 +40,7 @@ public struct DeviceRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: String { Peer.id(of: deviceKey) }
 
     static func read(_ bytes: Data) throws -> DeviceRecord {
-        guard bytes.count <= 1024, let record: DeviceRecord = try? bytes.decoded(), record.viewerKey != record.deviceKey,
+        guard bytes.count <= 1024, let record: DeviceRecord = bytes.readStrictly(), record.viewerKey != record.deviceKey,
               record.name.unicodeScalars.count <= 48, record.look?.unicodeScalars.count ?? 0 <= 24,
               (try? P256.Signing.PublicKey(x963Representation: record.viewerKey)) != nil,
               (try? P256.Signing.PublicKey(x963Representation: record.deviceKey)) != nil else { throw AccountError.untrustedList }
@@ -97,7 +97,7 @@ public struct AccountLog: Sendable, Equatable {
         struct Version: Decodable { var version: Int }
         guard entry.body.count <= 4096, let version = (try? entry.body.decoded(as: Version.self))?.version else { throw AccountError.untrustedList }
         guard version == 1 else { throw version > 1 ? AccountError.needsUpdate : .untrustedList }
-        guard let body: AccountEntry.Body = try? entry.body.decoded() else { throw AccountError.untrustedList }
+        guard let body: AccountEntry.Body = entry.body.readStrictly() else { throw AccountError.untrustedList }
         guard body.account == account, body.sequence == entries.count, body.previous == head,
               isValid(entry.signature, of: AccountEntry.message(entry.body), by: entry.signer) else { throw AccountError.untrustedList }
         guard let action = Action(rawValue: body.action) else { throw AccountError.needsUpdate }
@@ -151,7 +151,7 @@ public struct AccountLog: Sendable, Equatable {
     /// Whether this list goes on from the one the approving device showed, and adds exactly this device after it.
     func continues(from head: Data, adding record: Data) -> Bool {
         guard let start = hashes.firstIndex(of: head), let device = try? DeviceRecord.read(record), devices.contains(device) else { return false }
-        return entries[(start + 1)...].contains { (try? $0.body.decoded(as: AccountEntry.Body.self))?.device == record }
+        return entries[(start + 1)...].contains { $0.body.readStrictly(as: AccountEntry.Body.self)?.device == record }
     }
 }
 

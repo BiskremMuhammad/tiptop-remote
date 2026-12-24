@@ -12,6 +12,12 @@ public protocol ByteStream: AnyObject, Sendable {
     func send(_ data: Data)
     func receive(exactly count: Int) async throws -> Data
     func close()
+    /// The other end has proved who it is, so it may send a lot at once.
+    func allowLargeFrames()
+}
+
+public extension ByteStream {
+    func allowLargeFrames() {}
 }
 
 public enum StreamError: LocalizedError {

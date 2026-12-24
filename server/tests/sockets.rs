@@ -42,6 +42,15 @@ async fn relay(server: &Server, phone: &App, pc: &App, pc_live: &mut Socket) -> 
     )
 }
 
+/// What `app` hears about `other`.
+async fn find(server: &Server, app: &App, other: &App) -> Option<serde_json::Value> {
+    let (_, answer) = app.get(server, "devices").await;
+    let devices = answer["devices"].as_array().unwrap().clone();
+    devices
+        .into_iter()
+        .find(|d| d["id"] == other.id().to_string())
+}
+
 #[tokio::test]
 async fn the_relay_passes_bytes_both_ways_untouched() {
     let server = Server::start().await;
@@ -241,6 +250,43 @@ async fn live_says_who_is_online_and_hosting() {
     );
 }
 
+/// A computer says so when it connects, which is before anyone approved it. It must not have to say it again.
+#[tokio::test]
+async fn a_computer_can_be_opened_as_soon_as_it_is_added() {
+    let server = Server::start().await;
+    let (mut phone, mut pc) = (
+        App::new("Phone", Platform::Ios),
+        App::new("PC", Platform::Windows),
+    );
+    phone.start(&server, "sam").await;
+    let mut phone_live = phone.live(&server).await;
+    pc.sign_in(&server, "sam").await;
+    let mut pc_live = pc.live(&server).await;
+    pc_live.send(Message::text(r#"{"hosting":true}"#)).await;
+    phone_live.quiet().await;
+    assert_eq!(
+        find(&server, &phone, &pc).await,
+        None,
+        "Nothing about it before it is added"
+    );
+    assert_eq!(
+        phone
+            .socket(&server, &format!("relay?to={}", pc.id()))
+            .await
+            .err(),
+        Some(404)
+    );
+    let record = pc.record.clone();
+    phone.change(&server, Change::Add { record: &record }).await;
+    phone_live.hint("entries").await;
+    let now = find(&server, &phone, &pc).await.unwrap();
+    assert_eq!(
+        (&now["online"], &now["hosting"]),
+        (&json!(true), &json!(true))
+    );
+    relay(&server, &phone, &pc, &mut pc_live).await;
+}
+
 #[tokio::test]
 async fn silent_connections_end_and_living_ones_stay() {
     let server = Server::start_with(|config| config.heartbeat = Duration::from_millis(100)).await;
@@ -282,6 +328,140 @@ async fn silent_connections_end_and_living_ones_stay() {
     );
 }
 
+/// Whoever has only the owner's Google or Apple account, or a device that was removed.
+#[tokio::test]
+async fn an_outsider_cannot_keep_the_owner_from_removing_a_device() {
+    let server = Server::start().await;
+    let (mut mac, mut laptop) = (
+        App::new("Mac", Platform::Mac),
+        App::new("Laptop", Platform::Mac),
+    );
+    let mut old = App::new("Old", Platform::Windows);
+    mac.start(&server, "sam").await;
+    mac.add(&server, &mut laptop, "sam").await;
+    mac.add(&server, &mut old, "sam").await;
+    mac.change(&server, Change::Remove { device: old.id() })
+        .await;
+    let mut live = mac.live(&server).await;
+    let mut thief = App::new("Thief", Platform::Ios);
+    thief.sign_in(&server, "sam").await;
+    old.token = old.ask_token(&server).await.1["token"]
+        .as_str()
+        .unwrap()
+        .into();
+
+    let junk = json!({ "body": base64(b"{}"), "signer": base64([4u8; 65]), "signature": base64([1u8; 64]) });
+    for device in [&thief, &old] {
+        let mut last = OK;
+        for _ in 0..70 {
+            last = device.post(&server, "entries", junk.clone()).await.0;
+        }
+        assert_eq!(last, 429);
+        let mut socket = device.live(&server).await;
+        for _ in 0..400 {
+            if socket.0.send(Message::text("x")).await.is_err() {
+                break;
+            }
+        }
+        assert_eq!(socket.closed().await.1, 1008);
+    }
+    // The laptop was stolen too, and does the same from the list.
+    for _ in 0..70 {
+        laptop.post(&server, "entries", junk.clone()).await;
+    }
+    assert_eq!(laptop.post(&server, "entries", junk.clone()).await.0, 429);
+
+    mac.change(
+        &server,
+        Change::Remove {
+            device: laptop.id(),
+        },
+    )
+    .await;
+    assert_eq!(mac.get(&server, "devices").await.0, OK);
+    live.send(Message::text(r#"{"hosting":true}"#)).await;
+    assert_eq!(laptop.get(&server, "entries").await.0, 401);
+}
+
+#[tokio::test]
+async fn an_outsider_cannot_push_out_the_owners_new_phone() {
+    let server = Server::start().await;
+    let (mut mac, mut phone) = (
+        App::new("Mac", Platform::Mac),
+        App::new("Phone", Platform::Ios),
+    );
+    mac.start(&server, "sam").await;
+    phone.sign_in(&server, "sam").await;
+    let nonce = random();
+    let mut refused = 0;
+    for _ in 0..20 {
+        let fake = App::new("Fake", Platform::Ios);
+        let request = fake.sign_in_request(HOST, "sam", &server.challenge().await);
+        let (status, answer) = server.send("POST", "signin", "", Some(request)).await;
+        if status == 429 {
+            refused += 1;
+            continue;
+        }
+        let ask = json!({ "commit": base64([0; 32]) });
+        let token = answer["token"].as_str().unwrap();
+        assert_eq!(server.send("POST", "joins", token, Some(ask)).await.0, OK);
+    }
+    assert_eq!(refused, 16, "two of the six at once are the owner's own");
+    let join = phone.ask_to_join(&server, &nonce).await;
+    assert_eq!(mac.answer(&server, &join, &random()).await.0, OK);
+    // A device that is known here may come back as often as it likes, and other accounts notice nothing.
+    phone.sign_in(&server, "sam").await;
+    App::new("Mac", Platform::Mac).start(&server, "kim").await;
+}
+
+#[tokio::test]
+async fn only_so_many_devices_can_wait() {
+    let server = Server::start_with(|config| config.loose_limits = true).await;
+    let mut mac = App::new("Mac", Platform::Mac);
+    mac.start(&server, "sam").await;
+    let mut waiting = vec![];
+    let mut first = None;
+    for number in 0..17 {
+        let mut device = App::new("X", Platform::Linux);
+        device.sign_in(&server, "sam").await;
+        if number == 0 {
+            first = Some(device.live(&server).await);
+        }
+        device.ask_to_join(&server, &random()).await;
+        waiting.push(device);
+        sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(
+        waiting[0].get(&server, "head").await.0,
+        401,
+        "the oldest made room"
+    );
+    assert_eq!(
+        first.unwrap().closed().await.1,
+        1008,
+        "and doesn't keep its connection"
+    );
+    assert_eq!(waiting[1].get(&server, "head").await.0, OK);
+    assert_eq!(
+        mac.get(&server, "joins").await.1["joins"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(
+        mac.get(&server, "devices").await.0,
+        OK,
+        "a listed device never does"
+    );
+    for device in &waiting[1..] {
+        let mut live = device.live(&server).await;
+        // The first ping comes once the server has let it in.
+        assert!(matches!(live.0.next().await, Some(Ok(Message::Ping(_)))));
+    }
+    mac.host(&server).await;
+}
+
 #[tokio::test]
 async fn limits_hold() {
     let server = Server::start().await;
@@ -300,44 +480,6 @@ async fn limits_hold() {
         server.send("PUT", "entries", "", None).await,
         (405, json!({ "error": "method" }))
     );
-
-    // Someone with only the sign-in can't pile up requests or devices.
-    let mut waiting = vec![];
-    for number in 0..17 {
-        let mut device = App::new("X", Platform::Linux);
-        device.sign_in(&server, "sam").await;
-        let ask = json!({ "commit": base64([0; 32]) });
-        let (status, _) = device.post(&server, "joins", ask).await;
-        // The last device pushes out the first, and its request with it.
-        let fits = number < 8 || number == 16;
-        assert_eq!(status, if fits { OK } else { 429 }, "{number}");
-        waiting.push(device);
-        sleep(Duration::from_millis(2)).await;
-    }
-    assert_eq!(
-        waiting[0].get(&server, "head").await.0,
-        401,
-        "the oldest made room"
-    );
-    assert_eq!(waiting[1].get(&server, "head").await.0, OK);
-    assert_eq!(
-        mac.get(&server, "devices").await.0,
-        OK,
-        "a listed device never does"
-    );
-
-    // Nor connections: listed devices always find room.
-    let mut sockets = vec![];
-    for device in &waiting[1..] {
-        let mut live = device.live(&server).await;
-        // The first ping comes once the server has let it in.
-        assert!(matches!(live.0.next().await, Some(Ok(Message::Ping(_)))));
-        sockets.push(live);
-    }
-    let mut one_more = App::new("X", Platform::Linux);
-    one_more.sign_in(&server, "sam").await;
-    assert_eq!(one_more.live(&server).await.closed().await.1, 1013);
-    mac.host(&server).await;
 
     let mut refused = 0;
     for _ in 0..100 {
@@ -496,6 +638,21 @@ async fn the_test_provider_never_runs_in_public() {
     };
     let (started, error) = run(&["--test-provider"], "0.0.0.0:0");
     assert!(!started && error.contains("private address"), "{error}");
+    let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
+    program.arg("--test-provider").env_clear();
+    program.envs([("TIPTOP_HOST", HOST), ("TIPTOP_LISTEN", "127.0.0.1:0")]);
+    for (name, value) in [
+        ("TIPTOP_BEHIND_PROXY", "1"),
+        ("TIPTOP_APPLE_CLIENT_IDS", "app"),
+    ] {
+        let output = program.env(name, value).output().unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            !output.status.success() && error.contains("Never run it"),
+            "{error}"
+        );
+        program.env_remove(name);
+    }
     let (started, error) = run(&[], "127.0.0.1:0");
     assert!(
         !started && error.contains("Nobody could sign in"),

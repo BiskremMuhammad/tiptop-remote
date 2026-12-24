@@ -28,6 +28,8 @@ const TAG: usize = 16;
 /// `length` and `type`, in front of every payload.
 const FRAME_START: usize = 5;
 const SMALL_FRAMES: usize = 64 * 1024;
+/// Unknown messages in a row, from someone who hasn't proved who they are.
+const MOST_SKIPPED: u32 = 64;
 const LARGE_FRAMES: usize = 32 * 1024 * 1024;
 /// More than this waiting to go out means the other side stopped reading.
 const MAX_WAITING: usize = 2 * LARGE_FRAMES;
@@ -187,6 +189,7 @@ impl Channel {
                     counter: 0,
                 },
                 limit: SMALL_FRAMES,
+                skipped: 0,
                 heard: Instant::now(),
                 closed: shared.closed.subscribe(),
                 shared,
@@ -362,6 +365,8 @@ pub struct Receiver {
     buffer: BytesMut,
     cipher: Cipher,
     limit: usize,
+    /// Messages of unknown types in a row.
+    skipped: u32,
     heard: Instant,
     closed: watch::Receiver<bool>,
     shared: Arc<Shared>,
@@ -390,6 +395,10 @@ impl Receiver {
 
     async fn next(&mut self) -> Result<(MessageType, BytesMut), Error> {
         loop {
+            // A stranger could keep this device busy with these.
+            if self.skipped > MOST_SKIPPED && self.limit == SMALL_FRAMES {
+                return Err(Error::broken("too many unknown messages"));
+            }
             self.fill(4).await?;
             let length: [u8; 4] = self.buffer[..4].try_into().map_err(|_| Error::Closed)?;
             let count = u32::from_be_bytes(length) as usize;
@@ -404,8 +413,10 @@ impl Receiver {
             frame.advance(4);
             self.cipher.open(&length, &mut frame)?;
             if let Some(kind) = MessageType::from_byte(frame.get_u8()) {
+                self.skipped = 0;
                 return Ok((kind, frame));
             }
+            self.skipped = self.skipped.saturating_add(1);
         }
     }
 
@@ -651,6 +662,24 @@ mod tests {
             .unwrap();
         viewer.sender.send(MessageType::Pong, b"").unwrap();
         assert_eq!(host.receiver.receive().await.unwrap().0, MessageType::Pong);
+    }
+
+    #[tokio::test]
+    async fn a_stranger_cant_keep_us_busy_with_them() {
+        for (count, is_known, fits) in [(64, false, true), (65, false, false), (65, true, true)] {
+            let (near, far) = tokio::io::duplex(1024);
+            let (viewer, mut host) =
+                tokio::try_join!(Channel::connect(near), Channel::accept(far)).unwrap();
+            if is_known {
+                host.allow_large_frames();
+            }
+            for _ in 0..count {
+                let _ = viewer.sender.send_frame(vec![0, 0, 0, 0, 200]);
+            }
+            let _ = viewer.sender.send(MessageType::Pong, b"");
+            let kind = host.receiver.receive().await.map(|(kind, _)| kind);
+            assert_eq!(kind.is_ok(), fits, "{count} {is_known} {kind:?}");
+        }
     }
 
     #[tokio::test]

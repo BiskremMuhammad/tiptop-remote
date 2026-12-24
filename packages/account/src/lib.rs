@@ -10,6 +10,7 @@
 //! ```
 
 mod bytes;
+mod flat;
 mod join;
 mod log;
 mod record;

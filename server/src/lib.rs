@@ -9,6 +9,7 @@ mod hub;
 mod idtoken;
 mod limits;
 mod live;
+mod patience;
 mod relay;
 mod store;
 
@@ -33,6 +34,7 @@ use error::{Fail, Result};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use limits::{Rule, Who};
+use patience::Patience;
 use serde::Deserialize;
 use std::{net::IpAddr, pin::pin, sync::Arc, time::Duration};
 use tiptop_account::{Hash, Nonce, base64_bytes, sha256};
@@ -78,9 +80,9 @@ pub async fn serve(
             "TEST PROVIDER IS ON: anyone who can reach {address} can sign in as anyone. Never use real accounts here."
         );
     }
-    if !is_private(address.ip()) && !config.behind_proxy {
+    if !config.behind_proxy && !(is_private(address.ip()) && config.providers.is_empty()) {
         tracing::warn!(
-            "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit."
+            "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit, and one stranger can use it up."
         );
     }
     let store = Store::open(&config.database).map_err(|error| {
@@ -164,7 +166,7 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, router: Router, behin
         .max_buf_size(32 * 1024);
     // Errors here are callers that left or don't speak HTTP.
     let _ = http
-        .serve_connection(TokioIo::new(stream), service)
+        .serve_connection(TokioIo::new(Patience::new(stream)), service)
         .with_upgrades()
         .await;
 }
@@ -249,8 +251,8 @@ impl App {
         let app = self.clone();
         let run = self.store.run(move |db| {
             let caller = store::caller(db, &token.0)?;
-            app.limits
-                .check(Rule::Account, Who::Account(caller.account))?;
+            // Counted per device: someone else on the account must not be able to use up the owner's share.
+            app.limits.check(Rule::Device, Who::Device(caller.device))?;
             work(db, caller)
         });
         run.await

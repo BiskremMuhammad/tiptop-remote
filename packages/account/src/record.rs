@@ -1,4 +1,4 @@
-use crate::{Id, Key, base64_bytes, is_key, sha256};
+use crate::{Id, Key, base64_bytes, flat::is_flat, is_key, sha256};
 use serde::{Deserialize, Serialize};
 
 const MAX_RECORD: usize = 1024;
@@ -38,7 +38,7 @@ pub struct BadRecord;
 
 impl Record {
     pub fn read(bytes: &[u8]) -> Result<Record, BadRecord> {
-        if bytes.len() > MAX_RECORD {
+        if bytes.len() > MAX_RECORD || !is_flat(bytes) {
             return Err(BadRecord);
         }
         let record: Record = serde_json::from_slice(bytes).map_err(|_| BadRecord)?;
