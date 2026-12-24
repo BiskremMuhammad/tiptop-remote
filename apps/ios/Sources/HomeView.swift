@@ -165,8 +165,7 @@ struct HomeView: View {
         /// The size of its whole picture.
         func box(_ look: DeviceLook) -> CGSize {
             guard isUpright else { return box }
-            let device = DeviceShape.of(look).bounds, width = min(largest.width / device.width, largest.height / device.height / 0.8)
-            return CGSize(width: width, height: width * 0.8)
+            return DeviceShape.of(look).picture(within: largest)
         }
         /// The middle of its picture, `place` computers away from the front, where it is `scale` as large.
         /// `turned`: at rest the device isn't in the middle of its picture, and facing you it is.

@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: chip-guard profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -17,8 +17,14 @@ chip-guard:
 	@! grep -rn "SecureEnclave" packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
 		|| { echo "Tests only reach the real chip through FreshKeysOnly. Damaged key data in it has crashed a whole Mac."; exit 1; }
 
-test: chip-guard
+test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
+
+# Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
+test-looks:
+	mkdir -p $(CACHE)/looks && ln -sfn $(CURDIR)/apps/mac/Resources/Devices $(CACHE)/looks/Devices
+	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
+	$(CACHE)/looks/looks
 
 # Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
 -include google.local.mk
