@@ -123,6 +123,7 @@ struct HomeView: View {
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
                 DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
                     .frame(width: box.width, height: box.height)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(0.36 + 0.64 * near)
                     .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
                     .position(x: center.x + place * plan.step, y: center.y + box.height * 0.1 * (1 - near))
@@ -157,6 +158,9 @@ struct HomeView: View {
 
     private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id } }
 
+    /// What a press on the button or on the device in front does.
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { chosen = device.id; viewer.open(device) } }
+
     // MARK: Name and button
 
     @ViewBuilder private var info: some View {
@@ -172,15 +176,10 @@ struct HomeView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
                 .padding(.bottom, 20)
-                if !device.isPaired, let account, account.phase != .active {
-                    // Signing in on both is the easy way. Pairing stays for whoever wants no account.
-                    Button("Sign in", action: signIn).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
-                    Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4)
-                } else {
-                    Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
-                        .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
-                    RemoveLink(viewer: viewer, device: device)
-                }
+                let main = main(device)
+                Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
+                if main.isSignIn { Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
+                else { RemoveLink(viewer: viewer, device: device) }
                 HStack(spacing: 8) {
                     ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
                 }
