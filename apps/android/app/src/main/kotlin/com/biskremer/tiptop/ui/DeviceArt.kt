@@ -47,12 +47,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -222,15 +224,21 @@ fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring
 /** Never nothing while the big picture is on its way. `id`: of the computer, because another one with the same look has something else on its screen. */
 @Composable
 fun stillOf(art: DeviceArt, look: DeviceLook, lit: Lit?, id: String = ""): Still<ImageBitmap> {
-    val still = remember(id, look) { Still(art.ready(look, lit), lit) { art.small(look, lit) } }
+    // Only at first. Another look for the same computer shows at once.
+    val isNew = remember(id) { booleanArrayOf(true) }
+    val still = remember(id, look) { Still(art.ready(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, lit) }.also { isNew[0] = false } }
     LaunchedEffect(still, lit) { still.show(lit) { art.still(look, lit) } }
     return still
 }
 
-/** Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes. */
+/**
+ * Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes.
+ * `waits`: the small one has nothing on its screen, so it only comes when the big one takes longer than a moment, which then fades in.
+ */
 @Stable
-class Still<T : Any>(ready: T?, private var lit: Lit?, small: () -> T?) {
-    var now by mutableStateOf(ready ?: small()); private set
+class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, private val small: () -> T?) {
+    var now by mutableStateOf(ready ?: if (waits) null else small()); private set
+    private var isDark = false
     /** What was there before, while `now` fades in over it. */
     var before by mutableStateOf<T?>(null); private set
     private val fade = Animatable(1f)
@@ -238,19 +246,25 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, small: () -> T?) {
     val far get() = fade.value
 
     /** The same computer in the same look. When something else is on its screen, that fades in together with the bar of its system. */
-    suspend fun show(lit: Lit?, big: suspend () -> T?) {
-        val next = big()
+    suspend fun show(lit: Lit?, big: suspend () -> T?) = coroutineScope {
+        val coming = async { big() }
+        if (now == null) withTimeoutOrNull(MOMENT) { coming.await() }
+        if (now == null && !coming.isCompleted) { now = small(); isDark = true }
+        val next = coming.await()
         if (next != null) {
             if (next !== now) {
-                if (lit != this.lit && now != null) { fade.snapTo(0f); before = now }
+                if ((isDark || lit != this@Still.lit) && now != null) { fade.snapTo(0f); before = now }
                 now = next
             }
-            this.lit = lit
-        }
+            isDark = false
+            this@Still.lit = lit
+        } else if (now == null) now = small()
         // Also what another change cut off half way.
         if (fade.value < 1f) fade.animateTo(1f, tween(600))
         before = null
     }
+
+    private companion object { const val MOMENT = 400L }
 }
 
 /** Plays the computer turning to face you, and back. It doesn't wait for the whole turn to be loaded. */

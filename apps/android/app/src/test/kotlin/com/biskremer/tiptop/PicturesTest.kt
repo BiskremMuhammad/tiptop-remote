@@ -68,6 +68,35 @@ class PicturesTest {
         override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R { delay(16); return onFrame(System.nanoTime()) }
     }
 
+    @Test fun `at the start one that comes in a moment is the first to be seen`() = runBlocking {
+        val picture = Still(null, after, waits = true) { "dark" }
+        assertNull(picture.now)
+        val showing = launch { picture.show(after) { delay(50); "lit" } }
+        delay(20)
+        assertNull("Not the dark one first", picture.now)
+        showing.join()
+        assertTrue(picture.now == "lit" && picture.before == null)
+    }
+
+    @Test fun `at the start one that takes longer fades in over the dark one`() = runBlocking(screen) {
+        val picture = Still(null, after, waits = true) { "dark" }
+        val big = CompletableDeferred<String?>()
+        val showing = launch { picture.show(after) { big.await() } }
+        delay(600)
+        assertEquals("dark", picture.now)
+        big.complete("lit")
+        delay(200)
+        assertTrue(picture.now == "lit" && picture.before == "dark" && picture.far < 1)
+        showing.join()
+        assertNull(picture.before)
+    }
+
+    @Test fun `at the start there is a dark one when the big picture never comes`() = runBlocking {
+        val picture = Still(null, after, waits = true) { "dark" }
+        picture.show(after) { null }
+        assertEquals("dark", picture.now)
+    }
+
     @Test fun `another wallpaper fades in over the old one`() = runBlocking(screen) {
         val picture = Still("dark", null) { null }
         val fading = launch { picture.show(after) { "lit" } }
