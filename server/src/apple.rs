@@ -32,13 +32,13 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tiptop_account::{Hash, Id, Nonce, base64_bytes, sha256};
+use tiptop_account::{Hash, Id, Nonce, base64_bytes, clean_name, sha256};
 
 /// How long a finished sign-in waits for its app, and how many wait at once. Only Apple's real tokens get this far.
 const LIFETIME: Duration = Duration::from_secs(120);
 const MOST_WAITING: usize = 2000;
-/// As long as a name on an account may be.
-const LONGEST_NAME: usize = 48;
+/// For one person, so that nobody can take all places.
+const MOST_FOR_ONE: usize = 5;
 /// The address scheme only our Mac app's own sign-in window catches.
 const SCHEME: &str = "com.biskremer.tiptop";
 const ANDROID_APP: &str = "com.biskremer.tiptop";
@@ -71,6 +71,8 @@ struct Finished {
     /// SHA-256 of what only the app that started this knows.
     secret: Hash,
     nonce: Nonce,
+    /// Apple's id for them.
+    person: String,
     since: Instant,
 }
 
@@ -84,6 +86,13 @@ impl Waiting {
         let mut waiting = self.lock();
         // Sent twice, for example by a browser that got no answer: the last one counts. So one sign-in never takes two places.
         waiting.retain(|_, other| other.nonce != finished.nonce && other.is_fresh());
+        let theirs = || (waiting.iter()).filter(|(_, other)| other.person == finished.person);
+        if theirs().count() >= MOST_FOR_ONE {
+            let oldest = theirs().min_by_key(|(_, other)| other.since);
+            if let Some(oldest) = oldest.map(|(code, _)| *code) {
+                waiting.remove(&oldest);
+            }
+        }
         if waiting.len() >= MOST_WAITING {
             return Err(Fail::FULL);
         }
@@ -155,17 +164,29 @@ impl Started {
         })
     }
 
-    /// Written anew from numbers, never copied from the request.
-    fn answer(&self, code: &[u8; 32], host: &str) -> Response {
-        let end = format!("?code={}&state={}", hex(code), hex(&self.random));
+    /// Without a code when the person said no. Written anew from numbers, never copied from the request.
+    fn answer(&self, code: Option<&[u8; 32]>, host: &str) -> Response {
+        let random = hex(&self.random);
+        let end = match code {
+            Some(code) => format!("?code={}&state={random}", hex(code)),
+            None => format!("?state={random}"),
+        };
         match self.app {
             Way::Mac => go(&format!("{SCHEME}:/apple{end}")),
             Way::Port(port) => go(&format!("http://127.0.0.1:{port}/{end}")),
             // A browser on Android may not switch to an app by itself, only when someone taps.
             Way::Android => page(
                 StatusCode::OK,
-                "Almost done",
-                "You’re signed in with Apple.",
+                if code.is_some() {
+                    "Almost done"
+                } else {
+                    "Not signed in"
+                },
+                if code.is_some() {
+                    "You’re signed in with Apple."
+                } else {
+                    "You stopped it."
+                },
                 &format!(
                     r#"<a href="https://{host}/v1/apple/app{}">Back to Tiptop</a>"#,
                     end.replace('&', "&amp;")
@@ -195,11 +216,15 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
 
 // MARK: The calls
 
-/// What Apple makes the browser send. There is also a `code`, which we don't need, and an `error` instead when the person said no.
+/// What Apple calls it when the person says no.
+const CANCELLED: &str = "user_cancelled_authorize";
+
+/// What Apple makes the browser send: a token, or an `error`. There is also a `code`, which we don't need.
 #[derive(Deserialize)]
 pub struct Answer {
     state: String,
-    id_token: String,
+    id_token: Option<String>,
+    error: Option<String>,
     user: Option<String>,
 }
 
@@ -217,20 +242,26 @@ pub async fn come_back(
         })?;
         let apple = app.apple.as_ref().ok_or(Fail::BROKEN)?;
         let started = Started::read(&answer.state).ok_or(Fail::MALFORMED)?;
-        let nonce = apple.provider.nonce(&answer.id_token).await?;
+        let host = app.config.hosts.first().ok_or(Fail::BROKEN)?;
+        if answer.error.as_deref() == Some(CANCELLED) {
+            // Anyone can send this. It tells the app no more than that, and only the app that knows the random value listens.
+            return Ok(started.answer(None, host));
+        }
+        let token = answer.id_token.ok_or(Fail::MALFORMED)?;
+        let (person, nonce) = apple.provider.subject_and_nonce(&token).await?;
         let nonce = BASE64_STANDARD.decode(nonce).map_err(|_| Fail::NONCE)?;
         let nonce: Nonce = nonce.try_into().map_err(|_| Fail::NONCE)?;
         // Not used up yet: `/v1/signin` checks everything again and does that.
         app.challenges.check(&nonce)?;
         let code = apple.waiting.keep(Finished {
-            token: answer.id_token,
+            token,
             name: answer.user.as_deref().and_then(name),
             secret: started.secret,
             nonce,
+            person,
             since: Instant::now(),
         })?;
-        let host = app.config.hosts.first().ok_or(Fail::BROKEN)?;
-        Ok(started.answer(&code, host))
+        Ok(started.answer(Some(&code), host))
     };
     finish
         .await
@@ -241,13 +272,7 @@ pub async fn come_back(
 fn name(user: &str) -> Option<String> {
     let user: Value = serde_json::from_str(user).ok()?;
     let part = |key| user["name"][key].as_str().unwrap_or_default();
-    let whole = format!("{} {}", part("firstName"), part("lastName"));
-    let clean: String = (whole.trim().chars())
-        .filter(|character| !character.is_control())
-        .take(LONGEST_NAME)
-        .collect();
-    let clean = clean.trim();
-    (!clean.is_empty()).then(|| clean.into())
+    clean_name(format!("{} {}", part("firstName"), part("lastName")).trim())
 }
 
 #[derive(Deserialize)]
@@ -347,6 +372,7 @@ mod tests {
             name: None,
             secret: sha256(&[secret]),
             nonce: random(),
+            person: hex(&random()),
             since: Instant::now(),
         }
     }
@@ -404,6 +430,34 @@ mod tests {
             "an old one makes room"
         );
         assert_eq!(waiting.lock().len(), MOST_WAITING);
+    }
+
+    #[test]
+    fn one_person_has_five_places_and_the_oldest_makes_room() {
+        let (waiting, secret) = (Waiting::default(), random());
+        let stranger = waiting.keep(finished(&secret)).unwrap();
+        let sam = |seconds| Finished {
+            person: "sam".into(),
+            since: Instant::now() - Duration::from_secs(seconds),
+            ..finished(&secret)
+        };
+        // Not in the order of their age.
+        let codes = [30, 50, 40, 20, 10].map(|age| waiting.keep(sam(age)).unwrap());
+        assert_eq!(waiting.lock().len(), 6);
+        let newest = waiting.keep(sam(0)).unwrap();
+        assert_eq!(waiting.lock().len(), 6);
+        assert!(waiting.take(&codes[1], &secret).is_err(), "the oldest");
+        for code in [codes[0], codes[2], codes[3], codes[4], newest, stranger] {
+            assert!(waiting.take(&code, &secret).is_ok());
+        }
+        // Someone who already waits gets in even when everything is full.
+        for _ in 0..MOST_FOR_ONE {
+            waiting.keep(sam(0)).unwrap();
+        }
+        while waiting.lock().len() < MOST_WAITING {
+            waiting.keep(finished(&secret)).unwrap();
+        }
+        assert!(waiting.keep(sam(0)).is_ok() && waiting.keep(finished(&secret)).is_err());
     }
 
     #[test]
@@ -480,5 +534,11 @@ mod tests {
             assert_eq!(name(nothing), None, "{nothing}");
         }
         assert_eq!(user("\n", " "), None);
+        // Characters that turn the text around or can't be seen.
+        assert_eq!(
+            user("\u{202e}Sam\u{2066}", "\u{200b}D\u{200f}oe\u{61c}"),
+            Some("Sam Doe".into())
+        );
+        assert_eq!(user("\u{202e}", "\u{200b}"), None);
     }
 }

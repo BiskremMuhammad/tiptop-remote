@@ -146,7 +146,7 @@ Both WebSockets are pinged, and end when nothing comes back.
 
 Limits are counted per device, and per address for sign-ins and for devices that aren't on the list. Never per account: whoever only has the owner's Google or Apple account, or a removed device, could use up what the owner needs to remove a device. The relay is the exception, and only devices on the list can use it: its speed and its share of the day belong to the person, also after they delete the account and start again. At most 16 devices per account can wait to be added; the one unseen for longest makes room, and one address brings six at once, then one every two minutes. The server hangs up on someone who doesn't read its answer for 30 seconds. Apps stop reading an answer after 1 MiB.
 
-The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token and name.
+The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, name and Apple's id for the person.
 
 `test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
 
@@ -154,7 +154,7 @@ The server keeps: the provider's subject id, the log, and for each signed-in dev
 
 For devices without Apple's own button. Apple gives its answer only to a server, so ours passes it on. A server without this setting answers both calls, and `/apple/app`, like any unknown address.
 
-1. The app gets a nonce with `/challenge` and makes a random value and a secret, 32 bytes each.
+1. The app asks `GET /apple/app`: `404` means that this server doesn't do this, and the person is told before they sign in at Apple for nothing. It gets a nonce with `/challenge` and makes a random value and a secret, 32 bytes each.
 2. It opens `https://appleid.apple.com/auth/authorize` in the person's browser with `client_id` (the Services ID), `redirect_uri` (`https://` host `/v1/apple/return`), `response_type=code id_token`, `response_mode=form_post`, `scope=name`, `nonce` (the base64 nonce, whose `+`, `/` and `=` must be percent-encoded) and `state`:
 
    | App | `state` |
@@ -164,7 +164,7 @@ For devices without Apple's own button. Apple gives its answer only to a server,
    | Windows, Linux | `windows.` or `linux.`, port `.` random value `.` SHA-256 of the secret |
 
    Random value and hash are 64 lowercase hex digits each. The port is where the app listens on `127.0.0.1`: 1024 to 65535, without leading zeros.
-3. Apple makes the browser post to `/apple/return`. The server checks the token as `/signin` does, but takes only the Services ID as its audience, and the nonce must be one of ours, unused and not expired. It isn't used up yet. Then the server keeps the token and the name under a new pickup code. When the same nonce comes again, the last code counts.
+3. Apple makes the browser post to `/apple/return`. The server checks the token as `/signin` does, but takes only the Services ID as its audience, and the nonce must be one of ours, unused and not expired. It isn't used up yet. Then the server keeps the token and the name under a new pickup code. When the same nonce comes again, the last code counts. At most 5 wait for one person, and the oldest makes room.
 4. The browser goes back to the app on the same device, with `code` and `state`, the random value, both as 64 lowercase hex digits:
 
    | App | Address |
@@ -173,9 +173,9 @@ For devices without Apple's own button. Apple gives its answer only to a server,
    | Android | `https://` host `/v1/apple/app?code=…&state=…`, an App Link, behind a button "Back to Tiptop": a browser may not switch apps without a tap |
    | Windows, Linux | `http://127.0.0.1:` port `/?code=…&state=…` |
 
-   If anything is wrong, the browser shows "Try again in Tiptop" and goes nowhere, so the app must let the person cancel. That is also what happens when they say no on Apple's page.
+   When the person says no on Apple's page, the browser goes to the same address with `state` but without `code`. The app then goes back to where it was, without an error. If anything else is wrong, the browser shows "Try again in Tiptop" and goes nowhere, so the app must let the person cancel.
 5. The app goes on only if the random value is its own. It sends the code and the secret to `/apple/collect` within 2 minutes, and then signs in with `/signin` as always, with the nonce of step 1.
 
 The secret never passes through the browser, so a pickup code that someone else sees is worth nothing. The random value keeps the app from taking a sign-in that somebody else started. No app may ask the server whether a sign-in is done: then a person could be talked into finishing one that a stranger started on another device.
 
-`name` comes from the browser and isn't signed by Apple. It has at most 48 characters and no control characters, and is only a suggestion for the name on the account. Apple tells it only the first time.
+`name` comes from the browser and isn't signed by Apple. It has at most 48 characters and no control, invisible or direction characters, and is only a suggestion for the name on the account. Apple tells it only the first time.

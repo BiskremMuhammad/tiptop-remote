@@ -77,9 +77,10 @@ impl Provider {
         }
     }
 
-    /// The nonce a token was made for. Everything else about the token is right.
-    pub async fn nonce(&self, token: &str) -> Result<String> {
-        Ok(self.claims(token).await?.nonce)
+    /// Who a token is about, and the nonce it was made for. Everything else about the token is right.
+    pub async fn subject_and_nonce(&self, token: &str) -> Result<(String, String)> {
+        let claims = self.claims(token).await?;
+        Ok((claims.sub, claims.nonce))
     }
 
     async fn claims(&self, token: &str) -> Result<Claims> {

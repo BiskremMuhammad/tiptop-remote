@@ -319,8 +319,16 @@ async fn it_leads_only_to_our_apps() {
             post(&[("state", &state), ("state", &state), ("id_token", &token)]).await,
         ),
         (
-            "the person said no",
+            "another error",
             post(&[("state", &state), ("error", "zqzq")]).await,
+        ),
+        (
+            "a no to nobody",
+            post(&[("state", "zqzq"), ("error", "user_cancelled_authorize")]).await,
+        ),
+        (
+            "a no without a state",
+            post(&[("error", "user_cancelled_authorize")]).await,
         ),
         ("nothing", post(&[]).await),
     ] {
@@ -359,6 +367,56 @@ async fn it_leads_only_to_our_apps() {
         .await;
     assert_page(&link, OK, "no app");
     assert!(!link.2.contains(MARK));
+}
+
+#[tokio::test]
+async fn whoever_says_no_comes_back_without_a_code() {
+    let apple = Apple::new().await;
+    let server = apple.server(|_| {}).await;
+    for (way, begins) in [
+        ("mac", "com.biskremer.tiptop:/apple?state="),
+        ("windows.49152", "http://127.0.0.1:49152/?state="),
+        ("linux.1024", "http://127.0.0.1:1024/?state="),
+        ("android", "https://accounts.test/v1/apple/app?state="),
+    ] {
+        let start = Start::new();
+        let fields = [
+            ("state", start.state(way)),
+            ("error", "user_cancelled_authorize".into()),
+            ("user", MARK.into()),
+        ];
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let (status, headers, page) = post(&server, form(&fields)).await;
+        let address = format!("{begins}{}", hex(&start.random));
+        if way == "android" {
+            assert_eq!(status, OK);
+            assert!(!headers.contains_key("location") && page.contains("Not signed in"));
+            assert!(page.contains(&format!("<a href=\"{address}\">Back to Tiptop</a>")));
+        } else {
+            assert_eq!((status, page.as_str()), (303, ""));
+            assert_eq!(headers["location"], address);
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_person_has_five_places() {
+    let apple = Apple::new().await;
+    let server = apple.server(|_| {}).await;
+    let start = Start::new();
+    let mut codes = vec![];
+    for _ in 0..6 {
+        let token = apple.token(&server.challenge().await);
+        let answer = finish(&server, &start, "mac", &token).await;
+        codes.push(read(answer.1["location"].to_str().unwrap()).0);
+    }
+    assert_eq!(collect(&server, &codes[0], &start.secret).await, refused());
+    for code in &codes[1..] {
+        assert_eq!(collect(&server, code, &start.secret).await.0, OK);
+    }
 }
 
 #[tokio::test]
