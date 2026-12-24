@@ -201,7 +201,9 @@ final class PretendMac { var boot = "first", isLocked = false }
         let already = handedOver()
         #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try start() }
         let starting = Starting(sleep: clock.sleep) { try start() }
-        for _ in 1...5 { for _ in 1...50 { await Task.yield() }; await clock.ring() }
+        var isOver: Bool { do { _ = try starting.result.get(); return true } catch { return error as? OldFileError == .unclear } }
+        for _ in 1...5 { await until { clock.sleepers == 1 || isOver }; await clock.ring() }
+        for _ in 1...50 { await Task.yield() }
         #expect(handedOver() - already == OldFiles.lockedLimit && clock.sleepers == 0)
         #expect(throws: OldFileError.unclear) { try starting.result.get() }
         chip.answers = nil

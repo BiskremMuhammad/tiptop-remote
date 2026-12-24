@@ -22,7 +22,7 @@ Going back changes the program, not the database: apps may have written to it si
 | Back up now | `/opt/tiptop/tiptop-backup by-hand` |
 | Did the backups work? | `systemctl status tiptop-backup; ls -l /opt/tiptop/backups` |
 | Put a copy back | `/opt/tiptop/tiptop-restore tiptop-2026-12-24`, a name from `backups`. See below |
-| Change a setting | edit `server.env`, then `cd /opt/tiptop && IMAGE=tiptop-server:current docker compose up -d --pull never` |
+| Change a setting | edit `server.env`, then `cd /opt/tiptop && IMAGE=tiptop-server:current docker compose up -d --pull never`. Right after, `curl https://api.tiptop.biskremer.com/v1/health`. No answer: `docker logs tiptop-server` says why. Unlike an update, this doesn't go back by itself, so take the line out and apply again |
 
 ## Turn on Apple's sign-in in a browser
 
@@ -36,10 +36,10 @@ The machine updates only the server, never nginx or `server.env`, so this is don
 For Android, before the app is installed anywhere, because Android looks at the link when it installs:
 
 1. In nginx: the line with `assetlinks.json` from `nginx.conf` here, then `nginx -t`, then reload.
-2. In `server.env`: `TIPTOP_ANDROID_FINGERPRINTS=` with the fingerprint of the certificate that signs the app. Then "Change a setting".
+2. In `server.env`: `TIPTOP_ANDROID_FINGERPRINTS=` with the SHA-256 fingerprint of the certificate that signs the app, `AB:CD:…`, as `keytool` prints it. For Google Play that is Google's app signing certificate, shown in the Play Console, not our upload key. An app file we hand out ourselves has our own. If there are both, both go in, with a comma between. Then "Change a setting".
 3. Look: `https://api.tiptop.biskremer.com/.well-known/assetlinks.json` answers 200 and shows that fingerprint.
 
-To turn it off, take the line out of `server.env` and apply it.
+To turn it off, take the line with `TIPTOP_APPLE_SERVICES_ID` out of `server.env` and apply it.
 
 ## Put a copy back
 
