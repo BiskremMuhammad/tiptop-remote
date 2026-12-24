@@ -439,6 +439,44 @@ async fn a_new_device_sees_at_once_who_is_online() {
     assert!(added.elapsed() < Duration::from_secs(20));
 }
 
+/// It says so when it connects, which is before anyone approved it, and again on every new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_on_is_seen_as_soon_as_it_is_added_and_after_every_break() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let pc = Machine::new(&server, "Office", DevicePlatform::Windows);
+    pc.account.set_hosting(true);
+    compare(&pc, &mac).await;
+    until("the PC is connected", || pc.state().is_connected).await;
+    assert_eq!(mac.sees(&pc), None);
+    let sees_it_on = || {
+        mac.sees(&pc)
+            .is_some_and(|pc| pc.is_online && pc.is_hosting)
+    };
+    mac.account.approve().await;
+    let added = Instant::now();
+    until("the Mac sees that it is on", sees_it_on).await;
+    assert!(added.elapsed() < Duration::from_secs(20));
+    pc.account.codes_match();
+    until("it is added", || pc.phase() == AccountPhase::Active).await;
+
+    for _ in 0..2 {
+        server.network.is_down.send_replace(true);
+        until("both notice", || {
+            !mac.state().is_connected && !pc.state().is_connected && !sees_it_on()
+        })
+        .await;
+        server.network.is_down.send_replace(false);
+        // What the Mac shows may still be from before. The server only relays to a computer that said so on this connection.
+        let back = Instant::now();
+        while mac.account.relay(&pc.id()).await.is_err() {
+            assert!(back.elapsed() < Duration::from_secs(20), "it never said so");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        until("the Mac sees it again", sees_it_on).await;
+    }
+}
+
 /// What an app does: this network first, else the relay.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_nearest_way_is_taken() {

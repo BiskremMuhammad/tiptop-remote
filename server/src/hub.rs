@@ -175,7 +175,7 @@ impl Hub {
         });
     }
 
-    /// Whether that was news.
+    /// Whether that was news to the others. What a device says while it waits to be approved counts from then on.
     pub fn set_hosting(
         &self,
         account: Id,
@@ -189,7 +189,7 @@ impl Hub {
             }
             let live = room.live.get_mut(&device);
             live.is_some_and(|live| {
-                live.active && std::mem::replace(&mut live.hosting, hosting) != hosting
+                std::mem::replace(&mut live.hosting, hosting) != hosting && live.active
             })
         })
     }
@@ -198,7 +198,10 @@ impl Hub {
     pub fn presence(&self, account: Id, device: Id) -> (bool, bool) {
         let rooms = self.rooms();
         let live = rooms.get(&account).and_then(|room| room.live.get(&device));
-        (live.is_some(), live.is_some_and(|live| live.hosting))
+        (
+            live.is_some(),
+            live.is_some_and(|live| live.active && live.hosting),
+        )
     }
 
     /// Tells every device on the list, and `also` one that may not be on it.
