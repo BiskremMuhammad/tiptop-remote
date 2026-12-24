@@ -50,6 +50,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -59,6 +61,13 @@ data class Lit(val wallpaper: ByteArray?, val system: HostSystem) {
     // Two are the same when it is the very same file, which is quick to say.
     override fun equals(other: Any?) = other is Lit && other.wallpaper === wallpaper && other.system == system
     override fun hashCode() = System.identityHashCode(wallpaper) * 31 + system.hashCode()
+}
+
+/** So many pictures at a time, away from the main thread. Each is copied a few times while its screens are lit. */
+internal class Lamp(most: Int) {
+    private val room = Semaphore(most)
+    /** Who gives up keeps the room until the work is really over. */
+    suspend fun <T> light(work: () -> T): T = room.withPermit { withContext(Dispatchers.IO) { work() } }
 }
 
 /** Null when the engine fails. It keeps the wallpaper, so the app would otherwise end at every start. */
@@ -78,11 +87,13 @@ class DeviceArt(context: Context) {
     private data class Key(val look: DeviceLook, val lit: Lit?)
 
     private val assets = context.applicationContext.assets
-    /** The last few. Each has two to three megabytes, and up to five are on the home page at once. */
+    /** The last few. Each has almost six megabytes, and up to five are on the home page at once. */
     private val stills = LruCache<Key, ImageBitmap>(6)
     /** Apart, so that choosing a look doesn't push out the big ones. */
     private val thumbnails = LruCache<Key, ImageBitmap>(48)
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
+    private val resting = Lamp(2)
+    private val turning = Lamp(2)
     /** By their file, or by the name of ours. */
     private val wallpapers = object : LruCache<Any, ScreenPicture>(3) {
         override fun create(key: Any) = if (key is ByteArray) unlessItBreaks { openScreenPicture(key) } else read(key as String, ::screenPictureOf)
@@ -101,15 +112,15 @@ class DeviceArt(context: Context) {
     fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
     fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
-    suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: withContext(Dispatchers.IO) { load("${look.id}-00", look, 0, lit) }?.also { stills.put(Key(look, lit), it) }
-    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: withContext(Dispatchers.IO) { load("s-${look.id}", look, 0, lit) }?.also { thumbnails.put(Key(look, lit), it) }
+    suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) }?.also { stills.put(Key(look, lit), it) }
+    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) }?.also { thumbnails.put(Key(look, lit), it) }
     /** For the moment until the big one is there. */
     fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
     fun outline(look: DeviceLook) = outlines[look] ?: decode("s-${look.id}.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888 }?.asImageBitmap()?.also { outlines.put(look, it) }
 
     /** One step of the computer turning to face you. Large, so nobody keeps them all longer than needed. */
-    suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = withContext(Dispatchers.IO) { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
+    suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = turning.light { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
 
     /** Straight to the graphics memory, unless there are screens to light first. */
     private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?): ImageBitmap? {
@@ -287,7 +298,7 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
     private suspend fun fetch(steps: IntRange, done: (Int) -> Unit = {}) = coroutineScope {
         val left = steps.iterator()
-        repeat(4) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
+        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
     }
 
     private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1 }

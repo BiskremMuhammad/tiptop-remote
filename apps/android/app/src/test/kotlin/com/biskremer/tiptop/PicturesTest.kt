@@ -5,17 +5,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.InternalException
 import com.biskremer.tiptop.ui.DeviceLook
+import com.biskremer.tiptop.ui.Lamp
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
 import com.biskremer.tiptop.ui.litOrDark
 import com.biskremer.tiptop.ui.unlessItBreaks
 import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -86,6 +89,25 @@ class PicturesTest {
     @Test fun `it is the same wallpaper only when it is the same file`() {
         assertTrue(before == before.copy() && before.hashCode() == before.copy().hashCode())
         assertTrue(before != after && before != before.copy(system = HostSystem.LINUX))
+    }
+
+    @Test fun `only two pictures are lit at a time, also when nobody waits for them any more`() = runBlocking {
+        val (now, most) = AtomicInteger() to AtomicInteger()
+        val lamp = Lamp(2)
+        val all = List(12) { launch { lamp.light { most.accumulateAndGet(now.incrementAndGet(), ::maxOf); Thread.sleep(20); now.decrementAndGet() } } }
+        delay(30)
+        all.take(6).forEach { it.cancel() }
+        all.joinAll()
+        assertEquals(2, most.get())
+        assertEquals(0, now.get())
+    }
+
+    @Test fun `the turn loads two steps at a time`() = runBlocking {
+        var now = 0; var most = 0
+        val turn = TurnPlayer(this) { _, _, _ -> most = maxOf(most, ++now); delay(5); now--; picture() }
+        turn.face(look, still = false); turn.finished()
+        assertEquals(2, most)
+        coroutineContext.cancelChildren()
     }
 
     @Test fun `a wallpaper that breaks the engine leaves a dark screen`() {
