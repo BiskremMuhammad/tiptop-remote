@@ -197,6 +197,11 @@ impl Inner {
     pub(super) async fn check_account(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
         let result = async {
             self.fetch_entries(era).await?;
+            // Before the devices, so a new one shows up with its name. Without it everything else still works.
+            match self.fetch_profile(era).await {
+                Ok(()) | Err(Fault::Refused { .. }) => {}
+                Err(fault) => return Err(fault),
+            }
             let Devices { devices } = self.ask(era, Method::GET, "devices", None).await?;
             self.change(era, |state| {
                 state.presence = devices;

@@ -1,14 +1,21 @@
 package com.biskremer.tiptop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -20,35 +27,45 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.BuildConfig
+import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsView(model: AppModel, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
-    Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 568.dp).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Settings", Modifier.padding(bottom = 18.dp), size = Theme.title, weight = FontWeight.SemiBold)
-            model.account?.let { AccountRows(it, signIn) { question -> asking = question }; Line() }
-            PinRow(model, typesPin)
-            Line()
-            SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
-            Line()
-            SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
-            Line()
-            Wide("Close when I stop using it", "And when I leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
-            Line()
-            Wide("Appearance") { Choice(listOf("auto" to "Auto", "light" to "Light", "dark" to "Dark"), settings.appearance) { settings.appearance = it } }
-            Text("Tiptop Remote ${BuildConfig.VERSION_NAME}", Modifier.padding(top = 26.dp), size = Theme.small * 0.93f, color = Theme.colors.soft)
+    Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 32.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+            Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
+            model.account?.let { AccountPage(it, model.viewer, model.art, model.scope, signIn) { question -> asking = question } }
+            Panel("Security") {
+                PinRow(model, typesPin)
+                model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
+                Line()
+                Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
+            }
+            Panel("Experience") {
+                ThemePicker(settings)
+                Line()
+                SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
+                Line()
+                SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+            }
+            Text("Tiptop Remote ${BuildConfig.VERSION_NAME}", size = Theme.small * 0.93f, color = Theme.colors.soft)
         }
     }
-    Box(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = 6.dp)) { QuietButton("Done", action = done) }
+    // What scrolls fades away under the clock and the button.
+    val base = Theme.colors.base
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
+        Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
+    }
     val account = model.account
     val question = asking
     if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }

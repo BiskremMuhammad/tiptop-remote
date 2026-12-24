@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.DeviceLook.Finish
 import com.biskremer.tiptop.ui.DeviceLook.Kind
+import com.biskremer.tiptop.ui.lettersOf
 import java.io.File
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
@@ -31,5 +32,12 @@ class SmallThingsTest {
         assertEquals("192.168.1.4", best("fe80::1", "2001:db8::1", "192.168.1.4"))
         assertEquals("2001:db8:0:0:0:0:0:1", best("fe80::1", "2001:db8::1"))
         assertNull(best())
+    }
+
+    @Test fun `without a picture there are letters`() {
+        assertEquals("AM", lettersOf("Alex van der morgan"))
+        assertEquals("S", lettersOf(" sam "))
+        assertEquals("😀B", lettersOf("😀x Bo"))
+        for (none in listOf(null, "", "  ")) assertNull(lettersOf(none))
     }
 }

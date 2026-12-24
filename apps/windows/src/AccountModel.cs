@@ -9,7 +9,7 @@ namespace Tiptop;
 /// The owner's account, as the engine sees it. It decides which devices are the owner's; opening one still asks, every time.
 sealed class AccountModel : Observable, AccountEvents
 {
-    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, null, false, null, false, null, null);
+    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, null, false, null, null, null, false, null, null);
     public AccountState State { get; private set; } = nothing;
     public bool IsActive => State.Phase is AccountPhase.Active;
     public bool IsOnlyDevice => State.Devices.Length <= 1;
@@ -19,6 +19,8 @@ sealed class AccountModel : Observable, AccountEvents
     public bool IsInBrowser { get; private set; }
     /// Only a server for development lets anyone sign in as anyone.
     public readonly bool HasTestSignIn;
+    /// Something only this PC knows, such as a picture it can't read.
+    public string? Trouble { get; private set; }
     /// Another device wants to be added.
     public event Action? Asked;
 
@@ -40,14 +42,14 @@ sealed class AccountModel : Observable, AccountEvents
 
     AccountModel(DispatcherQueue queue, Core core, string server) : base(queue)
     {
-        HasTestSignIn = EngineTools.IsLocalServer(server);
         HasGoogle = Built("TiptopGoogleClient") != null;
+        HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
         service = core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
         State = service.State();
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, State) = (true, true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, State) = (false, true, scene);
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -77,6 +79,34 @@ sealed class AccountModel : Observable, AccountEvents
     public Task Recover(string code) => Do(() => service?.Recover(code));
     public Task Look(string request) => Do(() => service?.Look(request));
     public Task Approve() => Do(() => service?.Approve());
+    /// An empty name takes it away.
+    public Task SetName(string name) => Do(() => service?.SetName(name) ?? Pretend(state => state with { Name = name == "" ? null : name }));
+    /// On all the owner's devices. An empty name gives it back its own.
+    public Task RenameDevice(string device, string name) => Do(() => service?.RenameDevice(device, name) ??
+        Pretend(state => state with { Devices = [.. state.Devices.Select(one => one.Id == device ? one with { Name = name == "" ? one.OwnName : name } : one)] }));
+    /// Null takes it away.
+    public Task SetPhoto(byte[]? photo)
+    {
+        Trouble = null;
+        return Do(() => service?.SetPhoto(photo) ?? Pretend(state => state with { Photo = photo }));
+    }
+    /// What `ProfilePhoto` made of the picture they chose. Null: it couldn't.
+    public Task Use(byte[]? photo)
+    {
+        if (photo != null) return SetPhoto(photo);
+        Trouble = "Tiptop can’t read that picture.";
+        Notify();
+        return Task.CompletedTask;
+    }
+
+    /// In the demo there is no server to do it.
+    Task Pretend(Func<AccountState, AccountState> change)
+    {
+        State = change(State);
+        Notify();
+        return Task.CompletedTask;
+    }
+
     public Task Remove(string device) => Do(() => service?.Remove(device));
     public Task NewRecoveryCode() => Do(() => service?.NewRecoveryCode());
     public Task SignOut() => Do(() => service?.SignOut());

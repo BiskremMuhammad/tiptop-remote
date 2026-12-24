@@ -43,7 +43,7 @@ sealed partial class Home : Grid
     readonly Slot live = new();
     readonly Dictionary<string, Prop> props = [];
     readonly Prop empty;
-    string? chosen, opening;
+    string? chosen, opening, named;
     RemoteSession? session;
     /// The camera has gone into the screen.
     bool inside;
@@ -59,7 +59,7 @@ sealed partial class Home : Grid
         foreach (var part in (UIElement[])[stage, info, picker, live]) Children.Add(part);
         SizeChanged += (_, _) => Arrange(still: true);
         // The arrow keys move along the row.
-        KeyDown += (_, e) => { if (e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
+        KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
         model.Viewer.Changed += Update;
         model.Host.Changed += Update;
         if (model.Account != null) model.Account.Changed += Update;
@@ -196,6 +196,8 @@ sealed partial class Home : Grid
     void Words(Device? device)
     {
         var page = window.Page;
+        // Leave the name alone while they type it.
+        if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
         if (inside || page == Page.Settings) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
@@ -211,7 +213,9 @@ sealed partial class Home : Grid
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
         var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
-        var name = Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
+        named = device.Id;
+        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { chosen = device.Id; Viewer.Rename(device, typed); }, Update)
+            : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!device.IsPaired && model.Account is { IsActive: false })

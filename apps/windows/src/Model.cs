@@ -70,6 +70,13 @@ sealed class AppModel
         Account?.Start();
     }
 
+    public void SetAppearance(string look)
+    {
+        Settings.Appearance = look;
+        Settings.Save();
+        Theme.Apply(look);
+    }
+
     public const string SetUpHello = "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
     public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
 

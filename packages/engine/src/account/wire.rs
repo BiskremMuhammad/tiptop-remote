@@ -57,6 +57,14 @@ pub(super) struct Presence {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ServedProfile {
+    /// 0 when there is none yet.
+    pub version: i64,
+    #[serde(with = "crate::b64::option", default)]
+    pub body: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct Asked {
     pub id: Id,
 }

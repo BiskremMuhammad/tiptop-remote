@@ -68,6 +68,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     fun setLook(look: DeviceLook, device: Device) { settings.setLook(device.id, look); refresh() }
 
+    fun look(device: Account.Device) = look(device.id, device.look)
+
     /** The style the person chose, or else the one that matches the kind of computer it says it is. */
     private fun look(id: String, hint: String?) = settings.look(id) ?: DeviceLook.from(hint) ?: DeviceLook.fallback
 
@@ -90,6 +92,15 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     fun remove(device: Device) {
         opener.hosts.find { it.id == device.id }?.let(opener::forget)
         refresh()
+    }
+
+    /** On the account it changes on all the owner's devices, and in Settings. Without one, only here. */
+    fun rename(device: Device, name: String) {
+        val host = opener.hosts.find { it.id == device.id } ?: return
+        val account = account
+        problem = null
+        if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { problem = it } }
+        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error) }
     }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }

@@ -65,6 +65,7 @@ private class DemoOpener(private val mode: String, private val prompting: () -> 
 
     override var hasPin = true; private set
     override suspend fun setPin(pin: String) { delay(700); hasPin = true }
+    override fun rename(host: Opener.Host, name: String) { if (name.isNotBlank()) hosts = hosts.map { if (it.id == host.id) host(it.id, name.trim(), it.look!!) else it } }
     override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
 
     override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {

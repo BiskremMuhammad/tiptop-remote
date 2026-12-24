@@ -79,6 +79,7 @@ sealed partial class MainWindow : Window
         model.Viewer.Changed += Follow;
         model.Host.Changed += Follow;
         if (model.Account != null) model.Account.Changed += Follow;
+        Theme.Changed += Layout;
         Layout();
     }
 
@@ -114,9 +115,9 @@ sealed partial class MainWindow : Window
 
         captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
-        buttons.Show(home.IsBusy ? null : (Page, home.Device != null), () => Page == Page.Settings
+        buttons.Show(home.IsBusy ? null : (Page, home.Device != null, Theme.IsDark), () => Page == Page.Settings
             ? Ui.Quiet("Done", () => Go(Page.Home)).On(VirtualKey.Escape)
-            : Ui.Across(4, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+            : Ui.Across(4, Page == Page.Home ? ThemeSwitch(model) : null, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
 
         var (viewer, host) = (model.Viewer, model.Host);
         if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
@@ -128,6 +129,16 @@ sealed partial class MainWindow : Window
             cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }, comeForward: ComeForward), from: 0);
         else cards.Show(null, () => null);
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
+    }
+
+    /// From light to dark and back in one click.
+    static Button ThemeSwitch(AppModel model)
+    {
+        var name = Theme.IsDark ? "Switch to light theme" : "Switch to dark theme";
+        var button = Ui.Quiet("", () => model.SetAppearance(Theme.IsDark ? "light" : "dark")).Named(name);
+        (button.Content, button.Width, button.Padding) = (new FontIcon { Glyph = Theme.IsDark ? "\uE706" : "\uE708", FontSize = 15 }, 38, new Thickness(0));
+        ToolTipService.SetToolTip(button, Theme.IsDark ? "Light theme" : "Dark theme");
+        return button;
     }
 
     static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>

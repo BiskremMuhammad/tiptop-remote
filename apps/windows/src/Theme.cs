@@ -12,7 +12,7 @@ namespace Tiptop;
 static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
-        ButtonText = new(), Panel = new(), Accent = new(), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+        ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0xA4583A)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     static readonly UISettings system = new();
 
@@ -34,6 +34,8 @@ static class Theme
         Set(Button, Hex(0x2A211C), Hex(0xF3E9DF));
         Set(ButtonText, Hex(0xFBF7F2), Hex(0x231A15));
         Set(Panel, Hex(0xFBF9F6), Hex(0x2A211D));
+        Set(Raised, Hex(0xFFFFFF), Hex(0x4A3D36));
+        Set(GoogleLine, Hex(0x747775), Hex(0, 0));
         Set(Accent, Hex(0xA4583A), Hex(0xDD9A76));
         Fade(Glow, IsDark ? Hex(0x241C18) : Hex(0xF8F5F1), 1);
         Fade(Shadow, IsDark ? Hex(0) : Hex(0x4A3020), IsDark ? 0.42 : 0.2);

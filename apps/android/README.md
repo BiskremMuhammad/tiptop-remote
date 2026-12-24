@@ -14,6 +14,8 @@ It needs Rust with `rustup target add aarch64-linux-android x86_64-linux-android
 
 In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.build` the `versionCode`.
 
+`make android-trial` builds a copy for your own phone that signs in to this Mac's `make server`, with the web client id from `google.local.mk`.
+
 ## Where things are
 
 | Path | What |

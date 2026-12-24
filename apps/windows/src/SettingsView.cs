@@ -6,34 +6,30 @@ using Windows.System;
 
 namespace Tiptop;
 
+/// Four short pages, the same as on the Mac.
 sealed partial class SettingsView : UserControl
 {
     enum PinStep { Idle, New, Again }
     readonly AppModel model;
     readonly MainWindow window;
-    readonly Slot account = new(), pin = new(), thisPc = new();
+    readonly Slot content = new();
+    readonly AccountPage? account;
+    Tab tab;
     PinStep step;
     string first = "", note = "";
+    enum Tab { Account, ThisPc, Security, Experience }
 
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
-        var settings = model.Settings;
-        void Save(Action change) { change(); settings.Save(); }
-        var rows = Ui.Column(0, Ui.Text("Settings", 28, null, FontWeights.SemiBold).With(new Thickness(0, 0, 0, 22)));
-        if (model.Account != null) { rows.Children.Add(account); rows.Children.Add(Ui.Rule()); }
-        foreach (var row in (UIElement[])
-        [
-            pin, Ui.Rule(), thisPc, Ui.Rule(),
-            Ui.Row("Share the clipboard", "Copy on one, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))), Ui.Rule(),
-            Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on))), Ui.Rule(),
-            Ui.Row("Close when I stop using it", "And when this PC locks", Ui.Choice("Close when I stop using it", [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Save(() => settings.IdleMinutes = minutes))), Ui.Rule(),
-            Ui.Row("Appearance", "", Ui.Choice("Appearance", [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], settings.Appearance, look => { Save(() => settings.Appearance = look); Theme.Apply(look); })),
-            Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft).With(new Thickness(0, 26, 0, 0)),
-        ]) rows.Children.Add(row);
-        (rows.Width, rows.HorizontalAlignment, rows.VerticalAlignment, rows.Margin) = (520, HorizontalAlignment.Center, VerticalAlignment.Center, new Thickness(24, 8, 24, 48));
+        if (model.Account is { } mine) account = new(mine, model.Viewer, window, Fill);
+        tab = account == null ? Tab.ThisPc : Tab.Account;
+        (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
+        var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; Fill(); }).With(across: HorizontalAlignment.Center);
+        var page = Ui.Column(28, tabs, content);
+        (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
-        Content = new ScrollViewer { Content = rows, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
         void Update() { if (IsLoaded) Fill(); }
         Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; };
@@ -43,14 +39,54 @@ sealed partial class SettingsView : UserControl
 
     static string Version => typeof(SettingsView).Assembly.GetName().Version is { } own ? $"{own.Major}.{own.Minor}.{own.Build}" : "";
 
+    Tab? shown;
+
     void Fill()
     {
-        if (model.Account is { } mine) account.Show((mine.State, mine.IsActive), () => AccountRows(mine), isStill: true);
-        var hasPin = model.Core.HasPin();
-        pin.Show((step, first, note, hasPin), () => PinRows(hasPin), isStill: true);
-        var host = model.Host;
-        var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-        thisPc.Show((host.IsOn, host.State.Problem, host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, model.Account?.IsActive), () => ThisPcRows(host, devices), isStill: true);
+        // Leave the page alone while they type a name on it.
+        if (NameField.IsOpen && shown == tab) return;
+        var isStill = shown == tab;
+        shown = tab;
+        var (host, mine) = (model.Host, model.Account);
+        switch (tab)
+        {
+            case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
+            case Tab.ThisPc:
+                var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
+                content.Show((tab, host.IsOn, host.State.Problem ?? host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                break;
+            case Tab.Security:
+                var hasPin = model.Core.HasPin();
+                content.Show((tab, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved), () => SecurityPage(hasPin), isStill: isStill);
+                break;
+            default: content.Show(tab, ExperiencePage, isStill: isStill); break;
+        }
+    }
+
+    void Save(Action change) { change(); model.Settings.Save(); }
+
+    UIElement SecurityPage(bool hasPin)
+    {
+        var settings = model.Settings;
+        return Ui.Panel("", PinRows(hasPin), model.Account is { IsActive: true } account ? RecoveryRow(account) : null,
+            Ui.Row("Close when I stop using it", "Also when this PC locks", Ui.Choice("Close when I stop using it", [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Save(() => settings.IdleMinutes = minutes))));
+    }
+
+    static FrameworkElement RecoveryRow(AccountModel account)
+    {
+        var isMissing = account.State.IsRecoveryCodeUnsaved;
+        Button? get = null;
+        get = Ui.Link(isMissing ? "Get one" : "New code", async () => { get!.IsEnabled = false; await account.NewRecoveryCode(); get.IsEnabled = true; });
+        return Ui.Row("Recovery code", isMissing ? "You haven’t saved one yet" : "For when you lose all your devices", get);
+    }
+
+    UIElement ExperiencePage()
+    {
+        var settings = model.Settings;
+        return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
+            Ui.Row("Share the clipboard", "Copy on one computer, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))),
+            Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
+            Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));
     }
 
     // MARK: PIN
@@ -100,9 +136,9 @@ sealed partial class SettingsView : UserControl
     // MARK: This PC
 
     /// With an account, its devices are listed there and nobody needs a pairing code.
-    UIElement ThisPcRows(HostModel host, Peer[] devices)
+    UIElement ThisPcPage(HostModel host, Peer[] devices)
     {
-        const string title = "Let my devices open this PC";
+        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
         toggle = Ui.Switch(title, host.IsOn, async on =>
         {
@@ -111,44 +147,15 @@ sealed partial class SettingsView : UserControl
             toggle!.IsChecked = host.IsOn;
             Fill();
         });
-        var rows = Ui.Column(0, Ui.Row(title, host.State.Problem ?? host.Note ?? "Windows Hello or your PIN, every time", toggle));
-        if (!host.IsOn) return rows;
-        rows.Children.Add(Ui.SmallSwitch("Open Tiptop when I sign in to this PC", LoginItem.IsOn, LoginItem.Set));
-        rows.Children.Add(Ui.SmallSwitch("Keep this PC awake while plugged in", model.Settings.StaysAwake, on => { model.Settings.StaysAwake = on; model.Settings.Save(); host.StayAwake(); }));
-        foreach (var device in devices)
-            rows.Children.Add(Ui.SmallRow(device.Name, "", "Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))));
-        if (model.Account?.IsActive != true)
-        {
-            if (host.State.IsPairing) rows.Children.Add(Ui.SmallRow("Now click Pair on your other device", "", "Cancel", host.ClosePairing));
-            else rows.Children.Add(Ui.SmallRow(devices.Length == 0 ? "No devices added yet" : "", "", "Add a device", host.OpenPairing));
-        }
-        rows.Padding = new Thickness(0, 0, 0, 10);
-        return rows;
-    }
-
-    // MARK: Account
-
-    /// A server that goes quiet could be hiding that a device was removed, so this says since when.
-    static string Offline(long? lastChecked) => lastChecked is { } time ? $"Offline. Your devices were last checked {Words.Ago(time)}" : "Offline. Your devices still work on this network";
-
-    UIElement AccountRows(AccountModel account)
-    {
-        var (state, problem) = (account.State, Words.For(account.State.Problem));
-        if (!account.IsActive) return Ui.Row("Account", problem ?? "Sign in and your devices find each other", Ui.Link("Sign in", window.SignIn));
-        void AskDelete() => window.Confirm("Delete your Tiptop account?", account.IsOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.",
-            "Delete account", async () => await account.Delete());
-        void AskSignOut() => window.Confirm("Sign out of Tiptop on this PC?", "This PC and your other devices stop finding each other.", "Sign out", async () => await account.SignOut());
-        var rows = Ui.Column(0, Ui.Row(state.Person ?? "Your account", problem ?? (state.IsConnected ? "Signed in" : Offline(state.LastChecked)),
-            Ui.Link("Sign out", account.IsOnlyDevice ? AskDelete : AskSignOut)));
-        foreach (var device in state.Devices)
-        {
-            var seen = device.IsThis ? "This PC" : device.IsOnline ? "Online" : device.LastSeen is { } time ? Words.Seen(time) : "";
-            rows.Children.Add(Ui.SmallRow(device.Name, seen, device.IsThis ? null : "Remove",
-                () => window.Confirm($"Remove {device.Name}?", "It stops working with your other devices right away.", "Remove", async () => await account.Remove(device.Id))));
-        }
-        rows.Children.Add(Ui.SmallRow("Recovery code", state.IsRecoveryCodeUnsaved ? "Not saved yet" : "", "Make a new one", async () => await account.NewRecoveryCode()));
-        if (!account.IsOnlyDevice) rows.Children.Add(Ui.SmallRow("", "", "Delete account…", AskDelete));
-        rows.Padding = new Thickness(0, 0, 0, 10);
-        return rows;
+        var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
+        if (!host.IsOn) return Ui.Panel("", main);
+        var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
+            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })));
+        var hasAccount = model.Account?.IsActive == true;
+        if (hasAccount && devices.Length == 0) return rows;
+        var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();
+        if (!hasAccount) paired.Add(host.State.IsPairing ? Ui.Row("Now click Pair on your other device", "", Ui.Link("Cancel", host.ClosePairing))
+            : Ui.Row(devices.Length == 0 ? "No devices added yet" : "Another device", "", Ui.Link("Add a device", host.OpenPairing)));
+        return Ui.Column(22, rows, Ui.Panel("Paired without an account", [.. paired]));
     }
 }

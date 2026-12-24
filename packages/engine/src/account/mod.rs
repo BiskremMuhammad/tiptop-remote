@@ -4,6 +4,7 @@
 //! The rules are `packages/protocol/ACCOUNT.md`, and the list itself is checked by `packages/account`.
 
 mod connection;
+mod profile;
 mod relay;
 mod server;
 mod service;
@@ -31,6 +32,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use profile::{Introduction, Profile};
 pub use relay::RelayStream;
 use server::Server;
 pub use service::*;
@@ -159,6 +161,15 @@ struct Saved {
         with = "crate::b64::list"
     )]
     unsaved: Vec<Vec<u8>>,
+    #[serde(default)]
+    profile: Profile,
+    #[serde(default = "unasked", rename = "profileVersion")]
+    profile_version: i64,
+}
+
+/// The version of a profile that we never asked for.
+fn unasked() -> i64 {
+    -1
 }
 
 /// This device wants to be added.
@@ -194,7 +205,6 @@ struct Revealed {
     code: String,
 }
 
-#[derive(Default)]
 struct State {
     /// Goes up with every sign-out. Work that began before it has no say after it.
     era: u64,
@@ -202,6 +212,10 @@ struct State {
     log: Option<AccountLog>,
     account: Option<Id>,
     person: Option<String>,
+    profile: Profile,
+    /// Which one the server gave us. 0 is none yet, -1 that we haven't asked.
+    profile_version: i64,
+    introduction: Option<Introduction>,
     presence: Vec<Presence>,
     joining: Option<Joining>,
     held: Vec<Held>,
@@ -220,6 +234,36 @@ struct State {
     connection: Option<Connection>,
     /// Goes up with every connection, so that an old one can't speak for the next.
     visit: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            era: 0,
+            phase: AccountPhase::SignedOut,
+            log: None,
+            account: None,
+            person: None,
+            profile: Profile::default(),
+            profile_version: unasked(),
+            introduction: None,
+            presence: vec![],
+            joining: None,
+            held: vec![],
+            request: None,
+            dismissed: HashSet::new(),
+            recovery_code: None,
+            unsaved: vec![],
+            problem: None,
+            is_connected: false,
+            last_checked: None,
+            is_behind: false,
+            is_paused: false,
+            is_leaving: false,
+            connection: None,
+            visit: 0,
+        }
+    }
 }
 
 /// Dropping it ends the connection.
@@ -304,7 +348,8 @@ impl Inner {
                 let is_this = device.id == self.id;
                 AccountDevice {
                     id: device.id.to_string(),
-                    name: device_name(&device.record.name),
+                    name: state.name_of(device.id, &device.record),
+                    own_name: device_name(&device.record.name),
                     platform: device.record.platform.into(),
                     look: device.record.look.clone(),
                     is_this,
@@ -332,6 +377,8 @@ impl Inner {
             is_recovery_code_unsaved: state.recovery_code.is_none()
                 && state.unsaved_code().is_some(),
             person: state.person.clone(),
+            name: state.profile.name.clone(),
+            photo: state.profile.photo.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
             problem: state.problem.clone(),
@@ -375,6 +422,8 @@ impl Inner {
             entries: log.entries().to_vec(),
             person: state.person.clone(),
             unsaved: state.unsaved.clone(),
+            profile: state.profile.clone(),
+            profile_version: state.profile_version,
         });
         Ok(save(&*self.storage, FILE, &saved)?)
     }
@@ -389,7 +438,7 @@ impl Inner {
             .filter(|device| DevicePlatform::from(device.record.platform).can_be_opened())
             .map(|device| Peer {
                 key: device.record.device_key.into(),
-                name: device_name(&device.record.name),
+                name: state.name_of(device.id, &device.record),
                 added: now(),
                 device_key: None,
                 look: device.record.look.clone(),
@@ -397,7 +446,7 @@ impl Inner {
             });
         let devices = others().map(|device| Peer {
             key: device.record.viewer_key.into(),
-            name: device_name(&device.record.name),
+            name: state.name_of(device.id, &device.record),
             added: now(),
             device_key: Some(device.record.device_key.into()),
             look: None,
@@ -736,7 +785,7 @@ impl Inner {
         let device = self.change(era, |state| {
             state.problem = None;
             let device = state.log.as_ref().and_then(|log| log.device(id));
-            Ok(device.map(|device| device_name(&device.record.name)))
+            Ok(device.map(|device| state.full_name_of(id, &device.record)))
         })?;
         let Some(device) = device else { return Ok(()) };
         let change = Change::Remove { device: id };
@@ -931,23 +980,35 @@ fn text(bytes: impl AsRef<[u8]>) -> String {
     BASE64_STANDARD.encode(bytes)
 }
 
-/// The email in the ID token, to show who is signed in. For the eye only; the server decides who it is.
-fn person(id_token: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Claims {
-        email: Option<String>,
-        sub: Option<String>,
+/// What the ID token says about the person, to show who is signed in. For the eye only; the server decides who it is.
+#[derive(Default, Deserialize)]
+struct Claims {
+    email: Option<String>,
+    sub: Option<String>,
+    name: Option<String>,
+    picture: Option<String>,
+}
+
+impl Claims {
+    fn read(id_token: &str) -> Self {
+        // The test provider's isn't signed.
+        if let Ok(claims) = serde_json::from_str(id_token) {
+            return claims;
+        }
+        let payload = id_token.split('.').nth(1).unwrap_or_default();
+        let payload = BASE64_URL_SAFE_NO_PAD.decode(payload.trim_end_matches('='));
+        let claims = payload
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok());
+        // Without an email there is nothing in it that a person would know.
+        Self {
+            sub: None,
+            ..claims.unwrap_or_default()
+        }
     }
-    let short = |name: String| name.chars().take(100).collect();
-    if let Ok(claims) = serde_json::from_str::<Claims>(id_token) {
-        return claims.email.or(claims.sub).map(short);
+
+    fn person(&self) -> Option<String> {
+        let name = self.email.as_ref().or(self.sub.as_ref())?;
+        Some(name.chars().take(100).collect())
     }
-    let payload = id_token.split('.').nth(1)?;
-    let payload = BASE64_URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()?;
-    serde_json::from_slice::<Claims>(&payload)
-        .ok()?
-        .email
-        .map(short)
 }

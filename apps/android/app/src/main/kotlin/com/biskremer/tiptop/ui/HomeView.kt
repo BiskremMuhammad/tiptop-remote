@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
+import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.PinAnswer
@@ -108,7 +110,7 @@ private const val TALLER = 1.12f
 
 /** One computer centre stage, its name and one button. Swipe for the next one. */
 @Composable
-fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
+fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -142,7 +144,7 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
         dive.join()
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().endsTyping()) {
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val direction = LocalLayoutDirection.current
         val below by animateFloatAsState(if (asksPin) 420f else if (page == Page.Look) 352f else 226f, Theme.settle(), label = "below")
@@ -233,13 +235,14 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
                 when (showing) {
                     "opening" -> OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty())
                     "look" -> if (device != null) LookPicker(device, art, { viewer.setLook(it, device) }) { go(Page.Home) }
-                    else -> if (device != null) Info(viewer, account, device, index, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, signIn, remove = { remove(device) }) { chosen = device.id; viewer.open(device) }
+                    else -> if (device != null) Info(viewer, account, device, index, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, signIn, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }) { chosen = device.id; viewer.open(device) }
                     else Empty(viewer, account, isBlocked, askForNetwork, signIn)
                 }
             }
         }
 
         if (!busy) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
+            if (page == Page.Home) ThemeSwitch(settings)
             if (device != null) QuietButton(if (page == Page.Look) "Done" else "Change look") { go(if (page == Page.Look) Page.Home else Page.Look) }
             if (page != Page.Look) QuietButton("Settings") { go(Page.Settings) }
         }
@@ -249,15 +252,16 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
 // MARK: Name and button
 
 @Composable
-private fun Info(viewer: ViewerService, account: Account?, device: ViewerService.Device, index: Int, step: (Int) -> Unit, signIn: () -> Unit, remove: () -> Unit, open: () -> Unit) = Column(
+private fun Info(viewer: ViewerService, account: Account?, device: ViewerService.Device, index: Int, step: (Int) -> Unit, signIn: () -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit) = Column(
     Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     viewer.problem?.let { Text(it, Modifier.widthIn(max = 420.dp).padding(bottom = 12.dp), size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
     Column(
-        Modifier.semantics(mergeDescendants = true) { customActions = listOf(CustomAccessibilityAction("Next computer") { step(1); true }, CustomAccessibilityAction("Previous computer") { step(-1); true }) },
+        Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Next computer") { step(1); true }, CustomAccessibilityAction("Previous computer") { step(-1); true }) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(device.name, size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1, shrinks = true)
+        if (device.isPaired) key(device.id) { EditableName(device.name, "Rename ${device.name}", Theme.title, save = rename) }
+        else Text(device.name, size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1, shrinks = true)
         Text(
             when {
                 !device.isReachable -> if (account?.phase == Account.Phase.Active) "Offline" else "Not on this network"

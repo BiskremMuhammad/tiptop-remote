@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -146,6 +148,14 @@ fun Question(title: String, note: String, yes: String, cancel: () -> Unit, actio
 
 // MARK: What the settings page is made of
 
+/** Settings that belong together. */
+@Composable
+fun Panel(title: String = "", content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+    val shape = RoundedCornerShape(18.dp)
+    if (title.isNotEmpty()) Text(title, Modifier.padding(start = 18.dp).semantics { heading() }, size = Theme.small, weight = FontWeight.Medium, color = Theme.colors.soft)
+    Column(Modifier.fillMaxWidth().background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape).padding(horizontal = 18.dp), content = content)
+}
+
 @Composable
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.line))
 
@@ -158,15 +168,6 @@ fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit
         if (note.isNotEmpty()) Text(note, size = Theme.small, color = Theme.colors.soft)
     }
     control()
-}
-
-@Composable
-fun SmallRow(text: String, note: String = "", button: String? = null, action: () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-) {
-    Text(text, Modifier.weight(1f), size = Theme.small, color = Theme.colors.soft, lines = 1)
-    Text(note, Modifier.padding(end = if (button == null) 12.dp else 0.dp), size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
-    if (button != null) LinkButton(button, action = action)
 }
 
 @Composable
@@ -192,7 +193,7 @@ fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = M
         val shape = RoundedCornerShape(11.dp)
         Box(
             Modifier.heightIn(min = 48.dp).semantics { selected = on; role = Role.RadioButton }.tap(shape) { choose(value) }.padding(vertical = 4.dp)
-                .background(if (on) Theme.colors.panel else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
+                .background(if (on) Theme.colors.raised else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
             Alignment.Center,
         ) { Text(name, size = Theme.small, color = if (on) Theme.colors.text else Theme.colors.soft, lines = 1) }
     }

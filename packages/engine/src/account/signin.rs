@@ -11,8 +11,8 @@ use tiptop_account::{
 use tokio::time::Instant;
 
 use super::{
-    AccountPhase, AccountProblem, Fault, Held, IdTokens, Inner, JOIN_LIFE, Joining, State,
-    new_code, now, person, random, sign, text,
+    AccountPhase, AccountProblem, Claims, Fault, Held, IdTokens, Inner, Introduction, JOIN_LIFE,
+    Joining, State, new_code, now, random, sign, text,
     wire::{Asked, Head, Nothing, SignedIn, Standing},
 };
 use crate::{error::PlatformError, keys::SignReason};
@@ -41,7 +41,12 @@ impl Inner {
         self.change(era, |state| {
             self.server.use_token(Some(reply.token));
             state.account = Some(reply.account);
-            state.person = person(&id_token);
+            let claims = Claims::read(&id_token);
+            state.person = claims.person();
+            state.introduction = Some(Introduction {
+                name: claims.name,
+                picture: claims.picture,
+            });
             Ok(())
         })?;
         match reply.state {

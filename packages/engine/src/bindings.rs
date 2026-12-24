@@ -277,6 +277,11 @@ impl Tiptop {
         self.hosts.all()
     }
 
+    /// For one that was paired by hand. One on the account: `AccountService::rename_device`.
+    pub fn rename_host(&self, host: Vec<u8>, name: String) -> Result<(), Error> {
+        self.hosts.rename(&host, &name)
+    }
+
     pub fn forget(&self, host: Vec<u8>) -> Result<(), Error> {
         self.hosts.remove(&host)
     }
