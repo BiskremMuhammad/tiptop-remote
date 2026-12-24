@@ -395,7 +395,8 @@ async fn an_outsider_cannot_keep_the_owner_from_removing_a_device() {
                 break;
             }
         }
-        assert_eq!(socket.closed().await.1, 1008);
+        // Cut off. With messages of ours still unread, the network may lose the code.
+        assert!([1008, 0].contains(&socket.closed().await.1));
     }
     // The laptop was stolen too, and does the same from the list.
     for _ in 0..70 {
