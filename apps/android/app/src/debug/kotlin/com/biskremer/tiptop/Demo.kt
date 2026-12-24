@@ -9,11 +9,17 @@ import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.DenialReason
+import com.biskremer.tiptop.engine.HostSystem
+import com.biskremer.tiptop.engine.KeptWallpaper
+import com.biskremer.tiptop.engine.NearHost
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
+import com.biskremer.tiptop.engine.WallpaperEvents
+import com.biskremer.tiptop.engine.WallpapersInterface
 import com.biskremer.tiptop.security.AppLock
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 
@@ -57,7 +63,9 @@ object Demo {
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
         if (mode != "empty") viewer.found(opener.found)
-        return AppModel(settings, DeviceArt(context), viewer, account, scope, opener, null) { delay(600); true }
+        val art = DeviceArt(context)
+        val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }, ::PretendWallpapers)
+        return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
     }
 
     fun show(model: AppModel, intent: Intent) {
@@ -73,8 +81,21 @@ object Demo {
     }
 }
 
+/** Has none, but its switches work. */
+private class PretendWallpapers(private val events: WallpaperEvents) : WallpapersInterface {
+    private val off = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var isAllOn = true
+    override fun setInUse(isInUse: Boolean) {}
+    override fun setNear(computers: List<NearHost>) {}
+    override fun wallpaper(id: String): KeptWallpaper? = null
+    override fun isOn() = isAllOn
+    override fun setOn(on: Boolean) { isAllOn = on; events.changed() }
+    override fun isOnFor(id: String) = id !in off
+    override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; events.changed() }
+}
+
 private class DemoOpener(private val mode: String, private val prompting: () -> Unit) : Opener {
-    private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look)
+    private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look, system = HostSystem.MAC)
     override var hosts = if (mode == "empty") emptyList() else listOf(host("a", "MacBook Air", "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
     val found = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
 

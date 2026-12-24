@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.get
+import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
@@ -187,6 +188,13 @@ internal const val LETTERS = 12.4f
 internal const val PIN = 376f
 internal const val LOOKS = 352f
 
+/**
+ * How much the looks take: one row of shapes, or several and then the switch for the wallpaper as well. `free`: from under the
+ * top row to the lower edge. The computer keeps 200 of that, and then the shapes scroll.
+ */
+internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float) =
+    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(200f, free - 200))
+
 private const val TALLER = 1.12f
 
 /** What the main button does now. The computer above it does the same. */
@@ -194,7 +202,7 @@ private class MainAction(val name: String, val isOn: Boolean, val run: () -> Uni
 
 /** One computer centre stage, its name and one button. Swipe for the next one. */
 @Composable
-fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
+fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -214,10 +222,11 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     }
     var renaming by remember { mutableStateOf(false) }
     val asksPin = viewer.opening != null && viewer.stage is ViewerService.Stage.Pin
+    val lit = device?.let { wallpapers.on(it.id, it.system) }
 
     LaunchedEffect(viewer.opening) {
-        val look = viewer.devices.find { it.id == viewer.opening }?.look
-        if (look != null) { go(Page.Home); turn.face(look, still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
+        val opened = viewer.devices.find { it.id == viewer.opening }
+        if (opened != null) { go(Page.Home); turn.face(opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
     LaunchedEffect(viewer.session) {
         val session = viewer.session
@@ -242,7 +251,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val keyboard = if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
         val free = maxHeight.value - keyboard
         val direction = LocalLayoutDirection.current
-        val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) LOOKS else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
+        val room = looksRoom(device?.look?.kind?.shapes?.size ?: 0, hasSwitch(device, wallpapers), isPhone, (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value - 48)
+        val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
             insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free,
@@ -261,18 +271,18 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         var high by remember { mutableFloatStateOf(0f) }
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
         val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(it), lift) }
-        LaunchedEffect(device?.look, busy) {
+        LaunchedEffect(device?.look, lit, busy) {
             val look = device?.look ?: return@LaunchedEffect
             if (busy || still) return@LaunchedEffect
             // Not while somebody is swiping.
             delay(1000)
-            turn.prepare(look)
+            turn.prepare(look, lit)
         }
         val target = Offset(front.center.x + (screen.center.x - 0.5f) * front.box.width, front.center.y + (screen.center.y - 0.5f) * front.box.height)
         val zoom = max(plan.picture.width / (screen.width * front.box.width), plan.picture.height / (screen.height * front.box.height))
 
         // MARK: Tapping the computer itself
-        val outline by rememberUpdatedState(device?.look?.let { art.small(it) }?.asAndroidBitmap())
+        val outline by rememberUpdatedState(device?.look?.let { art.outline(it) }?.asAndroidBitmap())
         val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && canTap(isPhone, renaming, keyboard) })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
@@ -342,9 +352,10 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             }
             devices.forEachIndexed { i, item ->
                 if (abs(i - index) > 2) return@forEachIndexed
-                val image = stillOf(art, item.look)
+                val resting = stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id)
+                val turning = turn.image(item.look)
                 val spot = plan.spot(art.edges(item.look), turn.turned(item.look), lift)
-                DevicePicture(turn.image(item.look) ?: image, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
+                DevicePicture(turning ?: resting.now, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
                     val size = (0.36f + 0.64f * near) * if (i == index) give else 1f
@@ -354,9 +365,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     translationY = spot.box.height * 0.1f * (1 - near) * unit
                     val shown = 0.62f * (2 - abs(at)).coerceIn(0f, 1f) + 0.38f * near
                     alpha = if (i == index) lerp(1f, shown, alone) else shown * alone
-                }.then(if (i == index && image != null) taps else Modifier), ring.takeIf { i == index })
+                }.then(if (i == index && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }) { resting.far }
             }
-            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty), place(front).alpha(0.45f))
+            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, place(front).alpha(0.45f))
         }
 
         // MARK: Below it
@@ -377,7 +388,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
                     "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty()) }
-                    "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(LOOKS.dp) else Modifier, Alignment.Center) { LookPicker(device, art, { viewer.setLook(it, device) }) { go(Page.Home) } }
+                    "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(room.dp) else Modifier, Alignment.Center) { LookPicker(device, art, wallpapers, plan.panel.width < 500, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     else -> if (device != null && main != null) {
                         Box(words()) {
                             Info(viewer, account, device, main, plan, keyboard, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {

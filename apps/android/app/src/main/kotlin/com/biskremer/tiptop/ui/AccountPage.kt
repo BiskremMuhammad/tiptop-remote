@@ -45,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.biskremer.tiptop.ProfilePhoto
+import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.engine.HostSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,7 +56,7 @@ import kotlinx.coroutines.withContext
 
 /** You, your devices, and leaving. `scope` outlives the page, because the work goes on after it closes. */
 @Composable
-fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, scope: CoroutineScope, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
+fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpapers: RealWallpapers, scope: CoroutineScope, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
     if (account.phase != Account.Phase.Active) return@Column Panel {
         Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             Avatar(null, null, 72.dp)
@@ -69,7 +71,7 @@ fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, scope: 
         account.devices.forEachIndexed { index, device ->
             key(device.id) {
                 if (index > 0) Line()
-                DeviceRow(device, if (device.canBeOpened) viewer.look(device) else null, art, { name -> scope.launch { account.rename(device.id, name) } }) { ask(AccountQuestion.Remove(device)) }
+                DeviceRow(device, if (device.canBeOpened) viewer.look(device) else null, wallpapers.on(device.id, HostSystem.entries.find { it.name.lowercase() == device.platform }), art, { name -> scope.launch { account.rename(device.id, name) } }) { ask(AccountQuestion.Remove(device)) }
             }
         }
     }
@@ -138,12 +140,12 @@ private fun PersonHeader(account: Account, scope: CoroutineScope) = Column(horiz
 // MARK: A device
 
 @Composable
-private fun DeviceRow(device: Account.Device, look: DeviceLook?, art: DeviceArt, rename: (String) -> Unit, remove: () -> Unit) = Row(
+private fun DeviceRow(device: Account.Device, look: DeviceLook?, lit: Lit?, art: DeviceArt, rename: (String) -> Unit, remove: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     var editing by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
-    val picture = produceState<ImageBitmap?>(null, look) { value = look?.let { art.thumbnail(it) } }.value
+    val picture = produceState<ImageBitmap?>(null, look, lit) { value = look?.let { art.thumbnail(it, lit) } }.value
     Box(Modifier.size(56.dp, 45.dp), Alignment.Center) { if (picture != null) Image(picture, null, Modifier.fillMaxSize()) else if (look == null) Icon(Icon.Phone, 28.dp, Theme.colors.soft) }
     Column(Modifier.weight(1f)) {
         EditableName(device.name, "Rename ${device.name}", Theme.body, editing = editing, edit = { editing = it }, save = rename)

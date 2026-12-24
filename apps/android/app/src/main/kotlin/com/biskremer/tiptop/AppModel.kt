@@ -19,13 +19,15 @@ import com.biskremer.tiptop.security.ViewerKey
 import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.Tiptop
+import com.biskremer.tiptop.engine.WallpaperEvents
+import com.biskremer.tiptop.engine.Wallpapers
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** What the screens work with. Lives as long as the app, not as long as one window. */
-class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val account: Account?, val scope: CoroutineScope, val pin: PhonePin, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
+class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val wallpapers: RealWallpapers, val account: Account?, val scope: CoroutineScope, val pin: PhonePin, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
     /** Someone holding an unlocked device must not be able to give themselves a way back in. Asks for the fingerprint, face or device PIN. */
     suspend fun ownerIsHere(title: String) = isOwner(title)
 
@@ -68,7 +70,13 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
             service.account = account
             if (account != null) scope.launch(Dispatchers.Main) { account.read() }
-            return AppModel(settings, DeviceArt(context), service, account, scope, opener, Finder(context, service::found)) { title ->
+            val art = DeviceArt(context)
+            // Nobody is asked for a wallpaper before the pictures have a screen to put it on.
+            val make: (WallpaperEvents) -> Wallpapers = tiptop::wallpapers
+            val wallpapers = RealWallpapers(art.hasScreens, scope, { tiptop.hosts().map { it.id() } }, make.takeIf { art.hasScreens })
+            // Computers may also say on a visit which system they run.
+            wallpapers.whenChanged = service::refresh
+            return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }) { title ->
                 try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
             }
         }

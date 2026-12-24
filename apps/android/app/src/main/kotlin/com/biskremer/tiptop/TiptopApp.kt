@@ -47,12 +47,14 @@ class TiptopApp : Application() {
         model?.let { Demo.show(it, intent); return }
         if (!Demo.isAsked(intent) && !Asker.hasScreenLock(this)) { start = Start.NoLock; return }
         isStarting = true
+        lock.used = {}
         scope.launch {
             start = try {
                 val model = Demo.model(this@TiptopApp, intent, scope)
                     ?: withContext(Dispatchers.IO) { AppModel.real(this@TiptopApp, asker, scope) { scope.launch { start = Start.Waiting; begin(intent, ViewerKey.LOST, ready) } } }
                 model.viewer.problem = problem
                 Demo.show(model, intent)
+                lock.used = model.wallpapers::inUse
                 ready(model)
                 Start.Ready(model)
             } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Start.Failed(error.message ?: error.toString()) }
