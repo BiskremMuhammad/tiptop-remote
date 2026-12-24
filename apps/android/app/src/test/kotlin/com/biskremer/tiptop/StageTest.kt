@@ -9,6 +9,7 @@ import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
 import com.biskremer.tiptop.ui.besideKeyboard
+import com.biskremer.tiptop.ui.canTap
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -70,6 +71,12 @@ class StageTest {
 
     @Test fun `the button goes and comes with the keyboard`() {
         assertEquals(listOf(1f, 0.5f, 0f, 0f), listOf(0f, 60f, 120f, 336f).map(::besideKeyboard))
+    }
+
+    @Test fun `a tap opens nothing while a name is typed`() {
+        assertTrue(canTap(isPhone = true, renaming = false, keyboard = 0f) && canTap(isPhone = false, renaming = false, keyboard = 0f))
+        assertTrue(!canTap(isPhone = true, renaming = true, keyboard = 336f) && !canTap(isPhone = false, renaming = true, keyboard = 0f))
+        assertTrue("The keyboard was put away with Back", canTap(isPhone = true, renaming = true, keyboard = 0f))
     }
 
     @Test fun `it stays above the PIN`() = every { what, phone, all ->

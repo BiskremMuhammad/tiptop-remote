@@ -273,7 +273,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // MARK: Tapping the computer itself
         val outline by rememberUpdatedState(device?.look?.let { art.small(it) }?.asAndroidBitmap())
-        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && keyboard == 0f })
+        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && canTap(isPhone, renaming, keyboard) })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
@@ -443,6 +443,9 @@ private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alph
 
 /** How much of the button shows. It goes and comes with the keyboard, which is `high` now, whoever puts it away. */
 internal fun besideKeyboard(high: Float) = 1 - (high / 120).coerceIn(0f, 1f)
+
+/** Whether a tap on the computer may open it. Where the keyboard makes no room for itself, not while a name is typed. */
+internal fun canTap(isPhone: Boolean, renaming: Boolean, keyboard: Float) = keyboard == 0f && (isPhone || !renaming)
 
 /** Whether the computer itself is there, and not the air around it. `at` in fractions of the picture's width. */
 private fun Bitmap.has(at: Offset): Boolean {
