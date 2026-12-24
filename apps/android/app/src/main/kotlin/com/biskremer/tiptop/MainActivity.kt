@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
             TiptopTheme(dark, content)
         }) { look -> LockPage(look, app.lock::unlock, app.lock::usePin, app.lock::typed) { startActivity(Intent(ACTION_SECURITY_SETTINGS)) } }
         app.lock.show = cover
+        app.page.begins(this)
         setContent {
             val start = app.start
             val dark = isDark(appearance)
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isOnScreen = true
+        app.page.visible(this)
         app.asker.attach(this)
         app.lock.visible()
         val running = app.model
@@ -117,20 +119,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); app.lock.toFront() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
-    override fun onPause() { app.lock.behind(); super.onPause() }
+    override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
 
     /** Not visible any more: another app, the home screen, or the screen went off. */
     override fun onStop() {
         super.onStop()
         isOnScreen = false
-        app.lock.left()
-        app.model?.wentAway()
+        app.page.stopped(this)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         // A new one may already have taken over.
         if (app.lock.show === cover) app.lock.show = {}
+        app.page.ended(this)
         lock.close()
     }
 
