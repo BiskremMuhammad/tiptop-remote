@@ -20,6 +20,12 @@ macro_rules! message_types {
     };
 }
 
+impl MessageType {
+    pub fn is_about_files(self) -> bool {
+        (Self::FilesCopied as u8..=Self::FileStop as u8).contains(&(self as u8))
+    }
+}
+
 message_types! {
     HostAuth = 1, PairRequest = 2, PairConfirm = 3, Unlock = 4, Accepted = 5, Denied = 6,
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
@@ -27,6 +33,7 @@ message_types! {
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
     Text = 38,
     Ping = 48, Pong = 49,
+    FilesCopied = 64, FileRequest = 65, FileOffer = 66, FileAck = 67, FileData = 68, FileStop = 69,
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
@@ -225,6 +232,51 @@ pub struct Clipboard {
 
 impl Clipboard {
     pub const LIMIT: usize = 1_000_000;
+}
+
+/// Files were copied on the host. `count` 0: no longer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilesCopied {
+    pub id: u32,
+    pub count: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FileRequest {
+    pub id: u32,
+}
+
+/// No `size`: a folder. It comes before what is in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileItem {
+    pub path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// `more`: another part follows, after a [`FileAck`] with 0. `left_out`: links that stay behind, in the last part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOffer {
+    pub id: u32,
+    pub items: Vec<FileItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FileAck {
+    pub id: u32,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileStop {
+    pub id: u32,
+    pub reason: String,
 }
 
 #[cfg(test)]

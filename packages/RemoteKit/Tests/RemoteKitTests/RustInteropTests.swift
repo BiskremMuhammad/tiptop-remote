@@ -152,6 +152,67 @@ struct RustInteropTests {
         #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0 }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "typed é مرحبا 🙂", "ReleaseAll"])
     }
 
+    // MARK: Files
+
+    /// A folder with everything that can go wrong in a name, a list long enough for two parts, and a file of several windows.
+    @Test(arguments: [true, false]) func filesGoBothWays(rustIsViewer: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "tiptop-interop-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func folder(_ name: String) throws -> URL {
+            let url = root.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        let trip = try folder("from/Été 🏝️"), one = root.appending(path: "from/one.bin"), swiftInbox = try folder("swift"), rustInbox = try folder("rust")
+        _ = try folder("from/Été 🏝️/nothing here")
+        let big = Data((0..<9_000_001).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) })
+        try big.write(to: trip.appending(path: "big.bin"))
+        try Data([1, 2, 3]).write(to: one)
+        for number in 0..<1500 { try Data("x".utf8).write(to: trip.appending(path: "a file with quite a long name \(number)")) }
+
+        let known = RustPeer.Files(inbox: rustInbox, send: trip, copied: trip)
+        let rust: RustPeer, channel: SecureChannel
+        if rustIsViewer { (rust, channel, _) = try await opened(by: scenario(knowsMe: true, files: known), devices: knowingRust()) } else {
+            rust = try RustPeer(scenario(knowsMe: true, files: known))
+            (channel, _) = try await open(rust, hosts: knowingRust())
+        }
+        let ended = Codes(), copies = Codes()
+        let files = FileTransfers(channel: channel, isHost: rustIsViewer, inbox: swiftInbox, onCopied: { copies.add("\($1) \($0)") }, onChange: {
+            switch $0.state {
+            case .moving: break
+            case .done: ended.add("\($0.isSending ? "sent" : "got") \($0.name)")
+            case .stopped(let why): ended.add("\(why)")
+            }
+        })
+        let reader = Task {
+            while let (type, payload) = try? await channel.receive() {
+                switch type {
+                case .ping: try channel.send(.pong, payload)
+                case .videoFrame: try channel.send(.videoAck, json: VideoAck(sequence: try #require(VideoFrame(payload: payload)).sequence))
+                case .videoConfig: break
+                default: #expect(try files.receive(type, payload), "unexpected \(type)")
+                }
+            }
+        }
+        func wait(_ what: () -> Bool) async throws {
+            for _ in 0..<2000 where !what() { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(what(), "\(ended.all)")
+        }
+        if rustIsViewer { files.copied([one]) } else {
+            files.send([one])
+            try await wait { copies.all.first == "Été 🏝️ 1" }
+            files.fetch()
+        }
+        try await wait { ended.all.count == 2 }
+        #expect(Set(ended.all) == ["got Été 🏝️", "sent one.bin"])
+        #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)
+        #expect(try Data(contentsOf: rustInbox.appending(path: "one.bin")) == Data([1, 2, 3]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: rustInbox.path).count == 1)
+        channel.close(); files.close(); _ = await reader.result
+        #expect(Set(try await rust.report().input ?? []) == ["sent Été 🏝️", "got one.bin"])
+    }
+
     // MARK: Helpers
 
     struct Dismissed: SigningKey {
@@ -163,10 +224,10 @@ struct RustInteropTests {
         func sign(_ message: Data, reason: String) async throws -> Data { try await own.sign(message, reason: reason) }
     }
 
-    func scenario(knowsMe: Bool = false, agrees: Bool = false, pin: PINRecord? = nil, typed: [String]? = nil, pictures: Int? = nil) -> RustPeer.Scenario {
+    func scenario(knowsMe: Bool = false, agrees: Bool = false, pin: PINRecord? = nil, typed: [String]? = nil, pictures: Int? = nil, files: RustPeer.Files? = nil) -> RustPeer.Scenario {
         .init(secret: theirs.key.rawRepresentation, deviceSecret: theirDevice.key.rawRepresentation,
               peers: knowsMe ? [.init(key: mine.publicKey, name: "Swift", added: 0, deviceKey: myDevice.publicKey)] : [],
-              pin: pin, typed: typed, agrees: agrees, pictures: pictures)
+              pin: pin, typed: typed, agrees: agrees, pictures: pictures, files: files)
     }
     func knowingRust() throws -> PeerStore {
         let store = try temporaryStore()
@@ -234,7 +295,11 @@ final class RustPeer: @unchecked Sendable {
     struct Known: Codable { var key: Data, name: String, added: Int, deviceKey: Data? }
     struct Scenario: Encodable {
         var port: UInt16?
-        var secret: Data, deviceSecret: Data, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?
+        var secret: Data, deviceSecret: Data, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
+    }
+    /// `send` goes to Swift by itself. `copied` can be fetched there, when Rust is the host.
+    struct Files: Encodable { var inbox: URL, send: URL, copied: URL
+        func encode(to encoder: any Encoder) throws { try ["inbox": inbox.path, "send": send.path, "copied": copied.path].encode(to: encoder) }
     }
     struct Report: Decodable {
         var opened, error, code: String?

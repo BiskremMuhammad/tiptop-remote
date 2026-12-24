@@ -71,6 +71,12 @@ impl Events {
 }
 
 impl SessionEvents for Events {
+    fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn clipboard(&self, text: String) -> Result<(), PlatformError> {
         let _ = self.0.send(Event::Clipboard(text));
         Ok(())
@@ -482,7 +488,7 @@ async fn a_viewer_without_hevc_only_gets_h264() {
     studio.video.submit(1);
     until(|| studio.encoded().len() == 1).await;
     let codecs = ["av9", H264].map(String::from).to_vec();
-    let session = ViewerSession::showing(viewer, codecs, Events::new().0);
+    let session = ViewerSession::showing(viewer, codecs, None, Events::new().0);
     // The screen is still, so the same picture comes again.
     let picture = soon(session.next_picture()).await.unwrap();
     assert_eq!(picture.config.as_ref().unwrap().codec, H264);
@@ -500,7 +506,7 @@ async fn a_viewer_without_hevc_only_gets_h264() {
     let (viewer, host) = opened(1 << 20).await;
     let host = HostSession::new(host);
     let studio = Studio::new(host.sender(), 0);
-    let session = ViewerSession::showing(viewer, vec!["av9".into()], Events::new().0);
+    let session = ViewerSession::showing(viewer, vec!["av9".into()], None, Events::new().0);
     let mut inputs = Inputs::default();
     let ended = soon(host.run(&studio.video, &mut inputs)).await;
     assert_eq!(ended, Error::Closed);
@@ -513,7 +519,7 @@ async fn a_host_that_only_sends_hevc_needs_an_update() {
     let (viewer, host) = opened(1 << 20).await;
     let mut host = host.into_channel();
     let (events, mut heard) = Events::new();
-    let session = ViewerSession::showing(viewer, vec![H264.into()], events);
+    let session = ViewerSession::showing(viewer, vec![H264.into()], None, events);
     let (kind, request) = host.receiver.receive().await.unwrap();
     assert_eq!(kind, MessageType::VideoRequest);
     assert_eq!(&request[..], br#"{"codecs":["h264"]}"#);

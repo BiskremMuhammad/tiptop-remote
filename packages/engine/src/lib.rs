@@ -25,6 +25,7 @@ mod account;
 mod b64;
 mod channel;
 mod error;
+mod files;
 mod host;
 mod hosting;
 mod keys;
@@ -46,6 +47,10 @@ pub use account::{
 };
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
+pub use files::{
+    FileContent, FileNews, FileProblem, FileProgress, FileState, FileTransfers, Limits, Outgoing,
+    remove_leftovers,
+};
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};

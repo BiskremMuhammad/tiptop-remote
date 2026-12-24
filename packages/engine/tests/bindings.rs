@@ -16,6 +16,12 @@ use tokio::net::TcpListener;
 struct Log(Mutex<Vec<String>>);
 
 impl SessionEvents for Log {
+    fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn clipboard(&self, text: String) -> Result<(), PlatformError> {
         self.0.lock().unwrap().push(text);
         Ok(())
