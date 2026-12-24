@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""Writes the open source licences of everything that is shipped inside each app: mac.txt, iphone.txt, android.txt, windows.txt.
+"""Writes the open source licences of everything that is shipped inside an app, for its page "Licences".
 
 The texts come from the packages on this computer. Nothing is fetched and nothing is sent. A package without a licence text, or with
 a licence that nobody here has said yes to, stops it with the package's name.
 
-    make licences
+    make licences                                   on a Mac: android.txt, and that Mac and iPhone still have nothing to show
+    licences.py apple                               only the second
+    licences.py windows <published app> [folder]    on Windows, after build.ps1: windows.txt
+
+With a folder, the page goes there instead, and it fails when the one in this folder says something else.
+
+The file: paragraphs with an empty line between them. "@@ " starts a part, with what it is about. The next line is its licence.
 """
 
+import html
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
+import textwrap
+import xml.etree.ElementTree as xml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TEXTS = Path(__file__).resolve().parent / "texts"
+HERE = Path(__file__).resolve().parent
+TEXTS = HERE / "texts"
 
 # Those that fit an app in a store and our own Apache 2.0. Of several to choose from, the first here is taken: its text is the same
 # for every package, so the page stays short.
-FINE = ["Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0", "IJG", "Unlicense"]
+FINE = ["Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0", "IJG", "Unlicense", "0BSD"]
 # Used unchanged and with a link to its source, which is all that the MPL asks for. Every other package with it needs a decision first.
 MPL = {"uniffi", "uniffi_core", "uniffi_pipeline", "uniffi_bindgen", "uniffi-bindgen-cs"}
 
@@ -100,7 +111,7 @@ def apache(text):
     """The part of an Apache licence that is the same everywhere, and the authors that some write around it. None: it's another text."""
     end = re.search(r"END OF TERMS AND CONDITIONS", text)
     start = re.search(r"Apache License", text)
-    standard = STANDARD["Apache-2.0"].read_text()
+    standard = STANDARD["Apache-2.0"].read_text(encoding="utf-8")
     terms = lambda whole: plain(whole[whole.index("Apache License"):whole.index("END OF TERMS")])
     if not start or not end or terms(text).replace("https", "http") != terms(standard).replace("https", "http"):
         return None
@@ -113,35 +124,41 @@ def apache(text):
     return standard[: standard.index("END OF TERMS AND CONDITIONS")].strip("\n") + "\n\n   END OF TERMS AND CONDITIONS", authors
 
 
-def texts(name, expression, folder):
-    """The texts of one package that belong on the page."""
+def belongs(name):
+    return re.match(r"(un)?licen[cs]e|copying|copyright|notice|third.?party", name, re.I) and not name.endswith((".rs", ".html"))
+
+
+def files_in(folder):
+    files = [file for file in sorted(folder.iterdir()) if file.is_file() and belongs(file.name)]
+    return {file.name: file.read_text(encoding="utf-8-sig", errors="replace") for file in files}
+
+
+def texts(name, expression, files):
+    """The texts of one package that belong on the page, each with its licence."""
     need = chosen(name, expression)
     found, have = [], set()
-    for file in sorted(folder.iterdir()):
-        if not file.is_file() or not re.match(r"(un)?licen[cs]e|copying|copyright|notice", file.name, re.I) or file.suffix in (".rs", ".html"):
-            continue
-        text = file.read_text(errors="replace")
+    for file, text in files.items():
         kinds = {kind for kind, sign in SIGNS.items() if sign in plain(text)}
         # Notices and what belongs to others count whatever was chosen.
-        is_notice = re.search(r"third|notice|copyright|other", file.name, re.I)
+        is_notice = re.search(r"third|notice|copyright|other", file, re.I)
         if not (is_notice or not kinds or kinds & need):
             continue
         have |= kinds
         if same := apache(text):
-            found.append(same[0])
-            found += ["\n".join(same[1])] if same[1] else []
+            found.append(("Apache-2.0", same[0]))
+            found += [("Notice", "\n".join(same[1]))] if same[1] else []
         else:
-            found.append(text)
+            found.append(("Notice" if is_notice or not kinds & need else " AND ".join(sorted(kinds & need)), text))
     for one in sorted(need - have):
         if one not in STANDARD:
-            raise Missing(f"{name}: it says {expression}, but its folder {folder} has no text of {one}.")
-        text = STANDARD[one].read_text()
-        found.append(apache(text)[0] if one == "Apache-2.0" else text)
-    return " AND ".join(sorted(need)), found
+            raise Missing(f"{name}: it says {expression}, but brings no text of {one}.")
+        text = STANDARD[one].read_text(encoding="utf-8")
+        found.append((one, apache(text)[0] if one == "Apache-2.0" else text))
+    return found
 
 
 def cargo(*arguments):
-    result = subprocess.run(["cargo", *arguments, "--locked", "--offline"], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(["cargo", *arguments, "--locked", "--offline"], cwd=ROOT, capture_output=True, encoding="utf-8")
     if result.returncode:
         raise Missing(result.stderr)
     return result.stdout
@@ -161,27 +178,89 @@ def engine(targets):
         if name.startswith("tiptop-"):
             continue
         package = about[(name, version)]
-        folder = Path(package["manifest_path"]).parent
-        licence, found = texts(name, package["license"], folder)
-        yield name, version[1:], licence, found, f"https://crates.io/crates/{name}/{version[1:]}"
-    yield standard_library()
+        found = texts(name, package["license"], files_in(Path(package["manifest_path"]).parent))
+        yield f"{name} {version[1:]}", found, f"https://crates.io/crates/{name}/{version[1:]}"
+    yield from standard_library(targets)
 
 
-def standard_library():
-    """Without a version: it changes every six weeks, and what is shipped is whatever the build had."""
-    home = Path(subprocess.run(["rustc", "--print", "sysroot"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip())
-    unicode = home / "share/doc/rust/licenses/Unicode-3.0.txt"
-    if not unicode.exists():
-        raise Missing(f"Rust standard library: {unicode} isn't there.")
-    found = [apache(STANDARD["Apache-2.0"].read_text())[0], unicode.read_text()]
-    return "Rust standard library", "", "Apache-2.0 AND Unicode-3.0", found, "https://github.com/rust-lang/rust"
+# Rust's own, all under one entry. Its parts from LLVM ask for nothing in a finished program: that is the LLVM exception.
+RUST = {"alloc", "compiler_builtins", "core", "panic_abort", "panic_unwind", "profiler_builtins", "std", "std_detect", "sysroot", "unwind"}
+# Only for macros and tests.
+NOT_SHIPPED = {"getopts", "proc_macro", "rustc_literal_escaper", "test"}
+
+
+def rust(*arguments):
+    return subprocess.run(["rustc", *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def standard_library(targets):
+    """Rust's library, of the version in rust-toolchain.toml, and what it has inside itself."""
+    home = Path(rust("--print", "sysroot"))
+    papers = home / "share/doc/rust"
+    unicode = (papers / "licenses/Unicode-3.0.txt").read_text(encoding="utf-8")
+    version = rust("--version").split()[1]
+    yield f"Rust standard library {version}", [("Apache-2.0", apache(STANDARD["Apache-2.0"].read_text(encoding="utf-8"))[0]), ("Unicode-3.0", unicode)], ""
+
+    inside = {}
+    for target in targets:
+        libraries = sorted((home / "lib/rustlib" / target / "lib").glob("*.rlib"))
+        if not libraries:
+            raise Missing(f"Rust standard library: nothing is installed for {target}.")
+        for library in libraries:
+            name = library.name.removeprefix("lib").rsplit("-", 1)[0]
+            if name in RUST | NOT_SHIPPED or name.startswith("rustc_std_workspace"):
+                continue
+            # Where it was built, which has the version in it.
+            paths = re.findall(rb"[/\\]([A-Za-z0-9_-]+)-(\d+\.\d+\.\d+)[^/\\]*[/\\]src", library.read_bytes())
+            inside.setdefault(name, set()).update(version.decode() for crate, version in paths if crate.decode().replace("-", "_") == name)
+    listed = {}
+    for part in (papers / "COPYRIGHT.html").read_text(encoding="utf-8").split("<h3>📦 ")[1:]:
+        name, version = re.match(r"([^<]+?)-(\d+\.\d+\.\d+)", part).groups()
+        listed.setdefault(name.replace("-", "_"), {})[version] = (name, part)
+    for name, versions in sorted(inside.items()):
+        if name not in listed:
+            raise Missing(f"{name}: it is inside Rust's standard library, but Rust's list of licences doesn't have it.")
+        # That list leaves out some versions. The nearest one stands for them.
+        for version in sorted(versions) or [""]:
+            newest = max(listed[name], key=lambda one: [int(number) for number in one.split(".")])
+            crate, part = listed[name][version if version in listed[name] else newest]
+            licence = re.search(r"License:</b> ([^<]*)", part)[1]
+            files = re.findall(r"<code>([^<]*)</code></summary>\s*<pre>(.*?)</pre>", part, re.S)
+            yield f"{crate} {version}".strip(), texts(crate, html.unescape(licence), {file: html.unescape(text) for file, text in files}), ""
+
+
+def nuget(app):
+    """What `dotnet publish` put next to the app: Microsoft's packages, and .NET itself."""
+    about = json.loads((app / "Tiptop Remote.deps.json").read_text(encoding="utf-8-sig"))["libraries"]
+    kept = Path(os.environ.get("NUGET_PACKAGES") or Path.home() / ".nuget/packages")
+    for key, one in sorted(about.items()):
+        name, version = key.removeprefix("runtimepack.").split("/")
+        # The first is this app. The others only help to build it.
+        if one["type"] == "project" or "BuildTools" in name:
+            continue
+        folder = kept / name.lower() / version
+        if not folder.is_dir():
+            raise Missing(f"{name} {version}: it is in the app, but not in {kept}.")
+        said = xml.parse(next(folder.glob("*.nuspec")))
+        field = lambda name: next((element for element in said.iter() if element.tag.endswith("}" + name)), None)
+        licence, link = field("license"), field("projectUrl")
+        link = f"https://www.nuget.org/packages/{name}/{version}" if link is None else link.text
+        if licence is not None and licence.get("type") == "expression":
+            found = texts(name, licence.text, files_in(folder))
+        elif licence is not None and name.startswith("Microsoft."):
+            # Not open source. Microsoft allows handing them out with an app, under its own terms.
+            files = {**files_in(folder), licence.text: (folder / licence.text).read_text(encoding="utf-8-sig", errors="replace")}
+            found = [("Microsoft’s terms" if file == licence.text else "Notice", text) for file, text in files.items()]
+        else:
+            raise Missing(f"{name} {version}: its licence isn't in the package. Somebody has to decide whether it fits.")
+        yield f"{name} {version}", found, link
 
 
 def csharp_generator():
     """Like uniffi_bindgen, for the C# side."""
     script = (ROOT / "apps/windows/build.ps1").read_text()
     version = re.search(r"\$generator = '([^']+)'", script)[1]
-    return "uniffi-bindgen-cs", version, "MPL-2.0", [STANDARD["MPL-2.0"].read_text()], f"https://github.com/NordSecurity/uniffi-bindgen-cs/tree/{version}"
+    yield f"uniffi-bindgen-cs {version}", [("MPL-2.0", STANDARD["MPL-2.0"].read_text(encoding="utf-8"))], f"https://github.com/NordSecurity/uniffi-bindgen-cs/tree/{version}"
 
 
 def swift():
@@ -194,57 +273,95 @@ def swift():
         others = [line.strip() for line in block[1].splitlines() if not line.strip().startswith("RemoteKit:")]
         if others:
             raise Missing(f"apps/{app}/project.yml: {others[0]}: this script doesn't read Swift packages yet.")
-    return []
 
 
-def page(title, packages):
-    lines = [title, ""]
-    if not packages:
-        return "\n".join(lines + ["This app contains no open source software by others."]) + "\n"
-    if any(name == "jpeg-encoder" for name, *_ in packages):
-        lines += [IJG_LINE, ""]
-    lines += ["This app contains open source software by others. The numbers lead to the licences below.", ""]
-    # The same text in other lines is the same text.
-    order, whose, text_of = {}, {}, {}
-    for name, version, licence, found, source in packages:
-        numbers = []
-        for text in found:
-            key = plain(text)
-            number = order.setdefault(key, len(order) + 1)
-            text_of.setdefault(number, "\n".join(line.rstrip() for line in text.strip("\n").splitlines()))
-            if number not in numbers:
-                numbers.append(number)
-                whose.setdefault(number, []).append(name)
-        about = " ".join(part for part in (name, version) if part)
-        lines.append(f"{about}, {licence}: {', '.join(map(str, numbers))}")
-        if "MPL-2.0" in licence:
-            lines.append(f"  Its source, unchanged: {source}")
-    for number, text in text_of.items():
-        lines += ["", "", "-" * 60, f"{number}. {', '.join(dict.fromkeys(whose[number]))}", "", text]
-    return "\n".join(lines) + "\n"
+AUTHOR = re.compile(r"^\W*(Portions )?Copyright\b|\([cC]\)|©|All rights reserved")
 
 
-PAGES = {
-    "mac": ("Open source in Tiptop Remote for Mac", swift),
-    "iphone": ("Open source in Tiptop Remote for iPhone and iPad", swift),
-    # The Kotlin and Java libraries are still missing here, and the NuGet packages below.
-    "android": ("Open source in Tiptop Remote for Android", lambda: [*engine(["aarch64-linux-android", "x86_64-linux-android"])]),
-    "windows": ("Open source in Tiptop Remote for Windows", lambda: [*engine(["x86_64-pc-windows-msvc"]), csharp_generator()]),
-}
+MARK = re.compile(r"\s*([-*•#>]|\(?[0-9a-zA-Z]{1,3}[.)]|\d+(\.\d+)+\.?)\s")
 
 
-def main(out):
-    problems = []
-    for name, (title, packages) in PAGES.items():
-        try:
-            text = page(title, packages())
-            (out / f"{name}.txt").write_text(text)
-            print(f"{name}.txt: {len(text) // 1024} KB")
-        except Missing as problem:
-            problems.append(f"{name}: {problem}")
-    if problems:
-        sys.exit("\n".join(problems))
+def joined(text):
+    """Without the fixed line ends that would break badly on a phone. Words never change. Tables, authors and each point of a list
+    keep their own lines."""
+    paragraphs = []
+    for block in re.split(r"\n\s*\n", "\n".join(line.rstrip() for line in text.expandtabs(4).splitlines())):
+        lines = textwrap.dedent(block.strip("\n")).split("\n")
+        widest = max(map(len, lines))
+        indent = lambda line: len(line) - len(line.lstrip())
+        done = [lines[0]]
+        for before, line in zip(lines, lines[1:]):
+            # It ended there because it was full: long, or the next word wouldn't have fitted.
+            was_full = len(before) >= 60 or widest >= 45 and len(before) + 1 + len(line.split()[0]) > widest
+            # Straight below, or below the words of a point that began one line above.
+            is_below = indent(line) == indent(before) or bool(MARK.match(before)) and indent(line) == MARK.match(before).end()
+            starts_words = re.match(r"\s*([^\W\d_]|[\"“‘'(\[<])", line) and not MARK.match(line)
+            stays = before.endswith(":") or any(AUTHOR.search(one) or re.search(r"\S {3,}\S", one) or not re.search(r"\w", one) for one in (before, line))
+            if was_full and is_below and starts_words and not stays:
+                done[-1] += " " + line.strip()
+            else:
+                done.append(line)
+        if not any(re.search(r"\S {3,}\S", line) for line in done):
+            done = [line if MARK.match(line) else line.strip() for line in done]
+        if any(line.strip() for line in done):
+            paragraphs.append("\n".join(done))
+    result = "\n\n".join(paragraphs)
+    if result.split() != text.split():
+        raise Missing("joining the lines changed a word of: " + text[:200])
+    return result
+
+
+def page(packages):
+    """`packages`: the name, its texts, and where its source is."""
+    parts, sources = {}, {}
+    for name, found, source in packages:
+        for licence, text in found:
+            # The same text in other lines is the same text.
+            key = (licence, plain(text))
+            names, _ = parts.setdefault(key, ([], text))
+            if name not in names:
+                names.append(name)
+            if licence == "MPL-2.0":
+                sources.setdefault(key, []).append(source)
+    if not parts:
+        return ""
+    lines = ["This app contains open source software by others."]
+    if any(name.startswith("jpeg-encoder ") for names, _ in parts.values() for name in names):
+        lines.append(IJG_LINE)
+    for key, (names, text) in parts.items():
+        lines.append(f"@@ {', '.join(names)}\n{key[0]}")
+        if key in sources:
+            lines.append("Used unchanged. The source:\n" + "\n".join(sources[key]))
+        lines.append(joined(text))
+        assert "\n@@" not in lines[-1] and not lines[-1].startswith("@@")
+    return "\n\n".join(lines) + "\n"
+
+
+def write(name, packages, folder=None):
+    text, kept = page(packages), HERE / f"{name}.txt"
+    if folder is None:
+        kept.write_text(text, encoding="utf-8", newline="\n")
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / kept.name).write_text(text, encoding="utf-8", newline="\n")
+    if not kept.exists() or kept.read_text(encoding="utf-8") != text:
+        raise Missing(f"licences/{kept.name} doesn't say what is in the app now. The right one is in {folder}.")
+
+
+def main(platform="", *folders):
+    folders = [Path(folder) for folder in folders]
+    if platform == "windows":
+        app, *out = folders
+        write("windows", [*engine(["x86_64-pc-windows-msvc"]), *csharp_generator(), *nuget(app)], *out)
+        return
+    swift()
+    if platform != "apple":
+        # The Kotlin and Java libraries are still missing here.
+        write("android", engine(["aarch64-linux-android", "x86_64-linux-android"]), *folders)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "licences")
+    try:
+        main(*sys.argv[1:])
+    except Missing as problem:
+        sys.exit(str(problem))

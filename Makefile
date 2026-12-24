@@ -12,7 +12,8 @@ version:
 	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
 
-# Writes licences/*.txt: what each app has to say about the open source inside it. Fails when a licence is missing or doesn't fit.
+# Writes licences/android.txt: what that app has to say about the open source inside it. Fails when a licence is missing or doesn't fit.
+# GitHub's Windows run makes licences/windows.txt, because only there is everything that is inside. Mac and iPhone have nothing to show.
 licences:
 	python3 licences/test_licences.py
 	python3 licences/licences.py
