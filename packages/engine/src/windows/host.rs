@@ -134,7 +134,7 @@ impl Host {
     }
 
     /// Whether the owner's other devices get this PC's wallpaper, for its picture there. Only the wallpaper: no windows and no
-    /// icons. Call it before `start`; until the first call they are told nothing about it.
+    /// icons. Call it before `start`; until the first call they get no answer.
     pub fn share_wallpaper(&self, on: bool) {
         let mut sharing = self.2.lock().unwrap_or_else(PoisonError::into_inner);
         if !on {

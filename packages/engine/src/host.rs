@@ -84,7 +84,7 @@ impl HostAuthenticator {
             key: host.clone(),
             signature,
             look: self.look.clone(),
-            wallpaper: (self.visits.as_ref()).and_then(|visits| visits.is_ready().then_some(true)),
+            wallpaper: self.visits.as_ref().map(|_| true),
         };
         channel.sender.send_json(MessageType::HostAuth, &auth)?;
 

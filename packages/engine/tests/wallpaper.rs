@@ -390,24 +390,118 @@ async fn a_start_sign_comes_in_the_same_file() {
 }
 
 #[tokio::test]
-async fn nothing_is_offered_before_the_file_is_ready() {
-    let mut studio = Studio::new();
+async fn an_older_version_offers_nothing() {
+    let studio = Studio::new();
     let (_channel, auth, _) = studio.call().await;
     assert_eq!(auth.wallpaper, Some(true));
+    let mut host = studio.host();
+    host.visits = None;
+    let (channel, auth, ended) = studio.call_to(host).await;
+    assert_eq!(auth.wallpaper, None);
+    let request = studio.request(&channel, None);
+    channel
+        .sender
+        .send_json(MessageType::WallpaperRequest, &request)
+        .unwrap();
+    let ended = error(ended).await;
+    assert!(is_unexpected(&ended, MessageType::WallpaperRequest));
+}
+
+/// The computer has only just started. The time runs by itself while everybody waits.
+#[tokio::test(start_paused = true)]
+async fn a_picture_that_is_not_ready_is_waited_for() {
+    let mut studio = Studio::new();
     studio.visits = Arc::default();
-    for visits in [Some(studio.visits.clone()), None] {
-        let mut host = studio.host();
-        host.visits = visits;
-        let (channel, auth, ended) = studio.call_to(host).await;
-        assert_eq!(auth.wallpaper, None);
+    let me = || visitor(&studio.phone, &studio.phone_device);
+    let after = async |seconds: f64, file: Option<WallpaperFile>| {
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        studio.visits.show(file);
+    };
+    let (_channel, auth, _) = studio.call().await;
+    assert_eq!(auth.wallpaper, Some(true));
+
+    // Never ready: a failed visit, and no answer.
+    let started = tokio::time::Instant::now();
+    let news = studio.visit_as(studio.host(), me(), None).await;
+    assert_eq!(news, Err(Error::Closed));
+    assert_eq!(started.elapsed().as_secs(), 10);
+
+    let started = tokio::time::Instant::now();
+    let visit = studio.visit_as(studio.host(), me(), None);
+    let (news, ()) = tokio::join!(visit, after(9.5, Some(wallpaper())));
+    assert!(matches!(news, Ok(WallpaperNews::Picture(_))));
+    assert_eq!(started.elapsed().as_secs(), 9);
+    // One that is there isn't waited for.
+    studio.visits.prepare();
+    let news = studio.visit_as(studio.host(), me(), None).await;
+    assert!(matches!(news, Ok(WallpaperNews::Picture(_))));
+
+    // Turned off, it is still offered, and the answer says that there is none. So the device deletes the one it has.
+    studio.visits.show(None);
+    let (_channel, auth, _) = studio.call().await;
+    assert_eq!(auth.wallpaper, Some(true));
+    let started = tokio::time::Instant::now();
+    let news = studio.visit_as(studio.host(), me(), None).await;
+    assert_eq!(news, Ok(WallpaperNews::Nothing));
+    assert_eq!(started.elapsed().as_secs(), 0);
+    // On again, and off while somebody waits.
+    studio.visits.prepare();
+    let visit = studio.visit_as(studio.host(), me(), None);
+    let (news, ()) = tokio::join!(visit, after(1.0, None));
+    assert_eq!(news, Ok(WallpaperNews::Nothing));
+    assert_eq!(started.elapsed().as_secs(), 1);
+}
+
+/// While the computer waits for its picture, the same rules hold as afterwards.
+#[tokio::test(start_paused = true)]
+async fn waiting_allows_nothing_and_ends_when_it_has_to() {
+    let mut studio = Studio::new();
+    studio.visits = Arc::default();
+    let ask = async || {
+        let (channel, _, ended) = studio.call().await;
         let request = studio.request(&channel, None);
-        channel
-            .sender
-            .send_json(MessageType::WallpaperRequest, &request)
-            .unwrap();
-        let ended = error(ended).await;
-        assert!(is_unexpected(&ended, MessageType::WallpaperRequest));
+        let sent = (channel.sender).send_json(MessageType::WallpaperRequest, &request);
+        sent.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!ended.is_finished());
+        (channel, ended)
+    };
+    for kind in [MessageType::Unlock, MessageType::WallpaperAck] {
+        let (mut channel, ended) = ask().await;
+        channel.sender.send(kind, b"{}").unwrap();
+        assert!(is_unexpected(&error(ended).await, kind));
+        assert_eq!(next(&mut channel).await, None);
     }
+
+    // It counts as a visit.
+    let (first, ended) = ask().await;
+    let (mut second, _, refused) = studio.call().await;
+    let request = studio.request(&second, None);
+    let sent = (second.sender).send_json(MessageType::WallpaperRequest, &request);
+    sent.unwrap();
+    assert_eq!(error(refused).await, Error::Closed);
+    assert_eq!(next(&mut second).await, None);
+    // When the device hangs up, its place is free at once.
+    let started = tokio::time::Instant::now();
+    drop(first);
+    assert_eq!(error(ended).await, Error::Closed);
+    // Removed.
+    let (mut channel, ended) = ask().await;
+    studio.devices.remove(&studio.phone.public()).unwrap();
+    assert_eq!(error(ended).await, Error::Closed);
+    assert_eq!(next(&mut channel).await, None);
+    assert_eq!(
+        started.elapsed().as_secs(),
+        1,
+        "not only when the time is up"
+    );
+    // It gets another device key, and then the picture is ready.
+    studio.trust_phone();
+    let (mut channel, ended) = ask().await;
+    studio.trust(&studio.phone, &SoftwareKey::new());
+    studio.visits.show(Some(wallpaper()));
+    assert_eq!(error(ended).await, Error::Closed);
+    assert_eq!(next(&mut channel).await, None);
 }
 
 // MARK: Who may

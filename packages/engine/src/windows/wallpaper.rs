@@ -58,6 +58,8 @@ impl Drop for Sharing {
 
 impl Sharing {
     pub fn start(visits: Arc<WallpaperVisits>) -> std::io::Result<Self> {
+        // Whoever asks before the first picture is made waits a little for it.
+        visits.prepare();
         let is_over = Arc::new(Mutex::new(false));
         let (wake, over) = mpsc::channel::<()>();
         let ended = is_over.clone();

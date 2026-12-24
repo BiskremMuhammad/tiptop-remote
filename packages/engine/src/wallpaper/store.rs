@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -17,7 +18,10 @@ use crate::{
 
 /// How soon to ask again, in milliseconds: while there is no picture, and when one came. Also when that one was refused, or a
 /// computer that was taken over could crash the app again and again with pictures that differ a little.
-const SOON: i64 = 15 * 60 * 1000;
+const SOON: i64 = 15 * MINUTE;
+const MINUTE: i64 = 60 * 1000;
+/// Sooner at first with a computer that never answered: it may only just have started.
+const FIRST: [i64; 2] = [MINUTE, 5 * MINUTE];
 const DAILY: i64 = 24 * 60 * 60 * 1000;
 
 /// What the person chose, and which computers have files here.
@@ -48,11 +52,25 @@ struct Note {
     /// The last visit, and the last one that got an answer.
     asked: Option<i64>,
     answered: Option<i64>,
+    /// Visits before the first answer. Written down before each one, or an app that crashes on the way would start anew.
+    #[serde(default)]
+    tries: usize,
     /// Of the last picture that came. Without pictures next to it, it was refused, or the app crashed while it tried it.
     #[serde(with = "b64::option", default)]
     fingerprint: Option<Vec<u8>>,
     /// That computer has an older version, which knows nothing of wallpapers.
     is_older: bool,
+}
+
+impl Note {
+    /// From one visit to the next while there is no picture.
+    fn pause(&self) -> i64 {
+        let first = (self.tries.checked_sub(1)).and_then(|number| FIRST.get(number));
+        match first {
+            Some(first) if self.answered.is_none() && self.fingerprint.is_none() => *first,
+            _ => SOON,
+        }
+    }
 }
 
 /// Everything is on until somebody turns it off.
@@ -67,8 +85,8 @@ struct List {
 #[derive(Default)]
 struct State {
     list: List,
-    /// The last visits since the app started, also when they couldn't be written down.
-    asked: HashMap<String, i64>,
+    /// The last visits since the app started and the pauses after them, also when they couldn't be written down.
+    asked: HashMap<String, (i64, i64)>,
     /// Fingerprints of the pictures that are being looked at right now. Deleting ends that too.
     trying: HashMap<String, Vec<u8>>,
 }
@@ -200,9 +218,10 @@ impl WallpaperStore {
         };
         let is_due = |id: &&String| {
             let note = self.note(&state, id).unwrap_or_default();
+            let (asked, pause) = state.asked.get(*id).copied().unzip();
             self.is_wanted(&state, id)
-                && is_over(state.asked.get(*id).copied(), SOON)
-                && is_over(note.asked, SOON)
+                && is_over(asked, pause.unwrap_or(SOON))
+                && is_over(note.asked, note.pause())
                 && (note.fingerprint.is_none() && !note.is_older || is_over(note.answered, DAILY))
         };
         reachable.iter().find(is_due).cloned()
@@ -211,15 +230,25 @@ impl WallpaperStore {
     /// Before each visit, so that a computer that can't be reached isn't tried all the time.
     pub fn is_asking(&self, id: &str, now: i64) {
         let mut state = self.lock();
+        let mut pause = SOON;
+        let is_noted = self.change(&mut state, id, |note| {
+            note.asked = Some(now);
+            note.tries = note.tries.saturating_add(1);
+            pause = note.pause();
+        });
         if self.is_wanted(&state, id) {
-            state.asked.insert(id.into(), now);
+            // Tries that can't be counted don't come sooner.
+            let pause = if is_noted { pause } else { SOON };
+            state.asked.insert(id.into(), (now, pause));
         }
-        self.change(&mut state, id, |note| note.asked = Some(now));
     }
 
     /// What the visit brought. Returns whether the picture changed.
     pub fn take(&self, news: WallpaperNews, id: &str, now: i64) -> bool {
         let had = self.wallpaper(id).is_some();
+        if let Some((_, pause)) = self.lock().asked.get_mut(id) {
+            *pause = SOON;
+        }
         let arrived = match news {
             WallpaperNews::Same => {
                 self.change(&mut self.lock(), id, |note| {
@@ -280,7 +309,11 @@ impl WallpaperStore {
     fn remade(&self, arrived: Arrived) -> Option<KeptWallpaper> {
         let has_light_bar = arrived.light_bar;
         let (picture, sign) = arrived.opened()?;
-        let ours = |theirs: &PlainJpeg| Some((self.remake)(theirs)?.data().to_vec());
+        // However it fails, the picture is refused.
+        let ours = |theirs: &PlainJpeg| {
+            let ours = catch_unwind(AssertUnwindSafe(|| (self.remake)(theirs)));
+            Some(ours.ok()??.data().to_vec())
+        };
         Some(KeptWallpaper {
             picture: ours(&picture)?,
             sign: match &sign {
@@ -768,6 +801,20 @@ mod tests {
         }
     }
 
+    /// Not a crash of the app, but the decoder gives up in the middle.
+    #[test]
+    fn a_picture_that_the_decoder_fails_on_is_refused() {
+        let phone = Phone::new();
+        let store = phone.store_with(|_| panic!("a mistake in the decoder"));
+        let id = &phone.studio;
+        phone.store().take(good(), id, START);
+        let bad = arrived(picture(61).data().to_vec(), None);
+        assert!(store.take(bad, id, START), "the old one is gone");
+        assert!(store.wallpaper(id).is_none());
+        assert_eq!(store.fingerprint(id), fingerprint(&picture(61)));
+        assert_eq!(store.next(std::slice::from_ref(id), START + DAILY - 1), None);
+    }
+
     #[test]
     fn when_to_ask_again() {
         let phone = Phone::new();
@@ -780,8 +827,32 @@ mod tests {
         assert_eq!(next(0).as_ref(), Some(air), "one after the other");
         store.is_asking(air, START);
         store.take(good(), air, START);
-        assert_eq!(next(SOON - 1), None);
-        assert_eq!(next(SOON).as_ref(), Some(studio), "no picture yet");
+        // One that never answered: after 1 minute, then 5, then every 15. The other one has a picture.
+        let mut last = 0;
+        for pause in [MINUTE, 5 * MINUTE, SOON, SOON] {
+            assert_eq!(next(last + pause - 1), None);
+            assert_eq!(next(last + pause).as_ref(), Some(studio));
+            let again = phone.store();
+            let next = |after: i64| again.next(&all, START + after);
+            assert_eq!(next(last + pause - 1), None, "also after a restart");
+            assert_eq!(next(last + pause).as_ref(), Some(studio));
+            last += pause;
+            store.is_asking(studio, START + last);
+        }
+        // Moving a switch starts anew.
+        store.set_on_for(studio, false).unwrap();
+        store.set_on_for(studio, true).unwrap();
+        assert_eq!(next(last).as_ref(), Some(studio));
+        store.is_asking(studio, START + last);
+        assert_eq!(next(last + MINUTE - 1), None);
+        assert_eq!(next(last + MINUTE).as_ref(), Some(studio));
+        // There is none to show: that is an answer, so no more quick tries.
+        store.take(WallpaperNews::Nothing, studio, START + last);
+        for store in [&store, &phone.store()] {
+            assert_eq!(store.next(&all, START + last + SOON - 1), None);
+            let next = store.next(&all, START + last + SOON);
+            assert_eq!(next.as_ref(), Some(studio), "no picture yet");
+        }
         // An older version: that is an answer too.
         store.is_asking(studio, START + SOON);
         store.take(WallpaperNews::NotOffered, studio, START + SOON);

@@ -18,7 +18,7 @@ use crate::{
 /// How a visit ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WallpaperNews {
-    /// An older version, or it isn't ready yet.
+    /// An older version.
     NotOffered,
     /// There is none to show, or its owner turned that off.
     Nothing,

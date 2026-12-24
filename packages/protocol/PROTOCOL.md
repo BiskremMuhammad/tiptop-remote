@@ -180,11 +180,12 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The host allows two visits at a time and one per device; the next one is closed. A visit ends after 60 seconds. A device gets at most ten whole pictures in an hour.
 - Until the signature is checked, a visit counts like any other caller. After that it gives its place back, so that visits can't push out somebody who is typing a PIN.
 - The host makes the picture file by itself, when it starts and when the wallpaper changes. A visit only reads what is ready, so nobody can make the computer work or look at anything.
+- `wallpaper` in `hostAuth` is true in every version that knows visits, also while the picture isn't ready or sharing is off; then the answer says that there is none. If the picture isn't ready when the signature was checked, the host waits up to 10 of the 60 seconds for it and then closes without an answer: a failed visit.
 
 **When a device asks**
 
 - Only while its app is in front, and on a phone only when the app is unlocked. Never in the background.
-- When a computer is new on the list or has no picture here yet: as soon as it can be reached, again at most every 15 minutes.
+- When a computer is new on the list or has no picture here yet: as soon as it can be reached, again at most every 15 minutes. If it never answered and never sent a picture: after 1 minute, then 5, then every 15.
 - Otherwise once in 24 hours for each computer, when it can be reached.
 - One computer after the other. Never while this device is opening a computer or has one open. If a person taps to open one, the visit ends first.
 - Directly on the same network if possible, otherwise through the relay. If the relay has no room, it tries again later.
@@ -207,7 +208,7 @@ A picture that arrives whole but fails the checks below doesn't close the connec
 The viewer trusts nothing in the picture. In this order, and away from the thread that reads the network:
 
 1. The fingerprint fits the file, and what follows the file is zeros.
-2. Our own small reader walks through the segments: only those named above, one SOF0, one SOS, both sides 1 to 1280, nothing after EOI. Anything else is refused before the system's decoder sees it.
+2. Our own small reader walks through the segments: only those named above, one SOF0, one SOS, both sides 1 to 1280, nothing after EOI. Anything else is refused before the decoder sees it.
    - No filling between segments. Every length fits the file and what the segment says about itself.
    - APP0 is optional: only directly after SOI, only `JFIF`, without a small picture inside.
    - DQT: 8-bit tables, numbers 0 to 3. DHT: numbers 0 and 1, codes that fit their lengths, and values a baseline picture can have. Tables come before SOS.
@@ -215,7 +216,7 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
    - SOS: all components in the order of SOF0, whose tables were all there before, and 0, 63, 0 at the end.
    - After SOS: at least one byte. An FF is followed by 00, by the restart marker that is next if DRI gave a distance, or by the D9 of EOI, and those are the last two bytes.
 3. It writes down the fingerprint as "being tried". If the app crashes, it finds this at its next start and refuses that picture for good.
-4. The system's decoder gets it as JPEG only. The size that comes out must be the one that was read in step 2.
+4. A decoder gets it as JPEG only: the system's, or one that is built without any unsafe code. It may use only as much memory as a picture of 1280 by 1280 needs. The size that comes out must be the one that was read in step 2. If it fails in any way, the picture is refused.
 5. The pixels are drawn into a new picture, and only that one is stored. The file that arrived is never written to the disk.
 
 **Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once and keeps the dark screen. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.

@@ -449,6 +449,7 @@ pub(super) mod tests {
         // The worst there can be still goes.
         let noise = PlainJpeg::from_pixels(painted(1280, 1280)).unwrap();
         assert!(noise.data.len() > USUAL && noise.data.len() <= LARGEST);
+        assert!(noise.remade().is_some(), "enough memory for the largest");
         let long = PlainJpeg::from_pixels(painted(5000, 1)).unwrap();
         assert_eq!(long.size, (1280, 1));
         assert_eq!(

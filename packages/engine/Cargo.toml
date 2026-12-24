@@ -40,7 +40,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
-# For wallpapers. With these features neither has any unsafe code: what is read comes from another computer.
+# For wallpapers. What is read comes from another computer, so neither may have any unsafe code. For the decoder that takes
+# `platform_independent`, and neither `simd` nor `rayon`: without the first and with one of the others it isn't free of it.
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
 jpeg-encoder = "0.7"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }

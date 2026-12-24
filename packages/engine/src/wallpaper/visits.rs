@@ -6,7 +6,10 @@ use std::{
     time::Duration,
 };
 
-use tokio::time::{Instant, timeout};
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout},
+};
 
 use super::{LARGEST, LARGEST_SIGN, PIECE, PlainJpeg, SIGN_SIDE, pieces};
 use crate::{
@@ -24,6 +27,8 @@ const PICTURES_AN_HOUR: usize = 10;
 const HOUR: Duration = Duration::from_secs(3600);
 /// For one visit.
 pub(super) const LONGEST: Duration = Duration::from_secs(60);
+/// Of that, for a picture that isn't ready yet, because the computer has only just started.
+const UNTIL_READY: Duration = Duration::from_secs(10);
 
 /// Ready to go out: the picture, and on a Windows PC its Start sign right behind it.
 #[derive(Clone, PartialEq, Eq)]
@@ -67,13 +72,13 @@ impl WallpaperFile {
 /// The app puts the file here beforehand. A visit only reads it, so nobody can make this computer do anything.
 pub struct WallpaperVisits {
     longest: Duration,
+    /// The outer `None`: not ready yet. The inner one: there is none to show.
+    file: watch::Sender<Option<Option<Arc<WallpaperFile>>>>,
     state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
-    /// The outer `None`: not known yet. The inner one: there is none to show.
-    file: Option<Option<Arc<WallpaperFile>>>,
     visitors: Vec<Vec<u8>>,
     /// When each device got a picture, for the last hour.
     given: HashMap<Vec<u8>, Vec<Instant>>,
@@ -99,17 +104,26 @@ impl WallpaperVisits {
     pub fn new(longest: Duration) -> Self {
         Self {
             longest,
+            file: watch::Sender::default(),
             state: Mutex::default(),
         }
     }
 
-    /// `None` when there is none, or when the owner doesn't want it shown. Until the first call visits aren't answered.
+    /// `None` when there is none, or when the owner doesn't want it shown. Until the first call visits wait a
+    /// little for it.
     pub fn show(&self, file: Option<WallpaperFile>) {
-        self.lock().file = Some(file.map(Arc::new));
+        self.file.send_replace(Some(file.map(Arc::new)));
     }
 
-    pub(crate) fn is_ready(&self) -> bool {
-        self.lock().file.is_some()
+    /// There was none, and now the owner wants one shown: visits wait for it again. One that is there stays.
+    pub fn prepare(&self) {
+        self.file.send_if_modified(|file| {
+            let is_none = matches!(file, Some(None));
+            if is_none {
+                *file = None;
+            }
+            is_none
+        });
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -158,9 +172,20 @@ impl WallpaperVisits {
         known: &Peer,
         devices: &PeerStore,
     ) -> Result<(), Error> {
-        let Some(ready) = self.lock().file.clone() else {
-            return Err(Error::unexpected(MessageType::WallpaperRequest));
+        let ready = tokio::select! {
+            biased;
+            ready = self.ready() => ready?,
+            // The device has nothing to say before the answer, but it may hang up.
+            message = channel.receiver.receive() => return Err(Error::unexpected(message?.0)),
         };
+        // Also when it only has another device key now.
+        let is_still_known = || {
+            let now = devices.peer(&known.key);
+            now.is_some_and(|now| now.device_key == known.device_key)
+        };
+        if !is_still_known() {
+            return Err(Error::Closed);
+        }
         let mut answer = WallpaperAnswer::default();
         let mut file = None;
         if let Some(ready) = ready {
@@ -181,9 +206,7 @@ impl WallpaperVisits {
         };
 
         for piece in 0..pieces(file.data.len()) {
-            // Also when it only has another device key now.
-            let now = devices.peer(&known.key);
-            if now.is_none_or(|now| now.device_key != known.device_key) {
+            if !is_still_known() {
                 return Err(Error::Closed);
             }
             let rest = file.data.get(piece * PIECE..).unwrap_or_default();
@@ -199,6 +222,17 @@ impl WallpaperVisits {
             }
         }
         Ok(())
+    }
+
+    /// Waits a little for a picture that is still being made. Never starts making one.
+    async fn ready(&self) -> Result<Option<Arc<WallpaperFile>>, Error> {
+        let mut file = self.file.subscribe();
+        let ready = timeout(UNTIL_READY, file.wait_for(Option::is_some)).await;
+        let ready = ready.map_err(|_| Error::TimedOut)?;
+        ready
+            .ok()
+            .and_then(|ready| ready.clone())
+            .ok_or(Error::Closed)
     }
 
     /// Two at a time, and one for each device.

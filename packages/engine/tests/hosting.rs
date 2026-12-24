@@ -355,6 +355,45 @@ async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
     assert!(is_gone(&mut owner).await);
 }
 
+/// The picture isn't ready, so they wait for it. That takes no place from anybody and ends with the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_that_wait_push_nobody_out_and_end_when_it_is_turned_off() {
+    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
+    let mut owner = typing(&office, &known(&office), "relay").await;
+    let mut visits = vec![];
+    for key in [known(&office), known(&office)] {
+        let (near, far) = duplex(1 << 16);
+        office.hosting.welcome(far, "relay".into());
+        let mut channel = Channel::connect(near).await.unwrap();
+        let (_, payload) = channel.receiver.receive().await.unwrap();
+        let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(host.wallpaper, Some(true));
+        let request = WallpaperRequest {
+            key: key.public(),
+            signature: key.signature(&proof::wallpaper(&channel, &host.key)),
+            have: None,
+        };
+        let sent = (channel.sender).send_json(MessageType::WallpaperRequest, &request);
+        sent.unwrap();
+        visits.push(channel);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..2 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    for visit in &mut visits {
+        assert!(!is_gone(visit).await);
+    }
+    office.hosting.stop();
+    for visit in &mut visits {
+        assert!(is_gone(visit).await);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_goes_away_with_whoever_asked() {
     let office = Computer::new();
