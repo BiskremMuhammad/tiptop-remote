@@ -101,6 +101,13 @@ class OpeningTest {
         assertNull(viewer.session)
     }
 
+    @Test fun `cancelled in the moment of the tap, the next tap works`() = test { viewer, asking, a, _ ->
+        viewer.open(a); viewer.cancel(); settle()
+        assertNull(viewer.opening)
+        viewer.open(a); settle()
+        assertEquals(1, asking.atOnce)
+    }
+
     @Test fun `one that is away is not asked for`() = test { viewer, asking, _, _ ->
         viewer.open(viewer.devices.first { !it.isReachable }); settle()
         assertEquals(0, asking.questions)
