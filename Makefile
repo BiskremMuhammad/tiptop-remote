@@ -21,6 +21,8 @@ comma := ,
 
 # A development server for this network. With Google's client ids it takes real Google accounts. Without them anyone can sign in as anyone, so never use that for real devices.
 LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
+# Which server the trial copies use. Set SERVER in google.local.mk for a real one, such as https://api.example.com.
+SERVER ?= http://$(LAN):8080
 server:
 	mkdir -p $(CACHE)
 	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 CARGO_TARGET_DIR=$(CACHE)/cargo \
@@ -60,11 +62,11 @@ package: mac
 	mkdir -p dist && rm -f dist/Tiptop-mac.zip
 	ditto -c -k --keepParent "$(APP)" dist/Tiptop-mac.zip
 
-# A copy for trying accounts on your own Macs, with Google if google.local.mk is there and a test account if not. Keep "make server" running on this Mac meanwhile.
+# A copy for trying accounts on your own Macs, with Google if google.local.mk is there and a test account if not. Keep "make server" running on this Mac meanwhile, unless SERVER is another one.
 trial:
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE),TIPTOP_TEST_SIGN_IN=YES) -quiet build
+		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE),TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	mkdir -p dist
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
@@ -72,12 +74,12 @@ trial:
 phone:
 	cd apps/ios && xcodegen generate --quiet
 	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-trial -allowProvisioningUpdates \
-		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
+		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	xcrun devicectl device install app --device "$(PHONE)" "$(CACHE)/ios-trial/Build/Products/Release-iphoneos/Tiptop Remote.app"
 
 # The same for Android phones and tablets: dist/Tiptop-android-trial.apk, installed with "adb install -r".
 android-trial:
-	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=http://$(LAN):8080 -Ptiptop.google.client=$(GOOGLE_WEB)
+	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/debug/app-debug.apk dist/Tiptop-android-trial.apk
 
 install: mac
