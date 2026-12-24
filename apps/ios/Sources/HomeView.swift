@@ -15,6 +15,7 @@ struct HomeView: View {
     @State private var uncovered = false     // the live picture is showing
     @State private var renaming = false
     @State private var justLeft = false      // the camera is still coming out
+    @State private var keyboard: CGFloat = 0     // what it covers in the end. Only for reduced motion.
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -25,7 +26,8 @@ struct HomeView: View {
 
     var body: some View {
         GeometryReader { space in
-            let plan = Plan(space.size, space.safeAreaInsets, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let (size, safe) = room(space)
+            let plan = Plan(size, safe, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
             ZStack {
                 stage(plan)
                 Group {
@@ -52,11 +54,13 @@ struct HomeView: View {
             .contentShape(.rect)
             .gesture(swipe(plan))
             .ignoresSafeArea()
-            // The keyboard brings its own movement.
-            .transaction(value: plan.panel) { if still { $0.animation = nil } }
             .animation(still ? nil : Theme.settle, value: page)
             .animation(still ? nil : Theme.settle, value: viewer.opening)
             .animation(still ? nil : Theme.settle, value: asksPIN)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard still, let window, let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            keyboard = max(0, window.bounds.maxY - window.convert(frame, from: window.screen.coordinateSpace).minY)
         }
         .overlay { if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) } }
         .onChange(of: viewer.opening) { _, now in
@@ -93,8 +97,19 @@ struct HomeView: View {
 
     // MARK: Computers on stage
 
+    private var window: UIWindow? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first }
     /// The home indicator alone, also while the keyboard is open. Nil before there is a key window, and then there is no keyboard either.
-    private var home: CGFloat? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom }
+    private var home: CGFloat? { window?.safeAreaInsets.bottom }
+
+    /// iOS makes room for the keyboard bit by bit, and everything would slide along. With reduced motion there is only before and after.
+    private func room(_ space: GeometryProxy) -> (CGSize, EdgeInsets) {
+        var size = space.size, safe = space.safeAreaInsets
+        if still, let home {
+            size.height += safe.bottom - max(home, keyboard)
+            safe.bottom = max(home, keyboard)
+        }
+        return (size, safe)
+    }
 
     /// Where things go: the computer above its name, or beside it on a phone that lies on its side.
     @MainActor private struct Plan {
@@ -254,7 +269,7 @@ struct HomeView: View {
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
                 // It would shine through the keyboard. It keeps its place, so nothing jumps.
-                .opacity(renaming ? 0 : 1).animation(.easeOut(duration: 0.2), value: renaming)
+                .opacity(renaming ? 0 : 1).animation(still ? nil : .easeOut(duration: 0.2), value: renaming)
                 .disabled(renaming).accessibilityHidden(renaming)
                 if !plan.isUpright { dots.padding(.top, 24) }
             } else {
