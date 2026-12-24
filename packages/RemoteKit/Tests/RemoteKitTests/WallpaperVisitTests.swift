@@ -389,7 +389,7 @@ import Testing
 
     @Test func twoAtATimeAndOneForEachDevice() async throws {
         /// Stops after the first piece and stays.
-        func stay(_ key: SoftwareKey, _ device: SoftwareKey) async throws -> (SecureChannel, Task<any Error, Never>, any Error?) {
+        func stay(_ key: SoftwareKey, _ device: SoftwareKey) async throws -> (SecureChannel, Task<any Error, Never>, (any Error)?) {
             let (near, far) = try await connectedPair()
             let ended = Task { await answer(far) }
             let (channel, _) = try await call(near)
