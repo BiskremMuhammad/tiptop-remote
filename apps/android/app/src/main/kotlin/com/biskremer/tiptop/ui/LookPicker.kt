@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -114,8 +115,9 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
 private fun WallpaperRow(id: String, wallpapers: RealWallpapers) = Column(Modifier.padding(top = 11.dp, bottom = 14.dp)) {
     Line()
     val isOn = wallpapers.isOn
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
-        Text("Real wallpaper", Modifier.weight(1f), color = if (isOn) Theme.colors.text else Theme.colors.soft)
+    // Read as one: the words belong to the switch, or to "Off in Settings".
+    Row(Modifier.fillMaxWidth().then(if (isOn) Modifier else Modifier.semantics(mergeDescendants = true) {}).heightIn(min = 56.dp).padding(horizontal = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+        Text("Real wallpaper", Modifier.weight(1f).then(if (isOn) Modifier.semantics { hideFromAccessibility() } else Modifier), color = if (isOn) Theme.colors.text else Theme.colors.soft)
         if (isOn) Switch("Real wallpaper", wallpapers.isOnFor(id)) { wallpapers.set(id, it) } else Text("Off in Settings", size = Theme.small, color = Theme.colors.soft)
     }
 }
