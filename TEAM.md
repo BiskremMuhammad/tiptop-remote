@@ -6,12 +6,10 @@ The owner talks to the CTO. The CTO is the main session. Everyone else is an age
 
 1. **Task.** It is in Linear, says when it is done, who builds it and who reviews it.
 2. **Build.** One engineer, one branch, one work copy. Tests come with it.
-3. **Review.** Everyone the table below asks for. A reviewer never wrote any of it, runs it instead of only reading it, and reports what they did not check.
+3. **Review.** Everyone the table below asks for. A reviewer never wrote any of it, runs it instead of only reading it, and reports what they did not check. The rule about the Secure Enclave in `CLAUDE.md` holds for reviewers too, also in their own scripts.
 4. **CTO.** Reads the change and every review, and decides about each finding: fixed now, or a Linear task with a reason. Anything a reviewer calls serious goes back to step 2, and that reviewer looks again.
 5. **Owner.** Gives the final OK. Only then it is merged.
 6. **Seen working** on a real device. Only then the task is Done.
-
-**Never give this Mac's real Secure Enclave damaged, shortened, foreign or made-up key data**, in no test, script or probe, reviewers included. It crashed the owner's Mac twice. Use a pretend chip.
 
 When the CTO wrote the code, an engineer reads it too. Nobody approves their own work, the CTO included. Nobody skips a step because a change is small. A small change gets a small review.
 
