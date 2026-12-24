@@ -1,7 +1,7 @@
 //! Three computers that don't exist, for looking at every screen of the app on one PC, and for its tests.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -23,6 +23,9 @@ use crate::{
 
 pub struct Demo(Vec<Nearby>);
 
+/// Whom the pretend computers trust, and this PC's key there.
+static TRUSTED: OnceLock<(Arc<PeerStore>, Vec<u8>)> = OnceLock::new();
+
 impl Demo {
     pub fn nearby(&self) -> Vec<Nearby> {
         self.0.clone()
@@ -43,6 +46,7 @@ impl Demo {
             Some(mine.public_key()?),
             None,
         )?;
+        let _ = TRUSTED.set((trusted.clone(), me.public_key()?));
         let known = PeerStore::hosts(storage.clone())?;
 
         let runtime = runtime()?;
@@ -186,6 +190,14 @@ fn way(down: bool) -> &'static str {
 #[uniffi::export]
 pub fn demo_heard() -> Vec<String> {
     std::mem::take(&mut heard())
+}
+
+/// The pretend computers no longer know this PC, as if someone removed it there.
+#[uniffi::export]
+pub fn demo_forget() -> Result<(), Error> {
+    TRUSTED
+        .get()
+        .map_or(Ok(()), |(trusted, me)| trusted.remove(me))
 }
 
 /// Really presses keys on this PC, as if someone sat here: Alt+Tab, the Windows key, a Control-click at this place on the screen

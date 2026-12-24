@@ -14,12 +14,12 @@ static class Words
         EngineException.Unreachable => "Can't reach that device.",
         EngineException.Away => "That device isn't online.",
         EngineException.HostNotGenuine => "That device couldn't prove who it is, so it was not opened.",
-        EngineException.HostChanged => "This isn't the device you paired with, so it was not opened. If you reinstalled Tiptop there, remove it here and pair again.",
+        EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",
         EngineException.CodeRejected => "Pairing cancelled.",
         EngineException.PinDiffers => "Your PIN was changed on one of these computers. Open it once with Windows Hello to match them.",
         EngineException.Denied denied => denied.reason switch
         {
-            DenialReason.UnknownDevice => "That device no longer trusts this one. Remove it here and pair again.",
+            DenialReason.UnknownDevice => "That computer no longer trusts this PC. Pair them again.",
             DenialReason.PairingClosed => "On the other device, click Add a Device first, then try again.",
             DenialReason.Declined => "The other device declined.",
             DenialReason.PinNotSet => "That computer doesn't have your PIN yet. Open it once with Windows Hello.",

@@ -73,6 +73,7 @@ static partial class Demo
                         Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
                         break;
                     case "check": Check(model); break;
+                    case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;

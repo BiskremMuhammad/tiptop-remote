@@ -213,7 +213,11 @@ sealed partial class Home : Grid
         open.IsEnabled = device.IsReachable;
         var name = Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
-        var remove = device is { IsPaired: true, IsReachable: false } && model.Account?.IsActive != true
+        // Signing in on both is the easy way. Pairing stays for whoever wants no account.
+        if (!device.IsPaired && model.Account is { IsActive: false })
+            return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
+                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => { chosen = device.Id; Viewer.Open(device); }));
+        var remove = device is { IsPaired: true, IsOwnPair: true, IsReachable: false }
             ? Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device))) : null;
         return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);
     }

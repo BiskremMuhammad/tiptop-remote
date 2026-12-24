@@ -5,10 +5,11 @@ using Core = global::Tiptop.Engine.Tiptop;
 namespace Tiptop;
 
 /// A computer on the stage.
-sealed record Device(string Id, string Name, string? Address, ushort Port, bool IsPaired, DeviceLook Look, bool IsRemote)
+sealed record Device(string Id, string Name, string? Address, ushort Port, bool IsPaired, DeviceLook Look, bool IsRemote, bool IsOwnPair = false)
 {
     /// On this network, or connected to the account's server.
     public bool IsReachable => Address != null || IsRemote;
+    // IsOwnPair: paired without an account. Those on the account are removed in Settings.
 }
 
 /// Finds other computers and opens them. Every open asks for Windows Hello; nothing here remembers that you unlocked.
@@ -68,7 +69,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var now = online.GetValueOrDefault(id);
             // A computer on the account shows up once it may be opened, and stays while it is away.
             if (peer.FromAccount && here == null && now is { LastSeen: not null, IsHosting: false }) continue;
-            all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), now is { IsOnline: true, IsHosting: true }));
+            all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), false)));
         Device[] sorted = [.. all.OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
@@ -121,6 +122,16 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
             try { Problem = await AppModel.HasHello() ? Words.For(error) : AppModel.SetUpHello; }
             catch (Exception) { Problem = Words.For(error); }
+        }
+        // It proved who it is and said it doesn't know this PC. Then pairing again is the only way in, so it shows up as new.
+        catch (EngineException.Denied { reason: DenialReason.UnknownDevice }) when (device.IsPaired && !device.IsOwnPair)
+        {
+            Problem = "That computer doesn't know this PC yet. Check that Tiptop is signed in there, then try again.";
+        }
+        catch (EngineException.Denied { reason: DenialReason.UnknownDevice } error)
+        {
+            Remove(device);
+            Problem = Words.For(error);
         }
         catch (Exception error) { Problem = Words.For(error); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
