@@ -69,6 +69,9 @@ sealed class AppModel
         Account?.Start();
     }
 
+    public const string SetUpHello = "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
+    public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
+
     /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.
     public async Task<string?> OwnerIsHere(string reason)
     {
@@ -78,8 +81,7 @@ sealed class AppModel
         const string refused = "";
         try
         {
-            if (await UserConsentVerifier.CheckAvailabilityAsync() != UserConsentVerifierAvailability.Available)
-                return "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
+            if (!await HasHello()) return SetUpHello;
             var answer = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(Window, reason);
             return answer == UserConsentVerificationResult.Verified ? null : refused;
         }

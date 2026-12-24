@@ -116,6 +116,12 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         }
         // The person changed their mind; nothing to explain.
         catch (EngineException error) when (error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        catch (EngineException.Platform error)
+        {
+            // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
+            try { Problem = await AppModel.HasHello() ? Words.For(error) : AppModel.SetUpHello; }
+            catch (Exception) { Problem = Words.For(error); }
+        }
         catch (Exception error) { Problem = Words.For(error); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
         attempt.Dispose();

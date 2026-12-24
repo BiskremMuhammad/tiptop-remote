@@ -31,7 +31,7 @@ use windows::{
         Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
         Security::{
             Authorization::ConvertSidToStringSidW, Cryptography::*, GetTokenInformation,
-            TOKEN_QUERY, TOKEN_USER, TokenUser,
+            OBJECT_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
@@ -58,6 +58,7 @@ const ONLY_SIGN: u32 = 2;
 const PASSWORD: PCWSTR = NCRYPT_PIN_PROPERTY;
 /// 1: Hello never reuses an earlier gesture for this key.
 const HELLO_CACHE: PCWSTR = w!("NgcCacheType");
+const HELLO_CACHE_OLD_NAME: PCWSTR = w!("NgcCacheTypeProperty");
 /// 1: this use needs a gesture of its own.
 const HELLO_GESTURE: PCWSTR = w!("PinCacheIsGestureRequired");
 const WINDOW: PCWSTR = w!("HWND Handle");
@@ -102,13 +103,14 @@ impl Provider {
         Ok(Self(handle))
     }
 
-    /// Replaces a key with the same name.
+    /// Replaces a key with the same name. `window`: whose question it is, if Windows has one. Otherwise 0.
     fn create(
         &self,
         algorithm: PCWSTR,
         name: &HSTRING,
         settings: &[(PCWSTR, &[u8])],
         flags: NCRYPT_FLAGS,
+        window: isize,
     ) -> Result<Key> {
         let mut handle = NCRYPT_KEY_HANDLE::default();
         unsafe {
@@ -126,6 +128,7 @@ impl Provider {
         for (property, value) in settings {
             key.set(*property, value)?;
         }
+        key.ask_over(window);
         unsafe { NCryptFinalizeKey(key.0, flags) }
             .map_err(|error| failed("Windows can't keep a key", error))?;
         Ok(key)
@@ -170,6 +173,28 @@ impl Key {
                 )
             },
         )
+    }
+
+    fn number(&self, property: PCWSTR) -> Option<u32> {
+        let (mut value, mut size) = ([0; 4], 0);
+        let own = NCRYPT_HANDLE(self.0.0);
+        let flags = OBJECT_SECURITY_INFORMATION(0);
+        unsafe { NCryptGetProperty(own, property, Some(&mut value), &mut size, flags) }.ok()?;
+        (size == 4).then_some(u32::from_le_bytes(value))
+    }
+
+    /// Whether Windows itself says that it asks for this key each time.
+    fn always_asks(&self) -> bool {
+        self.number(HELLO_CACHE)
+            .or_else(|| self.number(HELLO_CACHE_OLD_NAME))
+            == Some(1)
+    }
+
+    /// Where Hello's dialog appears. Without it, it still appears.
+    fn ask_over(&self, window: isize) {
+        if window != 0 {
+            let _ = self.set(WINDOW, &window.to_le_bytes());
+        }
     }
 
     /// Raw `r|s`, what the protocol wants.
@@ -320,6 +345,7 @@ impl DeviceKey {
                 &name,
                 &[(KEY_USAGE, &number(ONLY_SIGN))],
                 SILENT,
+                0,
             )?,
         };
         Ok(Self {
@@ -357,6 +383,7 @@ struct Guarded {
 }
 
 const VIEWER_FILE: &str = "viewer";
+const NOT_EVERY_TIME: &str = "Windows Hello doesn't promise to ask every time, so it can't be used";
 
 impl ViewerKey {
     pub fn new(name: &str, storage: Arc<dyn Storage>) -> Result<Self> {
@@ -402,16 +429,19 @@ impl Guarded {
             &self.hello_name,
             &[
                 (LENGTH, &number(2048)),
-                (KEY_USAGE, &number(ONLY_DECRYPT)),
+                (KEY_USAGE, &number(ONLY_DECRYPT | ONLY_SIGN)),
                 (HELLO_CACHE, &number(1)),
-                (WINDOW, &self.window.load(Relaxed).to_le_bytes()),
                 (
                     USE_CONTEXT,
                     &text("Use Windows Hello to open your computers"),
                 ),
             ],
             NO_FLAGS,
+            self.window.load(Relaxed),
         )?;
+        if !guard.always_asks() {
+            return Err(failed_because(NOT_EVERY_TIME));
+        }
         let secret = random()?;
         let key = chip.create(
             ALGORITHM_P256,
@@ -421,6 +451,7 @@ impl Guarded {
                 (PASSWORD, &password(&secret)),
             ],
             SILENT,
+            0,
         )?;
         let public = key.public()?;
         drop(key);
@@ -459,7 +490,10 @@ impl Guarded {
                 "Windows Hello was set up again on this PC. Pair it with your computers again.",
             ));
         };
-        guard.set(WINDOW, &self.window.load(Relaxed).to_le_bytes())?;
+        if !guard.always_asks() {
+            return Err(failed_because(NOT_EVERY_TIME));
+        }
+        guard.ask_over(self.window.load(Relaxed));
         guard.set(USE_CONTEXT, &text(why))?;
         guard.set(HELLO_GESTURE, &number(1))?;
         let secret = guard.unlock(&locked)?;
@@ -561,6 +595,7 @@ impl SealedFiles {
                     &name,
                     &[(LENGTH, &number(2048)), (KEY_USAGE, &number(ONLY_DECRYPT))],
                     SILENT,
+                    0,
                 )?;
                 let secret = random()?;
                 write(&file, &key.lock(&*secret)?)?;
