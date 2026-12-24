@@ -26,6 +26,7 @@ final class HostService {
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private let pin: PINStore
+    @ObservationIgnored private let hosting: HostingSwitch
     /// Brings the window up so a pairing request is seen.
     @ObservationIgnored var needsWindow: (() -> Void)?
     /// Tells the account whether this Mac can be opened.
@@ -40,8 +41,8 @@ final class HostService {
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, port: NWEndpoint.Port = LocalService.port) {
-        self.key = key; self.name = name; store = devices; self.pin = pin; self.port = port
+    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, port: NWEndpoint.Port = LocalService.port) {
+        self.key = key; self.name = name; store = devices; self.pin = pin; self.hosting = hosting; self.port = port
         self.devices = devices.all
     }
 
@@ -49,14 +50,19 @@ final class HostService {
         #if DEBUG
         if SecondCopy.ifAsked != nil { if SecondCopy.hosts { start() }; return }
         #endif
-        if UserDefaults.standard.bool(forKey: "hostEnabled") { start() }
+        if hosting.isOn { start() }
     }
 
     func setOn(_ on: Bool) {
-        guard on else { UserDefaults.standard.set(false, forKey: "hostEnabled"); stop(); return }
+        guard on else {
+            stop()
+            // `notYet`: the lists keep trying, and `AppModel.isUnsaved` says so.
+            do { try hosting.turnOff(); problem = nil } catch ListError.notYet { problem = nil } catch { problem = error.localizedDescription }
+            return
+        }
         Task {
             guard await ThisDevice.ownerIsHere("let your devices open this Mac") else { return }
-            UserDefaults.standard.set(true, forKey: "hostEnabled")
+            do { try hosting.turnOn() } catch { problem = "Couldn’t turn this on: \(error.localizedDescription)"; return }
             // Being reachable after a restart is the point. It can be turned off right below.
             LoginItem.set(true)
             start()
@@ -172,13 +178,13 @@ final class HostService {
 
     /// The account's list of devices changed.
     func trust(_ peers: [Peer]) {
-        do { try store.matchAccount(peers) } catch { problem = error.localizedDescription }
+        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
         if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
     }
 
     func remove(_ device: Peer) {
-        do { try store.remove(key: device.key) } catch { problem = error.localizedDescription }
+        do { try store.remove(key: device.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
         disconnectViewer()
     }

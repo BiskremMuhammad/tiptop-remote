@@ -25,14 +25,15 @@ public struct Peer: Codable, Sendable, Identifiable, Equatable {
 
 /// The devices this one trusts, by public key.
 public final class PeerStore: @unchecked Sendable {
-    private let file: URL
+    private let name: String, lists: any Lists
     private let lock = NSLock()
     private var peers: [Peer]
 
-    public init(file: URL) throws {
-        self.file = file
-        peers = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file).decoded() : []
+    public init(_ name: String, in lists: any Lists) throws {
+        self.name = name; self.lists = lists
+        peers = try lists.read(name)?.decoded() ?? []
     }
+    public convenience init(file: URL) throws { try self.init(file.lastPathComponent, in: PlainLists(file.deletingLastPathComponent())) }
 
     public var all: [Peer] { lock.withLock { peers } }
     public func peer(withKey key: Data) -> Peer? { all.first { $0.key == key } }
@@ -72,9 +73,12 @@ public final class PeerStore: @unchecked Sendable {
         try lock.withLock {
             let before = peers
             change(&peers)
-            do { try JSONEncoder().encode(peers).writePrivately(to: file) } catch {
-                // The disk may be full. What was removed stays removed for as long as the app runs; nothing else changes.
-                let kept = Set(peers.map(\.key))
+            let kept = Set(peers.map(\.key))
+            do { try lists.write(name, JSONEncoder().encode(peers), takesAway: before.contains { !kept.contains($0.key) }) } catch ListError.notYet {
+                // All of it is waiting to be saved.
+                throw ListError.notYet
+            } catch {
+                // The disk may be full. What was removed stays removed; nothing else changes.
                 peers = before.filter { kept.contains($0.key) }
                 throw error
             }

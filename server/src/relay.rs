@@ -8,7 +8,7 @@ use crate::{
     limits::{Rule, Who},
     live::{NOT_A_WEBSOCKET, Upgrade},
     store::{self, Caller, Standing},
-    traffic::Pace,
+    traffic::{Person, Way, rest},
 };
 use axum::{
     extract::{
@@ -48,7 +48,11 @@ pub async fn open(
     target: Result<Query<Target>, QueryRejection>,
     ws: Upgrade,
 ) -> Result<Response> {
-    let caller = app.signed_in(token, |_, caller| caller.active()).await?;
+    let caller = app.signed_in(token, |db, caller| {
+        let caller = caller.active()?;
+        Ok((caller, store::person(db, caller.account)?))
+    });
+    let (caller, person) = caller.await?;
     let Query(target) = target.map_err(|_| Fail::MALFORMED)?;
     let ws = ws.map_err(|_| NOT_A_WEBSOCKET)?;
     let ws = ws
@@ -64,7 +68,7 @@ pub async fn open(
             call: None,
         } => {
             app.limits.check(Rule::Call, Who::Device(caller.device))?;
-            app.traffic.count(caller.account, 0)?;
+            app.traffic.check(&person)?;
             let slot = app
                 .relay_slots
                 .clone()
@@ -76,6 +80,7 @@ pub async fn open(
             let call = Call {
                 app,
                 caller,
+                person,
                 host,
                 id,
             };
@@ -101,6 +106,7 @@ pub async fn open(
 struct Call {
     app: Arc<App>,
     caller: Caller,
+    person: Person,
     host: Id,
     id: Id,
 }
@@ -130,13 +136,13 @@ impl Call {
             Err(code) => return bye(&mut to_viewer, &mut from_viewer, code).await,
         };
         let (mut to_host, mut from_host) = host.split();
-        let (app, account) = (&*self.app, self.caller.account);
+        let (app, person) = (&*self.app, &self.person);
         let code = if self.is_allowed().await {
             select! {
                 biased;
                 code = closed.wait() => code,
-                code = pass(&mut from_viewer, &mut to_host, app, account) => code,
-                code = pass(&mut from_host, &mut to_viewer, app, account) => code,
+                code = pass(&mut from_viewer, &mut to_host, app, person, Way::ToHost) => code,
+                code = pass(&mut from_host, &mut to_viewer, app, person, Way::ToViewer) => code,
             }
         } else {
             NOT_ALLOWED
@@ -164,18 +170,17 @@ type Sink = SplitSink<WebSocket, Message>;
 type Stream = SplitStream<WebSocket>;
 
 /// One direction. Reads the next message only when the last one is on its way.
-async fn pass(from: &mut Stream, to: &mut Sink, app: &App, account: Id) -> u16 {
+async fn pass(from: &mut Stream, to: &mut Sink, app: &App, person: &Person, way: Way) -> u16 {
     let heartbeat = app.config.heartbeat;
-    let mut pace = Pace::new(app.config.relay_speed);
     let patience = heartbeat * 3;
     let mut tick = interval(heartbeat);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut heard = Instant::now();
     loop {
-        let send = select! {
+        let (size, send) = select! {
             message = from.next() => match message {
-                Some(Ok(Message::Binary(bytes))) => Some(bytes),
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => None,
+                Some(Ok(Message::Binary(bytes))) => (bytes.len(), Some(Message::Binary(bytes))),
+                Some(Ok(Message::Ping(bytes) | Message::Pong(bytes))) => (bytes.len(), None),
                 Some(Ok(Message::Text(_))) => return NOT_ALLOWED,
                 _ => return DONE,
             },
@@ -189,16 +194,15 @@ async fn pass(from: &mut Stream, to: &mut Sink, app: &App, account: Id) -> u16 {
                 continue;
             }
         };
-        if let Some(bytes) = send {
-            let (size, message) = (bytes.len(), Message::Binary(bytes));
-            if app.traffic.count(account, size).is_err() {
-                return TRY_LATER;
-            }
-            if !deliver(to, message, patience).await {
-                return DONE;
-            }
-            pace.sent(size).await;
+        let Ok(paid) = app.traffic.count(person, way, size) else {
+            return TRY_LATER;
+        };
+        if let Some(message) = send
+            && !deliver(to, message, patience).await
+        {
+            return DONE;
         }
+        rest(paid).await;
         // After sending, so that a slow receiver doesn't make the sender look silent.
         heard = Instant::now();
     }

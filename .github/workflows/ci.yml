@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: brew install xcodegen
+      - run: make chip-guard
       - name: Test, with a real account server
         run: |
           cargo build --locked -p tiptop-server
@@ -60,6 +61,17 @@ jobs:
     outputs: { build: "${{ steps.build.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test our machine's scripts with everything going wrong
+        run: |
+          (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore)
+          sudo server/deploy/test.sh
+      - name: Try the verifier on an image that GitHub itself made and signed the same way
+        run: |
+          image=ghcr.io/actions/actions-runner@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+          if server/deploy/tiptop-verify $image; then echo "It took someone else's image."; exit 1; fi
+          mkdir "$RUNNER_TEMP/theirs" && cp server/deploy/{tiptop-verify,verifier.Dockerfile} "$RUNNER_TEMP/theirs"
+          sed -i 's|BiskremMuhammad/tiptop-remote|actions/runner|; s|ci.yml@refs/heads/main|release.yml@refs/heads/releases/m339|' "$RUNNER_TEMP/theirs/tiptop-verify"
+          [ "$("$RUNNER_TEMP/theirs/tiptop-verify" $image)" = "${image#*@} 49822152930" ]
       - name: Build
         id: build
         # Named after what goes into it, so that a change to an app doesn't make a new server.
@@ -67,46 +79,97 @@ jobs:
           build=$(git rev-parse HEAD:server/src HEAD:server/Cargo.toml HEAD:server/Dockerfile HEAD:packages/account HEAD:Cargo.toml HEAD:Cargo.lock | sha256sum | cut -c1-16)
           echo "build=$build" >> "$GITHUB_OUTPUT"
           docker build -f server/Dockerfile --build-arg "BUILD=$build" -t "tiptop-server:$build" .
-      - name: Install it the way our own machine does, back it up, and survive a broken update
+      - name: Install it the way our own machine does, back it up, and survive a broken update, a crash and a broken database
         env: { BUILD: "${{ steps.build.outputs.build }}" }
         run: |
           health() { curl -sf http://127.0.0.1:8790/v1/health; }
+          accounts() { sudo sqlite3 "$1" 'SELECT group_concat(subject) FROM accounts'; }
           sudo server/deploy/install.sh "tiptop-server:$BUILD"
+          cd /opt/tiptop
           health | grep "$BUILD"
           curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8790/v1/challenge
-          sudo /opt/tiptop/tiptop-backup && sudo /opt/tiptop/tiptop-backup
+          [ "$(docker inspect -f '{{.Config.User}}{{range .Mounts}} {{.Destination}}{{end}}' tiptop-server)" = '65532:65532 /data' ]
+          docker logs tiptop-server 2>&1 | grep 'no new accounts' # From server.env, through the environment.
+          database=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)/tiptop.db
+          # With an entry, because an account without any is cleaned away.
+          sudo sqlite3 "$database" "INSERT INTO accounts VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x'')"
+
+          sudo ./tiptop-backup && sudo ./tiptop-backup
+          [ "$(accounts "backups/tiptop-$(date +%F).db")" = first ]
+          sudo stat -c '%U:%G %a' backups "backups/tiptop-$(date +%F).db" | diff - <(printf 'root:root 700\nroot:root 600\n')
+
           printf 'FROM tiptop-server:%s\nENV TIPTOP_HOST= TIPTOP_LISTEN=nowhere\n' "$BUILD" | docker build -t broken -
-          if sudo /opt/tiptop/tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi
+          if sudo ./tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi
           health | grep "$BUILD"
-          sudo /opt/tiptop/tiptop-update broken # Not tried again.
+          sudo ./tiptop-update broken # Not tried again.
+
+          # The running version crashes again and again. The new one still gets in, with a copy from before.
+          docker tag broken tiptop-server:current
+          sudo IMAGE=tiptop-server:current docker compose up -d --pull never && sleep 5
+          if health; then echo 'It should be crashing.'; exit 1; fi
+          sudo rm backups/before-update.db
           printf 'FROM tiptop-server:%s\nENV TIPTOP_BUILD=newer\n' "$BUILD" | docker build -t newer -
-          sudo /opt/tiptop/tiptop-update newer
+          sudo ./tiptop-update newer
           health | grep newer
-          sudo ls /opt/tiptop/backups | grep before-update.db
+          [ "$(accounts backups/before-update.db)" = first ]
           docker restart tiptop-server && sleep 2 && health
+
+          # The database itself is broken. The files are kept as they are, and a copy from before puts it right.
+          docker stop tiptop-server
+          sudo dd if=/dev/urandom of="$database" bs=4096 count=4 conv=notrunc status=none
+          docker start tiptop-server
+          printf 'FROM tiptop-server:%s\nENV TIPTOP_BUILD=newest\n' "$BUILD" | docker build -t newest -
+          if sudo ./tiptop-update newest; then echo 'It runs without its database.'; exit 1; fi
+          sudo test -f backups/before-update-as-is/tiptop.db
+          sudo ./tiptop-restore before-update newer
+          health | grep newer
+          [ "$(accounts "$database")" = first ]
       - run: docker save "tiptop-server:${{ steps.build.outputs.build }}" | zstd -o server.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: server, path: server.tar.zst, retention-days: 7 }
 
-  # The image that was just tested. Our machine fetches it by itself, see server/deploy.
+  # The image that was just tested. Our machine fetches it by itself, and takes only what is signed here: see server/deploy.
   publish:
     if: github.event_name == 'push'
     needs: [apple, rust, android, container]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { packages: write }
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
     env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-server, BUILD: "${{ needs.container.outputs.build }}" }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: server }
-      - run: |
+        with: { name: server, path: tested }
+      - name: Push it, unless main already is this build
+        id: push
+        run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if ! docker manifest inspect "$IMAGE:$BUILD" > /dev/null 2>&1; then
-            zstd -dc server.tar.zst | docker load
+          # An earlier run's image of the same build is as good, but only if it is proven to be from here.
+          if made=$(server/deploy/tiptop-verify "$IMAGE:$BUILD"); then
+            digest=${made% *}
+            main=$(docker buildx imagetools inspect --raw "$IMAGE:main" | sha256sum | cut -d ' ' -f 1)
+            if [ "$digest" = "sha256:$main" ]; then echo "main is this build already."; exit; fi
+          else
+            zstd -dc tested/server.tar.zst | docker load
             docker tag "tiptop-server:$BUILD" "$IMAGE:$BUILD"
             docker push -q "$IMAGE:$BUILD"
+            digest=$(docker image inspect -f '{{join .RepoDigests "\n"}}' "$IMAGE:$BUILD" | grep -m 1 "^$IMAGE@" | cut -d @ -f 2)
           fi
-          docker buildx imagetools create -t "$IMAGE:main" "$IMAGE:$BUILD"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign that this run made it
+        if: steps.push.outputs.digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-name: "${{ env.IMAGE }}", subject-digest: "${{ steps.push.outputs.digest }}", push-to-registry: true, create-storage-record: false }
+      - name: Give it to our machine
+        if: steps.push.outputs.digest
+        env: { DIGEST: "${{ steps.push.outputs.digest }}", GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # Asked the way the machine will ask, so that it never gets something it refuses.
+          for _ in $(seq 5); do made=$(server/deploy/tiptop-verify "$IMAGE@$DIGEST") && break; sleep 10; done
+          [ "$made" = "$DIGEST $GITHUB_RUN_ID" ] || { echo "Our machine would not take this: $made"; exit 1; }
+          # A run that is late, or started again, doesn't undo a newer one.
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" = "$GITHUB_SHA" ] || { echo "main has moved on, and its own run publishes."; exit 1; }
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:main" "$IMAGE@$DIGEST"
 
   # Fails, and so emails the owner, when our machine went back to the old version.
   deployed:

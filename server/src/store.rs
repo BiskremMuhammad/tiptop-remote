@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
-use tiptop_account::{AccountLog, Entry, Hash, Id, Key};
+use tiptop_account::{AccountLog, Entry, Hash, Id, Key, sha256};
 
 const TOKEN_LIFETIME: i64 = 60 * 60 * 1000;
 /// A device may ask for a new token while a request with the last one is still under way.
@@ -239,6 +239,17 @@ pub fn caller(db: &Transaction, token: &Hash) -> Result<Caller> {
     })
 }
 
+/// Who an account belongs to, as a hash. It stays the same when they delete the account and start again.
+pub fn person(db: &Transaction, account: Id) -> Result<Hash> {
+    let found = db.query_row(
+        "SELECT provider, subject FROM accounts WHERE id = ?1",
+        [account.0],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    );
+    let (provider, subject) = found?;
+    Ok(sha256(&[provider.as_bytes(), b"|", subject.as_bytes()]))
+}
+
 /// Where a device is signed in now, if anywhere.
 pub fn device(db: &Transaction, device: Id) -> Result<Option<(Id, Key)>> {
     let found = db.query_row(
@@ -259,6 +270,7 @@ pub struct SignedIn {
     pub forgotten: Vec<Id>,
 }
 
+/// `new_account`: the id for someone who has no account yet. Without it they are refused.
 pub fn sign_in(
     db: &Transaction,
     provider: &str,
@@ -266,17 +278,20 @@ pub fn sign_in(
     id: Id,
     key: &Key,
     platform: &str,
-    new_account: Id,
+    new_account: Option<Id>,
 ) -> Result<SignedIn> {
-    db.execute(
-        "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-        params![new_account.0, provider, subject],
-    )?;
+    if let Some(new) = new_account {
+        db.execute(
+            "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            params![new.0, provider, subject],
+        )?;
+    }
     let account = db.query_row(
         "SELECT id FROM accounts WHERE provider = ?1 AND subject = ?2",
         params![provider, subject],
         |row| Ok(Id(row.get(0)?)),
-    )?;
+    );
+    let account = account.optional()?.ok_or(Fail::NO_NEW_ACCOUNTS)?;
     let home = device(db, id)?.map(|(home, _)| home);
     let left = home.filter(|old| *old != account);
     if left.is_some() {

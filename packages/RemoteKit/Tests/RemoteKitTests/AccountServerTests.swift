@@ -26,7 +26,7 @@ struct AccountServerTests {
             self.name = name; self.platform = platform; self.server = server
             hosts = try temporaryStore(); trusted = try temporaryStore()
             file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
-            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             wire()
         }
         var id: String { Peer.id(of: deviceKey.publicKey) }
@@ -34,7 +34,7 @@ struct AccountServerTests {
         /// As if the app was quit and opened again.
         func restart() throws {
             account.pause()
-            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             wire()
             account.start()
         }

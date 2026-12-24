@@ -118,7 +118,7 @@ final class ViewerService {
 
     /// The account's list of devices, or which of them are online, changed.
     func trust(_ peers: [Peer]) {
-        do { try store.matchAccount(peers) } catch { problem = error.localizedDescription }
+        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         leaveUntrusted()
         refresh()
     }
@@ -210,7 +210,7 @@ final class ViewerService {
 
     func remove(_ device: Device) {
         guard let peer = store.all.first(where: { $0.id == device.id }) else { return }
-        do { try store.remove(key: peer.key) } catch { problem = error.localizedDescription }
+        do { try store.remove(key: peer.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         leaveUntrusted()
         UserDefaults.standard.removeObject(forKey: "look." + device.id)
         refresh()

@@ -1,0 +1,69 @@
+#!/bin/bash
+# Puts a copy from backups in place of the database: tiptop-restore before-update [image]
+# With an image, that one starts. A version from before the database changed can't read a newer one, so then it needs both.
+# What is there now is kept in backups, as set-aside. What apps changed since the copy is gone, so take the newest copy that works.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+exec 9> .lock 8> .copying && flock 9 && flock 8
+export DOCKER_CONFIG=$PWD/docker
+copy=backups/$1
+[ -d "$copy" ] || copy=$copy.db
+if [ -L "$copy" ] || [ ! -e "$copy" ]; then echo "There is no $copy."; exit 1; fi
+[ $# -lt 2 ] || docker image inspect "$2" > /dev/null
+
+# Looked at before anything is stopped, in a folder of its own, and not as root. Changes that wait next to a database are part of it.
+work=$(mktemp -d "$PWD/copying.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+chmod 711 "$work"
+install -d -m 700 -o 65532 -g 65532 "$work/checked"
+if [ -d "$copy" ]; then files=("$copy"/tiptop.db{,-wal}); else files=("$copy"); fi
+for file in "${files[@]}"; do
+    if [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+    name=tiptop.db
+    [[ $file != *-wal ]] || name=tiptop.db-wal
+    install -m 600 -o 65532 -g 65532 "$file" "$work/checked/$name"
+done
+check=$(
+    cd / && HOME=/ timeout 600 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs \
+        sqlite3 "$work/checked/tiptop.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'" 2>&1
+) || true
+[ "$check" = $'ok\naccounts' ] || { echo "$copy is damaged or not our database: ${check:0:200}"; echo "Nothing was changed."; exit 1; }
+rm -f "$work/checked/tiptop.db-shm"
+
+data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)
+# While this file is there, tiptop-update starts nothing: a server without its database would begin with an empty one.
+# It is here and not in the volume, so that the server can't keep updates away.
+if [ -e restoring ]; then
+    trap 'echo "Nothing was restored. An earlier try was cut off, so the server stays off until one works."' ERR
+else
+    trap 'echo "Nothing was restored."; docker start tiptop-server > /dev/null; rm -f restoring' ERR
+fi
+echo "$copy" > restoring
+sync restoring .
+docker stop tiptop-server > /dev/null
+while aside=set-aside-$(date +%F-%H%M%S); [ -e "backups/$aside" ]; do sleep 1; done
+cp -aT "$data" "backups/$aside"
+touch "backups/$aside" # It counts from today when old copies are deleted.
+rm -rf "$data/restoring"
+cp -a "$work/checked" "$data/restoring"
+trap 'echo "This stopped halfway, and the server is off. Run it again, or put back what was there: tiptop-restore $aside"' ERR
+rm -rf "$data"/tiptop.db{,-wal,-shm}
+mv "$data"/restoring/tiptop.db* "$data/"
+rm -rf "$data/restoring"
+sync "$data/tiptop.db" "$data"
+rm restoring
+[ $# -lt 2 ] || docker tag "$2" tiptop-server:current
+trap - ERR
+if IMAGE=tiptop-server:current docker compose up -d --pull never; then
+    for _ in $(seq 30); do
+        if curl -sf -m 3 -o /dev/null http://127.0.0.1:8790/v1/health; then
+            echo "$copy is in place, and the server works. What was there is in backups/$aside."
+            exit 0
+        fi
+        sleep 1
+    done
+fi
+docker logs --tail 20 tiptop-server || true
+echo "$copy is in place, but the server doesn't work with it. To put back what was there: tiptop-restore $aside"
+exit 1

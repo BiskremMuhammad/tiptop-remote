@@ -55,16 +55,18 @@ public final class PINStore: @unchecked Sendable {
     public enum Verdict: Equatable, Sendable { case right, wrong(left: Int), locked }
 
     private struct State: Codable { var record: PINRecord?; var failures = 0 }
-    private let file: URL
+    private let name: String, lists: any Lists
     private let sealingKey: SymmetricKey
     private let lock = NSLock()
     private var state: State
 
-    public init(file: URL, sealingKey: SymmetricKey) throws {
-        self.file = file
+    public init(_ name: String, in lists: any Lists, sealingKey: SymmetricKey) throws {
+        self.name = name; self.lists = lists
         self.sealingKey = sealingKey
-        state = FileManager.default.fileExists(atPath: file.path)
-            ? try ChaChaPoly.open(.init(combined: Data(contentsOf: file)), using: sealingKey).decoded() : State()
+        state = try lists.read(name).map { try ChaChaPoly.open(.init(combined: $0), using: sealingKey).decoded() } ?? State()
+    }
+    public convenience init(file: URL, sealingKey: SymmetricKey) throws {
+        try self.init(file.lastPathComponent, in: PlainLists(file.deletingLastPathComponent()), sealingKey: sealingKey)
     }
 
     public var isSet: Bool { record != nil }
@@ -107,7 +109,7 @@ public final class PINStore: @unchecked Sendable {
         try lock.withLock {
             var next = state
             change(&next)
-            try ChaChaPoly.seal(JSONEncoder().encode(next), using: sealingKey).combined.writePrivately(to: file)
+            try lists.write(name, ChaChaPoly.seal(JSONEncoder().encode(next), using: sealingKey).combined, takesAway: false)
             state = next
         }
     }
@@ -115,20 +117,7 @@ public final class PINStore: @unchecked Sendable {
 
 public enum EnclaveSealer {
     /// A secret only this chip can work out, so a copied file is useless elsewhere.
-    public static func key(file: URL) throws -> SymmetricKey {
-        guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
-        let key: SecureEnclave.P256.KeyAgreement.PrivateKey
-        if FileManager.default.fileExists(atPath: file.path) {
-            key = try .init(dataRepresentation: Data(contentsOf: file))
-        } else {
-            var error: Unmanaged<CFError>?
-            guard let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &error) else {
-                throw error!.takeRetainedValue()
-            }
-            key = try .init(accessControl: control)
-            try key.dataRepresentation.writePrivately(to: file)
-        }
-        return try key.sharedSecretFromKeyAgreement(with: key.publicKey)
-            .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("tiptop storage v1".utf8), outputByteCount: 32)
+    public static func key(_ name: String, in storage: any KeyStorage, chip: any Chip) throws -> SymmetricKey {
+        try chip.secret(of: storage.blob(name, check: { _ = try chip.secret(of: $0) }) { try chip.newSealingKey() })
     }
 }

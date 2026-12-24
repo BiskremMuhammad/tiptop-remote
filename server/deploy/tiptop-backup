@@ -1,11 +1,35 @@
 #!/bin/bash
-# A copy of the database in /opt/tiptop/backups. Without a name: today's, and copies older than two weeks go, whatever their name: we promise that to people who delete their account.
+# Puts a copy of the database in backups, where only root can look. Without a name: today's.
+# A container that runs only for this makes it, so it works in whatever state the server is, and the server itself can't reach any copy.
 set -euo pipefail
 umask 077
+cd "$(dirname "$0")"
+exec 8> .copying && flock 8 # Never while tiptop-restore exchanges the file.
 name=${1:-tiptop-$(date +%F)}
-cd /opt/tiptop/backups
-rm -f new.db # The server never writes over a file.
-docker exec tiptop-server /tiptop-server --backup /backups/new.db
-[ "$(sqlite3 -readonly new.db 'PRAGMA integrity_check')" = ok ]
-mv new.db "$name.db"
-find . -name '*.db' -mtime +14 -delete
+# First, and whatever happens after: we promise people who delete their account that no copy gets older than two weeks.
+# A day less, because the next look is tomorrow.
+find backups -mindepth 1 -maxdepth 1 -mmin +$((13 * 24 * 60)) -exec rm -rf {} +
+find . -maxdepth 1 -name 'copying.*' -mmin +60 -exec rm -rf {} + # Left by a power cut.
+
+work=$(mktemp -d "$PWD/copying.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+chmod 711 "$work"
+install -d -m 700 -o 65532 -g 65532 "$work/incoming"
+timeout -k 10 600 docker run --rm --init --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 \
+    --user 65532:65532 -v tiptop_data:/data -v "$work/incoming:/incoming" tiptop-server:current --backup /incoming/copy.db
+
+# What a container left is not trusted. Root opens it once, never through a link, never waits for it, and takes at most 4 GB.
+file=$work/incoming/copy.db
+if [ -L "$file" ] || [ ! -f "$file" ]; then echo "The copy is not a plain file."; exit 1; fi
+install -m 640 -g 65532 /dev/null "$work/copy.db"
+dd if="$file" of="$work/copy.db" iflag=nofollow,nonblock bs=1M count=4096 status=none
+# Checked where the container can't change it any more, and not as root, because reading a broken file could be a trap too.
+# An empty file would pass the first question.
+check=$(
+    cd / && HOME=/ timeout 600 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs \
+        sqlite3 -readonly "$work/copy.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'"
+) || true
+[ "$check" = $'ok\naccounts' ] || { echo "The copy is damaged: ${check:0:200}"; exit 1; }
+chown root:root "$work/copy.db"
+chmod 600 "$work/copy.db"
+mv -T "$work/copy.db" "backups/$name.db"
