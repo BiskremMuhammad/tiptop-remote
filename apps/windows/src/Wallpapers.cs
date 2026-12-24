@@ -83,10 +83,15 @@ sealed class WallpaperModel : Observable, WallpaperEvents
             var found = new Dictionary<string, RealWallpaper>();
             foreach (var id in all)
             {
-                if (asked.Wallpaper(id)?.Picture is not { } file) continue;
-                // The same one stays, with everything that was drawn with it.
-                if (before.TryGetValue(id, out var same) && same.File.AsSpan().SequenceEqual(file)) found[id] = same;
-                else if (EngineTools.OpenScreenPicture(file) is { } picture) found[id] = new(file, picture);
+                try
+                {
+                    if (asked.Wallpaper(id)?.Picture is not { } file) continue;
+                    // The same one stays, with everything that was drawn with it.
+                    if (before.TryGetValue(id, out var same) && same.File.AsSpan().SequenceEqual(file)) found[id] = same;
+                    else if (EngineTools.OpenScreenPicture(file) is { } picture) found[id] = new(file, picture);
+                }
+                // Whatever it is, only this one screen stays dark. Otherwise the app would close, and again at every start.
+                catch (Exception) { }
             }
             return found;
         });

@@ -123,6 +123,13 @@ static class DeviceArt
     /// The engine reads WebP, because not every Windows does. Call it on the window's thread, which alone may make bitmaps.
     static async Task<WriteableBitmap?> Load(string name, DeviceLook look, int frame, Lit? lit)
     {
+        // A wallpaper that can't be drawn leaves the screen dark, and never closes the app.
+        try { return await Draw(name, look, frame, lit); }
+        catch (Exception) when (lit != null) { return await Load(name, look, frame, null); }
+    }
+
+    static async Task<WriteableBitmap?> Draw(string name, DeviceLook look, int frame, Lit? lit)
+    {
         var path = Path.Combine(folder, name + ".webp");
         var shape = shapes.GetValueOrDefault(look.Hint);
         ScreenPlace[] places = shape?.Places is { Length: Frames } all ? all[frame] : [];

@@ -1,7 +1,7 @@
 //! What is on the screen in a device's picture. The pictures come with black screens, and a file next to them says where those
 //! are. The light is added to what is there, as a real screen does it, so the reflections on the glass stay.
 
-use super::Pixels;
+use super::{Pixels, guarded};
 
 /// One screen in a picture.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,6 +229,17 @@ impl Way {
         let is_on = |part: f64| (0.0..1.0).contains(&part);
         (is_on(place.0) && is_on(place.1)).then_some(place)
     }
+}
+
+/// Draws a device with this wallpaper. If anything goes wrong with it, the device comes with dark screens instead.
+pub fn lit_or_dark<W: Copy, T>(
+    wallpaper: Option<W>,
+    draw: impl Fn(Option<W>) -> Option<T>,
+) -> Option<T> {
+    guarded(|| draw(wallpaper)).or_else(|| {
+        wallpaper?;
+        guarded(|| draw(None))
+    })
 }
 
 #[cfg(test)]
@@ -481,5 +492,25 @@ mod tests {
         for (width, height, count) in [(2, 1, 7), (2, 1, 4), (0, 1, 0), (u32::MAX, u32::MAX, 8)] {
             assert!(Bar::new(width, height, &vec![0; count]).is_none());
         }
+    }
+
+    #[test]
+    fn a_wallpaper_that_cannot_be_drawn_leaves_the_screens_dark() {
+        let draw = |wallpaper: Option<&str>| match wallpaper {
+            Some("broken") => panic!("a mistake in the drawing"),
+            Some(name) => Some(name.to_string()),
+            None => Some("dark".into()),
+        };
+        for (wallpaper, drawn) in [
+            (Some("dunes"), "dunes"),
+            (Some("broken"), "dark"),
+            (None, "dark"),
+        ] {
+            assert_eq!(lit_or_dark(wallpaper, draw).as_deref(), Some(drawn));
+        }
+        // Not even without one: then there is no picture, and still no panic.
+        let never = |_: Option<&str>| -> Option<()> { panic!("a mistake in the drawing") };
+        assert!(lit_or_dark(Some("dunes"), never).is_none());
+        assert!(lit_or_dark(None, never).is_none());
     }
 }
