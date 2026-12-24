@@ -429,9 +429,19 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         #expect(try await h.receive().type == .fileOffer)
         for bytes in stride(from: 0, to: size - 65_536, by: 65_536) { try h.send(.fileAck, json: FileAck(id: 1, bytes: bytes)) }
         let end = try await viewer.finished()
-        // At most 32 MiB wait here. The system keeps some more, up to about as much again when the Mac is busy.
-        #expect(end.state == .stopped(.disconnected) && end.bytes < 150_000_000, "\(end.bytes)")
+        // How far it got says nothing about memory: after the cut nothing more is kept, but a busy Mac takes a moment to notice.
+        #expect(end.state == .stopped(.disconnected))
         h.close()
+    }
+
+    @Test func onlySoMuchWaitsToLeave() {
+        let backlog = Backlog(), piece = 1 << 20
+        var kept = 0
+        while kept < 1000, backlog.add(piece) { kept += 1 }
+        #expect(kept == Backlog.most / piece + 1)
+        #expect(!backlog.add(1))
+        backlog.left(piece)
+        #expect(backlog.add(1))
     }
 
     @Test func whoStopsAnsweringIsGivenUpOn() async throws {
