@@ -9,7 +9,7 @@ public enum AuthError: LocalizedError {
         case .hostChanged: "This isn't the computer you paired with, so it was not opened."
         case .codeRejected: "Pairing cancelled."
         case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
-        case .denied(.unknownDevice): "That computer no longer trusts this device. Pair them again."
+        case .denied(.unknownDevice): "No longer paired. Pair again."
         case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
         case .denied(.declined): "The other device declined."
         case .denied(.badSignature): "The other device rejected this one's key."
