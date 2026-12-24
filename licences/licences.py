@@ -234,6 +234,13 @@ def standard_library(targets):
 INSIDE = {"Microsoft.Web.WebView2.Core.Projection": "Microsoft.Web.WebView2"}
 
 
+# Packages that only link to Microsoft's terms: the text behind that link, and where to read more. Somebody has read them and said yes.
+# The SDK's allow handing out what is on their list REDIST.TXT, and that has every file of this package.
+ELSEWHERE = {
+    "Microsoft.Windows.SDK.NET.Ref": ("Microsoft-Windows-SDK.txt", "https://aka.ms/WinSDKLicenseURL\nhttps://learn.microsoft.com/en-us/legal/windows-sdk/redist"),
+}
+
+
 def nuget(app):
     """What `dotnet publish` put next to the app: Microsoft's packages, and .NET itself."""
     about = json.loads((app / "Tiptop Remote.deps.json").read_text(encoding="utf-8-sig"))["libraries"]
@@ -266,6 +273,9 @@ def nuget(app):
             usual = [] if "softwarelicenseterms" in plain(terms) else sorted(kinds - ({"BSD-2-Clause"} if "BSD-3-Clause" in kinds else set()))
             files = {**files_in(folder), licence.text: terms}
             found = [(" AND ".join(usual) or "Microsoft’s terms" if file == licence.text else "Notice", text) for file, text in files.items()]
+        elif name in ELSEWHERE:
+            file, link = ELSEWHERE[name]
+            found = [("Microsoft’s terms", (TEXTS / file).read_text(encoding="utf-8")), *(("Notice", text) for text in files_in(folder).values())]
         else:
             problems.append(f"{name} {version}: its licence isn't in the package. Somebody has to decide whether it fits.")
             continue

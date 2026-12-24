@@ -125,6 +125,10 @@ class Licences(unittest.TestCase):
         [(_, found, _)] = published("Microsoft.Own", in_file, license="MICROSOFT SOFTWARE LICENSE TERMS\n" + MIT.format("M"))
         self.assertEqual([kind for kind, _ in found], ["Microsoft’s terms"])
         self.assertEqual(published("Microsoft.Windows.SDK.BuildTools", in_file, license="No"), [])
+        [sdk] = published("runtimepack.Microsoft.Windows.SDK.NET.Ref", "<licenseUrl>https://a</licenseUrl>", "runtimepack")
+        text = page([sdk])
+        for part in ["Microsoft.Windows.SDK.NET.Ref 1.2\nMicrosoft’s terms", "aka.ms/WinSDKLicenseURL\nhttps://learn", "\n\nREDIST.TXT Files. You may copy"]:
+            self.assertIn(part, text)
         dll = "Microsoft.Web.WebView2.Core.Projection"
         self.assertEqual(published(dll, in_file, "reference", license="No"), [], "Its DLLs aren't in the app")
         for name, licence in [("Somebody.Else", in_file), ("Microsoft.Old", "<licenseUrl>https://a</licenseUrl>")]:
