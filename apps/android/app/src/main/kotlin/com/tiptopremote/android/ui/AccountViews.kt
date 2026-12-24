@@ -163,7 +163,7 @@ private fun UnsavedCodeCard(account: Account, later: () -> Unit) = Card("Get a r
     val scope = rememberCoroutineScope()
     BackHandler(onBack = later)
     Problem(account.problem)
-    MainButton("Show my code", enabled = !busy) { busy = true; scope.launch { account.newRecoveryCode(); busy = false } }
+    MainButton("Show my code", Modifier.padding(top = 6.dp), enabled = !busy) { busy = true; scope.launch { account.newRecoveryCode(); busy = false } }
     LinkButton("Later", action = later)
 }
 
