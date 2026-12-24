@@ -15,6 +15,8 @@ mod store;
 mod visitor;
 mod visits;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 pub use jpeg::{Pixels, PlainJpeg};
 #[cfg(feature = "uniffi")]
 pub(crate) use rounds::now;
@@ -31,6 +33,12 @@ const LARGEST: usize = 512 * 1024;
 /// The Start sign that a Windows PC draws from what is installed there. No other computer sends one.
 const SIGN_SIDE: u32 = 96;
 const LARGEST_SIGN: usize = 16_384;
+
+/// Whatever came from another computer is looked at in here. However that fails, there is no picture, and the app goes on: it would
+/// find the same one at its next start.
+pub(crate) fn guarded<T>(look: impl FnOnce() -> Option<T>) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(look)).ok().flatten()
+}
 
 fn pieces(size: usize) -> usize {
     size.div_ceil(FILLED) * (FILLED / PIECE)

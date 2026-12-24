@@ -2,14 +2,13 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use super::{Arrived, PlainJpeg, WallpaperNews};
+use super::{Arrived, PlainJpeg, WallpaperNews, guarded};
 use crate::{
     b64,
     error::Error,
@@ -339,19 +338,18 @@ impl WallpaperStore {
     /// One bad picture takes the other one along.
     fn remade(&self, arrived: Arrived) -> Option<KeptWallpaper> {
         let has_light_bar = arrived.light_bar;
-        let (picture, sign) = arrived.opened()?;
         // However it fails, the picture is refused.
-        let ours = |theirs: &PlainJpeg| {
-            let ours = catch_unwind(AssertUnwindSafe(|| (self.remake)(theirs)));
-            Some(ours.ok()??.data().to_vec())
-        };
-        Some(KeptWallpaper {
-            picture: ours(&picture)?,
-            sign: match &sign {
-                Some(sign) => Some(ours(sign)?),
-                None => None,
-            },
-            has_light_bar,
+        guarded(|| {
+            let (picture, sign) = arrived.opened()?;
+            let ours = |theirs: &PlainJpeg| Some((self.remake)(theirs)?.data().to_vec());
+            Some(KeptWallpaper {
+                picture: ours(&picture)?,
+                sign: match &sign {
+                    Some(sign) => Some(ours(sign)?),
+                    None => None,
+                },
+                has_light_bar,
+            })
         })
     }
 
