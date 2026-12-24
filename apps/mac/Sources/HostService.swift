@@ -3,7 +3,6 @@ import ApplicationServices
 import Network
 import Observation
 import RemoteKit
-import ScreenCaptureKit
 import os
 
 let log = Logger(subsystem: "com.biskremer.tiptop", category: "app")
@@ -21,6 +20,7 @@ final class HostService {
     private(set) var request: Request?
     private(set) var canCapture = CGPreflightScreenCaptureAccess()
     private(set) var canControl = AXIsProcessTrusted()
+    private(set) var askedForCapture = false
 
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let name: String
@@ -70,13 +70,11 @@ final class HostService {
         canControl = AXIsProcessTrusted()
     }
 
-    /// Asking for the permission doesn't always put Tiptop on the list in System Settings. Trying to look at the screen does, so that comes first.
+    /// Recent macOS versions often leave Tiptop off the list in System Settings after this. The row then says how to add it.
     func askForCapture() {
         guard !CGRequestScreenCaptureAccess() else { return refreshPermissions() }
-        Task {
-            _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            openSettings("Privacy_ScreenCapture")
-        }
+        askedForCapture = true
+        openSettings("Privacy_ScreenCapture")
     }
     func askForControl() {
         if !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) { openSettings("Privacy_Accessibility") }

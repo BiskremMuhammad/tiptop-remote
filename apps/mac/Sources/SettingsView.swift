@@ -91,7 +91,7 @@ private struct ThisMacPage: View {
                     Switch("Let my devices open this Mac", Binding { host.isOn } set: { host.setOn($0) })
                 }
                 if host.isOn {
-                    if !host.canCapture { Line(); Row("Allow screen recording", "So your devices can see this Mac") { Button("Allow…", action: host.askForCapture).buttonStyle(LinkButton()) } }
+                    if !host.canCapture { Line(); Row("Allow screen recording", host.askedForCapture ? "Not in the list? Click + there and choose Tiptop Remote." : "So your devices can see this Mac") { Button("Allow…", action: host.askForCapture).buttonStyle(LinkButton()) } }
                     if !host.canControl { Line(); Row("Allow control", "So they can use its mouse and keyboard") { Button("Allow…", action: host.askForControl).buttonStyle(LinkButton()) } }
                     Line()
                     Row("Open Tiptop when this Mac starts") { Switch("Open Tiptop when this Mac starts", Binding { opensAtLogin } set: { LoginItem.set($0); opensAtLogin = LoginItem.isOn }) }
