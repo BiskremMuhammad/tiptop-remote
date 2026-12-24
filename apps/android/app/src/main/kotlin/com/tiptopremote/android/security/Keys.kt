@@ -10,6 +10,7 @@ import com.tiptopremote.engine.SignReason
 import com.tiptopremote.engine.SigningKey
 import com.tiptopremote.engine.publicKeyFromSpki
 import com.tiptopremote.engine.signatureFromDer
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -115,6 +116,9 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
         }
     }
 
+    /** Before Android 11 only a fingerprint or face can unlock this key, so without one there is no key. */
+    class NoFingerprint : Exception()
+
     companion object {
         private const val NAME = "viewer"
         const val LOST = "This device’s screen lock was changed. Pair your computers again."
@@ -122,7 +126,11 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
         /** Both keys, so that to everyone else this is a new device. The old one can't open anything any more. */
         fun forget() { Chip.store.deleteEntry(NAME); DeviceKey.forget() }
 
-        private fun make() = Chip.newKey(NAME, strongBox = true) {
+        private fun make() = try { newKey() } catch (error: InvalidAlgorithmParameterException) {
+            throw if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) NoFingerprint() else error
+        }
+
+        private fun newKey() = Chip.newKey(NAME, strongBox = true) {
             setUserAuthenticationRequired(true)
             // Zero seconds: every use needs its own yes.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)

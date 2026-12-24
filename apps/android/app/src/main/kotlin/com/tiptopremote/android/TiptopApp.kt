@@ -17,6 +17,7 @@ class TiptopApp : Application() {
         data object Waiting : Start
         /** Without a screen lock nothing can protect the key that opens computers. */
         data object NoLock : Start
+        data object NoFingerprint : Start
         class Failed(val why: String) : Start
         class Ready(val model: AppModel) : Start
     }
@@ -41,7 +42,7 @@ class TiptopApp : Application() {
                 Demo.show(model, intent)
                 ready(model)
                 Start.Ready(model)
-            } catch (error: Exception) { Start.Failed(error.message ?: error.toString()) }
+            } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Start.Failed(error.message ?: error.toString()) }
             isStarting = false
         }
     }

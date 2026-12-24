@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 when (start) {
                     TiptopApp.Start.Waiting -> CannotStart(null, null, null) {}
                     TiptopApp.Start.NoLock -> CannotStart("Set a screen lock first", "Tiptop opens your computers with this device’s fingerprint, face or PIN. Set one up in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
+                    TiptopApp.Start.NoFingerprint -> CannotStart("Add a fingerprint first", "Tiptop opens your computers with it. Add one in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
                     is TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", start.why, "Try again") { app.begin(intent, ready = ::ready) }
                     is TiptopApp.Start.Ready -> {
                         MainView(start.model, ::allowNetwork, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
