@@ -5,20 +5,34 @@ import Network
 /// The oldest gives way, so idle connections can't lock the owner out.
 public struct Strangers {
     static let mostFromOne = 3, most = 16
-    /// `isKnown`: its device key was right, and now its owner types the PIN. It gives way last.
-    private var all: [(address: String, stream: any ByteStream, isKnown: Bool)] = []
+    /// `device`: its device key was right, and now its owner types the PIN. It gives way last.
+    private var all: [(address: String, stream: any ByteStream, device: Data?)] = []
     public init() {}
 
     public mutating func add(_ stream: any ByteStream, from address: String) {
         let same = all.indices.filter { all[$0].address == address }
         if same.count >= Self.mostFromOne { giveWay(same) } else if all.count >= Self.most { giveWay(Self.crowd(all.map(\.address))) }
-        all.append((address, stream, false))
+        all.append((address, stream, nil))
     }
     public mutating func remove(_ stream: any ByteStream) { all.removeAll { $0.stream === stream } }
-    public mutating func isKnown(_ stream: any ByteStream) { for index in all.indices where all[index].stream === stream { all[index].isKnown = true } }
+
+    /// One such place for each device, or a stolen one could keep everybody else out. Its older one is closed.
+    public mutating func isTypingPIN(_ stream: any ByteStream, device: Data) {
+        // Another stream than this one: a connection asks for the PIN only once.
+        close { $0 == device }
+        if let index = all.firstIndex(where: { $0.stream === stream }) { all[index].device = device }
+    }
+    /// Closes the places of devices that aren't on the list any more. Call it whenever one is removed.
+    public mutating func leaveUntrusted(_ devices: PeerStore) { close { devices.peer(withKey: $0) == nil } }
+
+    private mutating func close(_ isOver: (Data) -> Bool) {
+        let over = all.filter { $0.device.map(isOver) == true }
+        all.removeAll { $0.device.map(isOver) == true }
+        over.forEach { $0.stream.close() }
+    }
 
     private mutating func giveWay(_ places: [Int]) {
-        guard let index = places.first(where: { !all[$0].isKnown }) ?? places.first else { return }
+        guard let index = places.first(where: { all[$0].device == nil }) ?? places.first else { return }
         all.remove(at: index).stream.close()
     }
 

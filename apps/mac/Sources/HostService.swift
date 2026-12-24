@@ -140,7 +140,7 @@ final class HostService {
         strangers.add(stream, from: address)
         let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin,
                                               visits: visits, visitMayGoOn: { await self.letVisitGoOn(stream) },
-                                              isTypingPIN: { await self.isTypingPIN(stream) }) { prompt in await self.askToPair(prompt) }
+                                              isTypingPIN: { await self.isTypingPIN(stream, $0) }) { prompt in await self.askToPair(prompt) }
         do {
             let (channel, peer) = try await authenticator.authenticate(stream)
             strangers.remove(stream)
@@ -160,7 +160,11 @@ final class HostService {
         return isOn
     }
 
-    private func isTypingPIN(_ stream: any ByteStream) { strangers.isKnown(stream) }
+    private func isTypingPIN(_ stream: any ByteStream, _ device: Data) {
+        strangers.isTypingPIN(stream, device: device)
+        // Removed just before this.
+        strangers.leaveUntrusted(store)
+    }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
         guard isOn, store.peer(withKey: peer.key) != nil else { channel.close(); return }
@@ -181,6 +185,7 @@ final class HostService {
         do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
         visits.leaveUntrusted(store)
+        strangers.leaveUntrusted(store)
         if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
     }
 
@@ -188,6 +193,7 @@ final class HostService {
         do { try store.remove(key: device.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
         visits.leaveUntrusted(store)
+        strangers.leaveUntrusted(store)
         disconnectViewer()
     }
 

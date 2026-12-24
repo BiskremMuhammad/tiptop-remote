@@ -40,15 +40,40 @@ import Testing
         var door = Strangers()
         let some = (0..<5).map { _ in Caller() }
         for caller in some[..<3] { door.add(caller, from: "a") }
-        door.isKnown(some[0])
+        door.isTypingPIN(some[0], device: Data([0]))
         door.add(some[3], from: "a")
         #expect(some.map(\.isClosed) == [false, true, false, false, false])
-        for caller in [some[2], some[3]] { door.isKnown(caller) }
+        for (index, caller) in [some[2], some[3]].enumerated() { door.isTypingPIN(caller, device: Data([UInt8(index + 1)])) }
         door.add(some[4], from: "a")
-        #expect(some.map(\.isClosed) == [true, true, false, false, false], "When all are known, the oldest")
+        #expect(some.map(\.isClosed) == [true, true, false, false, false], "When all of them type, the oldest")
         door.remove(some[2])
         door.add(Caller(), from: "a")
         #expect(!some[3].isClosed)
+    }
+
+    /// A stolen device that asks for the PIN again and again has one place, and the others come in.
+    @Test func oneDeviceHasOnePlaceForTypingThePIN() {
+        var door = Strangers()
+        let stolen = (0..<3).map { _ in Caller() }, owner = Caller()
+        for caller in stolen { door.add(caller, from: "relay"); door.isTypingPIN(caller, device: Data([1])) }
+        #expect(stolen.map(\.isClosed) == [true, true, false])
+        door.add(owner, from: "relay")
+        door.isTypingPIN(owner, device: Data([2]))
+        #expect(!owner.isClosed && !stolen[2].isClosed)
+    }
+
+    @Test func aDeviceThatIsRemovedWhileItWaitsIsClosedAtOnce() throws {
+        var door = Strangers()
+        let devices = try temporaryStore(), gone = SoftwareKey().publicKey, stays = SoftwareKey().publicKey, callers = (0..<3).map { _ in Caller() }
+        for key in [gone, stays] { _ = try devices.trust(key: key, name: "Phone") }
+        for caller in callers { door.add(caller, from: "relay") }
+        door.isTypingPIN(callers[0], device: gone)
+        door.isTypingPIN(callers[1], device: stays)
+        door.leaveUntrusted(devices)
+        #expect(callers.allSatisfy { !$0.isClosed })
+        try devices.remove(key: gone)
+        door.leaveUntrusted(devices)
+        #expect(callers.map(\.isClosed) == [true, false, false], "And whoever hasn't said who they are may go on")
     }
 
     @Test func aCrowdFromOneNetworkGivesWayFirst() {

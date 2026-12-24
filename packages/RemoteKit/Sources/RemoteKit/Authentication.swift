@@ -55,11 +55,11 @@ public struct HostAuthenticator: Sendable {
     /// Called once a visit has shown that it comes from a device on the list. False ends it.
     let visitMayGoOn: @Sendable () async -> Bool
     /// Called when a device on the list has asked for the PIN, and its owner is typing now.
-    let isTypingPIN: @Sendable () async -> Void
+    let isTypingPIN: @Sendable (_ device: Data) async -> Void
 
     public init(key: any SigningKey, name: String, look: String? = nil, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120),
                 visits: WallpaperVisits? = nil, visitMayGoOn: @escaping @Sendable () async -> Bool = { true },
-                isTypingPIN: @escaping @Sendable () async -> Void = {},
+                isTypingPIN: @escaping @Sendable (Data) async -> Void = { _ in },
                 approve: @escaping @Sendable (PairingPrompt) async -> Bool?) {
         self.key = key; self.name = name; self.look = look; self.devices = devices; self.pin = pin; self.timeout = timeout; self.approve = approve
         self.visits = visits; self.visitMayGoOn = visitMayGoOn; self.isTypingPIN = isTypingPIN
@@ -88,8 +88,9 @@ public struct HostAuthenticator: Sendable {
                     let (peer, theirs) = try await pair(channel, payload.decoded(), deadline)
                     return try accept(channel, peer, theirs: theirs)
                 case .pinRequest where asking == nil:
-                    asking = try allowPIN(channel, payload.decoded())
-                    await isTypingPIN()
+                    let known = try allowPIN(channel, payload.decoded())
+                    asking = known
+                    await isTypingPIN(known.key)
                 case .wallpaperRequest where asking == nil:
                     guard let visits else { throw ChannelError.unexpected(type) }
                     // Finished in there. It has no way back to a session.

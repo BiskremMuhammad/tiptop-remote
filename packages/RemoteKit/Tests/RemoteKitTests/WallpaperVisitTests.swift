@@ -412,7 +412,7 @@ import Testing
         @Sendable func welcome(_ stream: any ByteStream) async -> (any Error)? {
             await door.add(stream)
             let host = HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(20), visits: visits,
-                                         visitMayGoOn: { await door.remove(stream); return true }, isTypingPIN: { await door.isKnown(stream) }) { _ in nil }
+                                         visitMayGoOn: { await door.remove(stream); return true }, isTypingPIN: { await door.isTypingPIN(stream, $0) }) { _ in nil }
             do { _ = try await host.authenticate(stream); return nil } catch { return error }
         }
         async let typing = welcome(far)
@@ -464,5 +464,5 @@ private actor Door {
     private var strangers = Strangers()
     func add(_ stream: any ByteStream) { strangers.add(stream, from: "relay") }
     func remove(_ stream: any ByteStream) { strangers.remove(stream) }
-    func isKnown(_ stream: any ByteStream) { strangers.isKnown(stream) }
+    func isTypingPIN(_ stream: any ByteStream, _ device: Data) { strangers.isTypingPIN(stream, device: device) }
 }
