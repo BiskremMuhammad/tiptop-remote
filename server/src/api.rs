@@ -31,7 +31,7 @@ const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
 type Server = State<Arc<App>>;
 
 /// JSON both ways.
-pub struct Json<T>(T);
+pub struct Json<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
     type Rejection = Fail;

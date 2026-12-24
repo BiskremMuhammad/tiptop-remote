@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tiptop_account::clean_name;
 use tokio::sync::watch;
 
 use crate::{
@@ -222,38 +223,12 @@ pub(crate) fn save(storage: &dyn Storage, name: &str, value: &impl Serialize) ->
 
 /// Names come from the other side: keep them short and free of control characters. Same rule as `asDeviceName` in Swift.
 pub(crate) fn device_name(name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .filter(|c| !is_invisible(*c))
-        .take(48)
-        .collect();
-    let clean = clean.trim_matches(|c| {
-        matches!(
-            c,
-            ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-        )
-    });
-    if clean.is_empty() {
-        "Unnamed device".into()
-    } else {
-        clean.into()
-    }
+    clean_name(name).unwrap_or_else(|| "Unnamed device".into())
 }
 
 /// The same for a name that a person typed. `None` when nothing is left.
 pub(crate) fn chosen_name(name: &str) -> Option<String> {
     Some(device_name(name)).filter(|name| name != "Unnamed device")
-}
-
-/// Unicode's control and format characters (Cc and Cf), which include everything that changes text direction.
-fn is_invisible(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{AD}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{890}'..='\u{891}' | '\u{8E2}'
-            | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}' | '\u{13430}'..='\u{1343F}' | '\u{1BCA0}'..='\u{1BCA3}'
-            | '\u{1D173}'..='\u{1D17A}' | '\u{E0001}' | '\u{E0020}'..='\u{E007F}')
 }
 
 #[cfg(test)]

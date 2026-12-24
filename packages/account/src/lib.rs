@@ -13,6 +13,7 @@ mod bytes;
 mod flat;
 mod join;
 mod log;
+mod name;
 mod record;
 mod recovery;
 mod signin;
@@ -22,6 +23,7 @@ pub use join::{join_code, join_commit};
 pub use log::{
     AccountLog, Change, Device, Entry, MAX_BODY, MAX_DEVICES, Refusal, entry_message, write_recover,
 };
+pub use name::clean_name;
 pub use record::{BadRecord, Platform, Record};
 pub use recovery::{RecoveryCode, RecoveryKey};
 pub use signin::{delete_message, signin_message, token_message};
