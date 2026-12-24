@@ -170,12 +170,25 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgain() {
         start(["TIPTOP_DEMO": "forgotten"])
         press("Open")
-        XCTAssert(app.staticTexts["That computer no longer trusts this device. Pair them again."].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["No longer paired. Pair again."].waitForExistence(timeout: 30))
         picture("forgotten")
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 10))
         press("Pair")
         press("Yes, pair")
         XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+    }
+
+    /// The most text there can be under a computer: both ways to connect, and why it needs one.
+    func testPairingAgainSignedOut() {
+        start(["TIPTOP_DEMO": "forgotten", "TIPTOP_ACCOUNT": "signin"])
+        press("Open")
+        let why = app.staticTexts["No longer paired. Pair again."], pair = app.buttons["Pair without an account"]
+        XCTAssert(why.waitForExistence(timeout: 30))
+        XCTAssert(pair.waitForExistence(timeout: 10))
+        sleep(2)
+        picture("signed-out")
+        XCTAssertGreaterThanOrEqual(why.frame.minY, pair.frame.maxY)
+        XCTAssertLessThan(why.frame.height, 30, "One line")
     }
 
     /// Leaving the app closes the computer, and coming back asks again.

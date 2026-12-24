@@ -21,7 +21,7 @@ static class AccountCards
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
         if (state.Phase is AccountPhase.Waiting waiting)
             return isRecovering ? new Shown(Kind.Recover, "", problem, null) : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
-        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.IsInBrowser ? "browser" : state.Phase is AccountPhase.Working ? "working" : "", problem, null);
+        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "", problem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
         return null;
     }
@@ -32,7 +32,7 @@ static class AccountCards
         var problem = Ui.Problem(shown.Problem);
         return shown.Kind switch
         {
-            Kind.SignIn when shown.Text == "browser" => Ui.Card("Finish in your browser", "Google asks you there. Then this goes on by itself.",
+            Kind.SignIn when shown.Text is "Apple" or "Google" => Ui.Card("Finish in your browser", $"{shown.Text} asks you there. Then this goes on by itself.",
                 Ui.Busy().With(new Thickness(0, 13, 0, 13)), Ui.Link("Cancel", account.LeaveBrowser).On(VirtualKey.Escape)),
             Kind.SignIn => Ui.Card("Sign in", "Use the same account on all your devices. They find each other by themselves.", problem,
                 shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, comeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
@@ -50,6 +50,7 @@ static class AccountCards
     static StackPanel Ways(AccountModel account, Action comeForward)
     {
         var ways = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
+        if (account.HasApple) ways.Children.Add(Ui.Apple(async () => await account.SignInWithApple(comeForward)));
         if (account.HasGoogle) ways.Children.Add(Ui.Google(async () => await account.SignInWithGoogle(comeForward)));
         if (account.HasTestSignIn) ways.Children.Add(Ui.Primary("Continue with a test account", async () => await account.SignInForTesting()));
         if (ways.Children.Count == 0) ways.Children.Add(Ui.Text("This copy of Tiptop wasn’t built with a way to sign in.", 13, Theme.Accent));

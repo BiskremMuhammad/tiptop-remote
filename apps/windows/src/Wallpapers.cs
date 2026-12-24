@@ -6,13 +6,13 @@ using Core = global::Tiptop.Engine.Tiptop;
 
 namespace Tiptop;
 
-/// The wallpaper that a computer really has, and the pictures of a device that it is already on.
+/// The wallpaper that a computer really has, and the small pictures of devices that it is already on.
 sealed class RealWallpaper(byte[] file, ScreenPicture picture)
 {
     public byte[] File => file;
     public ScreenPicture Picture => picture;
     /// They go away together with it.
-    public readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> Pictures = new();
+    public readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> Thumbnails = new();
 }
 
 /// The wallpapers of the computers on the list, and the switches for them. The engine keeps both.

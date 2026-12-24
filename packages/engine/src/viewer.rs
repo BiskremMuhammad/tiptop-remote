@@ -108,6 +108,7 @@ impl ViewerAuthenticator {
         Ok(Opened {
             channel,
             peer,
+            offers_wallpaper: host.wallpaper == Some(true),
             trusted: self.hosts.clone(),
         })
     }

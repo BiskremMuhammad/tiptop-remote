@@ -43,8 +43,8 @@ pub mod windows;
 
 pub use account::{
     AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
-    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
-    is_recovery_code, test_id_token,
+    AccountState, AppleBrowser, AppleWay, DevicePlatform, IdTokens, JoinRequest, RelayStream,
+    is_apple_answer, is_local_server, is_recovery_code, test_id_token,
 };
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
@@ -78,6 +78,8 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Opened {
     channel: Channel,
     pub peer: Peer,
+    /// The computer said that it has a wallpaper to ask for. Only the device that opened it learns that.
+    pub offers_wallpaper: bool,
     /// Where the peer is trusted. The session ends when it is removed there.
     trusted: Arc<PeerStore>,
 }

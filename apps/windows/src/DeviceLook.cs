@@ -63,12 +63,31 @@ sealed record DeviceLook(string Kind, string Shape, string Finish)
 /// What a computer's screen shows on its picture: a wallpaper, and on top the bar of its system.
 sealed record Lit(RealWallpaper Wallpaper, HostSystem Bar);
 
+/// Keeps only the last few that were asked for. For one thread.
+sealed class Recent<TKey, T>(int most) where TKey : notnull
+{
+    /// The newest is at the end.
+    readonly List<(TKey Key, T Value)> kept = [];
+
+    public T Get(TKey key, Func<T> make)
+    {
+        var at = kept.FindIndex(one => one.Key.Equals(key));
+        var value = at < 0 ? make() : kept[at].Value;
+        if (at >= 0) kept.RemoveAt(at);
+        kept.Add((key, value));
+        if (kept.Count > most) kept.RemoveAt(0);
+        return value;
+    }
+}
+
 /// Loads the rendered pictures, the same files as in the Mac app.
 static class DeviceArt
 {
     public const int Frames = 16;
     static readonly string folder = Path.Combine(AppContext.BaseDirectory, "Devices");
-    static readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> stills = new();
+    /// Almost 6 MB each. Whoever shows one keeps it, so these are only for coming back to it, as when trying shapes and colours.
+    static readonly Recent<(string, RealWallpaper?, HostSystem?), Task<WriteableBitmap?>> stills = new(4);
+    static readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> thumbnails = new();
     static readonly ConcurrentDictionary<string, Task<BarPicture?>> bars = new();
     static readonly Rect middle = new(0.35, 0.35, 0.3, 0.3);
     static readonly Dictionary<string, Shape> shapes = ReadShapes();
@@ -89,10 +108,10 @@ static class DeviceArt
     public static bool HasScreens => shapes.Values.Any(shape => shape.Places.Length > 0);
 
     /// With nothing on it, its screen is dark.
-    public static Task<WriteableBitmap?> Still(DeviceLook look, Lit? lit) => Cached($"{look.Id}-00", look, lit);
-    public static Task<WriteableBitmap?> Thumbnail(DeviceLook look, Lit? lit) => Cached($"s-{look.Id}", look, lit);
-    static Task<WriteableBitmap?> Cached(string name, DeviceLook look, Lit? lit) =>
-        (lit?.Wallpaper.Pictures ?? stills).GetOrAdd($"{name} {lit?.Bar}", _ => Load(name, look, 0, lit));
+    public static Task<WriteableBitmap?> Still(DeviceLook look, Lit? lit) =>
+        stills.Get((look.Id, lit?.Wallpaper, lit?.Bar), () => Load($"{look.Id}-00", look, 0, lit));
+    public static Task<WriteableBitmap?> Thumbnail(DeviceLook look, Lit? lit) =>
+        (lit?.Wallpaper.Thumbnails ?? thumbnails).GetOrAdd($"{look.Id} {lit?.Bar}", _ => Load($"s-{look.Id}", look, 0, lit));
 
     /// The device turning to face you. Large, so nobody keeps it longer than needed.
     public static async Task<WriteableBitmap[]> Turn(DeviceLook look, Lit? lit)

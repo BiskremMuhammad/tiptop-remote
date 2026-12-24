@@ -109,5 +109,13 @@ pub(super) struct Hint {
     pub call: Option<Id>,
 }
 
+/// The name comes from the browser, so it is only a suggestion.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Collected {
+    pub id_token: String,
+    pub name: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Nothing {}
