@@ -40,7 +40,8 @@ final class ClipboardSync {
 
     func receive(_ clipboard: Clipboard) {
         guard timer != nil, Self.isOn, clipboard.text.utf8.count <= Clipboard.limit else { return }
-        board.clearContents()
+        // Only on this Mac: Apple's own shared clipboard would send it back to where it came from, and round again.
+        board.prepareForNewContents(with: .currentHostOnly)
         board.setString(clipboard.text, forType: .string)
         seen = board.changeCount
     }

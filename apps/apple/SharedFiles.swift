@@ -16,6 +16,7 @@ final class SharedFiles {
     var isDropping = false
     let computer: String
     let transfers: FileTransfers
+    @ObservationIgnored private var borrowed: [URL] = []
 
     init(channel: SecureChannel, computer: String) {
         self.computer = computer
@@ -26,6 +27,17 @@ final class SharedFiles {
     }
 
     func send(_ urls: [URL]) { transfers.send(urls) }
+    /// Files the system only lets us read while we ask for it.
+    func lend(_ urls: [URL]) {
+        borrowed += urls.filter { $0.startAccessingSecurityScopedResource() }
+        send(urls)
+    }
+    func close() {
+        transfers.close()
+        borrowed.forEach { $0.stopAccessingSecurityScopedResource() }
+        borrowed = []
+    }
+
     func save() { copied = nil; transfers.fetch() }
 
     private func update(_ progress: FileProgress) {

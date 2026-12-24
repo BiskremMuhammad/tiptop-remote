@@ -26,15 +26,23 @@ struct SessionView: View {
                 }
                 .ignoresSafeArea(.container, edges: isTyping ? [] : .bottom)
                 if onSide, !isTyping {
-                    HStack {
+                    HStack(alignment: .bottom) {
                         round("Leave", "xmark") { session.leave() }
                         Spacer()
-                        round("Keyboard", "keyboard") { setTyping(true) }
+                        VStack(spacing: 4) {
+                            SendFiles(files: session.files) { disc("square.and.arrow.up") }
+                            round("Keyboard", "keyboard") { setTyping(true) }
+                        }
                     }
                     .padding(.horizontal, 6).frame(maxHeight: .infinity, alignment: .bottom)
                 }
+                if !session.files.isQuiet {
+                    FileStatus(files: session.files).padding(.horizontal, 16).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
+                        .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top).transition(.opacity.combined(with: .offset(y: -8)))
+                }
             }
         }
+        .animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .statusBarHidden().persistentSystemOverlays(.hidden)
         // The other computer's Dock and menu bar are at the edges too.
         .defersSystemGestures(on: .all)
@@ -57,6 +65,7 @@ struct SessionView: View {
                 Button("Leave") { session.leave() }
                 Spacer()
                 if wide { Text(session.status).font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.soft) }
+                SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }
             .buttonStyle(QuietButton())
@@ -65,8 +74,10 @@ struct SessionView: View {
     }
 
     private func round(_ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.85)).frame(width: 40, height: 40).background(.white.opacity(0.14), in: .circle).frame(width: 44, height: 44).contentShape(.circle) }
-            .buttonStyle(.plain).accessibilityLabel(label)
+        Button(action: action) { disc(icon) }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    private func disc(_ icon: String) -> some View {
+        Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.85)).frame(width: 40, height: 40).background(.white.opacity(0.14), in: .circle).frame(width: 44, height: 44).contentShape(.circle)
     }
 }
 

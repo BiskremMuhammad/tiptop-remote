@@ -46,7 +46,7 @@ final class RemoteSession {
         ticker?.invalidate()
         idle?.stop()
         clipboard.stop()
-        files.transfers.close()
+        files.close()
         screen.stop()
         channel.close()
         reader?.cancel()
