@@ -6,12 +6,12 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -126,14 +126,15 @@ fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring
 /** Never nothing while the big picture is on its way. */
 @Composable
 fun stillOf(art: DeviceArt, look: DeviceLook): ImageBitmap? {
-    val first = remember(look) { art.ready(look) ?: art.small(look) }
-    return produceState(first, look) { smallFirst(first, { art.still(look) }) { value = it } }.value
+    val picture = remember(look) { Loading(art.ready(look), { art.small(look) }) { art.still(look) } }
+    LaunchedEffect(picture) { picture.load() }
+    return picture.now
 }
 
-/** Shows the small picture until the big one is there, and keeps it when the big one never comes. */
-suspend fun <T : Any> smallFirst(small: T?, big: suspend () -> T?, show: (T) -> Unit) {
-    small?.let(show)
-    big()?.let(show)
+/** Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes. */
+class Loading<T : Any>(ready: T?, small: () -> T?, private val big: suspend () -> T?) {
+    var now by mutableStateOf(ready ?: small()); private set
+    suspend fun load() { big()?.let { now = it } }
 }
 
 /** Plays the computer turning to face you, and back. It doesn't wait for the whole turn to be loaded. */
