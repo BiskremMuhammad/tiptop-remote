@@ -5,17 +5,20 @@ import SwiftUI
 struct SendFiles<Label: View>: View {
     let files: SharedFiles
     @ViewBuilder let label: Label
+    @State private var chooses = false
     @State private var choosesFiles = false
     @State private var choosesPhotos = false
     @State private var photos: [PhotosPickerItem] = []
 
     var body: some View {
-        Menu {
-            // Apple's own pickers: the app only ever gets what the person chose.
-            Button("Photos", systemImage: "photo.on.rectangle") { choosesPhotos = true }
-            Button("Files", systemImage: "folder") { choosesFiles = true }
-        } label: { label }
+        // Not a menu: while the remote screen listens for keys, the system brings up a keyboard with every menu.
+        Button { chooses = true } label: { label }
             .accessibilityLabel("Send")
+            .confirmationDialog("Send to \(files.computer)", isPresented: $chooses, titleVisibility: .visible) {
+                // Apple's own pickers: the app only ever gets what the person chose.
+                Button("Photos") { choosesPhotos = true }
+                Button("Files") { choosesFiles = true }
+            }
             .fileImporter(isPresented: $choosesFiles, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { files.lend(urls) }
             }

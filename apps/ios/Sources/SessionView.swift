@@ -37,7 +37,7 @@ struct SessionView: View {
                     .padding(.horizontal, 6).frame(maxHeight: .infinity, alignment: .bottom)
                 }
                 if !session.files.isQuiet {
-                    FileStatus(files: session.files).padding(.horizontal, 16).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
+                    FileStatus(files: session.files).padding(.horizontal, 16).frame(minHeight: 36).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
                         .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top).transition(.opacity.combined(with: .offset(y: -8)))
                 }
             }
