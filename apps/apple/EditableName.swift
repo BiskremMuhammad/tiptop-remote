@@ -6,6 +6,9 @@ struct IsTypingName: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+/// The app lock puts the keyboard away. That isn't clicking somewhere else: what was typed waits until it comes back.
+@MainActor enum TypingPause { static var isOn = false }
+
 /// A name that turns into a text field when you click it.
 struct EditableName: View {
     let name: String, label: String, size: CGFloat, isOn: Bool, placeholder: String
@@ -31,7 +34,7 @@ struct EditableName: View {
                     .padding(.horizontal, 10).padding(.vertical, isBig ? 2 : 4).frame(maxWidth: isBig ? 360 : 240).background(Theme.fill, in: .rect(cornerRadius: isBig ? 12 : 8))
                     .onAppear { typed = name; focused = true }
                     // Clicking somewhere else keeps what was typed.
-                    .onChange(of: focused) { _, now in if !now { finish() } }
+                    .onChange(of: focused) { _, now in if !now, !TypingPause.isOn { finish() } }
             } else if isOn {
                 Button { editing = true } label: {
                     Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(1).minimumScaleFactor(0.6)

@@ -1,0 +1,222 @@
+import LocalAuthentication
+import RemoteKit
+import SwiftUI
+
+/// Carries out what `AppLock` decides: a window over everything else, also over sheets and pickers, and the system's question.
+@MainActor @Observable
+final class LockKeeper {
+    /// The app may be built: the lock already lies over it.
+    private(set) var isUp = false
+    @ObservationIgnored private var lock = AppLock()
+    @ObservationIgnored private var window: UIWindow?
+    @ObservationIgnored private var page: UIHostingController<LockPage>?
+    @ObservationIgnored private weak var app: UIWindow?
+    /// What had the keyboard when it was put away.
+    @ObservationIgnored private weak var typing: UIResponder?
+    @ObservationIgnored private var isCovering = false
+    @ObservationIgnored private var question: LAContext?
+    private let pin: PINStore
+    private let left: () -> Void, back: () -> Void, unlocked: () -> Void
+
+    /// `left` and the lock always come together: the app locks exactly when it closes the open computer.
+    init(pin: PINStore, left: @escaping () -> Void, back: @escaping () -> Void, unlocked: @escaping () -> Void) {
+        self.pin = pin; self.left = left; self.back = back; self.unlocked = unlocked
+    }
+
+    /// Call with the app's window before anything of the app is in it.
+    func start(over app: UIWindow) {
+        guard self.app == nil, let scene = app.windowScene else { return }
+        self.app = app
+        let page = UIHostingController(rootView: look(.asking)), window = UIWindow(windowScene: scene)
+        // Plain even if the page isn't drawn yet.
+        page.view.backgroundColor = UIColor(Theme.base)
+        window.backgroundColor = UIColor(Theme.base)
+        window.windowLevel = .alert + 1
+        window.rootViewController = page
+        window.accessibilityViewIsModal = true
+        (self.page, self.window) = (page, window)
+
+        // Straight from the system and not through SwiftUI, which may draw too late for the picture in the app switcher.
+        on(UIScene.willDeactivateNotification, scene) { $0.lock.becameInactive() }
+        on(UIScene.didEnterBackgroundNotification, scene) {
+            $0.lock.wentToBackground()
+            $0.question?.invalidate()
+            $0.left()
+        }
+        on(UIScene.didActivateNotification, scene) { $0.lock.becameActive(); $0.back() }
+        // The app is a moment from being active again. If it isn't by then, someone is in the app switcher.
+        OwnQuestion.onEnd { [weak self] in
+            Task { try? await Task.sleep(for: .milliseconds(500)); self?.update() }
+        }
+        if scene.activationState == .foregroundActive { lock.becameActive() }
+        update()
+        isUp = true
+        if isOff { unlocked() }
+    }
+
+    private func on(_ name: Notification.Name, _ scene: UIScene, _ change: @escaping @MainActor (LockKeeper) -> Void) {
+        // No queue: it has to be done before the system goes on.
+        NotificationCenter.default.addObserver(forName: name, object: scene, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                change(self)
+                self.update()
+            }
+        }
+    }
+
+    // MARK: Asking
+
+    private var canUsePIN: Bool { pin.isSet && !pin.isLocked }
+
+    /// Only for the demo and copies in a debug build.
+    private var isOff: Bool {
+        #if DEBUG
+        PretendOwner.isOff
+        #else
+        false
+        #endif
+    }
+
+    private func update() {
+        if isOff { return }
+        if let ticket = lock.askByItself() { ask(ticket) }
+        show(lock.shows(ownQuestion: OwnQuestion.isOpen))
+    }
+
+    private func ask(_ ticket: AppLock.Ticket) {
+        let context = LAContext(), offersPIN = canUsePIN
+        question = context
+        Task {
+            let answer = await Self.answer(context, offersPIN: offersPIN)
+            context.invalidate()
+            guard lock.answered(ticket, answer) else { return update() }
+            // The owner was here, so the PIN may be tried again.
+            let pin = pin
+            Task.detached { try? pin.forgive() }
+            update()
+            unlocked()
+        }
+    }
+
+    private func check(_ typed: String) {
+        guard let ticket = lock.checkPIN() else { return }
+        Task {
+            let verdict = await pin.isThePIN(typed)
+            let isUnlocked = lock.answered(ticket, verdict)
+            update()
+            if isUnlocked { unlocked() }
+        }
+    }
+
+    /// Face ID, and after it our PIN. The device's own passcode when there is no PIN to use, or no Face ID.
+    private static func answer(_ context: LAContext, offersPIN: Bool) async -> AppLock.Answer {
+        #if DEBUG
+        if let answer = await PretendOwner.answer() { return answer }
+        #endif
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        var policy = LAPolicy.deviceOwnerAuthentication
+        if offersPIN, context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) {
+            policy = .deviceOwnerAuthenticationWithBiometrics
+            context.localizedFallbackTitle = "Use PIN"
+        }
+        do { return try await context.evaluatePolicy(policy, localizedReason: "unlock Tiptop") ? .yes : .failed }
+        catch let error as LAError {
+            return switch error.code {
+            case .userCancel: .cancelled
+            case .userFallback: offersPIN ? .usePIN : .failed
+            case .systemCancel, .appCancel, .notInteractive: .takenAway
+            case .passcodeNotSet: .impossible
+            default: .failed
+            }
+        } catch { return .failed }
+    }
+
+    // MARK: The window
+
+    private func look(_ page: AppLock.Page) -> LockPage {
+        LockPage(page: page, canUsePIN: canUsePIN,
+                 unlock: { [weak self] in guard let self else { return }; if let ticket = lock.ask() { ask(ticket) }; update() },
+                 usePIN: { [weak self] in self?.lock.usePIN(); self?.update() },
+                 typed: { [weak self] in self?.check($0) })
+    }
+
+    private func show(_ now: AppLock.Page) {
+        guard let window, let page, let app else { return }
+        guard now != .open else { return uncover(window, app) }
+        if !isCovering {
+            isCovering = true
+            putKeyboardAway(app)
+            app.accessibilityElementsHidden = true
+        }
+        page.rootView = look(now)
+        window.layer.removeAllAnimations()
+        window.alpha = 1
+        window.isHidden = false
+        window.isUserInteractionEnabled = true
+        // So that a connected keyboard can't reach the app below.
+        if lock.isLocked, !window.isKeyWindow { window.makeKey() }
+        // Drawn now, not in the next round: the system may take its picture before that.
+        page.view.setNeedsLayout()
+        page.view.layoutIfNeeded()
+    }
+
+    private func uncover(_ window: UIWindow, _ app: UIWindow) {
+        guard isCovering else { return }
+        isCovering = false
+        window.isUserInteractionEnabled = false
+        app.accessibilityElementsHidden = false
+        app.makeKey()
+        typing?.becomeFirstResponder()
+        typing = nil
+        TypingPause.isOn = false
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) { window.alpha = 0 } completion: { [weak self] _ in
+            if self?.isCovering == false { window.isHidden = true }
+        }
+    }
+
+    /// It lies in a window of its own, above this one.
+    private func putKeyboardAway(_ app: UIWindow) {
+        TypingPause.isOn = true
+        typing = app.firstResponder
+        app.endEditing(true)
+    }
+}
+
+private extension UIView {
+    var firstResponder: UIResponder? { isFirstResponder ? self : subviews.lazy.compactMap(\.firstResponder).first }
+}
+
+/// Tells which window a view is in, before anything is drawn.
+struct WindowFinder: UIViewRepresentable {
+    let found: (UIWindow) -> Void
+    func makeUIView(context: Context) -> Finder { let view = Finder(); view.found = found; view.isUserInteractionEnabled = false; return view }
+    func updateUIView(_ view: Finder, context: Context) {}
+    final class Finder: UIView {
+        var found: ((UIWindow) -> Void)?
+        override func didMoveToWindow() { super.didMoveToWindow(); if let window { found?(window) } }
+    }
+}
+
+#if DEBUG
+/// The demo and copies with software keys aren't locked, unless TIPTOP_LOCK says how the pretend owner answers: `yes`, `cancel`, `error`,
+/// or `nopasscode`. `real` asks the system.
+enum PretendOwner {
+    private static let environment = ProcessInfo.processInfo.environment
+    private static let wish = environment["TIPTOP_LOCK"]
+    @MainActor static var isOff: Bool { wish == nil && (Demo.isOn || SoftCopy.ifAsked != nil) }
+    static func answer() async -> AppLock.Answer? {
+        let answer: AppLock.Answer
+        switch wish {
+        case "yes": answer = .yes
+        case "cancel": answer = .cancelled
+        case "error": answer = .failed
+        case "nopasscode": answer = .impossible
+        default: return nil
+        }
+        try? await Task.sleep(for: .milliseconds(400))
+        return answer
+    }
+}
+#endif

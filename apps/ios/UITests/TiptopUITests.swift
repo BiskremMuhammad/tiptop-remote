@@ -117,6 +117,57 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(screen.waitForExistence(timeout: 30))
     }
 
+    /// Nothing of the app can be reached before the owner was there: not at the start, and not after leaving it.
+    func testLock() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        let unlock = app.buttons["Unlock"], open = app.buttons["Open"]
+        func typePIN(_ pin: String) { for digit in pin { app.buttons[String(digit)].tap() } }
+        XCTAssert(unlock.waitForExistence(timeout: 30))
+        sleep(2)
+        XCTAssertFalse(open.exists || app.buttons["MacBook Air"].exists, "Behind the lock")
+        picture("locked")
+        press("Use PIN")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 5))
+        picture("lock-pin")
+        typePIN("111111")
+        XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+        typePIN("246810")
+        XCTAssert(open.waitForExistence(timeout: 20))
+        XCTAssertFalse(unlock.exists)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(unlock.waitForExistence(timeout: 20))
+        XCTAssertFalse(open.exists, "Locked again")
+        press("Use PIN")
+        for left in ["4 tries", "3 tries", "2 tries", "1 try"] {
+            typePIN("111111")
+            XCTAssert(app.staticTexts["Wrong PIN. \(left) left."].waitForExistence(timeout: 20))
+        }
+        typePIN("111111")
+        XCTAssert(unlock.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Use PIN"].exists, "The PIN is used up")
+    }
+
+    func testUnlocking() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        press("MacBook Air")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.typeText(" at home")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(field.waitForExistence(timeout: 20))
+        XCTAssertEqual(field.value as? String, "MacBook Air at home", "What was typed is still there")
+    }
+
+    func testNoPasscode() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "nopasscode"])
+        XCTAssert(app.staticTexts["Tiptop can’t start"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Open"].exists)
+        picture("no-passcode")
+    }
+
     /// Its name on the home screen is where you change it.
     func testRenaming() {
         start(["TIPTOP_DEMO": "1"])

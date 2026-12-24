@@ -12,6 +12,8 @@ enum ThisDevice {
 
     /// Someone holding an unlocked device must not be able to give themselves a way back in.
     static func ownerIsHere(_ reason: String) async -> Bool {
+        OwnQuestion.begin()
+        defer { OwnQuestion.end() }
         let context = LAContext()
         defer { context.invalidate() }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true

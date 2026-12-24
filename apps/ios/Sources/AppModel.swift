@@ -52,6 +52,18 @@ final class AppModel {
             try AccountService(server: $0, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
         }
         if let account { join(account) }
+        search()
+    }
+
+    /// Goes on behind the lock. But the first time ever iOS asks whether Tiptop may look around in this network, and that waits until it is unlocked.
+    private func search() { if UserDefaults.standard.bool(forKey: Self.hasSearched) { viewer.browse() } }
+    private static let hasSearched = "hasSearched"
+    func unlocked() {
+        #if DEBUG
+        if Demo.isOn { return }
+        #endif
+        guard !UserDefaults.standard.bool(forKey: Self.hasSearched) else { return }
+        UserDefaults.standard.set(true, forKey: Self.hasSearched)
         viewer.browse()
     }
 
@@ -90,7 +102,7 @@ final class AppModel {
         #if DEBUG
         if Demo.isOn { return }
         #endif
-        viewer.browse()
+        search()
         account?.resume()
     }
 }
