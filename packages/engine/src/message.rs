@@ -30,6 +30,7 @@ message_types! {
     HostAuth = 1, PairRequest = 2, PairConfirm = 3, Unlock = 4, Accepted = 5, Denied = 6,
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
     VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19, VideoRequest = 20,
+    NoPicture = 21,
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
     Text = 38,
     Ping = 48, Pong = 49,
@@ -149,6 +150,16 @@ pub struct VideoAck {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoRequest {
     pub codecs: Vec<String>,
+}
+
+/// Why the host can't show its screen. It closes the connection after this. An unknown reason counts as `failed`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoPicture {
+    pub reason: String,
+}
+
+impl NoPicture {
+    pub const NOT_ALLOWED: &str = "notAllowed";
 }
 
 /// Positions are fractions of the shared display, origin top left.

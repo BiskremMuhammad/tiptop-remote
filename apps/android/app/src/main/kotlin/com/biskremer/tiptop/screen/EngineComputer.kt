@@ -27,7 +27,14 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
     @Volatile var session: Session? = null
-    override fun ended() { listener?.ended(if (session?.problem() is EngineException.NeedsUpdate) "Tiptop on that computer needs an update." else "The connection to that computer ended.") }
+    override fun ended() { listener?.ended(why(session?.problem())) }
+
+    private fun why(problem: EngineException?) = when {
+        problem is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
+        problem is EngineException.NoPicture && !problem.allowed -> "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings."
+        problem is EngineException.NoPicture -> "That computer couldn’t show its screen. Try again."
+        else -> "The connection to that computer ended."
+    }
 }
 
 /** An open computer: the engine's session on one side, the decoder on the other. */

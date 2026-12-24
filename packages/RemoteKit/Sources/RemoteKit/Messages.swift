@@ -5,7 +5,7 @@ import Foundation
 public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
     case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
-    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20
+    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20, noPicture = 21
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
@@ -37,6 +37,13 @@ public struct Denied: Codable, Sendable { public var reason: DenialReason }
 public struct VideoRequest: Codable, Sendable {
     public var codecs: [String]
     public init(codecs: [String]) { self.codecs = codecs }
+}
+
+/// Why the host can't show its screen. It closes the connection after this. A reason this version doesn't know counts as `failed`.
+public struct NoPicture: Codable, Sendable {
+    public var reason: String
+    public init(isAllowed: Bool) { reason = isAllowed ? "failed" : "notAllowed" }
+    public var isAllowed: Bool { reason != "notAllowed" }
 }
 
 public struct VideoConfig: Codable, Sendable, Equatable {

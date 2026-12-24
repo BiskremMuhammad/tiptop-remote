@@ -27,6 +27,8 @@ static class Words
             _ => "The other device rejected this one's key.",
         },
         EngineException.NeedsUpdate => "Tiptop on that computer needs an update before this PC can show it.",
+        EngineException.NoPicture { allowed: false } => "Tiptop isn't allowed to show that computer's screen. Allow it there, in Tiptop's settings.",
+        EngineException.NoPicture => "That computer couldn't show its screen. Try again.",
         EngineException.TimedOut => "Took too long, so the connection was closed.",
         EngineException.Cancelled => "Not unlocked, so nothing was opened.",
         EngineException.Platform platform => platform.why,

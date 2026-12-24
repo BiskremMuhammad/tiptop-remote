@@ -36,6 +36,9 @@ pub enum EngineError {
     /// It only sends video that this device can't show.
     #[error("Tiptop on that computer needs an update")]
     NeedsUpdate,
+    /// `allowed` is false when the system there doesn't let Tiptop see the screen.
+    #[error("that computer can't show its screen")]
+    NoPicture { allowed: bool },
     #[error("took too long")]
     TimedOut,
     #[error("cancelled")]
