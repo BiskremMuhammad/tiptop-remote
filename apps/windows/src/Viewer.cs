@@ -124,11 +124,11 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             catch (Exception) { Problem = Words.For(error); }
         }
         // It proved who it is and said it doesn't know this PC. Then pairing again is the only way in, so it shows up as new.
-        catch (EngineException.Denied { reason: DenialReason.UnknownDevice }) when (device.IsPaired && !device.IsOwnPair)
+        catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice && device.IsPaired && !device.IsOwnPair)
         {
             Problem = "That computer doesn't know this PC yet. Check that Tiptop is signed in there, then try again.";
         }
-        catch (EngineException.Denied { reason: DenialReason.UnknownDevice } error)
+        catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice)
         {
             Remove(device);
             Problem = Words.For(error);
