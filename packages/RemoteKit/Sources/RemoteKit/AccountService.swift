@@ -127,7 +127,11 @@ public final class AccountService {
                 try await leaveUnverified(signedIn.account)
                 signedIn.state = .pending
             }
-            if signedIn.state == .new { try await startAccount(signedIn.account) } else { try await askToJoin() }
+            if signedIn.state == .new {
+                // Another device of the same person was a moment faster.
+                do { return try await startAccount(signedIn.account) } catch let refusal as AccountServer.Refusal where refusal.status == 409 { newCode = nil; unsavedCodes = [] }
+            }
+            try await askToJoin()
         } catch { fail(error) }
     }
 
@@ -193,8 +197,8 @@ public final class AccountService {
 
     /// While waiting to be added.
     public func cancelJoining() {
-        let id = joining?.id
-        Task { if let id { try? await server.decline(id) }; forget() }
+        if let id = joining?.id { server.declineAndGo(id) }
+        forget()
     }
 
     private func checkJoin() async throws {
@@ -534,13 +538,15 @@ public final class AccountService {
         do {
             let standing = try await renew()
             if phase == .active, standing != .active { throw AccountError.notOnAccount }
-        } catch let refusal as AccountServer.Refusal where refusal.status == 401 || refusal.status == 404 { throw AccountError.notOnAccount }
+        // Only in the server's own words. A broken proxy in front of it also says no, and that must not make devices forget each other.
+        } catch let refusal as AccountServer.Refusal where refusal == .init(status: 401, code: "signIn") { throw AccountError.notOnAccount }
     }
 
     // MARK: State
 
     /// Believes a list. A removal must count at once, so this can't fail, even with a full disk.
     private func adopt(_ log: AccountLog) {
+        let isNew = phase != .active
         self.log = log
         account = log.account
         phase = .active
@@ -549,6 +555,8 @@ public final class AccountService {
         save()
         publish()
         connect()
+        // Who is online, and who is asking.
+        if isNew { Task { await sync() } }
     }
 
     private func save() {
@@ -589,7 +597,7 @@ public final class AccountService {
         switch error {
         case AccountError.notOnAccount: forget()
         case AccountError.untrustedList where log != nil, AccountError.needsUpdate where log != nil: break   // keep the last good list
-        default: if phase != .active { let id = joining?.id; forget(); if let id { Task { try? await server.decline(id) } } }
+        default: if phase != .active { cancelJoining() }
         }
         problem = text
     }

@@ -101,7 +101,7 @@ A new code counts as soon as its entry is saved, even when the answer never come
 
 ## Server
 
-HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in, `400` a request that breaks a rule, `403` not in this `state`, `409` something else came first, `429` too many tries. `400 nonce` means an old or used challenge: get a new one. A reply with nothing to say is `{}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
+HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in (only `401 signIn` as the answer to `POST /token` means that this device is no longer on the account; any other refusal, such as one from a proxy, must not make it forget anything), `400` a request that breaks a rule, `403` not in this `state`, `409` something else came first, `429` too many tries. `400 nonce` means an old or used challenge: get a new one. A reply with nothing to say is `{}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
 
 | | Who | |
 |---|---|---|
