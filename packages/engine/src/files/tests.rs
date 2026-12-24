@@ -222,11 +222,8 @@ async fn a_folder_arrives_whole_and_nothing_is_overwritten() {
 
     fs::write(&note, "newer").unwrap();
     viewer.files.send(path(&note));
-    until(|| host.saved().len() == 3).await;
-    assert_eq!(
-        fs::read(host.inbox.join("note 2.txt")).unwrap_or_default(),
-        b"newer"
-    );
+    // The name is there a moment before the file is.
+    until(|| fs::read(host.inbox.join("note 2.txt")).is_ok_and(|bytes| bytes == b"newer")).await;
     assert_eq!(fs::read(host.inbox.join("note.txt")).unwrap(), b"hi");
 }
 
