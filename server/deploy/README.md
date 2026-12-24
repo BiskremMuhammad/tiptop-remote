@@ -24,6 +24,23 @@ Going back changes the program, not the database: apps may have written to it si
 | Put a copy back | `/opt/tiptop/tiptop-restore tiptop-2026-12-24`, a name from `backups`. See below |
 | Change a setting | edit `server.env`, then `cd /opt/tiptop && IMAGE=tiptop-server:current docker compose up -d --pull never` |
 
+## Turn on Apple's sign-in in a browser
+
+The machine updates only the server, never nginx or `server.env`, so this is done by hand once, in this order:
+
+1. At Apple: a Services ID, grouped with the app's identifier, with our domain and `https://api.tiptop.biskremer.com/v1/apple/return` as its return URL.
+2. A server that knows it is running: `main` has it, and `/v1/health` shows its build.
+3. In `server.env`: `TIPTOP_APPLE_SERVICES_ID=com.biskremer.tiptop.web`. Not in `TIPTOP_APPLE_CLIENT_IDS`. Then "Change a setting" above.
+4. Look: `https://api.tiptop.biskremer.com/v1/apple/app` answers 200. Before, it was 404.
+
+For Android, before the app is installed anywhere, because Android looks at the link when it installs:
+
+1. In nginx: the line with `assetlinks.json` from `nginx.conf` here, then `nginx -t`, then reload.
+2. In `server.env`: `TIPTOP_ANDROID_FINGERPRINTS=` with the fingerprint of the certificate that signs the app. Then "Change a setting".
+3. Look: `https://api.tiptop.biskremer.com/.well-known/assetlinks.json` answers 200 and shows that fingerprint.
+
+To turn it off, take the line out of `server.env` and apply it.
+
 ## Put a copy back
 
 `tiptop-restore <copy>` stops the server, keeps what is there now as `backups/set-aside-<time>`, puts the copy in place, starts the server and waits until it answers. A copy that is damaged or not our database is refused before anything is stopped. If the server doesn't work with the copy, it says so and names what was set aside. If it is cut off halfway, no update starts anything until it has been run again. Then:
