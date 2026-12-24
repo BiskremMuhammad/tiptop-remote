@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Apple's and Google's own colours and logos, as their rules ask.
+/// Apple's and Google's own colours and logos, as their rules ask. Google is always white; Apple is black on light and white on dark, which it asks for.
 struct SignInButton: View {
     enum Way { case apple, google, test }
     let way: Way
@@ -27,12 +27,12 @@ struct SignInButton: View {
 
     private var title: String { switch way { case .apple: "Continue with Apple"; case .google: "Continue with Google"; case .test: "Continue with a test account" } }
     private var fill: Color {
-        switch way { case .apple: dark ? .white : .black; case .google: Color(hex: dark ? 0x131314 : 0xFFFFFF); case .test: Theme.fill }
+        switch way { case .apple: dark ? .white : .black; case .google: .white; case .test: Theme.fill }
     }
     private var text: Color {
-        switch way { case .apple: dark ? .black : .white; case .google: Color(hex: dark ? 0xE3E3E3 : 0x1F1F1F); case .test: Theme.text }
+        switch way { case .apple: dark ? .black : .white; case .google: Color(hex: 0x1F1F1F); case .test: Theme.text }
     }
-    private var line: Color { way == .google ? Color(hex: dark ? 0x8E918F : 0x747775) : .clear }
+    private var line: Color { way == .google && !dark ? Color(hex: 0x747775) : .clear }
 
     private struct Press: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View {

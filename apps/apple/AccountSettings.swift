@@ -30,7 +30,7 @@ struct AccountPage: View {
                 }
                 HStack(spacing: 8) {
                     Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton())
-                    if !account.isOnlyDevice { Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton()) }
+                    Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton())
                 }
             } else {
                 Panel {
