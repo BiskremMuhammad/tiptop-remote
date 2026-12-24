@@ -1,5 +1,6 @@
 package com.tiptopremote.android.security
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -59,6 +60,7 @@ class Asker {
 
     companion object {
         /** What may unlock the viewer key. The key itself says the same: see [ViewerKey]. */
+        @SuppressLint("InlinedApi")   // only used from Android 11
         const val ALLOWED = Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL
 
         fun hasScreenLock(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceSecure

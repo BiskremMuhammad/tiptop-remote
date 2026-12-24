@@ -1,5 +1,6 @@
 package com.tiptopremote.android
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -102,5 +103,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Inside a computer, keys belong to that computer. */
+    @SuppressLint("RestrictedApi")   // lint mistakes the activity's own method for androidx.core's
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = screen?.key(event) == true || super.dispatchKeyEvent(event)
 }

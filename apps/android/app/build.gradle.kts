@@ -23,7 +23,7 @@ android {
         versionName = Regex("""MARKETING_VERSION: "([^"]+)"""").find(repository.resolve("apps/mac/project.yml").readText())!!.groupValues[1]
         versionCode = providers.gradleProperty("tiptop.build").orNull?.toInt() ?: 1
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += Engine.targets.keys }
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // the same as in Engine.targets
         buildConfigField("String", "SERVER", "\"${providers.gradleProperty("tiptop.server").getOrElse("")}\"")
         buildConfigField("String", "GOOGLE_CLIENT", "\"${providers.gradleProperty("tiptop.google.client").getOrElse("")}\"")
     }
@@ -38,7 +38,12 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // The Mac app's pictures of computers, straight from where they are.
     sourceSets["main"].assets.directories += repository.resolve("apps/mac/Resources/Devices").path
-    lint { warningsAsErrors = true; abortOnError = true; disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion") }
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        // New versions are taken on purpose, not because one came out. And there are no fragments here.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "InvalidFragmentVersionForActivityResult")
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 

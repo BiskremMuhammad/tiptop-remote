@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
@@ -149,8 +150,8 @@ fun Question(title: String, note: String, yes: String, cancel: () -> Unit, actio
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.line))
 
 @Composable
-fun SettingRow(title: String, note: String = "", modifier: Modifier = Modifier, control: @Composable () -> Unit = {}) = Row(
-    modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 10.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 10.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f)) {
         Text(title, weight = FontWeight.Medium)
@@ -178,7 +179,7 @@ fun Switch(label: String, on: Boolean, change: (Boolean) -> Unit) {
         Modifier.semantics { contentDescription = label }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).toggleable(on, taps, null, role = Role.Switch, onValueChange = change).wrapContentHeight()
             .size(48.dp, 29.dp).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.text else Color.Transparent, CircleShape).background(track, CircleShape),
         Alignment.CenterStart,
-    ) { Box(Modifier.offset(x = place).size(23.dp).background(Color.White, CircleShape)) }
+    ) { Box(Modifier.offset { IntOffset(place.roundToPx(), 0) }.size(23.dp).background(Color.White, CircleShape)) }
 }
 
 /** A few words side by side; one is chosen. */

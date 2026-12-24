@@ -40,4 +40,4 @@ enum class Icon(private val stroke: Float, private vararg val paths: String) {
 
 /** Without a description: whatever it is on says what it does. */
 @Composable
-fun Icon(icon: Icon, size: Dp, color: Color = Theme.colors.text, modifier: Modifier = Modifier) = Image(icon.vector, null, modifier.size(size), colorFilter = ColorFilter.tint(color))
+fun Icon(icon: Icon, size: Dp, color: Color = Theme.colors.text) = Image(icon.vector, null, Modifier.size(size), colorFilter = ColorFilter.tint(color))

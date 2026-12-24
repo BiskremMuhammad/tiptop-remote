@@ -222,13 +222,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     // MARK: A connected mouse or trackpad
 
     private fun mouse(event: MotionEvent): Boolean {
-        if (Build.VERSION.SDK_INT >= 34 && event.actionMasked != MotionEvent.ACTION_UP) when (event.classification) {
+        if (Build.VERSION.SDK_INT >= 34 && event.actionMasked != MotionEvent.ACTION_UP) {
             // A trackpad says how far the content moves, and how much larger it gets.
-            MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE -> {
+            if (event.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
                 if (event.actionMasked == MotionEvent.ACTION_MOVE) scroll(-sum(event, MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE), -sum(event, MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE))
                 return true
             }
-            MotionEvent.CLASSIFICATION_PINCH -> {
+            if (event.classification == MotionEvent.CLASSIFICATION_PINCH) {
                 if (event.actionMasked == MotionEvent.ACTION_MOVE) {
                     viewport.zoomBy(event.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR), event.middleOfAll())
                     place()

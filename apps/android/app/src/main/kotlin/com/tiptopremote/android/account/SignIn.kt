@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.tiptopremote.android.BuildConfig
@@ -24,6 +25,7 @@ object SignIn {
         try {
             GoogleIdTokenCredential.createFrom(CredentialManager.create(activity).getCredential(activity, request).credential.data).idToken
         } catch (_: GetCredentialCancellationException) { throw CancellationException("The person closed it") }
+        catch (_: NoCredentialException) { throw IllegalStateException("There is no Google account on this device. Add one in its settings, then try again.") }
     }
 
     fun test(name: String) = Account.Provider("test") { nonce -> testIdToken(name, nonce) }
