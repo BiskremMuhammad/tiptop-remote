@@ -220,9 +220,6 @@ impl Inner {
         if log.entries().len() == known {
             return Ok(());
         }
-        if log.device(self.id).is_none() {
-            return Err(Fault::NOT_ON_ACCOUNT);
-        }
         self.change(era, |state| {
             // Someone else here may have been quicker.
             let is_next = (state.log.as_ref()).is_some_and(|now| now.entries().len() == known);

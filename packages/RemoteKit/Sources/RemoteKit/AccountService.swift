@@ -144,11 +144,15 @@ public final class AccountService {
 
     /// Taken without anyone vouching for it only when this is the one device on the list, because then it trusts nobody.
     /// That happens when the answer to the entry that put it there was lost, or its own copy was.
+    /// But whoever knows the list's recovery code could replace it, and if the server made this list up, that is the server.
+    /// So the code changes first. Its owner may never have seen the old one anyway.
     private func takeOwnList(_ account: String) async throws -> Bool {
         let entries = try await server.entries(after: -1)
-        guard let log = try? AccountLog(account: account, entries: entries), log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
+        guard var log = try? AccountLog(account: account, entries: entries), log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
+        let entry = try await log.entry(.recovery, recoveryKey: makeRecoveryCode(), signedBy: viewerKey, reason: "make a new recovery code")
+        try log.append(entry)
+        try await deliver(entry)
         joining = nil
-        unsavedCodes.append(log.recoveryKey)
         adopt(log)
         return true
     }
@@ -169,9 +173,24 @@ public final class AccountService {
     }
 
     /// The person says the other device shows the same code. Without this, a dishonest server could hand us a made-up list.
-    public func codesMatch() {
+    /// Every device on that account will be able to open this one, so it has to be this device's owner.
+    /// Returns false when it didn't come to that, so that they can try again.
+    public func codesMatch() async -> Bool {
+        guard let mine = joining, mine.head != nil else { return false }
+        problem = nil
+        do { try await ownerIsHere(reason: "add this device to your account") } catch {
+            if !Self.isCancel(error) { problem = Self.text(error) }
+            return false
+        }
+        guard joining?.id == mine.id else { return false }
         joining?.agreed = true
         Task { await sync() }
+        return true
+    }
+
+    /// For what needs the owner but no signature of theirs.
+    private func ownerIsHere(reason: String) async throws {
+        _ = try await viewerKey.sign(Data("tiptop present v1".utf8) + Data.random(32), reason: reason)
     }
 
     /// Every other device is lost: the code makes this the only one on the account.
@@ -182,7 +201,7 @@ public final class AccountService {
             let old = joining?.id
             // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
             if try await renew() == .active, try await takeOwnList(account) { return }
-            _ = try await viewerKey.sign(Data("tiptop present v1".utf8) + Data.random(32), reason: "make this your only device")
+            try await ownerIsHere(reason: "make this your only device")
             let head = try await server.head()
             let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
                                                recoveryKey: makeRecoveryCode(), signedBy: code.key)
@@ -512,8 +531,11 @@ public final class AccountService {
         let new = try await authorized { try await server.entries(after: log.entries.count - 1) }
         guard !new.isEmpty, self.log == log else { return }
         // Checked one by one. What was already verified is never replaced.
-        for entry in new { try log.append(entry) }
-        guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.notOnAccount }
+        for entry in new {
+            try log.append(entry)
+            // Even if a later one adds it again. It would know, because it has to ask for that itself.
+            guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.notOnAccount }
+        }
         adopt(log)
     }
 

@@ -13,8 +13,8 @@ use crate::{
     channel::{Receiver, Sender, decode},
     error::{Error, PlatformError},
     message::{
-        Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, VideoAck, VideoConfig,
-        VideoRequest,
+        Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, Text, VideoAck,
+        VideoConfig, VideoRequest,
     },
     peers::{Peer, PeerStore},
     video::{H264, HEVC, Picture, Pictures, VideoSender},
@@ -135,6 +135,13 @@ impl ViewerSession {
         self.post(MessageType::Key, &key);
     }
 
+    /// What an on-screen keyboard typed. Return, Tab, the space bar and shortcuts go through [`key`](Self::key).
+    pub fn type_text(&self, text: &str) {
+        for part in Text::parts(text) {
+            self.post(MessageType::Text, &part);
+        }
+    }
+
     /// Lets go of every key and button. Call it when the app loses focus.
     pub fn release_all(&self) {
         let _ = self.sender.send(MessageType::ReleaseAll, &[]);
@@ -233,6 +240,8 @@ pub trait HostInput: Send {
     fn button(&mut self, button: Button);
     fn scroll(&mut self, scroll: Scroll);
     fn key(&mut self, key: Key);
+    /// Type these characters, whatever this computer's keyboard language is.
+    fn text(&mut self, text: String);
     /// Let go of every held key and button. Also called when the session ends, however it ends.
     fn release_all(&mut self);
     fn clipboard(&mut self, text: String);
@@ -336,6 +345,7 @@ fn apply<P: Send + Sync + 'static>(
         }
         MessageType::Scroll => input.scroll(decode(payload)?),
         MessageType::Key => input.key(decode(payload)?),
+        MessageType::Text => input.text(decode::<Text>(payload)?.plain()),
         MessageType::ReleaseAll => input.release_all(),
         MessageType::Clipboard => {
             let clipboard: Clipboard = decode(payload)?;

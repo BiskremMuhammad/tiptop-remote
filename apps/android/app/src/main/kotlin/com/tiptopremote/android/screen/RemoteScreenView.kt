@@ -332,8 +332,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     override fun onCheckIsTextEditor() = true
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
-        // Nothing typed is learned, corrected or suggested, and passwords are often typed here.
-        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
         return Typing(this) { session.touch(); it(keys) }
     }

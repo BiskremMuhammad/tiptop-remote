@@ -336,17 +336,24 @@ impl AccountLog {
     }
 
     /// For a device that was just added: whether this log goes on from the `head` the approving device showed,
-    /// and adds exactly this record after it. Ask only once the person said the codes match.
+    /// and adds exactly this record after it, for good. Ask only once the person said the codes match.
     pub fn continues(&self, head: &Hash, record: &[u8]) -> bool {
         let Some(start) = self.hashes.iter().position(|hash| hash == head) else {
             return false;
         };
-        let added = |entry: &Entry| {
-            serde_json::from_slice::<Body>(&entry.body)
-                .is_ok_and(|body| body.action == "add" && body.device.as_deref() == Some(record))
-        };
-        self.devices.iter().any(|device| device.bytes == record)
-            && self.entries[start + 1..].iter().any(added)
+        let mut is_added = false;
+        for entry in &self.entries[start + 1..] {
+            let Ok(body) = serde_json::from_slice::<Body>(&entry.body) else {
+                return false;
+            };
+            let adds_it = body.action == "add" && body.device.as_deref() == Some(record);
+            // It was off the list again for a moment. Whoever brought it back isn't who approved it.
+            if is_added && (adds_it || body.action == "recover") {
+                return false;
+            }
+            is_added |= adds_it;
+        }
+        is_added && self.devices.iter().any(|device| device.bytes == record)
     }
 }
 

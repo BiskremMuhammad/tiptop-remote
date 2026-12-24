@@ -17,6 +17,8 @@ use tiptop_engine::*;
 pub struct SoftwareKey {
     key: p256::ecdsa::SigningKey,
     used: AtomicUsize,
+    /// The person dismisses the prompt.
+    pub is_dismissed: AtomicBool,
 }
 
 impl SoftwareKey {
@@ -29,6 +31,7 @@ impl SoftwareKey {
         Arc::new(Self {
             key: p256::ecdsa::SigningKey::from_slice(secret).unwrap(),
             used: AtomicUsize::new(0),
+            is_dismissed: AtomicBool::new(false),
         })
     }
     pub fn public(&self) -> Vec<u8> {
@@ -55,6 +58,9 @@ impl SigningKey for SoftwareKey {
     }
     async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>, PlatformError> {
         self.used.fetch_add(1, Ordering::SeqCst);
+        if self.is_dismissed.load(Ordering::SeqCst) {
+            return Err(PlatformError::Cancelled);
+        }
         Ok(self.signature(&message))
     }
 }
@@ -159,6 +165,7 @@ impl HostInput for Quiet {
     fn button(&mut self, _: message::Button) {}
     fn scroll(&mut self, _: message::Scroll) {}
     fn key(&mut self, _: message::Key) {}
+    fn text(&mut self, _: String) {}
     fn release_all(&mut self) {}
     fn clipboard(&mut self, _: String) {}
 }

@@ -26,7 +26,7 @@
 //! account.start()                                     // pause() and resume() with the app
 //! account.signIn("google", tokens)                    // tokens.ask(nonce) gets an ID token from Google
 //! // state().phase is now Active on the first device. On any other it is Waiting: show its code next to the other device's, then
-//! account.codesMatch()
+//! account.codesMatch()  // suspends, and asks for the biometric
 //! // On a device that is on the account, state().request appears. Then
 //! account.look(request.id)                            // state().request gets a name and a code
 //! account.approve()                                   // after the person compared the codes
@@ -461,6 +461,11 @@ impl Session {
             is_repeat,
             modifiers,
         });
+    }
+
+    /// What an on-screen keyboard typed, in any language. Return, Tab, the space bar and shortcuts go through `key`.
+    pub fn type_text(&self, text: String) {
+        self.inner.type_text(&text);
     }
 
     /// Lets go of every key and button. Call it when the app loses focus.

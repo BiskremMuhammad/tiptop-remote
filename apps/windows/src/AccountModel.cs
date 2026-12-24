@@ -60,7 +60,8 @@ sealed class AccountModel : Observable, AccountEvents
     public Task SignOut() => Do(() => service?.SignOut());
     public Task Delete() => Do(() => service?.DeleteAccount());
     public void Decline() => service?.Decline();
-    public void CodesMatch() => service?.CodesMatch();
+    /// Asks for Windows Hello. False when it didn't come to that, so that they can try again.
+    public Task<bool> CodesMatch() => service?.CodesMatch() ?? Task.FromResult(true);
     public void Cancel() => service?.CancelJoining();
     public void CodeSaved() => service?.RecoveryCodeSaved();
     public void ProblemSeen() => service?.ProblemSeen();

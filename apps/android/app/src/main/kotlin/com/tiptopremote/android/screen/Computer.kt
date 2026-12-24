@@ -26,6 +26,8 @@ interface Computer {
     /** `precise`: in pixels, as from a finger. Otherwise in lines, as from a wheel. */
     fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int)
     fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int)
+    /** What the on-screen keyboard typed, in any language. */
+    fun text(typed: String)
     fun releaseAll()
     fun sendClipboard(text: String)
     fun leave()

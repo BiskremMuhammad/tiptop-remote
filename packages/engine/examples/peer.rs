@@ -201,6 +201,9 @@ async fn show(opened: Opened, count: u32) -> Vec<String> {
         fn key(&mut self, key: Key) {
             self.0.push(format!("{key:?}"));
         }
+        fn text(&mut self, text: String) {
+            self.0.push(format!("typed {text}"));
+        }
         fn release_all(&mut self) {
             self.0.push("ReleaseAll".into());
         }

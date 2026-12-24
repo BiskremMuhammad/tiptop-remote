@@ -2,6 +2,7 @@
 //! what every system does its own way: [`HostPlatform`].
 
 use std::{
+    net::Ipv6Addr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -102,6 +103,20 @@ struct Stranger {
     id: u64,
     address: String,
     task: AbortHandle,
+}
+
+/// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
+fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let network = |address: &str| match address.parse::<Ipv6Addr>() {
+        Ok(ip) if ip.to_ipv4_mapped().is_none() => {
+            format!("{:x?}", &ip.segments()[..4])
+        }
+        _ => address.to_owned(),
+    };
+    let networks: Vec<String> = addresses.map(network).collect();
+    let count = |one: &String| networks.iter().filter(|other| *other == one).count();
+    let most = networks.iter().map(count).max()?;
+    networks.iter().position(|one| count(one) == most)
 }
 
 struct Viewer {
@@ -217,13 +232,22 @@ impl Hosting {
     }
 
     pub fn close_pairing(&self) {
-        self.answer(PairingAnswer::Closed);
+        self.settle(None, PairingAnswer::Closed);
     }
 
-    /// Answers `request`. Make sure that the owner is there before allowing it: it gives that device lasting access.
-    pub fn answer(&self, answer: PairingAnswer) {
+    /// Answers the `request` with this code. If that one is gone, nothing happens, because someone else may be asking by now.
+    /// Make sure that the owner is there before allowing it: it gives that device lasting access.
+    pub fn answer(&self, code: &str, answer: PairingAnswer) {
+        self.settle(Some(code), answer);
+    }
+
+    fn settle(&self, code: Option<&str>, answer: PairingAnswer) {
         {
             let mut state = self.0.lock();
+            let now = state.asked.as_ref().map(|asked| asked.code.as_str());
+            if code.is_some() && code != now {
+                return;
+            }
             state.pairing_ends = None;
             if let Some(asked) = state.asked.take() {
                 let _ = asked.answer.send(answer);
@@ -327,8 +351,10 @@ impl Inner {
         let same = |stranger: &Stranger| stranger.address == address;
         let too_many = if state.strangers.iter().filter(|one| same(one)).count() >= STRANGERS.0 {
             state.strangers.iter().position(same)
+        } else if state.strangers.len() >= STRANGERS.1 {
+            crowd(state.strangers.iter().map(|one| one.address.as_str()))
         } else {
-            (state.strangers.len() >= STRANGERS.1).then_some(0)
+            None
         };
         if let Some(oldest) = too_many {
             state.strangers.remove(oldest).task.abort();

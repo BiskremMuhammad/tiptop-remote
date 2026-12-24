@@ -90,6 +90,7 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 35 key | viewer | `usage` (USB HID page 7), `down`, `isRepeat`, `modifiers` |
 | 36 releaseAll | viewer | empty. Release every held key and button |
 | 37 clipboard | both | `text`, at most 1,000,000 bytes. Never sent for items marked concealed by password managers |
+| 38 text | viewer | `text`, at most 4,096 bytes. The host types exactly these characters, whatever its own keyboard language is. See below |
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 | 64 filesCopied | host | `id`, `count`, `name` (of the first). Files were copied on the host. `count` 0: no longer |
 | 65 fileRequest | viewer | `id` from the last filesCopied. The host answers with a fileOffer of exactly those files |
@@ -99,6 +100,8 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 69 fileStop | both | `id`, `reason`: `cancelled`, `noSpace`, `changed`, `isApp`, `tooMany` or `failed`. An unknown one counts as `failed` |
 
 `modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
+
+**Keys and text.** A `key` is a place on the keyboard: what it types depends on the keyboard language of the host. That is right for a connected keyboard and for shortcuts. An on-screen keyboard has no places, only characters, and may write Arabic, é or emoji. So it sends `text`, and nothing is held down meanwhile. Return, Tab, the space bar, delete, and everything typed while Ctrl, Alt or Command is held still go as `key`. The host leaves out control characters and, on a Mac, U+F700 to U+F8FF, which mean function keys there. Hosts up to 0.26.1223 ignore `text`.
 
 **Choosing the codec.** Every host can make `h264` and every viewer can show it. `hevc` looks better at the same size, so a host sends it unless told otherwise. A viewer that can't show `hevc`, such as a Windows PC without Microsoft's HEVC extension, sends `videoRequest` as its first message after opening. The host then uses the first codec on the list that it can make, starting with a new videoConfig and a keyframe, and ends the session if there is none. Pictures sent before that are still `hevc`: the viewer confirms them without showing them. Hosts up to 0.26.1223 ignore the message and keep sending `hevc`, so a viewer that still gets it after 5 seconds says that Tiptop on that computer needs an update.
 

@@ -132,6 +132,17 @@ final class TiptopUITests: XCTestCase {
         picture("list")
     }
 
+    /// Another keyboard than the English one, and what it types goes as it is. The test computer writes it down.
+    func testArabicKeyboard() throws {
+        app.launchArguments = ["-AppleKeyboards", "(\"ar@sw=Arabic\")", "-AppleKeyboardsExpanded", "1"]
+        try openTestComputer()
+        press("Keyboard")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        XCTAssert(app.keys["م"].waitForExistence(timeout: 10))
+        for letter in ["م", "ر", "ح", "ب", "ا"] { app.keys[letter].tap() }
+        picture("arabic")
+    }
+
     private func openTestComputer() throws {
         guard let port = ProcessInfo.processInfo.environment["TIPTOP_HOST"] else { throw XCTSkip("needs TIPTOP_HOST") }
         start(["TIPTOP_DEMO": "1", "TIPTOP_HOST": port])

@@ -321,15 +321,26 @@ fn random() -> Result<Zeroizing<[u8; 32]>> {
 // MARK: The keys
 
 /// Signs unattended. Also this PC's host key.
-pub struct DeviceKey {
+pub struct DeviceKey(Arc<Stored>);
+
+struct Stored {
     provider: PCWSTR,
     name: HSTRING,
     public: Vec<u8>,
 }
 
 // The names are constants.
-unsafe impl Send for DeviceKey {}
-unsafe impl Sync for DeviceKey {}
+unsafe impl Send for Stored {}
+unsafe impl Sync for Stored {}
+
+impl Stored {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>> {
+        Provider::open(self.provider)?
+            .key(&self.name)?
+            .ok_or(failed_because("This PC's key is gone"))?
+            .sign(message)
+    }
+}
 
 impl DeviceKey {
     pub fn open(name: &str) -> Result<Self> {
@@ -348,26 +359,26 @@ impl DeviceKey {
                 0,
             )?,
         };
-        Ok(Self {
+        Ok(Self(Arc::new(Stored {
             provider,
             public: key.public()?,
             name,
-        })
+        })))
     }
 }
 
 #[async_trait::async_trait]
 impl SigningKey for DeviceKey {
     fn public_key(&self) -> Result<Vec<u8>> {
-        Ok(self.public.clone())
+        Ok(self.0.public.clone())
     }
 
     async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>> {
-        // A few milliseconds.
-        Provider::open(self.provider)?
-            .key(&self.name)?
-            .ok_or(failed_because("This PC's key is gone"))?
-            .sign(&message)
+        // The chip is slow, and strangers can make it work. That mustn't hold up the picture.
+        let own = self.0.clone();
+        tokio::task::spawn_blocking(move || own.sign(&message))
+            .await
+            .map_err(|error| failed_because(&error.to_string()))?
     }
 }
 
@@ -523,6 +534,7 @@ impl SigningKey for ViewerKey {
             SignReason::AddDevice { device } => format!("Add {device} to your account"),
             SignReason::RemoveDevice { device } => format!("Remove {device} from your account"),
             SignReason::NewRecoveryCode => "Make a new recovery code".into(),
+            SignReason::Join => "Add this PC to your account".into(),
             SignReason::Recover => "Make this your only device".into(),
             SignReason::DeleteAccount => "Delete your account".into(),
             SignReason::Unattended => {

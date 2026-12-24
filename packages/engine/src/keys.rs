@@ -21,6 +21,8 @@ pub enum SignReason {
     RemoveDevice { device: String },
     /// "Make a new recovery code"
     NewRecoveryCode,
+    /// "Add this device to your account"
+    Join,
     /// "Make this your only device"
     Recover,
     /// "Delete your account"

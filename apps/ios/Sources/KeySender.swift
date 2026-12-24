@@ -69,7 +69,18 @@ final class KeySender {
         letGo()
     }
 
-    func type(_ text: String) { for character in text { if let key = TypedKeys.key(for: character) { tap(key.usage, shift: key.shift) } } }
+    /// Characters go as they are, so the computer's keyboard language doesn't matter. Shortcuts, Return, Tab and the space bar are keys.
+    func type(_ text: String) {
+        IdleClose.touched()
+        let isShortcut = !modifiers.isDisjoint(with: [.control, .option, .command])
+        var plain = ""
+        func send() { for part in Typed.parts(plain) { try? channel.send(.text, json: part) }; plain = "" }
+        for character in text {
+            if let key = TypedKeys.key(for: character), isShortcut || character.isWhitespace { send(); tap(key.usage, shift: key.shift) }
+            else if !isShortcut { plain.append(character) }
+        }
+        send()
+    }
 
     /// ⌘V, after the text itself was sent.
     func paste() {

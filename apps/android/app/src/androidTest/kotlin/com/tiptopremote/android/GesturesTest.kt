@@ -36,6 +36,7 @@ class GesturesTest {
         override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) { heard += "$button ${if (down) "down" else "up"} %.2f %.2f x$clicks".format(at.x, at.y) }
         override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) { heard += "scroll %.0f %.0f %s".format(dx + 0f, dy + 0f, if (precise) "pixels" else "lines") }
         override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { heard += "key ${usage.toString(16)} ${if (down) "down" else "up"}" }
+        override fun text(typed: String) { heard += "text $typed" }
         override fun releaseAll() {}
         override fun sendClipboard(text: String) {}
         override fun leave() {}

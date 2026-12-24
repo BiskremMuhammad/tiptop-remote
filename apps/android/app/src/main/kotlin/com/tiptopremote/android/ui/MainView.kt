@@ -52,7 +52,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
     var uncovered by remember { mutableStateOf(false) }
     val session = viewer.session
 
-    val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || (account?.phase as? Account.Phase.Waiting)?.code != null
+    // The recovery code is typed while waiting.
+    val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
     /** A card is in front of everything. */
     val asks = viewer.codeCheck != null || removing != null || (account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||

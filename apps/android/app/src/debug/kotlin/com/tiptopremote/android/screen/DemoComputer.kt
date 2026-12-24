@@ -52,6 +52,7 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
     override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) { pointer = at; isDown = down; log("button $button ${if (down) "down" else "up"} at ${at.x},${at.y} clicks $clicks modifiers $modifiers") }
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = log("scroll $dx,$dy precise $precise modifiers $modifiers")
     override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = log("key ${usage.toString(16)} ${if (isRepeat) "repeat" else if (down) "down" else "up"} modifiers $modifiers")
+    override fun text(typed: String) = log("text $typed")
     override fun releaseAll() = log("release all")
     override fun sendClipboard(text: String) = log("clipboard of ${text.length}")
     override fun leave() { surface = null }

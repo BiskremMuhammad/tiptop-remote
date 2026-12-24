@@ -6,7 +6,7 @@ public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
     case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
     case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20
-    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37
+    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
 }
@@ -104,6 +104,34 @@ public struct Key: Codable, Sendable {
     public var usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers
     public init(usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers) {
         self.usage = usage; self.down = down; self.isRepeat = isRepeat; self.modifiers = modifiers
+    }
+}
+
+/// What an on-screen keyboard typed: characters, not keys, so the host's keyboard language doesn't matter.
+public struct Typed: Codable, Sendable, Equatable {
+    public static let limit = 4096
+    public var text: String
+    public init(text: String) { self.text = text }
+
+    /// As many messages as it takes, without cutting a character in two.
+    public static func parts(_ text: String) -> [Typed] {
+        var parts: [Typed] = [], part = "", size = 0
+        for character in text {
+            let bytes = character.utf8.count
+            guard bytes <= limit else { continue }
+            if size + bytes > limit { parts.append(Typed(text: part)); part = ""; size = 0 }
+            part.append(character)
+            size += bytes
+        }
+        return part.isEmpty ? parts : parts + [Typed(text: part)]
+    }
+
+    /// What may be typed of it: nothing that would act as a key.
+    public var characters: [Character] {
+        guard text.utf8.count <= Self.limit else { return [] }
+        var plain = String.UnicodeScalarView()
+        plain.append(contentsOf: text.unicodeScalars.filter { $0.properties.generalCategory != .control && !(0xF700...0xF8FF).contains($0.value) })
+        return Array(String(plain))
     }
 }
 

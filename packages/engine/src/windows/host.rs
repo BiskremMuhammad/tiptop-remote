@@ -116,13 +116,14 @@ impl Host {
         self.0.close_pairing();
     }
 
-    /// Ask for Windows Hello before `allow`: adding a device gives it lasting access.
-    pub fn answer_request(&self, allow: bool) {
-        self.0.answer(if allow {
+    /// `code` is the one the person compared. Ask for Windows Hello before `allow`: adding a device gives it lasting access.
+    pub fn answer_request(&self, code: String, allow: bool) {
+        let answer = if allow {
             PairingAnswer::Allow
         } else {
             PairingAnswer::Decline
-        });
+        };
+        self.0.answer(&code, answer);
     }
 
     /// If it is viewing this PC right now, that ends too.
@@ -307,8 +308,9 @@ mod tests {
             while host.state().request.is_none() {
                 news.recv_timeout(Duration::from_secs(10)).unwrap();
             }
-            assert_eq!(host.state().request.unwrap().device, "Laptop");
-            host.answer_request(true);
+            let request = host.state().request.unwrap();
+            assert_eq!(request.device, "Laptop");
+            host.answer_request(request.code, true);
             pairing.join().unwrap().unwrap()
         });
         assert!(!host.state().is_pairing);

@@ -82,8 +82,9 @@ impl Computer {
         self.hosting.open_pairing();
         let allow = async {
             until("it asks", || self.hosting.state().request.is_some()).await;
-            assert_eq!(self.hosting.state().request.unwrap().0, viewer.name);
-            self.hosting.answer(PairingAnswer::Allow);
+            let (name, code) = self.hosting.state().request.unwrap();
+            assert_eq!(name, viewer.name);
+            self.hosting.answer(&code, PairingAnswer::Allow);
         };
         let (session, ()) = tokio::join!(self.is_open(viewer), allow);
         session.unwrap()
@@ -201,6 +202,22 @@ async fn strangers_cant_lock_the_owner_out() {
     }
     assert!(is_sent_away(&mut idle[0]).await);
     assert!(!is_sent_away(&mut idle[1]).await && !is_sent_away(&mut idle[16]).await);
+
+    // One machine with many addresses only gets in its own way.
+    let office = Computer::new();
+    let mut idle: Vec<DuplexStream> = vec![];
+    for number in 0..18 {
+        let (near, far) = duplex(4096);
+        let address = match number {
+            0 => "192.168.1.20".into(),
+            1 => "::ffff:192.168.1.21".into(),
+            _ => format!("2001:db8::{number:x}"),
+        };
+        office.hosting.welcome(far, address);
+        idle.push(near);
+    }
+    assert!(!is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[1]).await);
+    assert!(is_sent_away(&mut idle[2]).await && is_sent_away(&mut idle[3]).await);
     office.hosting.stop();
     for stream in &mut idle {
         assert!(is_sent_away(stream).await);
@@ -217,15 +234,19 @@ async fn a_question_goes_away_with_whoever_asked() {
     office.hosting.open_pairing();
     let laptop = device("Laptop");
     let asking = timeout(Duration::from_secs(2), office.is_open(&laptop));
-    let watch = until("it asks", || office.hosting.state().request.is_some());
-    let (gave_up, ()) = tokio::join!(asking, watch);
+    let watch = async {
+        until("it asks", || office.hosting.state().request.is_some()).await;
+        office.hosting.state().request
+    };
+    let (gave_up, compared) = tokio::join!(asking, watch);
     assert!(gave_up.is_err());
     until("it is gone", || office.hosting.state().request.is_none()).await;
     // A late answer is nobody's.
-    office.hosting.answer(PairingAnswer::Allow);
+    office
+        .hosting
+        .answer(&compared.unwrap().1, PairingAnswer::Allow);
     assert!(office.devices.all().is_empty());
 
-    office.hosting.open_pairing();
     let (laptop, phone) = (device("Laptop"), device("Phone"));
     let one = async { office.is_open(&laptop).await.err() };
     let other = async {
@@ -237,7 +258,10 @@ async fn a_question_goes_away_with_whoever_asked() {
         let refused = office.is_open(&phone).await.err();
         let reason = DenialReason::PairingClosed;
         assert_eq!(refused, Some(Error::Denied { reason }));
-        office.hosting.answer(PairingAnswer::Decline);
+        // Nor under its code: whoever was compared a moment ago isn't this one.
+        office.hosting.answer("000000", PairingAnswer::Allow);
+        let (_, code) = office.hosting.state().request.unwrap();
+        office.hosting.answer(&code, PairingAnswer::Decline);
     };
     let (declined, ()) = tokio::join!(one, other);
     let reason = DenialReason::Declined;

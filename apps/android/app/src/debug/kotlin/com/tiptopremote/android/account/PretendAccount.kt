@@ -42,7 +42,7 @@ class PretendAccount(scene: Scene) : Account {
     }
 
     override suspend fun signIn(provider: Account.Provider) { phase = Phase.Working; delay(1200); phase = Phase.Waiting(null); delay(3000); if (phase is Phase.Waiting) phase = Phase.Waiting(CODE) }
-    override fun codesMatch() {}
+    override suspend fun codesMatch() = true
     override fun cancelJoining() { phase = Phase.SignedOut }
     override fun isRecoveryCode(typed: String) = typed.count(Char::isLetterOrDigit) == 25
     override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; devices = devices.take(1); recoveryCode = RECOVERY }

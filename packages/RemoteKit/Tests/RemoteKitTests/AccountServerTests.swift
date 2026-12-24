@@ -1,12 +1,15 @@
 import Foundation
 import Network
 import os
+import SQLite3
 import Testing
 @testable import RemoteKit
 
 /// The app's account code against the real server. Start one and name it:
 /// TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --filter AccountServerTests
 private let testServer = ProcessInfo.processInfo.environment["TIPTOP_TEST_SERVER"].flatMap(URL.init)
+/// The server's own file, for the tests in which it is dishonest: TIPTOP_TEST_DATABASE.
+private let testDatabase = ProcessInfo.processInfo.environment["TIPTOP_TEST_DATABASE"]
 
 @MainActor @Suite(.enabled(if: testServer != nil), .timeLimit(.minutes(2)))
 struct AccountServerTests {
@@ -32,6 +35,27 @@ struct AccountServerTests {
             account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             wire()
             account.start()
+        }
+        /// Everything but its keys is gone.
+        func wipe() throws {
+            account.pause()
+            try FileManager.default.removeItem(at: file)
+            try restart()
+        }
+        /// The list it has verified and kept.
+        var list: AccountLog {
+            get throws {
+                struct Saved: Decodable { var account: String; var entries: [AccountEntry] }
+                let saved: Saved = try Data(contentsOf: file).decoded()
+                return try AccountLog(account: saved.account, entries: saved.entries)
+            }
+        }
+        /// As it stands on the list.
+        var record: Data {
+            get throws {
+                let records = try list.entries.compactMap { $0.body.readStrictly(as: AccountEntry.Body.self)?.device }
+                return try #require(records.last { (try? DeviceRecord.read($0))?.id == id })
+            }
         }
         private func wire() {
             account.trust = { [hosts, trusted] records in
@@ -76,7 +100,9 @@ struct AccountServerTests {
         // Approved there, but the person here hasn't said the codes match, so this device believes nothing yet.
         try await Task.sleep(for: .milliseconds(300))
         #expect(new.account.phase != .active && new.hosts.all.isEmpty)
-        new.account.codesMatch()
+        // Whoever says so has to be the owner of this device: everyone on that account will be able to open it.
+        let asked = new.viewerKey.used.value
+        #expect(await new.account.codesMatch() && new.viewerKey.used.value == asked + 1)
         try await until("the new device is on the account") { new.account.phase == .active }
     }
 
@@ -223,10 +249,7 @@ struct AccountServerTests {
         await mac.account.signIn(SignIn.test(name: person))
         try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
         #expect(mac.account.devices.map(\.name) == ["Studio"])
-        #expect(mac.account.needsRecoveryCode && mac.account.recoveryCode == nil, "The code was never on screen")
-        try mac.restart()
-        #expect(mac.account.needsRecoveryCode)
-        await mac.account.newRecoveryCode()
+        // The first code was never on screen, so this is another one.
         let code = try #require(mac.account.recoveryCode)
         #expect(!mac.account.needsRecoveryCode)
         // Closing the app while the code is on screen isn't saving it.
@@ -302,6 +325,66 @@ struct AccountServerTests {
         try await until("the question goes away") { first.account.request == nil }
     }
 
+    /// It knows everything about a device from its sign-in, except its keys. So it can make up a list with only that device left
+    /// on it, and keep the recovery code.
+    @Test(.enabled(if: testDatabase != nil)) func aDishonestServerCantAddItsOwnDevice() async throws {
+        let (mac, _) = try await first("Studio"), record = try mac.record
+        func invented() throws -> (viewer: SoftwareKey, device: SoftwareKey, record: Data) {
+            let viewer = SoftwareKey(), device = SoftwareKey()
+            return (viewer, device, try JSONEncoder().encode(DeviceRecord(viewerKey: viewer.publicKey, deviceKey: device.publicKey, name: "Studio 2", platform: .mac)))
+        }
+        let bait = try invented(), thief = try invented(), kept = RecoveryCode()
+        var log = AccountLog(account: try mac.list.account)
+        try log.append(await log.entry(.start, device: bait.record, recoveryKey: kept.key.publicKey, signedBy: bait.viewer))
+        try log.append(await log.entry(.add, device: record, signedBy: bait.viewer))
+        try log.append(await log.entry(.remove, deviceID: Peer.id(of: bait.device.publicKey), signedBy: bait.viewer))
+        try show(log)
+
+        // The owner signs in again, and the server hands out that list.
+        try mac.wipe()
+        let asked = mac.viewerKey.used.value
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        #expect(mac.account.devices.map(\.name) == ["Studio"] && mac.account.recoveryCode != nil && mac.viewerKey.used.value == asked + 1)
+
+        // Now it uses the code it kept, and puts the Mac back beside its own device.
+        let own = try mac.list, recover = try await own.entry(.recover, device: thief.record, recoveryKey: RecoveryCode().key.publicKey, signedBy: kept.key)
+        #expect(throws: AccountError.self) { var log = own; try log.append(recover) }
+        try log.append(await log.entry(.recover, device: thief.record, recoveryKey: RecoveryCode().key.publicKey, signedBy: kept.key))
+        try log.append(await log.entry(.add, device: record, signedBy: thief.viewer))
+        try show(log)
+        try mac.restart()
+        try await until("it notices") { mac.account.problem == AccountError.untrustedList.localizedDescription }
+        #expect(mac.account.devices.map(\.name) == ["Studio"] && mac.trusted.all.isEmpty && mac.hosts.all.isEmpty)
+    }
+
+    /// Being taken off ends the account here, whatever comes after it.
+    @Test(.enabled(if: testDatabase != nil)) func aDeviceComesBackOnlyWhenItsOwnPersonAsks() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        laptop.account.pause()
+        var log = try laptop.list
+        let record = try laptop.record
+        try log.append(await log.entry(.remove, deviceID: laptop.id, signedBy: mac.viewerKey))
+        try log.append(await log.entry(.add, device: record, signedBy: mac.viewerKey))
+        try show(log)
+        laptop.account.resume()
+        try await until("it is out") { laptop.account.phase == .signedOut && laptop.trusted.all.isEmpty && laptop.hosts.all.isEmpty }
+    }
+
+    /// From now on the server has this list for the account, whatever it was before.
+    private func show(_ log: AccountLog) throws {
+        func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+        var sql = "BEGIN; DELETE FROM entries WHERE account = X'\(log.account)';"
+        for (number, entry) in log.entries.enumerated() {
+            sql += "INSERT INTO entries VALUES (X'\(log.account)', \(number), X'\(hex(entry.body))', X'\(hex(entry.signer))', X'\(hex(entry.signature))');"
+        }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open(testDatabase, &database) == SQLITE_OK)
+        sqlite3_busy_timeout(database, 5000)
+        try #require(sqlite3_exec(database, sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
+    }
 }
 
 /// Passes everything on to the server, but can lose its answers to changes of the list.

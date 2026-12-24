@@ -106,13 +106,20 @@ private struct WaitingCard: View {
     let code: String?
     let recover: () -> Void
     @State private var matched = false
+    /// For the owner's biometric.
+    @State private var asking = false
 
     var body: some View {
         Group {
             if let code, !matched {
                 Card("Does your other device show this code?") {
+                    Problem(text: account.problem)
                     CodeText(code: code)
-                    Button("Yes, they match") { matched = true; account.codesMatch() }.buttonStyle(MainButton())
+                    Button("Yes, they match") {
+                        asking = true
+                        Task { matched = await account.codesMatch(); asking = false }
+                    }
+                    .buttonStyle(MainButton()).disabled(asking)
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else {

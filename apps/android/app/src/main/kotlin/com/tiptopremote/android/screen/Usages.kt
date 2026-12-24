@@ -67,8 +67,8 @@ object Usages {
 }
 
 /**
- * Which key types a character, for on-screen keyboards, which give text instead of keys. As on a US keyboard, because the computer
- * reads keys by their place. Characters it doesn't have, such as é, have no key. The same as `TypedKeys` in RemoteKit.
+ * Which key types a character on a US keyboard, for shortcuts from an on-screen keyboard, which gives text instead of keys. Characters
+ * it doesn't have, such as é, have no key. The same as `TypedKeys` in RemoteKit.
  */
 object TypedKeys {
     data class Key(val usage: Int, val shift: Boolean)

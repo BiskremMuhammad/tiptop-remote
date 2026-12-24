@@ -283,8 +283,11 @@ impl AccountService {
     }
 
     /// Runs it to the end, even when nobody waits for the answer any more: half a sign-in helps no one.
-    async fn finish(&self, work: impl Future<Output = ()> + Send + 'static) {
-        let _ = self.0.runtime.spawn(work).await;
+    async fn finish<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> Option<T> {
+        self.0.runtime.spawn(work).await.ok()
     }
 }
 
@@ -343,15 +346,18 @@ impl AccountService {
     }
 
     /// The person says the other device shows the same code. Without this, a dishonest server could hand us a made-up list.
-    pub fn codes_match(&self) {
-        let mut state = self.0.lock();
-        // Only once there was a code to compare.
-        if let Some(joining) = &mut state.joining
-            && joining.head.is_some()
-        {
-            joining.agreed = true;
-            self.0.wake.notify_one();
-        }
+    /// Asks for the biometric. Returns false when it didn't come to that, so that they can try again.
+    pub async fn codes_match(&self) -> bool {
+        let inner = self.0.clone();
+        let work = async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.codes_match(era).await;
+            let has_agreed = matches!(result, Ok(true));
+            inner.report(era, result.map(|_| ()));
+            has_agreed
+        };
+        self.finish(work).await.unwrap_or(false)
     }
 
     /// Every other device is lost: the code makes this the only one on the account. Asks for the biometric.

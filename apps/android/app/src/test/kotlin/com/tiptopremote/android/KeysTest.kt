@@ -23,15 +23,25 @@ class KeysTest {
         override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) {}
         override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) {}
         override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) { sent += "${usage.toString(16)}${if (isRepeat) "*" else if (down) "+" else "-"}$modifiers" }
+        override fun text(typed: String) { sent += "“$typed”" }
         override fun releaseAll() { sent += "all" }
         override fun sendClipboard(text: String) {}
         override fun leave() {}
     }) { altIsCommand }
     private fun sent(vararg expected: String) { assertEquals(expected.toList(), sent); sent.clear() }
 
-    @Test fun `typed text becomes the keys of a US keyboard`() {
-        keys.type("aB?é")
-        sent("4+0", "4-0", "e1+1", "5+1", "5-1", "e1-0", "e1+1", "38+1", "38-1", "e1-0")
+    @Test fun `typed text goes as it is, in every language`() {
+        keys.type("aB?é مرحبا 👩‍👩‍👧\n")
+        sent("“aB?é”", "2c+0", "2c-0", "“مرحبا”", "2c+0", "2c-0", "“👩‍👩‍👧”", "28+0", "28-0")
+    }
+
+    @Test fun `a shortcut is keys`() {
+        keys.toggle(Usages.COMMAND)
+        keys.type("C")
+        sent("e3+8", "e1+9", "6+9", "6-9", "e1-8", "e3-0")
+        // There is no key for this one, and typing it while Command is held would mean something else.
+        keys.toggle(Usages.COMMAND); keys.type("é"); keys.toggle(Usages.COMMAND)
+        sent("e3+8", "e3-0")
         assertEquals(TypedKeys.key('\''), TypedKeys.key('\u2019'))
         assertNull(TypedKeys.key('é'))
         for (character in ' '..'~') assertTrue("$character", TypedKeys.key(character) != null)
@@ -73,5 +83,7 @@ class KeysTest {
         assertEquals(0 to "o", Typing.difference("hell", "hello"))
         assertEquals(2 to "p", Typing.difference("hello", "help"))
         assertEquals(3 to "", Typing.difference("abc", ""))
+        assertEquals(1 to "🙂", Typing.difference("a🙃", "a🙂"))
+        assertEquals(1 to "ى", Typing.difference("علي", "على"))
     }
 }

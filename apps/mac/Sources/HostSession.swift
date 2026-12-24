@@ -46,6 +46,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 case .button: input.press(try decode(payload))
                 case .scroll: input.scroll(try decode(payload))
                 case .key: input.key(try decode(payload))
+                case .text: input.type(try decode(payload))
                 case .releaseAll: input.releaseAll()
                 case .clipboard: await clipboard.receive(try decode(payload))
                 case .ping: try channel.send(.pong, payload)

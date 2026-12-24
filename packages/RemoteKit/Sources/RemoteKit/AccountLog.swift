@@ -148,10 +148,18 @@ public struct AccountLog: Sendable, Equatable {
 
     // MARK: Joining
 
-    /// Whether this list goes on from the one the approving device showed, and adds exactly this device after it.
+    /// Whether this list goes on from the one the approving device showed, and adds exactly this device after it, for good.
     func continues(from head: Data, adding record: Data) -> Bool {
         guard let start = hashes.firstIndex(of: head), let device = try? DeviceRecord.read(record), devices.contains(device) else { return false }
-        return entries[(start + 1)...].contains { $0.body.readStrictly(as: AccountEntry.Body.self)?.device == record }
+        var isAdded = false
+        for entry in entries[(start + 1)...] {
+            guard let body: AccountEntry.Body = entry.body.readStrictly() else { return false }
+            let addsIt = body.action == Action.add.rawValue && body.device == record
+            // It was off the list again for a moment. Whoever brought it back isn't who approved it.
+            if isAdded, addsIt || body.action == Action.recover.rawValue { return false }
+            isAdded = isAdded || addsIt
+        }
+        return isAdded
     }
 }
 

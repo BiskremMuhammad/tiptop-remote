@@ -25,6 +25,7 @@ message_types! {
     PinRequest = 7, PinChallenge = 8, PinProof = 9, PinWrong = 10,
     VideoConfig = 16, VideoFrame = 17, VideoAck = 18, KeyframeRequest = 19, VideoRequest = 20,
     Pointer = 32, Button = 33, Scroll = 34, Key = 35, ReleaseAll = 36, Clipboard = 37,
+    Text = 38,
     Ping = 48, Pong = 49,
 }
 
@@ -180,6 +181,34 @@ pub struct Key {
     pub modifiers: u8,
 }
 
+/// What an on-screen keyboard typed: characters, not keys, so the host's keyboard language doesn't matter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Text {
+    pub text: String,
+}
+
+impl Text {
+    pub const LIMIT: usize = 4096;
+
+    /// As many messages as it takes.
+    pub fn parts(mut text: &str) -> impl Iterator<Item = Self> {
+        std::iter::from_fn(move || {
+            let (part, rest) = text.split_at(text.floor_char_boundary(Self::LIMIT));
+            text = rest;
+            (!part.is_empty()).then(|| Self { text: part.into() })
+        })
+    }
+
+    /// What may be typed of it: nothing that would act as a key.
+    pub fn plain(&self) -> String {
+        let fits = self.text.len() <= Self::LIMIT;
+        let characters = self.text.chars().filter(|character| {
+            fits && !character.is_control() && !('\u{F700}'..='\u{F8FF}').contains(character)
+        });
+        characters.collect()
+    }
+}
+
 pub mod modifier {
     pub const SHIFT: u8 = 1;
     pub const CONTROL: u8 = 2;
@@ -196,4 +225,26 @@ pub struct Clipboard {
 
 impl Clipboard {
     pub const LIMIT: usize = 1_000_000;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Text;
+
+    #[test]
+    fn long_text_goes_in_parts_and_arrives_whole() {
+        let long = "سلام 🙂 é ".repeat(700);
+        let parts: Vec<Text> = Text::parts(&long).collect();
+        assert!(parts.len() > 2 && parts.iter().all(|part| part.text.len() <= Text::LIMIT));
+        assert_eq!(parts.iter().map(Text::plain).collect::<String>(), long);
+        assert_eq!(Text::parts("").count(), 0);
+    }
+
+    #[test]
+    fn what_acts_as_a_key_is_not_text() {
+        let text = "a\r\n\t\u{8}\u{1B}\u{7F}\u{F700}\u{F8FF}b".to_owned();
+        assert_eq!(Text { text }.plain(), "ab");
+        let text = "x".repeat(Text::LIMIT + 1);
+        assert_eq!(Text { text }.plain(), "");
+    }
 }

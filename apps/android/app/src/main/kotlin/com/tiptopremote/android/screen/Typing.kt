@@ -3,6 +3,7 @@ package com.tiptopremote.android.screen
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import java.text.BreakIterator
 
 /**
  * What the on-screen keyboard talks to. There is no text here: letters go straight to the other computer. Keyboards that keep changing
@@ -47,7 +48,13 @@ class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : Base
         /** How many letters to take back, and what to type then. */
         fun difference(old: String, new: String): Pair<Int, String> {
             val same = old.commonPrefixWith(new).length
-            return old.length - same to new.substring(same)
+            return count(old.substring(same)) to new.substring(same)
+        }
+
+        /** How often the delete key has to be pressed: an emoji made of many parts is one. */
+        private fun count(text: String): Int {
+            val borders = BreakIterator.getCharacterInstance().apply { setText(text) }
+            return generateSequence { borders.next().takeIf { it != BreakIterator.DONE } }.count()
         }
     }
 }

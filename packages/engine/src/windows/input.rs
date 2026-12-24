@@ -139,6 +139,27 @@ impl HostInput for Injector {
         }
     }
 
+    fn text(&mut self, text: String) {
+        let mut events = Vec::new();
+        for unit in text.encode_utf16() {
+            for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                events.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wScan: unit,
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                });
+            }
+        }
+        if !events.is_empty() {
+            (self.post)(&events);
+        }
+    }
+
     fn release_all(&mut self) {
         let keys = std::mem::take(&mut self.keys);
         let buttons = std::mem::take(&mut self.buttons);
@@ -313,6 +334,17 @@ mod tests {
         injector.release_all();
         injector.key(press(0x04, false, 0));
         assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn text_is_typed_as_it_is() {
+        let (mut injector, seen) = watched();
+        injector.text("ب🙂".into());
+        let units = [0x628, 0xD83D, 0xDE42];
+        assert_eq!(
+            *seen.lock().unwrap(),
+            units.map(|unit| [unit, -unit]).concat()
+        );
     }
 
     #[test]

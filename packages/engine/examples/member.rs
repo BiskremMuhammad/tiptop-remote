@@ -117,7 +117,9 @@ async fn main() {
                 }
             }
             "approve" => account.approve().await,
-            "codesMatch" => account.codes_match(),
+            "codesMatch" => {
+                account.codes_match().await;
+            }
             "turnOn" => hosting.start(0),
             "open" => {
                 let host = tiptop.hosts().remove(0);

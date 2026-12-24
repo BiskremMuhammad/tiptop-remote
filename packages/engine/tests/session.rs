@@ -171,6 +171,9 @@ impl HostInput for Inputs {
     fn key(&mut self, key: Key) {
         self.0.lock().unwrap().push(format!("{key:?}"));
     }
+    fn text(&mut self, text: String) {
+        self.0.lock().unwrap().push(format!("typed {text}"));
+    }
     fn release_all(&mut self) {
         self.0.lock().unwrap().push("release all".into());
     }
@@ -258,10 +261,12 @@ async fn a_whole_session() {
         is_repeat: false,
         modifiers: modifier::COMMAND,
     });
+    // The last ones would act as Escape, and as an arrow key on a Mac.
+    viewer.type_text("é مرحبا 👩‍👩‍👧\u{1B}\u{F700}");
     viewer.release_all();
     assert!(viewer.send_clipboard("héllo".into()));
     assert!(!viewer.send_clipboard(String::new()) && !viewer.send_clipboard("x".repeat(1_000_001)));
-    until(|| typed.lock().unwrap().len() == 6).await;
+    until(|| typed.lock().unwrap().len() == 7).await;
     assert_eq!(
         *typed.lock().unwrap(),
         [
@@ -269,6 +274,7 @@ async fn a_whole_session() {
             "Button { x: 1.0, y: 0.5, button: 1, down: true, clicks: 2, modifiers: 1 }",
             "Scroll { dx: -1.5, dy: 2.0, precise: true, modifiers: 0 }",
             "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }",
+            "typed é مرحبا 👩‍👩‍👧",
             "release all",
             "héllo",
         ]

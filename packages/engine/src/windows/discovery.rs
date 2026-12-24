@@ -273,7 +273,9 @@ mod tests {
         })
         .unwrap();
         let id = format!("{:032x}", std::process::id());
-        let announced = Announcement::start("Office PC", 47110, &id, "tower-classic").unwrap();
+        // Its own name: other tests announce one too, and Windows would number them.
+        let name = format!("Nearby {}", std::process::id());
+        let announced = Announcement::start(&name, 47110, &id, "tower-classic").unwrap();
         let wait = |there: bool| {
             let mut last = Vec::new();
             for _ in 0..20 {
@@ -293,7 +295,7 @@ mod tests {
         println!("{found:?}");
         assert_eq!(
             (found.name.as_str(), found.look.as_deref(), found.port),
-            ("Office PC", Some("tower-classic"), 47110)
+            (name.as_str(), Some("tower-classic"), 47110)
         );
         drop(announced);
         wait(false);

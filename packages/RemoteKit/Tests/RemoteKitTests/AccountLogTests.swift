@@ -33,6 +33,19 @@ import Testing
         #expect(log.devices.map(\.name) == ["Mac"])
         try log.append(await log.entry(.add, device: phone.bytes, signedBy: mac.viewer))
         #expect(try AccountLog(account: account, entries: log.entries) == log)
+        #expect(!log.continues(from: before, adding: phone.bytes), "It was off the list in between")
+    }
+
+    /// Whoever knows the recovery code could take a new device along to a list of their own.
+    @Test func aNewDeviceIsAddedForGood() async throws {
+        let mac = try Machine("Mac"), phone = try Machine("Phone", .ios), thief = try Machine("Thief")
+        var log = try await started(mac)
+        let before = log.head
+        try log.append(await log.entry(.add, device: phone.bytes, signedBy: mac.viewer))
+        #expect(log.continues(from: before, adding: phone.bytes))
+        try log.append(await log.entry(.recover, device: thief.bytes, recoveryKey: RecoveryCode().key.publicKey, signedBy: code.key))
+        try log.append(await log.entry(.add, device: phone.bytes, signedBy: thief.viewer))
+        #expect(log.devices.count == 2 && !log.continues(from: before, adding: phone.bytes))
     }
 
     @Test func strangersAndTrustedDeviceKeysCannotChangeTheList() async throws {

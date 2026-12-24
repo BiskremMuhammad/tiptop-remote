@@ -103,10 +103,14 @@ private fun SignInCard(account: Account, close: () -> Unit) = Card("Sign in", "U
 @Composable
 private fun WaitingCard(account: Account, code: String?, recover: () -> Unit) {
     var matched by remember { mutableStateOf(false) }
+    /** For the owner's biometric. */
+    var asking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     BackHandler { account.cancelJoining() }
     if (code != null && !matched) Card("Does your other device show this code?") {
+        Problem(account.problem)
         CodeText(code)
-        MainButton("Yes, they match") { matched = true; account.codesMatch() }
+        MainButton("Yes, they match", enabled = !asking) { asking = true; scope.launch { matched = account.codesMatch(); asking = false } }
         LinkButton("No, cancel") { account.cancelJoining() }
     } else Card(
         if (matched) "Now approve it there" else "One more step",

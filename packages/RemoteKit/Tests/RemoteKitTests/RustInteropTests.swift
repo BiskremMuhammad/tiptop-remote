@@ -131,6 +131,7 @@ struct RustInteropTests {
         try channel.send(.ping, Data("stamp".utf8))
         try channel.send(.pointer, json: Pointer(x: 0.5, y: 1))
         try channel.send(.key, json: Key(usage: 4, down: true, isRepeat: false, modifiers: .command))
+        try channel.send(.text, json: Typed(text: "é مرحبا 🙂\u{1B}"))
         var configured = false, last: UInt32 = 0, heard: Set<String> = []
         while last < 10 || heard.count < 2 {
             let (type, payload) = try await channel.receive()
@@ -148,7 +149,7 @@ struct RustInteropTests {
         }
         #expect(heard == ["from Rust", "stamp"])
         channel.close()
-        #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0 }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "ReleaseAll"])
+        #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0 }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "typed é مرحبا 🙂", "ReleaseAll"])
     }
 
     // MARK: Helpers

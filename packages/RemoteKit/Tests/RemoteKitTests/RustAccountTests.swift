@@ -95,7 +95,7 @@ struct RustAccountTests {
         try await until("both show the code") { pc.state.requestCode != nil && mac.account.phase == .waiting(code: pc.state.requestCode) }
         #expect(pc.state.name == "Studio")
         try pc.tell("approve")
-        mac.account.codesMatch()
+        #expect(await mac.account.codesMatch())
         try await until("the Mac is on the account") { mac.account.phase == .active }
         #expect(mac.hosts.all.map(\.name) == ["Office"])
 

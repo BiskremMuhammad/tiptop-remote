@@ -359,8 +359,7 @@ private final class TypingView: UIView, UIKeyInput {
     func insertText(_ text: String) { keys?.type(text) }
     func deleteBackward() { keys?.tap(0x2A) }
 
-    // Only characters a US keyboard has can be sent as keys.
-    var keyboardType = UIKeyboardType.asciiCapable
+    var keyboardType = UIKeyboardType.default   // every language
     var autocorrectionType = UITextAutocorrectionType.no
     var autocapitalizationType = UITextAutocapitalizationType.none
     var spellCheckingType = UITextSpellCheckingType.no

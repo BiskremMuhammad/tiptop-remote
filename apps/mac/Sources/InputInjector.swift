@@ -70,6 +70,29 @@ final class InputInjector {
         event.post(tap: .cghidEventTap)
     }
 
+    /// Types the characters themselves, whatever keyboard language this Mac uses.
+    func type(_ typed: Typed) { for event in Self.typing(typed, source) { event.post(tap: .cghidEventTap) } }
+
+    static func typing(_ typed: Typed, _ source: CGEventSource?) -> [CGEvent] {
+        var events: [CGEvent] = []
+        for character in typed.characters {
+            // The key it has on a US keyboard, for apps that look at that too.
+            let key = TypedKeys.key(for: character), code = key.flatMap { MacKeyCodes.keyCode(forUsage: $0.usage) } ?? 0
+            let units = Array(String(character).utf16)
+            // One event carries at most 20 units. Only emoji made of many parts are longer.
+            for start in stride(from: 0, to: units.count, by: 20) {
+                let piece = Array(units[start..<min(start + 20, units.count)])
+                for down in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+                    event.flags = key?.shift == true ? .maskShift : []
+                    event.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
+                    events.append(event)
+                }
+            }
+        }
+        return events
+    }
+
     /// Nothing may stay pressed after a viewer looks away or drops off.
     func releaseAll() {
         for code in keys { post(code, down: false, isRepeat: false, flags: []) }

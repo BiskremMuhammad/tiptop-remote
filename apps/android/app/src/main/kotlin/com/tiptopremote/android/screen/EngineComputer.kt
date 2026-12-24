@@ -82,6 +82,7 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     override fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int) = session.button(at.x.toDouble(), at.y.toDouble(), button.toUByte(), down, clicks.toUInt(), modifiers.toUByte())
     override fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int) = session.scroll(dx.toDouble(), dy.toDouble(), precise, modifiers.toUByte())
     override fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int) = session.key(usage.toUShort(), down, isRepeat, modifiers.toUByte())
+    override fun text(typed: String) = session.typeText(typed)
     override fun releaseAll() = session.releaseAll()
     override fun sendClipboard(text: String) { session.sendClipboard(text) }
 

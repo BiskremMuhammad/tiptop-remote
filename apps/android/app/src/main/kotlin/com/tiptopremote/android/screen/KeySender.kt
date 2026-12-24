@@ -46,7 +46,17 @@ class KeySender(private val computer: Computer, private val altIsCommand: () -> 
         letGo()
     }
 
-    fun type(text: String) { for (character in text) TypedKeys.key(character)?.let { tap(it.usage, it.shift) } }
+    /** Characters go as they are, so the computer's keyboard language doesn't matter. Shortcuts, Return, Tab and the space bar are keys. */
+    fun type(text: String) {
+        val isShortcut = modifiers and (Usages.modifier(Usages.CONTROL) or Usages.modifier(Usages.ALT) or Usages.modifier(Usages.COMMAND)) != 0
+        val plain = StringBuilder()
+        fun send() { if (plain.isNotEmpty()) computer.text(plain.toString()); plain.clear() }
+        for (character in text) {
+            val key = TypedKeys.key(character)
+            if (key != null && (isShortcut || character.isWhitespace())) { send(); tap(key.usage, key.shift) } else if (!isShortcut) plain.append(character)
+        }
+        send()
+    }
 
     fun toggle(usage: Int) { if (held.remove(usage)) send(usage, false) else { held += usage; send(usage, true) } }
 

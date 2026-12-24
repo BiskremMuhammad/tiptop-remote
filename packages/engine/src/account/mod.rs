@@ -528,6 +528,7 @@ impl Inner {
 
     /// The rest of a list, page by page. Every page is checked as it comes. What was already verified is never replaced.
     async fn read_on(&self, era: u64, mut log: AccountLog) -> Result<AccountLog, Fault> {
+        let was_on = log.device(self.id).is_some();
         loop {
             let path = match log.entries().len() {
                 0 => "entries".into(),
@@ -542,6 +543,10 @@ impl Inner {
                     return Err(Fault::UNTRUSTED);
                 }
                 log.append(entry)?;
+                // Even if a later one adds it again. It would know, because it has to ask for that itself.
+                if was_on && log.device(self.id).is_none() {
+                    return Err(Fault::NOT_ON_ACCOUNT);
+                }
             }
         }
     }

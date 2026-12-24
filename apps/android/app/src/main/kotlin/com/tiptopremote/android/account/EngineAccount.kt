@@ -70,7 +70,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
             try { provider.ask(nonce) } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "Signing in didn’t work") }
         }
     })
-    override fun codesMatch() = service.codesMatch()
+    override suspend fun codesMatch() = service.codesMatch()
     override fun cancelJoining() = service.cancelJoining()
     override fun isRecoveryCode(typed: String) = com.tiptopremote.engine.isRecoveryCode(typed)
     override suspend fun recover(code: String) = service.recover(code)

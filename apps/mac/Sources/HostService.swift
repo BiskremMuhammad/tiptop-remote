@@ -126,7 +126,7 @@ final class HostService {
         // Bounds what someone on the network can tie up without proving anything.
         // The oldest gives way, so idle connections can't lock the owner out.
         if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
-        else if strangers.count >= 16 { strangers.removeFirst().stream.close() }
+        else if strangers.count >= 16 { strangers.remove(at: Self.crowd(strangers.map(\.address))).stream.close() }
         strangers.append((address, stream))
         let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
         do {
@@ -138,6 +138,16 @@ final class HostService {
             strangers.removeAll { $0.stream === stream }
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
+    static func crowd(_ addresses: [String]) -> Int {
+        let networks = addresses.map { address in
+            guard let ip = IPv6Address(address), ip.asIPv4 == nil else { return address }
+            return ip.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined()
+        }
+        let counts = networks.map { network in networks.count { $0 == network } }
+        return counts.firstIndex(of: counts.max() ?? 0) ?? 0
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {

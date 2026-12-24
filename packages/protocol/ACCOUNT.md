@@ -63,11 +63,11 @@ Refuse an entry, and everything after it, when:
 
 The list may become empty. Then only `recover` can follow.
 
-A device never replaces entries it has already verified. A different history for the same account is an attack or a reset, and is refused.
+A device never replaces entries it has already verified. A different history for the same account is an attack or a reset, and is refused. An entry that takes this device off ends the account on it, even when a later one adds it again: to come back it has to ask.
 
 What a device does with the list: every other device's viewer key may ask to open this one, and every other computer's device key is a known host. Removing a device ends its open sessions at once, whichever side opened them, even when the change can't be saved.
 
-A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, it takes that list, because it trusts nobody, and asks its owner to make a new recovery code. Otherwise it removes itself with its device key and asks to be added like a new one.
+A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, it takes that list, because it trusts nobody, but signs a new recovery key on top of it first. Whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it removes itself with its device key and asks to be added like a new one.
 
 **Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. It still needs its owner's biometric to open anything. When the app can't reach the server, it says so, and when the list was last checked.
 
@@ -82,8 +82,8 @@ Both devices show a six-digit code, made the same way as the pairing code, so th
 3. New device: reveals nonce and record. The approving device checks them against `commit`.
 4. Both show `code` = the first 8 bytes of SHA-256(`"tiptop join code v1"` `|` account id (16) `|` commit `|` answer nonce `|` head `|` new nonce `|` SHA-256(record)) as an integer, mod 1,000,000, as six digits.
 5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric).
-6. The new device's user says the codes match. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
-7. The new device accepts the log only if it holds an entry whose hash is `head` and a later one that adds exactly its own record.
+6. The new device's user says the codes match, and the new device makes sure it is its owner (biometric, a signature that stays there): every device on the account will be able to open it. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
+7. The new device accepts the log only if it holds an entry whose hash is `head`, a later one that adds exactly its own record, and nothing after that which removes it or is a `recover`.
 
 One join has one answer. A join lasts 10 minutes, and can be read until then even when it was declined or the device was added. Either side can decline.
 

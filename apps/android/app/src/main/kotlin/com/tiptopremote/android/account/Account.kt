@@ -41,7 +41,8 @@ interface Account {
 
     suspend fun signIn(provider: Provider)
     /** The person says the other device shows the same code. */
-    fun codesMatch()
+    /** Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
+    suspend fun codesMatch(): Boolean
     fun cancelJoining()
     /** Whether what was typed can be a recovery code at all. */
     fun isRecoveryCode(typed: String): Boolean

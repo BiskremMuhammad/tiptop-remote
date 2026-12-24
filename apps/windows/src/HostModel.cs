@@ -101,12 +101,12 @@ sealed class HostModel : Observable, HostEvents
 
     public void OpenPairing() { if (host != null) host.OpenPairing(); else Show(State with { IsPairing = true }); }
     public void ClosePairing() { if (host != null) host.ClosePairing(); else Show(State with { IsPairing = false }); }
-    public void Decline() => host?.AnswerRequest(false);
+    public void Decline() { if (State.Request is { } request) host?.AnswerRequest(request.Code, false); }
 
     /// Adding a device gives it lasting access, so the owner has to be here.
     public async Task Allow()
     {
-        if (State.Request is { } request && await Owner($"Add {request.Device}") && State.Request == request) host?.AnswerRequest(true);
+        if (State.Request is { } request && await Owner($"Add {request.Device}") && State.Request == request) host?.AnswerRequest(request.Code, true);
     }
 
     public void Remove(Peer device)

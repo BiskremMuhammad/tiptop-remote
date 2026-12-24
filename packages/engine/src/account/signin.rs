@@ -81,13 +81,19 @@ impl Inner {
             && matches!(log.devices(), [only] if only.id == self.id && only.record.viewer_key == self.viewer_public)
         {
             // A list of only this device asks us to trust nobody, and leaving it would lock the owner out for good.
-            // But its code may never have been shown: the connection may have broken while the account was being made.
-            return self.change(era, |state| {
-                state
-                    .unsaved
-                    .extend(log.recovery_key().map(|key| key.to_vec()));
-                self.adopt(state, log.clone())
-            });
+            // But whoever knows its recovery code could replace it, and if the server made this list up, that is the server.
+            // So the code changes first. Its owner may never have seen the old one anyway.
+            let (code, mut log) = (new_code()?, log.clone());
+            let change = Change::Recovery {
+                recovery_key: &code.key().public(),
+            };
+            let entry = self
+                .viewer_entry(log.write(&change, now()), SignReason::NewRecoveryCode)
+                .await?;
+            self.hold(era, log.entries().len(), &entry, code)?;
+            log.append(entry.clone())?;
+            self.post(era, &entry).await?;
+            return self.change(era, |state| self.adopt(state, log));
         }
         match list {
             // Otherwise the server's word isn't enough: leave, and ask to be added like any new device.
@@ -126,6 +132,37 @@ impl Inner {
             self.connect(state);
             Ok(())
         })
+    }
+
+    /// The person here says that the other device shows the same code. Every device on that account will be able to open this
+    /// one, so it has to be this device's owner. Returns false when there is nothing to compare any more.
+    pub(super) async fn codes_match(&self, era: u64) -> Result<bool, Fault> {
+        let compared = |state: &State| {
+            let joining = state.joining.as_ref()?;
+            joining.head.map(|_| joining.id)
+        };
+        let id = self.change(era, |state| {
+            state.problem = None;
+            Ok(compared(state))
+        })?;
+        if id.is_none() {
+            return Ok(false);
+        }
+        self.owner_is_here(SignReason::Join).await?;
+        self.change(era, |state| {
+            let is_same = compared(state) == id;
+            if let Some(joining) = &mut state.joining {
+                joining.agreed |= is_same;
+            }
+            self.wake.notify_one();
+            Ok(is_same)
+        })
+    }
+
+    /// For what needs the owner but no signature of theirs.
+    async fn owner_is_here(&self, reason: SignReason) -> Result<(), Fault> {
+        let present = [b"tiptop present v1".as_slice(), &random::<32>()?].concat();
+        sign(&self.viewer_key, present, reason).await.map(|_| ())
     }
 
     pub(super) async fn check_join(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
@@ -224,8 +261,7 @@ impl Inner {
             return Ok(());
         }
         // The entry is signed by the code. This only makes sure that the owner is here.
-        let present = [b"tiptop present v1".as_slice(), &random::<32>()?].concat();
-        sign(&self.viewer_key, present, SignReason::Recover).await?;
+        self.owner_is_here(SignReason::Recover).await?;
 
         let next = new_code()?;
         let Head { sequence, previous } = self.head(era).await?;

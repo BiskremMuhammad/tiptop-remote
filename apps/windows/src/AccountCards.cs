@@ -55,14 +55,14 @@ static class AccountCards
     static Grid Code(AccountModel account, string code)
     {
         var both = new Grid();
-        both.Children.Add(Ui.Card("Does your other device show this code?", "", Ui.Code(code),
-            Ui.Primary("Yes, they match", () =>
+        void Show(UIElement card) { both.Children.Clear(); both.Children.Add(card); }
+        void Ask() => Show(Ui.Card("Does your other device show this code?", "", Ui.Problem(Words.For(account.State.Problem)), Ui.Code(code),
+            Go("Yes, they match", async () =>
             {
-                account.CodesMatch();
-                both.Children.Clear();
-                both.Children.Add(Waiting(account, "Now approve it there", "This screen goes on by itself.", null, null));
+                if (await account.CodesMatch()) Show(Waiting(account, "Now approve it there", "This screen goes on by itself.", null, null)); else Ask();
             }),
             Ui.Link("No, cancel", account.Cancel).On(VirtualKey.Escape)));
+        Ask();
         return both;
     }
 

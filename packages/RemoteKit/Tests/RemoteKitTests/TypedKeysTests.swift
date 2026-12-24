@@ -17,4 +17,16 @@ import Testing
         }
         #expect(TypedKeys.key(for: "é") == nil)
     }
+
+    @Test func longTextGoesInPartsAndArrivesWhole() {
+        let long = String(repeating: "سلام 👩‍👩‍👧 é ", count: 400), parts = Typed.parts(long)
+        #expect(parts.count > 2 && parts.allSatisfy { $0.text.utf8.count <= Typed.limit })
+        #expect(String(parts.flatMap(\.characters)) == long)
+        #expect(Typed.parts("").isEmpty)
+    }
+
+    @Test func whatActsAsAKeyIsNotText() {
+        #expect(String(Typed(text: "a\r\n\t\u{8}\u{1B}\u{7F}\u{F700}\u{F8FF}b").characters) == "ab")
+        #expect(Typed(text: String(repeating: "x", count: Typed.limit + 1)).characters.isEmpty)
+    }
 }
