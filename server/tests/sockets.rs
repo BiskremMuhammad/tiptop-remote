@@ -42,6 +42,15 @@ async fn relay(server: &Server, phone: &App, pc: &App, pc_live: &mut Socket) -> 
     )
 }
 
+/// What `app` hears about `other`.
+async fn find(server: &Server, app: &App, other: &App) -> Option<serde_json::Value> {
+    let (_, answer) = app.get(server, "devices").await;
+    let devices = answer["devices"].as_array().unwrap().clone();
+    devices
+        .into_iter()
+        .find(|d| d["id"] == other.id().to_string())
+}
+
 #[tokio::test]
 async fn the_relay_passes_bytes_both_ways_untouched() {
     let server = Server::start().await;
@@ -239,6 +248,43 @@ async fn live_says_who_is_online_and_hosting() {
         .await
         .is_ok()
     );
+}
+
+/// A computer says so when it connects, which is before anyone approved it. It must not have to say it again.
+#[tokio::test]
+async fn a_computer_can_be_opened_as_soon_as_it_is_added() {
+    let server = Server::start().await;
+    let (mut phone, mut pc) = (
+        App::new("Phone", Platform::Ios),
+        App::new("PC", Platform::Windows),
+    );
+    phone.start(&server, "sam").await;
+    let mut phone_live = phone.live(&server).await;
+    pc.sign_in(&server, "sam").await;
+    let mut pc_live = pc.live(&server).await;
+    pc_live.send(Message::text(r#"{"hosting":true}"#)).await;
+    phone_live.quiet().await;
+    assert_eq!(
+        find(&server, &phone, &pc).await,
+        None,
+        "Nothing about it before it is added"
+    );
+    assert_eq!(
+        phone
+            .socket(&server, &format!("relay?to={}", pc.id()))
+            .await
+            .err(),
+        Some(404)
+    );
+    let record = pc.record.clone();
+    phone.change(&server, Change::Add { record: &record }).await;
+    phone_live.hint("entries").await;
+    let now = find(&server, &phone, &pc).await.unwrap();
+    assert_eq!(
+        (&now["online"], &now["hosting"]),
+        (&json!(true), &json!(true))
+    );
+    relay(&server, &phone, &pc, &mut pc_live).await;
 }
 
 #[tokio::test]
