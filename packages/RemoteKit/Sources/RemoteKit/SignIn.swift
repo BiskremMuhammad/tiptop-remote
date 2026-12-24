@@ -50,6 +50,7 @@ public enum SignIn {
     static func appleInBrowser(open: @escaping @MainActor @Sendable (URL) async throws -> URL) -> AccountService.Provider {
         .init(id: "apple", through: { server, nonce in
             guard try await server.offersAppleInBrowser() else { throw AccountError.noAppleHere }
+            try Task.checkCancellation()
             let ours = AppleInBrowser()
             let code = try ours.code(in: await open(ours.page(nonce: nonce, server: server.url)))
             let answer = try await server.collect(code: code, secret: ours.secret)

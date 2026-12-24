@@ -110,6 +110,35 @@ struct AppleSignInTests {
         #expect(mac.account.phase == .active)
     }
 
+    /// Before the page opens, while the app still fetches the nonce.
+    @Test func comingBackEarlyOpensNoPage() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in Issue.record("opened"); return address }) }
+        while mac.account.phase != .working { await Task.yield() }
+        mac.account.stopAsking()
+        await signingIn.value
+        #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
+    }
+
+    /// Apple has answered, but our server doesn't know yet.
+    @Test func comingBackLateSignsNobodyIn() async throws {
+        /// The last step before our server hears of it.
+        struct Watched: SigningKey {
+            let key = SoftwareKey(), signs: @MainActor @Sendable () -> Void
+            var publicKey: Data { key.publicKey }
+            func sign(_ message: Data, reason: String) async throws -> Data { await signs(); return try await key.sign(message, reason: reason) }
+        }
+        let apple = try Apple(), viewerKey = SoftwareKey()
+        var account: AccountService!, isLeaving = true
+        let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)")
+        account = try #require(try AccountService(server: apple.server, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: Watched { if isLeaving { account.stopAsking() } }, name: "Studio", platform: .mac, look: nil))
+        await account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
+        #expect(account.phase == .signedOut && account.problem == nil && viewerKey.used.value == 0)
+        isLeaving = false
+        await account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
+        #expect(account.phase == .active, "and then it still works")
+    }
+
     @Test func anAnswerToAnotherSignInIsRefused() async throws {
         let apple = try Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
         // Somebody else's finished sign-in, slipped to this person: with its own random value, and with ours.

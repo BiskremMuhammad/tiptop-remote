@@ -137,10 +137,13 @@ public final class AccountService {
         guard !lists.isUnsaved else { problem = ListError.notYet.localizedDescription; return }
         phase = .working
         problem = nil
+        isUnwanted = false
         do {
             let nonce = try await server.challenge()
+            if isUnwanted { throw CancellationError() }
             let identity = try await ask(provider, nonce), idToken = identity.idToken
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
+            if isUnwanted { throw CancellationError() }
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
             account = signedIn.account
             let claims = Claims(idToken: idToken)
@@ -160,17 +163,18 @@ public final class AccountService {
         } catch { fail(error) }
     }
 
-    /// Only the page of Apple or Google can be left open. Everything after it goes on to its end.
     private var asking: Task<Identity, Error>?
-    /// The person came back to the app without an answer from there.
-    public func stopAsking() { asking?.cancel() }
+    /// For the whole sign-in, because it doesn't ask Apple or Google all the time.
+    private var isUnwanted = false
+    /// "Not now", also while the page of Apple or Google is open. Once our server is told who it is, the sign-in goes on to its end.
+    public func stopAsking() { isUnwanted = true; asking?.cancel() }
 
     private func ask(_ provider: Provider, _ nonce: Data) async throws -> Identity {
         let asking = Task { [server] in try await provider.ask(server, nonce.base64EncodedString()) }
         self.asking = asking
         defer { self.asking = nil }
         let answer = await asking.result
-        if asking.isCancelled { throw CancellationError() }
+        if isUnwanted { throw CancellationError() }
         return try answer.get()
     }
 
