@@ -154,8 +154,8 @@ public struct WallpaperVisitor: Sendable {
         case (let type, _): throw ChannelError.unexpected(type)
         }
 
-        // These belong to a picture that follows.
-        guard answer.size != nil || answer.sign == nil && answer.lightBar == nil else { throw ChannelError.malformed }
+        // A sign belongs to a picture that follows, and the colour of the bar to a sign.
+        guard answer.size != nil || answer.sign == nil, answer.sign != nil || answer.lightBar == nil else { throw ChannelError.malformed }
         guard let fingerprint = answer.fingerprint else {
             guard answer.size == nil else { throw ChannelError.malformed }
             return .nothing

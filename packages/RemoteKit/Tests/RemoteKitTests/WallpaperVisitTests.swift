@@ -333,7 +333,7 @@ import Testing
             ("no size", [try said(other, nil)]), ("size 0", [try said(other, 0)]), ("less than nothing", [try said(other, -1)]), ("too big", [try said(other, 524_289)]),
             ("a size without a picture", [try said(nil, 5)]), ("a size for the same one", [try said(wallpaper.fingerprint, 5)]), ("a sign bigger than allowed", [try said(other, 20_000, sign: 16_385)]), ("a sign of 0", [try said(other, 500, sign: 0)]),
             ("nothing but a sign", [try said(other, 500, sign: 500)]), ("a sign without a picture", [try said(nil, nil, sign: 5)]),
-            ("a bar for the same one", [try said(wallpaper.fingerprint, nil, light: true)]), ("a short fingerprint", [try said(Data(count: 31), 5)]),
+            ("a bar without a sign", [try said(other, 500, light: true)]), ("a bar for the same one", [try said(wallpaper.fingerprint, nil, light: true)]), ("a short fingerprint", [try said(Data(count: 31), 5)]),
             ("a piece before the answer", [piece]), ("answered twice", [try said(other, 5), try said(other, 5)]),
             ("a short piece", [try said(other, 5), (.wallpaperData, Data(count: 16_383))]), ("a long piece", [try said(other, 5), (.wallpaperData, Data(count: 16_385))]),
         ]

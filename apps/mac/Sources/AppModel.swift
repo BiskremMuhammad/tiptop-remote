@@ -76,7 +76,10 @@ final class AppModel {
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()
+        #if DEBUG
+        // Not in a release before a Mac can offer its picture: until then it would only connect for nothing.
         askForWallpapersInFront()
+        #endif
         #if !DEBUG
         Task {
             try? await Task.sleep(for: .seconds(30))
