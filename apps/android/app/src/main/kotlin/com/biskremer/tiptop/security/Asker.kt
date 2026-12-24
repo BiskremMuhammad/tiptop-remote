@@ -40,8 +40,13 @@ class Asker(val questions: OwnQuestions = OwnQuestions()) {
 
     /** Cancelling takes the prompt off the screen. `other`: what the button says where the device's own PIN isn't in the prompt. */
     suspend fun ask(signature: Signature, title: String, other: String): Answer = withContext(Dispatchers.Main) {
+        inFront { askNow(signature, title, other) }
+    }
+
+    /** For every window of the system that the app opens by itself: after the unlock, and the app stays visible under it. */
+    suspend fun <T> inFront(question: suspend () -> T): T {
         untilUnlocked()
-        questions.during { askNow(signature, title, other) }
+        return questions.during(question)
     }
 
     private suspend fun askNow(signature: Signature, title: String, other: String): Answer {

@@ -195,6 +195,19 @@ class LockKeeperTest {
         assertEquals("One without an answer does not count for ever", Page.Covered, look.page)
     }
 
+    @Test fun `Google's sheet and the prompt wait for the unlock`() {
+        val asker = Asker(own).also { it.untilUnlocked = keeper::untilUnlocked }
+        start()
+        var shown = 0
+        val answer = CompletableDeferred<Unit>()
+        scope.launch { asker.inFront { shown++; answer.await() } }
+        assertTrue(shown == 0 && !own.isOpen)
+        phone.answer(Answer.Yes)
+        assertTrue(shown == 1 && own.isOpen)
+        answer.complete(Unit)
+        assertFalse(own.isOpen)
+    }
+
     @Test fun `questions count until the last one is over`() {
         val questions = OwnQuestions()
         var ended = 0
