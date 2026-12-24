@@ -201,7 +201,7 @@ struct WallpaperParcel: Sendable {
 
     /// Steps 1 and 2 under "Wallpaper" in PROTOCOL.md.
     func opened() -> WallpaperFile? {
-        guard (1...bytes.count).contains(size), bytes.dropFirst(size).allSatisfy({ $0 == 0 }),
+        guard size > 0, size <= bytes.count, bytes.dropFirst(size).allSatisfy({ $0 == 0 }),
               let file = WallpaperFile(Data(bytes.prefix(size))), file.fingerprint == fingerprint else { return nil }
         return file
     }

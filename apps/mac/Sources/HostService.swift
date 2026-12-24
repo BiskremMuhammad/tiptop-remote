@@ -38,6 +38,8 @@ final class HostService {
     @ObservationIgnored private var viewerKey: Data?
     /// Connections that haven't proved anything yet, oldest first.
     @ObservationIgnored private var strangers: [(address: String, stream: any ByteStream)] = []
+    /// Devices that fetch this Mac's wallpaper without opening it. They get no answer until `show` was called once.
+    @ObservationIgnored let visits = WallpaperVisits()
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
@@ -122,6 +124,7 @@ final class HostService {
         hostingChanged?(false)
         settingsChanged()
         closePairing()
+        visits.endAll()
         disconnectViewer()
     }
 
@@ -140,16 +143,25 @@ final class HostService {
         if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
         else if strangers.count >= 16 { strangers.remove(at: Self.crowd(strangers.map(\.address))).stream.close() }
         strangers.append((address, stream))
-        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
+        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin,
+                                              visits: visits, visitMayGoOn: { await self.letVisitGoOn(stream) }) { prompt in await self.askToPair(prompt) }
         do {
             let (channel, peer) = try await authenticator.authenticate(stream)
             strangers.removeAll { $0.stream === stream }
             devices = store.all
             await serve(peer, channel)
+        } catch AuthError.wasVisit {
+            strangers.removeAll { $0.stream === stream }
         } catch {
             strangers.removeAll { $0.stream === stream }
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// It comes from a known device, so it gives its place back: visits must not push out somebody who is typing a PIN.
+    private func letVisitGoOn(_ stream: any ByteStream) -> Bool {
+        strangers.removeAll { $0.stream === stream }
+        return isOn
     }
 
     /// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
@@ -180,12 +192,14 @@ final class HostService {
     func trust(_ peers: [Peer]) {
         do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
+        visits.leaveUntrusted(store)
         if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
     }
 
     func remove(_ device: Peer) {
         do { try store.remove(key: device.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         devices = store.all
+        visits.leaveUntrusted(store)
         disconnectViewer()
     }
 
