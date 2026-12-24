@@ -8,8 +8,8 @@ install -d -m 700 /opt/tiptop/docker
 # Until December 2026 the server could write here.
 install -d -m 700 -o root -g root /opt/tiptop/backups
 chown -hR root:root /opt/tiptop/backups
-install -m 644 compose.yml /opt/tiptop/
-install -m 755 tiptop-update tiptop-backup /opt/tiptop/
+install -m 644 compose.yml verifier.Dockerfile /opt/tiptop/
+install -m 755 tiptop-update tiptop-verify tiptop-backup tiptop-restore /opt/tiptop/
 [ -e /opt/tiptop/server.env ] || install -m 600 server.env /opt/tiptop/
 install -m 644 tiptop-update.service tiptop-update.timer tiptop-backup.service tiptop-backup.timer /etc/systemd/system/
 systemctl daemon-reload

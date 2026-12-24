@@ -24,7 +24,7 @@ machine() {
     M=$(mktemp -d "$all/machine.XXXX") && chmod 755 "$M"
     export M PATH="$M/bin:$BASE" WORLD=$M/world
     mkdir -p "$M"/{bin,backups,docker,world/{data,tags}}
-    cp "$here/tiptop-backup" "$M"
+    cp "$here"/tiptop-{update,verify,backup,restore} "$here/verifier.Dockerfile" "$M"
     chmod 700 "$M/backups"
     sqlite3 "$WORLD/data/tiptop.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('from the server')"
     echo unfinished > "$WORLD/data/tiptop.db-wal"
@@ -122,6 +122,101 @@ touch -d '13 days ago 1 hour' "$M/backups/new.db"
 run tiptop-backup
 isnt 'fails' works
 is 'they go before they are two weeks old, and no sooner' [ "$(ls "$M/backups")" = new.db ]
+
+machine 'A new version'
+run tiptop-update
+is 'is installed' works
+is 'and runs' runs "$B"
+is 'was asked for by what was proven, not by its name' asked "^pull -q $images@$B\$"
+is 'has a copy from before' holds "$M/backups/before-update.db" 'a copy'
+is 'only counts if ci.yml made it on main' asked "--certificate-identity https://github.com/BiskremMuhammad/tiptop-remote/.github/workflows/ci.yml@refs/heads/main $images:main\$"
+is 'is checked by an exact verifier' asked 'ghcr.io/sigstore/cosign/cosign:v[0-9.]*@sha256:[0-9a-f]* verify-attestation'
+rm "$WORLD/log"
+run tiptop-update
+is 'is not looked at again' works
+isnt 'as long as main stays' asked verify-attestation
+
+for what in 'nothing' 'rubbish' '{"payload":"e30="}'; do
+    machine "A new version whose proof is: $what"
+    echo "$what" > "$WORLD/proof"
+    run tiptop-update
+    isnt 'fails for all to see' works
+    is 'and says why' said "Can't prove"
+    is 'the old one stays' runs "$A"
+    isnt 'and it is not even fetched' asked '^pull'
+    proves "$B" 7
+    run tiptop-update
+    is 'it is tried again' runs "$B"
+done
+
+machine 'A registry that does not answer'
+rm "$WORLD/main"
+run tiptop-update
+isnt 'fails for all to see' works
+is 'the old one stays' runs "$A"
+
+machine 'An older run'
+proves "$B" 4 3
+run tiptop-update
+isnt 'fails for all to see' works
+is 'the newer one stays' runs "$A"
+proves "$B" 3 6 4
+run tiptop-update
+is 'going back on purpose works, because that is a new run' runs "$B"
+is 'and counts from there' [ "$(cat "$M/run")" = 6 ]
+
+machine 'A count that a power cut left empty'
+: > "$M/run"
+run tiptop-update
+is 'keeps no update away' runs "$B"
+
+machine 'A version that does not work'
+echo "$B" > "$WORLD/broken"
+run tiptop-update
+isnt 'fails for all to see' works
+is 'the old one is back' runs "$A"
+rm "$WORLD/log"
+run tiptop-update
+is 'is not tried again' works
+isnt 'nor stopped for it' asked compose
+is 'the count of runs stays' [ "$(cat "$M/run")" = 5 ]
+
+machine 'A server that keeps crashing and a database that cannot be copied'
+echo "$A" > "$WORLD/broken"
+makes 'exit 1'
+run tiptop-update
+is 'the new version gets in' works
+is 'and runs' runs "$B"
+is 'the files are kept as they were' [ "$(ls "$M/backups/before-update-as-is")" = $'tiptop.db\ntiptop.db-wal' ]
+is 'taken while the server was stopped' asked '^stop tiptop-server$'
+run tiptop-restore before-update-as-is
+is 'and they can be put back' holds "$WORLD/data/tiptop.db" 'from the server'
+
+machine 'When nothing at all can be kept'
+makes 'exit 1'
+touch "$WORLD/no-volume"
+run tiptop-update
+isnt 'fails for all to see' works
+is 'the old one goes on' runs "$A"
+
+machine 'Going back to a copy'
+run tiptop-update
+rm -f "$WORLD/log"
+run tiptop-restore before-update tiptop-server:previous
+is 'works' works
+is 'nothing newer is next to it' [ "$(ls "$WORLD/data")" = tiptop.db ]
+is 'the copy is in place' holds "$WORLD/data/tiptop.db" 'a copy'
+is 'and belongs to the server' [ "$(stat -c '%u:%g %a' "$WORLD/data/tiptop.db")" = '65532:65532 600' ]
+is 'with the version from then' runs "$A"
+is 'the server was stopped first' [ "$(grep -m 1 -o -e ^stop -e ^compose "$WORLD/log")" = stop ]
+is 'what was there is kept' holds "$(echo "$M"/backups/set-aside-*/tiptop.db)" 'from the server'
+rm "$WORLD/log"
+secret && ln -s "$WORLD/secret.db" "$M/backups/link.db"
+for name in nonsense link; do
+    run tiptop-restore $name
+    isnt "a copy that is not there is refused, or is only a link: $name" works
+    isnt 'before anything is stopped' asked ^stop
+done
 
 [ $wrong = 0 ] && echo 'All as it should be.'
 exit $wrong

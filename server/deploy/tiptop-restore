@@ -1,0 +1,34 @@
+#!/bin/bash
+# Puts a copy from backups in place of the database: tiptop-restore before-update [image]
+# With an image, that one starts. A version from before the database changed can't read a newer one, so then it needs both.
+# What is there now is kept in backups, as set-aside. What apps changed since the copy is gone, so take the newest copy that works.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+exec 9> .lock 8> .copying && flock 9 && flock 8
+export DOCKER_CONFIG=$PWD/docker
+copy=backups/$1
+[ -d "$copy" ] || copy=$copy.db
+if [ -L "$copy" ] || [ ! -e "$copy" ]; then echo "There is no $copy."; exit 1; fi
+[ $# -lt 2 ] || docker image inspect "$2" > /dev/null
+data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)
+docker stop tiptop-server > /dev/null
+trap 'echo "Nothing was restored."; docker start tiptop-server > /dev/null' ERR
+aside=backups/set-aside-$(date +%F-%H%M%S)
+cp -a "$data" "$aside"
+touch "$aside" # It counts from today when old copies are deleted.
+rm -rf "$data/restoring"
+if [ -d "$copy" ]; then
+    cp -a "$copy" "$data/restoring"
+else
+    mkdir "$data/restoring"
+    install -m 600 -o 65532 -g 65532 "$copy" "$data/restoring/tiptop.db"
+fi
+[ -f "$data/restoring/tiptop.db" ]
+trap - ERR # From here the server stays off if something fails: without its file it would begin with an empty one.
+rm -rf "$data"/tiptop.db{,-wal,-shm}
+mv "$data"/restoring/tiptop.db* "$data/"
+rm -rf "$data/restoring"
+[ $# -lt 2 ] || docker tag "$2" tiptop-server:current
+IMAGE=tiptop-server:current docker compose up -d --pull never
+echo "$copy is in place. What was there is in $aside."

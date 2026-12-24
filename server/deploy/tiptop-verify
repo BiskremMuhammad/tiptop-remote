@@ -1,0 +1,21 @@
+#!/bin/bash
+# Whether an image was made by this repository's ci.yml from a push to main. GitHub signs a statement about that for each image,
+# and it is kept next to the image: see "publish" in ci.yml. A name or a tag proves nothing, because whoever may write there can move it.
+# Prints the image's digest and the number of the newest run that made it. Fails when that isn't proven, for whatever reason.
+set -euo pipefail
+cd "$(dirname "$0")"
+repository=https://github.com/BiskremMuhammad/tiptop-remote
+statements=$(
+    timeout -k 10 120 docker run --rm --init --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 \
+        "$(sed -n 's/^FROM //p' verifier.Dockerfile)" verify-attestation --type slsaprovenance1 \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-trigger push \
+        --certificate-identity "$repository/.github/workflows/ci.yml@refs/heads/main" "$1" | grep -o '"payload":"[^"]*"' | cut -d '"' -f 4
+)
+newest=0
+for statement in $statements; do
+    statement=$(base64 -d <<< "$statement")
+    digest=$(grep -oP '"digest": ?\{"sha256": ?"\K[0-9a-f]{64}(?=")' <<< "$statement")
+    run=$(grep -oP "\"invocationId\": ?\"$repository/actions/runs/\K[0-9]+(?=/)" <<< "$statement")
+    [ "$run" -le "$newest" ] || newest=$run
+done
+echo "sha256:$digest $newest"

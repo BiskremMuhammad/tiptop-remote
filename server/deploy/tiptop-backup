@@ -4,6 +4,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
+exec 8> .copying && flock 8 # Never while tiptop-restore exchanges the file.
 name=${1:-tiptop-$(date +%F)}
 # First, and whatever happens after: we promise people who delete their account that no copy gets older than two weeks.
 # A day less, because the next look is tomorrow.
