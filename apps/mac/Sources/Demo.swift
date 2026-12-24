@@ -4,7 +4,8 @@ import CryptoKit
 import RemoteKit
 
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
-/// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810.
+/// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
+/// and with =gone the only one can't be found.
 @MainActor
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
@@ -24,12 +25,12 @@ struct Demo {
         try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
-        _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey)
+        if Self.mode != "forgotten" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
         host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin)
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 
-        let found = try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
+        let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
         let viewer = viewer
         Self.viewer = viewer

@@ -42,6 +42,30 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(screen.waitForExistence(timeout: 30))
     }
 
+    func testRemovingOneThatIsGone() {
+        start(["TIPTOP_DEMO": "gone"])
+        XCTAssert(app.staticTexts["Old Mac"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Open"].isEnabled)
+        picture("gone")
+        press("Remove")
+        XCTAssert(app.staticTexts["To open it again, pair with it again."].waitForExistence(timeout: 10))
+        picture("asks")
+        app.buttons.matching(identifier: "Remove").allElementsBoundByIndex.last!.tap()
+        XCTAssert(app.staticTexts["No computers yet"].waitForExistence(timeout: 10))
+    }
+
+    /// It says that it doesn't know this phone any more: then pairing is one tap away.
+    func testPairingAgain() {
+        start(["TIPTOP_DEMO": "forgotten"])
+        press("Open")
+        XCTAssert(app.staticTexts["That computer no longer trusts this device. Pair them again."].waitForExistence(timeout: 30))
+        picture("forgotten")
+        XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 10))
+        press("Pair")
+        press("Yes, pair")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+    }
+
     /// Leaving the app closes the computer, and coming back asks again.
     func testBackgroundCloses() {
         start(["TIPTOP_DEMO": "1"])
