@@ -25,6 +25,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
         /** Not on this network, but connected to the account server. */
         val isRemote: Boolean = false,
+        /** Paired without an account. Those on the account are removed in Settings. */
+        val isOwnPair: Boolean = false,
     ) {
         val isReachable get() = nearby != null || isRemote
     }
@@ -66,14 +68,23 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     fun refresh() {
         val online = account?.devices.orEmpty().associateBy { it.id }
-        val paired = opener.hosts.map { host ->
+        val hosts = opener.hosts
+        val paired = hosts.mapNotNull { host ->
             val near = nearby[host.id]
-            Device(host.id, host.name, near, true, look(host.id, near?.look ?: host.look), isRemote = online[host.id]?.let { it.isOnline && it.isHosting } == true)
+            val now = online[host.id]
+            // A computer on the account shows up once it may be opened, and stays while it is away.
+            if (host.isFromAccount && near == null && now?.lastSeen != null && !now.isHosting) return@mapNotNull null
+            Device(host.id, host.name, near, true, look(host.id, near?.look ?: host.look), isRemote = now != null && now.isOnline && now.isHosting, isOwnPair = !host.isFromAccount)
         }
-        val known = paired.map { it.id }.toSet()
+        val known = hosts.map { it.id }.toSet()
         val new = nearby.values.filter { it.id !in known }.map { Device(it.id, it.name, it, false, look(it.id, it.look)) }
         devices = (paired + new).sortedWith(compareBy({ !it.isPaired }, { it.name }, { it.id }))
         hasPin = opener.hasPin
+    }
+
+    fun remove(device: Device) {
+        opener.hosts.find { it.id == device.id }?.let(opener::forget)
+        refresh()
     }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
@@ -96,8 +107,9 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
                 if (session.isOver) problem = session.reason else this@ViewerService.session = session
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
-                if (error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE) opener.hosts.find { it.id == device.id }?.let(opener::forget)
-                problem = explain(error)
+                val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
+                if (isUnknown && device.isOwnPair) opener.hosts.find { it.id == device.id }?.let(opener::forget)
+                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error)
             } finally {
                 opening = null; codeCheck = null; attempt = null
                 refresh()

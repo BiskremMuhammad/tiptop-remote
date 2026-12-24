@@ -24,7 +24,7 @@ import kotlinx.coroutines.delay
  *
  * | Extra | |
  * |---|---|
- * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `empty`: none |
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `pictures` | `1`: screenshots work everywhere |
@@ -64,6 +64,7 @@ private class DemoOpener(private val mode: String, private val prompting: () -> 
     override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         val computer = nearby!!
         delay(300)
+        if (host != null && mode == "forgotten") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
         if (host == null) {
             if (!prompts.confirmCode(computer.name, "482913")) throw EngineException.CodeRejected()
             prompting(); delay(1200)

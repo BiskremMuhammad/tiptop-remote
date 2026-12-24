@@ -108,7 +108,7 @@ private const val TALLER = 1.12f
 
 /** One computer centre stage, its name and one button. Swipe for the next one. */
 @Composable
-fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, uncovered: (Boolean) -> Unit) {
+fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -233,7 +233,7 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
                 when (showing) {
                     "opening" -> OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty())
                     "look" -> if (device != null) LookPicker(device, art, { viewer.setLook(it, device) }) { go(Page.Home) }
-                    else -> if (device != null) Info(viewer, account, device, index, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }) { chosen = device.id; viewer.open(device) }
+                    else -> if (device != null) Info(viewer, account, device, index, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, signIn, remove = { remove(device) }) { chosen = device.id; viewer.open(device) }
                     else Empty(viewer, account, isBlocked, askForNetwork, signIn)
                 }
             }
@@ -249,7 +249,7 @@ fun HomeView(viewer: ViewerService, account: Account?, art: DeviceArt, page: Pag
 // MARK: Name and button
 
 @Composable
-private fun Info(viewer: ViewerService, account: Account?, device: ViewerService.Device, index: Int, step: (Int) -> Unit, open: () -> Unit) = Column(
+private fun Info(viewer: ViewerService, account: Account?, device: ViewerService.Device, index: Int, step: (Int) -> Unit, signIn: () -> Unit, remove: () -> Unit, open: () -> Unit) = Column(
     Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     viewer.problem?.let { Text(it, Modifier.widthIn(max = 420.dp).padding(bottom = 12.dp), size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
@@ -268,7 +268,13 @@ private fun Info(viewer: ViewerService, account: Account?, device: ViewerService
             Modifier.padding(top = 2.dp), color = Theme.colors.soft,
         )
     }
-    MainButton(if (device.isPaired) "Open" else "Pair", Modifier.padding(top = 20.dp), enabled = device.isReachable, action = open)
+    if (!device.isPaired && account != null && account.phase != Account.Phase.Active) {
+        // Signing in on both is the easy way. Pairing stays for whoever wants no account.
+        MainButton("Sign in", Modifier.padding(top = 20.dp), action = signIn)
+        LinkButton("Pair without an account", action = open)
+    } else MainButton(if (device.isPaired) "Open" else "Pair", Modifier.padding(top = 20.dp), enabled = device.isReachable, action = open)
+    // For one that is gone.
+    if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
     Row(Modifier.padding(top = 26.dp).alpha(if (viewer.devices.size > 1) 1f else 0f), Arrangement.spacedBy(8.dp)) {
         viewer.devices.forEachIndexed { i, _ -> Box(Modifier.size(7.dp).background(Theme.colors.text.copy(alpha = if (i == index) 0.55f else 0.16f), CircleShape)) }
     }

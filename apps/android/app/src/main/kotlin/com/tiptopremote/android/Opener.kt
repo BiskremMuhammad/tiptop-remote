@@ -9,7 +9,8 @@ import com.tiptopremote.engine.ViewerPrompts
 
 /** What knows the paired computers and can open one: the engine, or the demo's stand-in. */
 interface Opener {
-    class Host(val id: String, val name: String, val key: ByteArray, val look: String?)
+    /** `isFromAccount`: the account's list vouches for it, instead of a pairing code. */
+    class Host(val id: String, val name: String, val key: ByteArray, val look: String?, val isFromAccount: Boolean = false)
 
     val hosts: List<Host>
     val hasPin: Boolean
@@ -23,7 +24,7 @@ interface Opener {
 class EngineOpener(private val tiptop: Tiptop) : Opener {
     init { tiptop.setCodecs(Decoder.codecs) }
 
-    override val hosts get() = tiptop.hosts().map { Opener.Host(it.id(), it.name, it.key, it.look) }
+    override val hosts get() = tiptop.hosts().map { Opener.Host(it.id(), it.name, it.key, it.look, it.fromAccount) }
     override val hasPin get() = tiptop.hasPin()
     override suspend fun setPin(pin: String) = tiptop.setPin(pin)
     override fun forget(host: Opener.Host) = tiptop.forget(host.key)
