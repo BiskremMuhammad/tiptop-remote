@@ -1,0 +1,11 @@
+#!/bin/bash
+# A copy of the database in /opt/tiptop/backups. Without a name: today's, and copies older than two weeks go.
+set -euo pipefail
+umask 077
+name=${1:-tiptop-$(date +%F)}
+cd /opt/tiptop/backups
+rm -f new.db # The server never writes over a file.
+docker exec tiptop-server /tiptop-server --backup /backups/new.db
+[ "$(sqlite3 -readonly new.db 'PRAGMA integrity_check')" = ok ]
+mv new.db "$name.db"
+find . -name 'tiptop-*.db' -mtime +14 -delete

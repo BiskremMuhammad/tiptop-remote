@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up Tiptop's database
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-backup

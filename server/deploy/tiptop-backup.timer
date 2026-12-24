@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up Tiptop's database every night
+[Timer]
+OnCalendar=*-*-* 03:40
+Persistent=true
+[Install]
+WantedBy=timers.target

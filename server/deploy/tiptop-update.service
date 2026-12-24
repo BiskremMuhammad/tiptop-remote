@@ -1,0 +1,6 @@
+[Unit]
+Description=Update Tiptop's server
+After=docker.service network-online.target
+[Service]
+Type=oneshot
+ExecStart=/opt/tiptop/tiptop-update

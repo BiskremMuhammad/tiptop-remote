@@ -12,6 +12,7 @@ mod live;
 mod patience;
 mod relay;
 mod store;
+mod traffic;
 
 pub use config::{Config, ProviderConfig, database, is_private};
 pub use store::Store;
@@ -61,6 +62,7 @@ struct App {
     challenges: challenge::Challenges,
     limits: limits::Limits,
     hub: hub::Hub,
+    traffic: traffic::Traffic,
     live_slots: Arc<Semaphore>,
     relay_slots: Arc<Semaphore>,
 }
@@ -101,6 +103,7 @@ pub async fn serve(
             .map(idtoken::Provider::new)
             .collect(),
         limits: limits::Limits::new(config.loose_limits),
+        traffic: traffic::Traffic::new(config.relay_per_account, config.relay_in_all),
         config,
         store,
         challenges: challenge::Challenges::new(),
@@ -175,6 +178,7 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, router: Router, behin
 
 fn router(app: Arc<App>) -> Router {
     let v1 = Router::new()
+        .route("/health", get(api::health))
         .route("/challenge", post(api::challenge))
         .route("/signin", post(api::sign_in))
         .route("/token", post(api::token))

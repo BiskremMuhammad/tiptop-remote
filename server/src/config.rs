@@ -1,5 +1,7 @@
 use std::{env, net::IpAddr, path::PathBuf, time::Duration};
 
+const GB: u64 = 1_000_000_000;
+
 pub struct Config {
     /// The names apps know this server by. Signatures must name one of them.
     pub hosts: Vec<String>,
@@ -15,6 +17,13 @@ pub struct Config {
     pub heartbeat: Duration,
     /// How long a viewer waits for the computer it called.
     pub call_wait: Duration,
+    /// The fastest a relay goes, each way, in bytes per second.
+    pub relay_speed: u32,
+    /// The most the relay passes on in a day, in bytes: for one account, and for everyone together.
+    pub relay_per_account: u64,
+    pub relay_in_all: Option<u64>,
+    /// Which build this is, for `/v1/health`.
+    pub build: String,
 }
 
 /// Someone who says who a person is, by OpenID Connect.
@@ -61,6 +70,10 @@ impl Config {
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
+            relay_speed: 2_500_000,
+            relay_per_account: 25 * GB,
+            relay_in_all: None,
+            build: String::new(),
         }
     }
 
@@ -83,6 +96,13 @@ impl Config {
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
+        config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
+        if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {
+            let most: u32 = most
+                .parse()
+                .map_err(|_| "TIPTOP_RELAY_GB_PER_DAY is a whole number, such as 100.")?;
+            config.relay_in_all = Some(u64::from(most) * GB);
+        }
         for (name, provider) in [
             (
                 "TIPTOP_GOOGLE_CLIENT_IDS",

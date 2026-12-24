@@ -16,6 +16,7 @@ use axum::{
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tiptop_account::*;
 
@@ -66,6 +67,12 @@ const OK: Json<Nothing> = Json(Nothing {});
 pub struct Challenge {
     #[serde(with = "base64_bytes")]
     nonce: Nonce,
+}
+
+/// For whoever keeps the server running: it answers, its database does too, and which build this is.
+pub async fn health(State(app): State<Arc<App>>) -> Result<Json<Value>> {
+    app.store.run(|_| Ok(())).await?;
+    Ok(Json(json!({ "build": app.config.build })))
 }
 
 pub async fn challenge(
