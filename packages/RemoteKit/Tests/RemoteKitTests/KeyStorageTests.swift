@@ -188,7 +188,7 @@ final class PretendKeychain: Keychain {
         #expect(clock.waits == [2, 5, 15, 30, 60, 60, 60].map { .seconds($0) })
         // Waking up doesn't wait for the minute, and there is still only one timer.
         starting.keychainMayWork()
-        for _ in 1...20 { await Task.yield() }
+        await until { clock.waits.count == 8 }
         await clock.isWaiting()
         #expect(clock.waits.count == 8 && clock.sleepers == 1)
     }

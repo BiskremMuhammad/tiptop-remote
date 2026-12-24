@@ -203,6 +203,7 @@ final class PretendMac { var boot = "first", isLocked = false }
         let starting = Starting(sleep: clock.sleep) { try start() }
         var isOver: Bool { do { _ = try starting.result.get(); return true } catch { return error as? OldFileError == .unclear } }
         for _ in 1...5 { await until { clock.sleepers == 1 || isOver }; await clock.ring() }
+        for _ in 1...50 { await Task.yield() }
         #expect(handedOver() - already == OldFiles.lockedLimit && clock.sleepers == 0)
         #expect(throws: OldFileError.unclear) { try starting.result.get() }
         chip.answers = nil
