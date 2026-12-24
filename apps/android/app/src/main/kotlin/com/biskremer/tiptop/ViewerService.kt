@@ -163,7 +163,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
         is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
         is EngineException.Denied -> when (error.reason) {
-            DenialReason.UNKNOWN_DEVICE -> "That computer no longer trusts this device. Pair them again."
+            DenialReason.UNKNOWN_DEVICE -> "No longer paired. Pair again."
             DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
             DenialReason.DECLINED -> "The other computer said no."
             DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."
