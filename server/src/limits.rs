@@ -16,10 +16,17 @@ pub enum Rule {
     Request,
     /// Challenges, sign-ins and tokens, per address.
     SignIn,
-    /// Anything at all, per account.
-    Account,
+    /// Anything at all, per device.
+    Device,
+    /// Changes to the list, per device on it.
     Entry,
+    /// Changes to the list from devices that aren't on it, per address. Each one costs a check of the whole log.
+    Outsider,
+    /// Devices that sign in to an account for the first time, per account and address.
+    Newcomer,
+    /// Requests to be added, per device.
     Join,
+    /// Relay calls, per device.
     Call,
 }
 
@@ -29,8 +36,10 @@ impl Rule {
         match self {
             Rule::Request => (300, Duration::from_millis(50)),
             Rule::SignIn => (90, Duration::from_millis(700)),
-            Rule::Account => (300, Duration::from_millis(50)),
+            Rule::Device => (300, Duration::from_millis(50)),
             Rule::Entry => (60, Duration::from_secs(60)),
+            Rule::Outsider => (30, Duration::from_secs(10)),
+            Rule::Newcomer => (6, Duration::from_secs(120)),
             Rule::Join => (20, Duration::from_secs(30)),
             Rule::Call => (30, Duration::from_secs(2)),
         }
@@ -40,7 +49,19 @@ impl Rule {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Who {
     Address(IpAddr),
-    Account(Id),
+    Device(Id),
+    /// Someone at this address, on this account.
+    Visitor(Id, IpAddr),
+}
+
+impl Who {
+    /// The caller, but only as far as this account goes.
+    pub fn on(self, account: Id) -> Who {
+        match self {
+            Who::Address(address) => Who::Visitor(account, address),
+            who => who,
+        }
+    }
 }
 
 /// Rate limits. For each key it keeps one moment: when everything used so far will be paid back.
@@ -119,7 +140,7 @@ mod tests {
     #[test]
     fn a_limit_refuses_after_its_burst_and_only_for_that_caller() {
         let limits = Limits::default();
-        let (a, b) = (Who::Account(Id([1; 16])), Who::Account(Id([2; 16])));
+        let (a, b) = (Who::Device(Id([1; 16])), Who::Device(Id([2; 16])));
         for _ in 0..20 {
             assert_eq!(limits.check(Rule::Join, a), Ok(()));
         }

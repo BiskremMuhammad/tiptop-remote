@@ -9,6 +9,7 @@ import RemoteKit
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
 
+    private static weak var viewer: ViewerService?
     private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
 
@@ -29,6 +30,7 @@ struct Demo {
         let found = try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
         let viewer = viewer
+        Self.viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
     }
 
@@ -54,6 +56,8 @@ struct Demo {
                     NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: String(digit), charactersIgnoringModifiers: String(digit), isARepeat: false, keyCode: 18)!)
                     try? await Task.sleep(for: .milliseconds(50))
                 }
+            // As if another device took the first computer off the account.
+            case "remove": viewer.map { viewer in viewer.devices.first.map(viewer.remove) }
             case "wait": try? await Task.sleep(for: .milliseconds(Int(part[1]) ?? 0))
             case "shot":
                 print("shot \(part[1]) \(window.windowNumber)"); fflush(stdout)

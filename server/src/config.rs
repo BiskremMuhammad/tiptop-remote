@@ -95,6 +95,12 @@ impl Config {
                 config.providers.push(provider(client_ids));
             }
         }
+        if test_provider && (config.behind_proxy || !config.providers.is_empty()) {
+            return Err(
+                "The test provider lets anyone sign in as anyone. Never run it behind a proxy or together with Google or Apple."
+                    .into(),
+            );
+        }
         if config.providers.is_empty() && !test_provider {
             return Err(
                 "Nobody could sign in. Set TIPTOP_GOOGLE_CLIENT_IDS or TIPTOP_APPLE_CLIENT_IDS."

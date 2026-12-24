@@ -124,7 +124,7 @@ async fn talk(app: &App, caller: Caller, connection: &Arc<Outbox>, socket: &mut 
             message = socket.recv() => {
                 heard = Instant::now();
                 let Some(Ok(message)) = message else { return DONE };
-                if app.limits.check(Rule::Account, Who::Account(caller.account)).is_err() {
+                if app.limits.check(Rule::Device, Who::Device(caller.device)).is_err() {
                     return NOT_ALLOWED;
                 }
                 match message {
