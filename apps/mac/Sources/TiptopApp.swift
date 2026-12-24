@@ -34,7 +34,8 @@ private struct MainWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        MainView().safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            MainView()
             if model.isUnsaved {
                 Text("Tiptop couldn’t save your last change, and keeps trying. Until then, a restart could undo it, and a device you removed could open this Mac again.")
                     .font(.system(size: 13)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 460).padding(16)
