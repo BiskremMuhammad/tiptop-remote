@@ -39,7 +39,7 @@ enum class Page { Home, Look, Settings }
 
 /** `secret`: something on screen that no picture of the screen may show. `full`: hide the system's bars. */
 @Composable
-fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
+fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, saveFiles: () -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
     val viewer = model.viewer
     val account = model.account
     var page by rememberSaveable { mutableStateOf(Page.Home) }
@@ -66,7 +66,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
     BackHandler(session != null) { session?.leave() }
 
     Box(Modifier.fillMaxSize()) {
-        if (session != null) SessionView(session, model.settings, screen)
+        if (session != null) SessionView(session, model.settings, sendFiles, saveFiles, screen)
 
         // In front of the picture until the camera is inside the screen, because the picture itself can't fade.
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")

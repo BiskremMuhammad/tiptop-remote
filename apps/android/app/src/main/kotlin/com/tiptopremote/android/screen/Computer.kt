@@ -1,6 +1,8 @@
 package com.tiptopremote.android.screen
 
 import android.view.Surface
+import com.tiptopremote.engine.FileProgress
+import com.tiptopremote.engine.PickedFile
 
 /** One open computer, as the screen needs it: the engine's session, or the demo's. Letting go of it means opening it again, which asks again. */
 interface Computer {
@@ -13,6 +15,9 @@ interface Computer {
         fun shown()
         fun roundTrip(milliseconds: Double)
         fun clipboard(text: String)
+        /** Files were copied over there and can be fetched. 0: no longer. */
+        fun filesCopied(count: Int, name: String)
+        fun filesMoved(progress: FileProgress)
         fun ended(why: String?)
     }
 
@@ -30,5 +35,10 @@ interface Computer {
     fun text(typed: String)
     fun releaseAll()
     fun sendClipboard(text: String)
+    /** To the Downloads folder over there. */
+    fun send(files: List<PickedFile>)
+    /** Gets what was copied over there. It goes to Downloads. */
+    fun fetchFiles()
+    fun stopFiles(id: UInt)
     fun leave()
 }

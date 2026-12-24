@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
  * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
+ * | `files` | `1`: a file was copied on the pretend computer |
  * | `pictures` | `1`: screenshots work everywhere |
  */
 object Demo {
@@ -45,6 +46,7 @@ object Demo {
     }
 
     fun show(model: AppModel, intent: Intent) {
+        DemoComputer.copiesFiles = intent.hasExtra("files")
         RemoteScreenView.showsInPictures = intent.getStringExtra("pictures") != null
         val (address, port, id, look) = intent.getStringExtra("computer")?.split(":")?.takeIf { it.size == 4 } ?: return
         model.looksAround = false

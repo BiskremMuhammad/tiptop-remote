@@ -40,6 +40,9 @@ class GesturesTest {
         override fun text(typed: String) { heard += "text $typed" }
         override fun releaseAll() {}
         override fun sendClipboard(text: String) {}
+        override fun send(files: List<com.tiptopremote.engine.PickedFile>) {}
+        override fun fetchFiles() {}
+        override fun stopFiles(id: UInt) {}
         override fun leave() {}
     }
 

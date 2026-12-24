@@ -56,7 +56,7 @@ const val BAR = 52
 /** Inside a computer: its picture, a way out, and a keyboard. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScreenView?) -> Unit) = key(session) {
+fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, save: () -> Unit, screen: (RemoteScreenView?) -> Unit) = key(session) {
     var view by remember { mutableStateOf<RemoteScreenView?>(null) }
     var full by remember { mutableStateOf(NOWHERE) }
     var free by remember { mutableStateOf(NOWHERE) }
@@ -78,7 +78,7 @@ fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScree
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide) Bar(session, isWide, isTyping) { type(!isTyping) }
+            if (!onSide) Bar(session, isWide, isTyping, send) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() })
         }
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
@@ -88,8 +88,10 @@ fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScree
         if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
+            RoundButton("Send files", Icon.Send, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), send)
             RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
         }
+        FileLine(session.files, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
     }
 }
 
@@ -97,14 +99,15 @@ private val NOWHERE = Area(0f, 0f, 0f, 0f)
 private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
 
 @Composable
-private fun Bar(session: RemoteSession, wide: Boolean, isTyping: Boolean, type: () -> Unit) = Box(
+private fun Bar(session: RemoteSession, wide: Boolean, isTyping: Boolean, send: () -> Unit, type: () -> Unit) = Box(
     Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
 ) {
-    Text(session.computer.name, Modifier.padding(horizontal = 90.dp), size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
+    Text(session.computer.name, Modifier.padding(horizontal = 108.dp), size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
         if (wide) Text(session.status, size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
+        Box(Modifier.size(48.dp).tap(label = "Send files", action = send), Alignment.Center) { Icon(Icon.Send, 22.dp, Theme.colors.soft) }
         Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }
     }
 }

@@ -2,6 +2,7 @@ package com.tiptopremote.android
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings.Global
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
                 override val other get() = if (viewer?.hasPin == true) "Use PIN instead" else "Cancel"
             })
             val tiptop = Tiptop(name(context), key, DeviceKey(), storage)
+            tiptop.setInbox(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
             val service = ViewerService(EngineOpener(tiptop), settings, scope)
             viewer = service
             val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }

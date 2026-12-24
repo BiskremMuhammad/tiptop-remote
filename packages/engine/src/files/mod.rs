@@ -147,7 +147,7 @@ pub trait FileContent: Send + Sync {
     /// The next bytes, at most this many. Empty at the end.
     fn read(&self, most: u32) -> Result<Vec<u8>, PlatformError>;
     /// Not needed any more, however it went.
-    fn close(&self) -> Result<(), PlatformError>;
+    fn finished(&self) -> Result<(), PlatformError>;
 }
 
 /// Something to send.

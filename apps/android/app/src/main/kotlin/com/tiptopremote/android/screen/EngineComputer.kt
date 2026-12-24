@@ -2,6 +2,8 @@ package com.tiptopremote.android.screen
 
 import android.view.Surface
 import com.tiptopremote.engine.EngineException
+import com.tiptopremote.engine.FileProgress
+import com.tiptopremote.engine.PickedFile
 import com.tiptopremote.engine.PictureFormat
 import com.tiptopremote.engine.Session
 import com.tiptopremote.engine.SessionEvents
@@ -11,7 +13,12 @@ import kotlin.concurrent.withLock
 
 /** Hears from the engine before there is a session to hear about, because opening needs it. */
 class EngineEvents : SessionEvents {
-    @Volatile var listener: Computer.Listener? = null
+    private var copied: Pair<Int, String>? = null
+    var listener: Computer.Listener? = null
+        @Synchronized get
+        @Synchronized set(value) { field = value; copied?.let { (count, name) -> value?.filesCopied(count, name) } }
+    @Synchronized override fun filesCopied(count: UInt, name: String) { copied = count.toInt() to name; listener?.filesCopied(count.toInt(), name) }
+    override fun filesMoved(progress: FileProgress) { listener?.filesMoved(progress) }
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
     @Volatile var session: Session? = null
@@ -85,6 +92,9 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     override fun text(typed: String) = session.typeText(typed)
     override fun releaseAll() = session.releaseAll()
     override fun sendClipboard(text: String) { session.sendClipboard(text) }
+    override fun send(files: List<PickedFile>) = session.sendFiles(files)
+    override fun fetchFiles() = session.fetchFiles()
+    override fun stopFiles(id: UInt) = session.stopFiles(id)
 
     override fun leave() {
         if (isOver) return

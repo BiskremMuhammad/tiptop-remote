@@ -148,7 +148,7 @@ pub struct Lent(Arc<dyn FileContent>);
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        let _ = self.0.close();
+        let _ = self.0.finished();
     }
 }
 

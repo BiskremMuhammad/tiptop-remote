@@ -1,7 +1,11 @@
 package com.tiptopremote.android
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -20,6 +24,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.tiptopremote.android.screen.Picked
 import com.tiptopremote.android.screen.RemoteScreenView
 import com.tiptopremote.android.ui.CannotStart
 import com.tiptopremote.android.ui.MainView
@@ -33,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { app.model?.cameBack(this) }
+    private val pickFiles = registerForActivityResult(OpenFiles()) { files -> app.model?.viewer?.send(files.map { Picked(applicationContext, it) }) }
+    /** Only up to Android 10. Since then an app may put files in Downloads, and touch only its own there. */
+    private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) app.model?.viewer?.session?.files?.save() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +62,7 @@ class MainActivity : ComponentActivity() {
                     TiptopApp.Start.NoFingerprint -> CannotStart("Add a fingerprint first", "Tiptop opens your computers with it. Add one in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
                     is TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", start.why, "Try again") { app.begin(intent, ready = ::ready) }
                     is TiptopApp.Start.Ready -> {
-                        MainView(start.model, ::allowNetwork, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
+                        MainView(start.model, ::allowNetwork, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
                         LaunchedEffect(start) { if (start.model.isBlocked) Finder.PERMISSION?.let(askForNetwork::launch) }
                     }
                 }
@@ -86,6 +94,22 @@ class MainActivity : ComponentActivity() {
         val permission = Finder.PERMISSION ?: return
         if (shouldShowRequestPermissionRationale(permission)) askForNetwork.launch(permission)
         else startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    }
+
+    private fun sendFiles() {
+        app.model?.viewer?.willPick()
+        try { pickFiles.launch(arrayOf("*/*")) } catch (_: ActivityNotFoundException) {}
+    }
+
+    private fun saveFiles() {
+        val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT <= 29 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) askForStorage.launch(permission)
+        else app.model?.viewer?.session?.files?.save()
+    }
+
+    /** Without what is only a link to something, such as a contact. */
+    private class OpenFiles : ActivityResultContracts.OpenMultipleDocuments() {
+        override fun createIntent(context: Context, input: Array<String>) = super.createIntent(context, input).addCategory(Intent.CATEGORY_OPENABLE)
     }
 
     /** Screenshots, recordings and the list of recent apps get nothing, and no other app may draw over it. */

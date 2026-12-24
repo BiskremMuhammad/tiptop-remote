@@ -1,0 +1,81 @@
+package com.tiptopremote.android.screen
+
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tiptopremote.engine.FileProblem
+import com.tiptopremote.engine.FileProgress
+import com.tiptopremote.engine.FileState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Files to and from the open computer, as the person sees them. */
+class SharedFiles(private val session: RemoteSession, private val scope: CoroutineScope) {
+    /** What is moving now. */
+    var moving by mutableStateOf(emptyList<FileProgress>()); private set
+    /** How the last one ended. Goes away by itself, like `note`. */
+    var ended by mutableStateOf<FileProgress?>(null); private set
+    /** Something else to say about files. */
+    var note by mutableStateOf<String?>(null); private set
+    /** How many files are being fetched from wherever they are, maybe from the internet. */
+    var preparing by mutableStateOf(0); private set
+    /** Files copied over there that can be saved here: how many, and the first name. */
+    var copied by mutableStateOf<Pair<Int, String>?>(null); private set
+    private var lastMoved = 0L
+
+    val computer get() = session.computer.name
+    /** Something is really moving. A transfer that hangs doesn't keep the computer open. */
+    val isBusy get() = preparing > 0 || (moving.isNotEmpty() && SystemClock.elapsedRealtime() - lastMoved < 60_000)
+
+    fun send(files: List<Picked>) {
+        scope.launch {
+            preparing += files.size
+            val ready = try { withContext(Dispatchers.IO) { files.mapNotNull { it.prepare() } } } finally { preparing -= files.size }
+            val missing = files.size - ready.size
+            if (missing > 0) say(if (missing == 1) "One file couldn’t be read, so it wasn’t sent." else "$missing files couldn’t be read, so they weren’t sent.")
+            if (session.isOver) ready.forEach { it.content.finished() } else if (ready.isNotEmpty()) session.computer.send(ready)
+        }
+    }
+
+    fun save() { copied = null; session.computer.fetchFiles() }
+    fun stop(id: UInt) = session.computer.stopFiles(id)
+
+    private fun say(text: String) {
+        note = text
+        scope.launch { delay(SHOWN_FOR); if (note == text) note = null }
+    }
+
+    fun copied(count: Int, name: String) { copied = if (count > 0) count to name else null }
+
+    fun moved(now: FileProgress) {
+        lastMoved = SystemClock.elapsedRealtime()
+        val others = moving.filter { it.id != now.id }
+        val state = now.state
+        moving = if (state is FileState.Moving) (others + now).sortedBy { it.id } else others
+        // Whoever pressed Stop knows.
+        if (state is FileState.Moving || (state is FileState.Stopped && state.why in listOf(FileProblem.CANCELLED, FileProblem.DISCONNECTED))) return
+        ended = now
+        scope.launch { delay(SHOWN_FOR); if (ended === now) ended = null }
+    }
+
+    companion object {
+        private const val SHOWN_FOR = 8000L
+
+        /** The same words as on the Mac. */
+        fun explain(why: FileProblem) = when (why) {
+            FileProblem.CANCELLED -> "Stopped."
+            FileProblem.NO_SPACE -> "There isn’t enough free space."
+            FileProblem.CHANGED -> "A file changed while it was on its way. Nothing was saved. Try again."
+            FileProblem.TOO_MANY -> "That’s more than 10,000 files. Send fewer at a time."
+            FileProblem.IS_APP -> "Mac apps can’t be sent as they are. Compress it there first, then save the zip file."
+            FileProblem.NEEDS_UPDATE -> "Update Tiptop on the other computer to send files."
+            FileProblem.STALLED -> "The other computer stopped answering. Nothing was saved."
+            FileProblem.DISCONNECTED -> "The connection ended first. Nothing was saved."
+            FileProblem.FAILED -> "Something went wrong. Nothing was saved."
+        }
+    }
+}

@@ -3,6 +3,7 @@ package com.tiptopremote.android
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -12,6 +13,7 @@ import android.security.keystore.KeyProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tiptopremote.android.screen.ClipboardSync
+import com.tiptopremote.android.screen.Picked
 import com.tiptopremote.android.security.Asker
 import com.tiptopremote.android.security.DeviceKey
 import com.tiptopremote.android.security.SealedStorage
@@ -67,6 +69,18 @@ class OnDeviceTest {
         assertNull(SealedStorage(folder).load("other"))
         assertFalse(folder.walk().filter { it.isFile }.any { "a secret" in it.readBytes().decodeToString() })
         folder.deleteRecursively()
+    }
+
+    @Test fun aPickedFileIsReadOnceAndToItsEnd() {
+        val file = context.cacheDir.resolve("Été 🏝️.bin").apply { writeBytes(ByteArray(100_000) { it.toByte() }) }
+        val picked = Picked(context, Uri.fromFile(file)).prepare()!!
+        assertEquals("Été 🏝️.bin", picked.name)
+        assertEquals(100_000uL, picked.size)
+        val read = generateSequence { picked.content.read(65_536u).takeIf { it.isNotEmpty() } }.fold(ByteArray(0)) { all, piece -> all + piece }
+        assertArrayEquals(file.readBytes(), read)
+        picked.content.finished()
+        file.delete()
+        assertNull(Picked(context, Uri.fromFile(file)).prepare())
     }
 
     @Test fun secretsStayOnThisDevice() {

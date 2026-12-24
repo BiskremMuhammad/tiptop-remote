@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tiptopremote.android.account.Account
+import com.tiptopremote.android.screen.Picked
 import com.tiptopremote.android.screen.RemoteSession
 import com.tiptopremote.android.ui.DeviceLook
 import com.tiptopremote.engine.DenialReason
@@ -52,6 +53,10 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     var account: Account? = null
     private var nearby = emptyMap<String, Nearby>()
     private var attempt: Job? = null
+    /** The one that is open, or was last. */
+    private var last: Device? = null
+    /** Whom the files are for that the person is picking right now. */
+    private var receiver: Device? = null
     private var answer: CompletableDeferred<Boolean>? = null
     private var pinAnswer: CompletableDeferred<PinAnswer>? = null
     /** Why the prompt went away, when it wasn't the person. */
@@ -91,12 +96,24 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     // MARK: Opening
 
-    fun open(device: Device) {
+    /** The person goes to Android's list of files. This app isn't in front meanwhile, so the computer closes, as always. */
+    fun willPick() { receiver = last }
+
+    /** Back with files: opens the computer again, which asks for the fingerprint or face again, and then sends them. */
+    fun send(files: List<Picked>) {
+        val device = receiver ?: return
+        receiver = null
+        if (files.isEmpty()) return
+        session?.files?.send(files) ?: open(device, files)
+    }
+
+    fun open(device: Device, files: List<Picked> = emptyList()) {
         val near = device.nearby
         // The stored one, so that nothing else can answer in its place.
         val host = opener.hosts.find { it.id == device.id }
         if (opening != null || session != null || (near == null && (host == null || !device.isRemote))) return
         opening = device.id
+        last = device
         stage = Stage.Reaching
         problem = null
         refusal = null
@@ -104,7 +121,10 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
                 session.start(opener.open(host, near, prompts, session))
-                if (session.isOver) problem = session.reason else this@ViewerService.session = session
+                if (session.isOver) problem = session.reason else {
+                    this@ViewerService.session = session
+                    if (files.isNotEmpty()) session.files.send(files)
+                }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE

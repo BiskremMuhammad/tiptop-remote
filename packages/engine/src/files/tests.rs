@@ -265,7 +265,7 @@ impl FileContent for Memory {
         self.at.store(end, Ordering::SeqCst);
         Ok(self.bytes[at..end].into())
     }
-    fn close(&self) -> Result<(), PlatformError> {
+    fn finished(&self) -> Result<(), PlatformError> {
         self.is_closed.store(true, Ordering::SeqCst);
         Ok(())
     }

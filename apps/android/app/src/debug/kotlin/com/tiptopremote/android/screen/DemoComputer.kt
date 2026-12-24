@@ -5,6 +5,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.util.Log
 import android.view.Surface
+import com.tiptopremote.engine.FileProblem
+import com.tiptopremote.engine.FileProgress
+import com.tiptopremote.engine.FileState
+import com.tiptopremote.engine.PickedFile
 import kotlin.concurrent.thread
 import kotlin.math.sin
 
@@ -20,6 +24,7 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
         painter?.join()
         surface = on ?: return
         listener.size(WIDTH, HEIGHT)
+        if (copiesFiles) listener.filesCopied(1, COPIED)
         painter = thread(name = "demo") {
             var time = 0f
             while (surface === on) {
@@ -57,7 +62,29 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
     override fun sendClipboard(text: String) = log("clipboard of ${text.length}")
     override fun leave() { surface = null }
 
+    override fun send(files: List<PickedFile>) = pretend(1u, true, files.first().name, files.size)
+    override fun fetchFiles() = pretend(2u, false, COPIED, 1)
+    override fun stopFiles(id: UInt) { stopped = id }
+    @Volatile private var stopped = 0u
+    private fun pretend(id: UInt, isSending: Boolean, name: String, count: Int) {
+        stopped = 0u
+        thread(name = "demo files") {
+            for (part in 0..100) {
+                val state = if (stopped == id) FileState.Stopped(FileProblem.CANCELLED) else if (part == 100) FileState.Done(emptyList()) else FileState.Moving
+                listener.filesMoved(FileProgress(id, isSending, name, count.toUInt(), part.toULong(), 100u, 0u, state))
+                if (state is FileState.Stopped) break
+                Thread.sleep(40)
+            }
+        }
+    }
+
     private fun log(what: String) { Log.d("TiptopDemo", what) }
 
-    private companion object { const val WIDTH = 1600; const val HEIGHT = 1000 }
+    companion object {
+        /** As if a file was copied over there. */
+        var copiesFiles = false
+        private const val WIDTH = 1600
+        private const val HEIGHT = 1000
+        private const val COPIED = "Summer trip.mov"
+    }
 }

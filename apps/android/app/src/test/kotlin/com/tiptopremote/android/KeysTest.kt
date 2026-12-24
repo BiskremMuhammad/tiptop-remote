@@ -26,6 +26,9 @@ class KeysTest {
         override fun text(typed: String) { sent += "“$typed”" }
         override fun releaseAll() { sent += "all" }
         override fun sendClipboard(text: String) {}
+        override fun send(files: List<com.tiptopremote.engine.PickedFile>) {}
+        override fun fetchFiles() {}
+        override fun stopFiles(id: UInt) {}
         override fun leave() {}
     }) { altIsCommand }
     private fun sent(vararg expected: String) { assertEquals(expected.toList(), sent); sent.clear() }
