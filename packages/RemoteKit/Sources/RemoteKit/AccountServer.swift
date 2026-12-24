@@ -55,6 +55,17 @@ final class AccountServer: @unchecked Sendable {
         use(reply.token)
         return reply
     }
+    /// Whether it passes on what Apple says in a browser. Asked before Apple's page opens, or the person would sign in there for nothing.
+    func offersAppleInBrowser() async throws -> Bool {
+        do { try await call("GET", "apple/app") } catch let refusal as Refusal where refusal.status == 404 { return false }
+        return true
+    }
+    /// `name` comes from the browser, so it is only a suggestion.
+    struct Collected: Decodable { var idToken: String; var name: String? }
+    func collect(code: String, secret: Data) async throws -> Collected {
+        struct Body: Encodable { var code: String; var secret: Data }
+        return try await call("POST", "apple/collect", Body(code: code, secret: secret), as: Collected.self)
+    }
     /// Call `use` with the token if it is still wanted.
     func renew(device: String, nonce: Data, signature: Data) async throws -> Token {
         struct Body: Encodable { var deviceId: String; var nonce, signature: Data }
