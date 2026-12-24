@@ -4,13 +4,18 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: licences chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
 	v="$$major.$$(date +%y).$$(date +%-m%d)"; \
 	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
+
+# Writes licences/*.txt: what each app has to say about the open source inside it. Fails when a licence is missing or doesn't fit.
+licences:
+	python3 licences/test_licences.py
+	python3 licences/licences.py
 
 # Before anything that runs tests, in GitHub's checks too.
 chip-guard:
