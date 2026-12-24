@@ -2,6 +2,7 @@ package com.biskremer.tiptop
 
 import android.app.Application
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,7 +33,7 @@ class TiptopApp : Application() {
             override val computerIsOpen get() = model?.viewer?.session != null
             override val isOff get() = Demo.isUnlocked
             override suspend fun ask(offersPin: Boolean, ownPage: () -> Boolean) = Demo.ownerAnswers() ?: asker.unlock(offersPin, ownPage)
-        }).also { asker.untilUnlocked = it::untilUnlocked }
+        }, SystemClock::elapsedRealtime).also { asker.untilUnlocked = it::untilUnlocked }
     }
     private var isStarting = false
     var start by mutableStateOf<Start>(Start.Waiting); private set

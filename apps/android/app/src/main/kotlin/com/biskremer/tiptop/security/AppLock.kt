@@ -9,11 +9,14 @@ import com.biskremer.tiptop.engine.Verdict
  * - It is locked from the start, and again each time the app is no longer visible. That is also when an open computer is closed.
  * - Only not being in front, as in the list of recent apps, covers the app and doesn't lock it. With a computer open there is no exception.
  * - Every lock has its own number, and an answer counts only for the question it was given to. A yes that comes late does nothing.
+ * - Only a page of our own question hides the app while it is answered. Such a yes waits up to 3 seconds for the app to be in front.
  * - Whatever goes wrong, it stays locked.
  *
  * It opens the app and nothing else. Opening a computer asks for itself, every time.
+ *
+ * `now`: milliseconds that also count while the device sleeps, and that nobody can set.
  */
-class AppLock {
+class AppLock(private val now: () -> Long) {
     sealed interface Page {
         /** The app itself. */
         data object Open : Page
@@ -40,6 +43,8 @@ class AppLock {
     private var open: Ticket? = null
     /** Android may show the open question on a page of its own, which looks as if the app was left. */
     private var hasOwnPage = false
+    /** When a yes came from such a page, before the app was visible again. */
+    private var yesAt: Long? = null
     /** It asks by itself once for each lock, and once more if the system took the question away. */
     private var asksItself = true
     private var askedAgain = false
@@ -50,7 +55,15 @@ class AppLock {
 
     // MARK: Where the app is
 
-    fun toFront() { phase = Phase.Front }
+    /** Whether this unlocked it, with a yes that waited. */
+    fun toFront(): Boolean {
+        phase = Phase.Front
+        val age = now() - (yesAt ?: return false)
+        yesAt = null
+        if (age in 0..YES_LASTS) return unlock()
+        askOnceMore()
+        return false
+    }
     fun visible() { if (phase == Phase.Away) phase = Phase.Behind }
     fun behind() { phase = Phase.Behind }
 
@@ -63,6 +76,7 @@ class AppLock {
         isLocked = true
         page = Page.Asking
         open = null
+        yesAt = null
         asksItself = true
         askedAgain = false
         return true
@@ -99,13 +113,17 @@ class AppLock {
     /** Whether this unlocked it. */
     fun answered(ticket: Ticket, answer: Answer): Boolean {
         if (!take(ticket)) return false
-        // Not even a yes counts while nobody sees the app.
-        when (if (phase == Phase.Away) Answer.TakenAway else answer) {
+        // Nothing counts while nobody sees the app. Only a yes from a page of its own is kept until then.
+        if (phase == Phase.Away) {
+            if (answer == Answer.Yes && hasOwnPage) yesAt = now() else askOnceMore()
+            return false
+        }
+        when (answer) {
             Answer.Yes -> return unlock()
             Answer.UsePin -> page = Page.Pin(PinQuestion.First)
             Answer.Impossible -> page = Page.Impossible
             Answer.Cancelled, Answer.Failed -> page = Page.Choices
-            Answer.TakenAway -> if (askedAgain) page = Page.Choices else { askedAgain = true; asksItself = true }
+            Answer.TakenAway -> askOnceMore()
         }
         return false
     }
@@ -127,9 +145,14 @@ class AppLock {
         return true
     }
 
+    /** Never for ever. */
+    private fun askOnceMore() { if (askedAgain) page = Page.Choices else { askedAgain = true; asksItself = true } }
+
     private fun unlock(): Boolean {
         isLocked = false
         page = Page.Asking
         return true
     }
+
+    private companion object { const val YES_LASTS = 3_000L }
 }

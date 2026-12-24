@@ -14,15 +14,16 @@ import org.junit.Test
 
 /** The same cases as `AppLockTests` in Swift, and those that only Android has. */
 class AppLockTest {
+    private var time = 1_000L
     private val AppLock.shown get() = shows(ownQuestion = false, computerIsOpen = false)
-    private fun inFront() = AppLock().apply { toFront() }
+    private fun inFront() = AppLock { time }.apply { toFront() }
     private fun unlocked() = inFront().apply { assertTrue(answered(askByItself()!!, Answer.Yes)) }
     private fun cancelled() = inFront().apply { assertFalse(answered(askByItself()!!, Answer.Cancelled)) }
     private fun AppLock.leave() { behind(); left() }
     private fun AppLock.comeBack() { visible(); toFront() }
 
     @Test fun `it starts locked and asks once it is in front`() {
-        val lock = AppLock()
+        val lock = AppLock { time }
         assertTrue(lock.isLocked && lock.shown == Page.Asking)
         assertNull(lock.askByItself())
         lock.toFront()
@@ -167,13 +168,81 @@ class AppLockTest {
         assertTrue(shown == Page.Open && askByItself() == null)
     }
 
-    @Test fun `a yes that arrives while nobody sees the app does nothing, and is not asked for ever`() = inFront().run {
-        var asked = 0
-        repeat(5) {
-            askByItself()?.let { ticket -> asked++; getsOwnPage(ticket); leave(); assertFalse(answered(ticket, Answer.Yes)); comeBack() }
+    /** Asked on a page of its own, and answered before the app is visible again. */
+    private fun AppLock.answeredOnItsPage(answer: Answer = Answer.Yes) {
+        val ticket = askByItself()!!
+        assertTrue(getsOwnPage(ticket))
+        behind()
+        assertFalse(left())
+        assertFalse(answered(ticket, answer))
+    }
+
+    @Test fun `a yes from its own page waits for the app, which stays locked until it is in front`() = inFront().run {
+        answeredOnItsPage()
+        assertTrue(isLocked && shown == Page.Asking && askByItself() == null)
+        visible()
+        assertTrue(isLocked && shown == Page.Asking && askByItself() == null)
+        time += 3_000
+        assertTrue(toFront())
+        assertTrue(!isLocked && shown == Page.Open && askByItself() == null)
+    }
+
+    @Test fun `after 3 seconds that yes is thrown away, and it asks again but not for ever`() = inFront().run {
+        answeredOnItsPage()
+        time += 3_001
+        visible()
+        assertFalse(toFront())
+        assertTrue(isLocked && shown == Page.Asking)
+        answeredOnItsPage()
+        time += 3_001
+        assertFalse(toFront())
+        assertTrue(isLocked && shown == Page.Choices && askByItself() == null)
+    }
+
+    @Test fun `a new lock throws that yes away`() = inFront().run {
+        answeredOnItsPage()
+        visible()
+        assertTrue(left())
+        comeBack()
+        assertTrue(isLocked && askByItself() != null)
+    }
+
+    @Test fun `that yes counts once`() = inFront().run {
+        answeredOnItsPage()
+        assertTrue(toFront())
+        leave()
+        visible()
+        assertTrue(!toFront() && isLocked)
+    }
+
+    @Test fun `no other answer waits, and no yes without a page of its own`() {
+        for (answer in Answer.entries - Answer.Yes) inFront().run {
+            answeredOnItsPage(answer)
+            visible()
+            assertTrue(answer.name, !toFront() && isLocked)
         }
-        assertEquals(2, asked)
-        assertTrue(isLocked && shown == Page.Choices)
+        inFront().run {
+            val ticket = askByItself()!!
+            leave()
+            assertFalse(getsOwnPage(ticket))
+            assertFalse(answered(ticket, Answer.Yes))
+            visible()
+            assertTrue(!toFront() && isLocked)
+        }
+    }
+
+    @Test fun `a yes to an earlier question doesn't wait either`() = inFront().run {
+        val first = askByItself()!!
+        getsOwnPage(first)
+        answered(first, Answer.Cancelled)
+        val second = ask()!!
+        getsOwnPage(second)
+        behind()
+        assertFalse(left())
+        assertFalse(answered(first, Answer.Yes))
+        visible()
+        assertTrue(!toFront() && isLocked)
+        assertTrue("The open one still counts", answered(second, Answer.Yes))
     }
 
     @Test fun `only the open question gets a page, and only for itself`() = inFront().run {

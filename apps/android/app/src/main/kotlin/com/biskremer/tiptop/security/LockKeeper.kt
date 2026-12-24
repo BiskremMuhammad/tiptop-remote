@@ -20,7 +20,7 @@ interface PhonePin {
 }
 
 /** Carries out what [AppLock] decides. On the main thread. */
-class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQuestions, private val phone: Phone) {
+class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQuestions, private val phone: Phone, now: () -> Long) {
     interface Phone {
         /** The app has started, or it said why it can't. Before that nobody knows whether there is a PIN. */
         val isReady: Boolean
@@ -34,7 +34,7 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     /** What lies over the app. */
     class Look(val page: AppLock.Page, val canUsePin: Boolean, val pinIsUsedUp: Boolean)
 
-    private val lock = AppLock()
+    private val lock = AppLock(now)
     private val isOpen = MutableStateFlow(false)
     private var asking: Job? = null
     val isLocked get() = lock.isLocked && !phone.isOff
@@ -45,7 +45,11 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     // The app is a moment from being in front again. If it isn't by then, someone is in the list of recent apps.
     init { questions.ended = { scope.launch { delay(500); update() } } }
 
-    fun toFront() { lock.toFront(); update() }
+    fun toFront() {
+        val isUnlocked = lock.toFront()
+        update()
+        if (isUnlocked) scope.launch { ownerWasHere() }
+    }
     fun visible() { lock.visible(); update() }
     fun behind() { lock.behind(); update() }
     /** The app locks exactly when it closes the open computer. */
@@ -90,8 +94,10 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
             }
             val isUnlocked = lock.answered(ticket, answer)
             update()
-            // The owner was here, so the PIN may be tried again.
-            if (isUnlocked) try { phone.pin?.forgivePin() } catch (_: Exception) {}
+            if (isUnlocked) ownerWasHere()
         }
     }
+
+    /** So the PIN may be tried again. */
+    private suspend fun ownerWasHere() { try { phone.pin?.forgivePin() } catch (_: Exception) {} }
 }

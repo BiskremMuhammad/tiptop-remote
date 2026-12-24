@@ -54,8 +54,9 @@ class LockKeeperTest {
     }
     private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
     private val phone = Phone()
+    private var time = 0L
     private val own = OwnQuestions()
-    private val keeper = LockKeeper(scope, own, phone)
+    private val keeper = LockKeeper(scope, own, phone) { time }
     private lateinit var look: LockKeeper.Look
     private fun start() { keeper.show = { look = it }; keeper.visible(); keeper.toFront() }
     private fun leave() { keeper.behind(); keeper.left() }
@@ -102,6 +103,33 @@ class LockKeeperTest {
         phone.answer(Answer.Yes)
         keeper.toFront()
         assertTrue(phone.questions.size == 1 && look.page == Page.Open)
+    }
+
+    @Test fun `a yes before the app is visible again unlocks it in front, and only then lets anything go on`() {
+        phone.takesPage = true
+        phone.pin!!.failures = 5
+        start()
+        var done = 0
+        scope.launch { keeper.untilUnlocked(); done++ }
+        leave()
+        phone.answer(Answer.Yes)
+        keeper.visible()
+        assertTrue(keeper.isLocked && look.page == Page.Asking && done == 0 && phone.pin!!.failures == 5)
+        time += 1_000
+        keeper.toFront()
+        assertTrue(phone.questions.size == 1 && look.page == Page.Open && done == 1 && phone.pin!!.failures == 0)
+    }
+
+    @Test fun `when it took too long the app asks again`() {
+        phone.takesPage = true
+        start()
+        var done = 0
+        scope.launch { keeper.untilUnlocked(); done++ }
+        leave()
+        phone.answer(Answer.Yes)
+        time += 3_001
+        comeBack()
+        assertTrue(phone.questions.size == 2 && keeper.isLocked && done == 0)
     }
 
     @Test fun `five wrong PINs, then the owner, then the PIN again`() {

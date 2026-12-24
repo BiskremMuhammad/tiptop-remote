@@ -189,7 +189,8 @@ impl PinStore {
 
     /// Whether this is the owner's PIN, for the lock of the app on a phone. No computer has to be near. Each try counts on
     /// disk before it is checked, like one from another device, and whatever goes wrong is a no. Slow.
-    /// Only for a device that can't be opened itself: there both kinds of tries would share one count.
+    /// Only for a phone, which nobody can open from another device. A desktop would need a count of its own for this: here
+    /// wrong tries at its own lock would also use up the PIN for opening it.
     pub fn is_the_pin(&self, pin: &str) -> Verdict {
         let Some(record) = self.record().filter(|_| !self.is_locked()) else {
             return Verdict::Locked;
