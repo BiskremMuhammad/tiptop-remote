@@ -22,6 +22,7 @@ import com.biskremer.tiptop.security.AppLock
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Shows every screen without another computer. Debug builds only: the release build has an empty one in its place.
@@ -37,6 +38,7 @@ import kotlinx.coroutines.delay
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `files` | `1`: a file was copied on the pretend computer |
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
+ * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`: screenshots work everywhere |
  */
 object Demo {
@@ -63,6 +65,7 @@ object Demo {
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
         if (mode != "empty") viewer.found(opener.found)
+        if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
         val art = DeviceArt(context)
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }, ::PretendWallpapers)
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
