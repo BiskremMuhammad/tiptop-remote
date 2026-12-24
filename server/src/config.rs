@@ -17,9 +17,10 @@ pub struct Config {
     pub heartbeat: Duration,
     /// How long a viewer waits for the computer it called.
     pub call_wait: Duration,
-    /// The fastest a relay goes, each way, in bytes per second.
+    /// The fastest all relays of one account go together, each way, in bytes per second.
     pub relay_speed: u32,
     /// The most the relay passes on in a day, in bytes: for one account, and for everyone together.
+    /// Someone who deletes the account and starts again goes on with the same share.
     pub relay_per_account: u64,
     pub relay_in_all: Option<u64>,
     /// Which build this is, for `/v1/health`.

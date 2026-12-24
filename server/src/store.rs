@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
-use tiptop_account::{AccountLog, Entry, Hash, Id, Key};
+use tiptop_account::{AccountLog, Entry, Hash, Id, Key, sha256};
 
 const TOKEN_LIFETIME: i64 = 60 * 60 * 1000;
 /// A device may ask for a new token while a request with the last one is still under way.
@@ -237,6 +237,17 @@ pub fn caller(db: &Transaction, token: &Hash) -> Result<Caller> {
         device,
         standing: standing(db, account, device)?,
     })
+}
+
+/// Who an account belongs to, as a hash. It stays the same when they delete the account and start again.
+pub fn person(db: &Transaction, account: Id) -> Result<Hash> {
+    let found = db.query_row(
+        "SELECT provider, subject FROM accounts WHERE id = ?1",
+        [account.0],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    );
+    let (provider, subject) = found?;
+    Ok(sha256(&[provider.as_bytes(), b"|", subject.as_bytes()]))
 }
 
 /// Where a device is signed in now, if anywhere.

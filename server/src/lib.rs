@@ -103,7 +103,11 @@ pub async fn serve(
             .map(idtoken::Provider::new)
             .collect(),
         limits: limits::Limits::new(config.loose_limits),
-        traffic: traffic::Traffic::new(config.relay_per_account, config.relay_in_all),
+        traffic: traffic::Traffic::new(
+            config.relay_per_account,
+            config.relay_in_all,
+            config.relay_speed,
+        ),
         config,
         store,
         challenges: challenge::Challenges::new(),
@@ -300,6 +304,7 @@ async fn clean(app: Arc<App>) {
         minute.tick().await;
         app.challenges.clean();
         app.limits.clean();
+        app.traffic.clean();
         let _ = app.store.run(store::clean).await;
     }
 }

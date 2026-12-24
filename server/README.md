@@ -43,7 +43,7 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 -v tiptop:/data \
   -e TIPTOP_HOST=api.example.com -e TIPTOP_BEHIND_PROXY=1 -e TIPTOP_APPLE_CLIENT_IDS=com.example.app tiptop-server
 ```
 
-The relay can use a lot of traffic: a screen is some megabits per second. Each account gets at most 25 GB a day, and 20 megabits per second each way.
+The relay can use a lot of traffic: a screen is some megabits per second. Each account gets at most 25 GB a day, and 20 megabits per second each way for everything it has open. Someone who deletes the account and starts again goes on with the same share. The count is only in memory, so a restart begins a new day.
 
 `GET /v1/health` answers when the server and its database work. Our own server, with updates and backups, is in [`deploy`](deploy/README.md).
 
