@@ -51,7 +51,7 @@ private extension SettingsView {
     var security: some View {
         Panel {
             if model.hasExposedKeys {
-                Row("Other apps on this Mac could use Tiptop’s keys", "Tiptop couldn’t move them into the keychain. Install the newest Tiptop Remote, then open it again.") {}
+                Row("Tiptop isn’t fully protected on this Mac", "Another app here could pretend to be Tiptop. Install the newest Tiptop Remote, then open it again.") {}
                 Line()
             }
             PINRow(pin: model.pin)

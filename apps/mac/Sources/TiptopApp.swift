@@ -5,18 +5,20 @@ import SwiftUI
 struct TiptopApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var start = Result { try AppModel() }
+    @AppStorage("appearance") private var appearance = "auto"
     private var model: AppModel? { try? start.get() }
 
     var body: some Scene {
         Window("Tiptop Remote", id: "main") {
-            switch start {
-            case .success(let model): MainWindow().environment(model)
-            case .failure(ListError.refused):
-                CannotStart(error: ListError.refused, button: "Set up again") {
-                    Task { if await ThisDevice.ownerIsHere("set up your trusted devices again") { start = Result { try AppModel(startsOver: true) } } }
+            Group {
+                switch start {
+                case .success(let model): MainWindow().environment(model)
+                case .failure(ListError.refused): LockedView { start = Result { try AppModel(startsOver: true) } }
+                case .failure(let error): CannotStart(error: error) { start = Result { try AppModel() } }
                 }
-            case .failure(let error): CannotStart(error: error) { start = Result { try AppModel() } }
             }
+            .frame(minWidth: 820, minHeight: 600)
+            .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 700)
