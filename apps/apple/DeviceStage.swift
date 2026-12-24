@@ -68,17 +68,25 @@ private struct Pressable: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
+            // Once it is over it goes, or it would play again when the computer comes back to the front.
+            .task(id: touches) {
+                guard touches > 0, (try? await Task.sleep(for: .seconds(RingOfLight.duration))) != nil else { return }
+                touches = 0
+            }
+            .onChange(of: image == nil) { touches = 0 }
+            .onDisappear { touches = 0 }
     }
 }
 
 private struct RingOfLight: View {
+    static let duration = 0.65
     let at: CGPoint
     @State private var spread = 0.0
     init(at: CGPoint) { self.at = at }
 
     var body: some View {
         GeometryReader { space in Ring(spread: spread, size: space.size.width * 0.36).position(at) }
-            .onAppear { withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.65)) { spread = 1 } }
+            .onAppear { withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: Self.duration)) { spread = 1 } }
     }
 
     private struct Ring: View, Animatable {
@@ -143,12 +151,23 @@ private extension View {
     /// Over it, on a Mac.
     @ViewBuilder func pointingHand() -> some View {
         #if os(macOS)
-        if #available(macOS 15, *) { pointerStyle(.link) } else { onHover { ($0 ? NSCursor.pointingHand : .arrow).set() } }
+        if #available(macOS 15, *) { pointerStyle(.link) } else { modifier(HandCursor()) }
         #else
         self
         #endif
     }
 }
+
+#if os(macOS)
+/// Before macOS 15. The cursor stays as it was set, also when what it was over goes away.
+private struct HandCursor: ViewModifier {
+    @State private var over = false
+    func body(content: Content) -> some View {
+        content.onHover { over = $0; ($0 ? NSCursor.pointingHand : .arrow).set() }
+            .onDisappear { if over { NSCursor.arrow.set() } }
+    }
+}
+#endif
 
 /// Plays the device turning to face you, and back.
 @MainActor @Observable
@@ -159,6 +178,9 @@ final class TurnPlayer {
     @ObservationIgnored private var playing: Task<Void, Never>?
 
     func image(for look: DeviceLook) -> CGImage? { look == self.look && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(look) }
+
+    /// How far it has turned: 0 at rest, 1 when it faces you.
+    func progress(for look: DeviceLook) -> CGFloat { look == self.look && frames.count > 1 ? CGFloat(frame) / CGFloat(frames.count - 1) : 0 }
 
     func face(_ look: DeviceLook, still: Bool) {
         playing?.cancel()
