@@ -818,6 +818,50 @@ async fn a_recovery_code_outlives_a_bad_connection() {
     assert_eq!(last.phase(), AccountPhase::Active);
 }
 
+/// The new code counts on the server, but this device never heard so, and then the app was quit. Nobody has that code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_that_was_never_shown_is_missed_after_a_restart() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let entries = |machine: &Machine| {
+        let saved = machine.storage.0.lock().unwrap()["account"].clone();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        saved["entries"].as_array().unwrap().len()
+    };
+    let before = entries(&laptop);
+    server
+        .network
+        .lose_replies
+        .store(u32::MAX, Ordering::SeqCst);
+    let service = tokio::time::timeout(Duration::ZERO, mac.account.new_recovery_code());
+    let _ = service.await;
+    until("the server has it", || entries(&laptop) > before).await;
+    let mac = mac.restarted(&server);
+    server.network.lose_replies.store(0, Ordering::SeqCst);
+    mac.account.start();
+    until("it is missed", || mac.state().is_recovery_code_unsaved).await;
+    assert!(!laptop.state().is_recovery_code_unsaved);
+}
+
+/// Out is out, even if this device can't write it down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_doesnt_keep_a_removed_device() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    assert_eq!((mac.trusted.all().len(), mac.hosts.all().len()), (1, 1));
+    mac.storage.1.store(true, Ordering::SeqCst);
+    laptop.account.sign_out().await;
+    until("the Mac lets go of it", || {
+        mac.trusted.all().is_empty() && mac.hosts.all().is_empty()
+    })
+    .await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+}
+
 /// The server sends about 64 KiB of entries at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_list_is_read_to_the_end() {
@@ -908,7 +952,9 @@ async fn lost_files_dont_lock_the_owner_out() {
     mac.account.new_recovery_code().await;
     let code = mac.state().recovery_code.unwrap().join("-");
     assert_ne!(code, old_code);
-    assert!(mac.state().is_recovery_code_unsaved);
+    assert!(!mac.state().is_recovery_code_unsaved, "it is being shown");
+    let mac = mac.restarted(&server);
+    assert!(mac.state().is_recovery_code_unsaved, "nobody said so");
     mac.account.recovery_code_saved();
     assert!(!mac.state().is_recovery_code_unsaved);
     let mac = mac.restarted(&server);

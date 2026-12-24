@@ -39,6 +39,17 @@ const PATIENCE: Duration = Duration::from_secs(15);
 /// Tokens last an hour.
 const TOKEN_LIFE: Duration = Duration::from_secs(45 * 60);
 
+pub(super) fn socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        // Whatever is in here waits unread, so it is small.
+        .read_buffer_size(LARGEST_MESSAGE / 4)
+        // Every message leaves at once.
+        .write_buffer_size(0)
+        .max_write_buffer_size(4 * LARGEST_MESSAGE)
+        .max_message_size(Some(LARGEST_MESSAGE))
+        .max_frame_size(Some(LARGEST_MESSAGE))
+}
+
 pub(super) struct Server {
     /// Such as `https://api.example.com`, without a slash at the end.
     pub url: String,
@@ -183,13 +194,7 @@ impl Server {
         if let Some(token) = self.token() {
             request.headers_mut().insert(AUTHORIZATION, bearer(&token)?);
         }
-        let config = WebSocketConfig::default()
-            .read_buffer_size(LARGEST_MESSAGE)
-            // Every message leaves at once.
-            .write_buffer_size(0)
-            .max_write_buffer_size(4 * LARGEST_MESSAGE)
-            .max_message_size(Some(LARGEST_MESSAGE))
-            .max_frame_size(Some(LARGEST_MESSAGE));
+        let config = socket_config();
         let mut connector = self.connector.clone();
         let open = async move {
             poll_fn(|context| connector.poll_ready(context))
@@ -235,7 +240,38 @@ fn refusal(status: u16, body: &[u8]) -> Fault {
 
 #[cfg(test)]
 mod tests {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
     use super::*;
+
+    #[tokio::test]
+    async fn an_answer_without_end_is_cut_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let endless = tokio::spawn(async move {
+            let (mut app, _) = listener.accept().await.unwrap();
+            let _ = app.read(&mut [0; 4096]).await;
+            let head = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n";
+            app.write_all(head).await.unwrap();
+            let (part, mut sent) = (vec![b' '; 64 * 1024], 0);
+            while app.write_all(&part).await.is_ok() {
+                sent += part.len();
+            }
+            sent
+        });
+        let server = Server::new(&url).unwrap();
+        let answer = server.call::<Value>(Method::GET, "joins", None, None).await;
+        assert_eq!(answer, Err(Fault::server("reply")));
+        // What it got rid of beyond that was only on its way, in the system's buffers.
+        let sent = timeout(PATIENCE, endless)
+            .await
+            .expect("it hung up")
+            .unwrap();
+        assert!(sent < 16 * LARGEST_REPLY, "{sent}");
+    }
 
     #[test]
     fn plain_http_stays_on_this_network() {

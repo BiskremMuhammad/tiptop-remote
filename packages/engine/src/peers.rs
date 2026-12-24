@@ -134,26 +134,15 @@ impl PeerStore {
 
     /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
     pub(crate) fn match_account(&self, mut listed: Vec<Peer>) -> Result<(), Error> {
-        let mut peers = self.lock();
-        for new in &mut listed {
-            if let Some(old) = peers.iter().find(|old| old.key == new.key) {
-                new.added = old.added;
+        self.update(|peers| {
+            for new in &mut listed {
+                if let Some(old) = peers.iter().find(|old| old.key == new.key) {
+                    new.added = old.added;
+                }
             }
-        }
-        let is_listed = |peer: &Peer| listed.iter().any(|new| new.key == peer.key);
-        let by_hand = peers
-            .iter()
-            .filter(|peer| !peer.from_account && !is_listed(peer));
-        let next: Vec<Peer> = by_hand.chain(&listed).cloned().collect();
-        if next == *peers {
-            return Ok(());
-        }
-        // In memory even if saving fails: a removed device must be out now. The account's own file brings the rest back.
-        *peers = next;
-        let saved = save(&*self.storage, self.name, &*peers);
-        drop(peers);
-        self.changed.send_replace(());
-        saved
+            peers.retain(|peer| !peer.from_account && listed.iter().all(|new| new.key != peer.key));
+            peers.append(&mut listed);
+        })
     }
 
     pub(crate) fn changes(&self) -> watch::Receiver<()> {
@@ -174,11 +163,18 @@ impl PeerStore {
         let mut peers = self.lock();
         let mut next = peers.clone();
         change(&mut next);
-        save(&*self.storage, self.name, &next)?;
-        *peers = next;
+        if next == *peers {
+            return Ok(());
+        }
+        let saved = save(&*self.storage, self.name, &next);
+        match saved {
+            Ok(()) => *peers = next,
+            // The disk may be full. Whoever was removed is out for as long as the app runs, and nothing else changes.
+            Err(_) => peers.retain(|old| next.iter().any(|new| new.key == old.key)),
+        }
         drop(peers);
         self.changed.send_replace(());
-        Ok(())
+        saved
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Peer>> {
@@ -240,7 +236,62 @@ fn is_invisible(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+
+    #[derive(Default)]
+    struct Disk {
+        is_full: AtomicBool,
+    }
+
+    impl Storage for Disk {
+        fn load(&self, _: String) -> Result<Option<Vec<u8>>, PlatformError> {
+            Ok(None)
+        }
+        fn save(&self, _: String, _: Vec<u8>) -> Result<(), PlatformError> {
+            match self.is_full.load(Ordering::SeqCst) {
+                true => Err(PlatformError::Failed { why: "full".into() }),
+                false => Ok(()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_counts_even_when_it_cant_be_saved() {
+        let disk = Arc::new(Disk::default());
+        let store = PeerStore::devices(disk.clone()).unwrap();
+        let listed = |key: u8, name: &str| Peer {
+            key: vec![key],
+            name: name.into(),
+            added: 0,
+            device_key: None,
+            look: None,
+            from_account: true,
+        };
+        store
+            .match_account(vec![listed(1, "Stolen"), listed(2, "Mine")])
+            .unwrap();
+        store.trust(&[3], "By hand".into(), None, None).unwrap();
+        disk.is_full.store(true, Ordering::SeqCst);
+        let gone = store.removal(&[1]);
+        assert!(
+            store
+                .match_account(vec![listed(2, "Mine"), listed(4, "New")])
+                .is_err()
+        );
+        gone.await;
+        let keys = || {
+            store
+                .all()
+                .into_iter()
+                .map(|peer| peer.key[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(), [2, 3]);
+        assert!(store.remove(&[3]).is_err());
+        assert_eq!(keys(), [2]);
+    }
 
     #[test]
     fn names_from_strangers_are_cleaned_up() {
