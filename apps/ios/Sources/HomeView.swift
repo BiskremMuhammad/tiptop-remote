@@ -175,6 +175,7 @@ struct HomeView: View {
                 } else {
                     Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
                         .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                    RemoveLink(viewer: viewer, device: device)
                 }
                 HStack(spacing: 8) {
                     ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device.id ? 0.55 : 0.16).frame(width: 7, height: 7) }

@@ -6,10 +6,10 @@ public enum AuthError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
-        case .hostChanged: "This isn't the device you paired with, so it was not opened. If you reinstalled Tiptop there, remove it here and pair again."
+        case .hostChanged: "This isn't the computer you paired with, so it was not opened."
         case .codeRejected: "Pairing cancelled."
         case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
-        case .denied(.unknownDevice): "That device no longer trusts this one. Remove it here and pair again."
+        case .denied(.unknownDevice): "That computer no longer trusts this device. Pair them again."
         case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
         case .denied(.declined): "The other device declined."
         case .denied(.badSignature): "The other device rejected this one's key."

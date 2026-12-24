@@ -12,6 +12,9 @@ import os
 enum DemoComputers {
     private static var listeners: [NWListener] = []
 
+    /// One that was paired and is gone.
+    static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio"); return [] }
+
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
     static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
         try [("MacBook Air", "laptop-slim", true), ("Studio Mac", "desktop-studio", true), ("Tower Mac", "tower-classic", false)].map { name, look, paired in

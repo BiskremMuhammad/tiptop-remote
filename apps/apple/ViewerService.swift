@@ -3,6 +3,7 @@ import Network
 import Observation
 import dnssd
 import RemoteKit
+import SwiftUI
 
 /// Finds other devices and opens them. Every open asks for Touch ID or Face ID; nothing here remembers that you unlocked.
 @MainActor @Observable
@@ -15,6 +16,8 @@ final class ViewerService {
         let look: DeviceLook
         /// Not on this network, but connected to the account server.
         var isRemote = false
+        /// Paired without an account. Those on the account are removed in Settings.
+        var isOwnPair = false
         var isReachable: Bool { endpoint != nil || isRemote }
     }
     enum Stage: Equatable { case reaching, biometric, checkingPIN, pin(PINQuestion) }
@@ -94,7 +97,7 @@ final class ViewerService {
             let near = nearby[peer.id], now = online[peer.id]
             // A computer on the account shows up once it may be opened, and stays while it is away.
             if peer.fromAccount == true, near == nil, let now, now.lastSeen != nil, !now.isHosting { return nil }
-            return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), isRemote: now?.isOnline == true && now?.isHosting == true)
+            return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), isRemote: now?.isOnline == true && now?.isHosting == true, isOwnPair: peer.fromAccount != true)
         }
         let known = Set(paired.map(\.id) + [ownHostID])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
@@ -167,6 +170,14 @@ final class ViewerService {
                 openKey = peer.key
             } catch IdentityError.cancelled, AuthError.codeRejected {
                 // The user changed their mind; nothing to explain.
+            } catch AuthError.denied(.unknownDevice) {
+                // It proved who it is and said it doesn't know this device. Then pairing again is the only way in, so it shows up as new.
+                if let expected, let peer = store.peer(withKey: expected), peer.fromAccount == true {
+                    problem = "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
+                } else {
+                    if let expected { try? store.remove(key: expected) }
+                    problem = AuthError.denied(.unknownDevice).localizedDescription
+                }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
@@ -236,6 +247,22 @@ final class ViewerService {
         } onCancel: {
             // Only one connection can be opening, so this can't hit someone else's question.
             Task { @MainActor in self.answerCode(false) }
+        }
+    }
+}
+
+/// For a paired computer that is gone.
+struct RemoveLink: View {
+    let viewer: ViewerService
+    let device: ViewerService.Device
+    @State private var asks = false
+
+    var body: some View {
+        if device.isPaired, device.isOwnPair, !device.isReachable {
+            Button("Remove") { asks = true }.buttonStyle(LinkButton()).padding(.top, 4)
+                .confirmationDialog("Remove \(device.name)?", isPresented: $asks, titleVisibility: .visible) {
+                    Button("Remove", role: .destructive) { viewer.remove(device) }
+                } message: { Text("To open it again, pair with it again.") }
         }
     }
 }

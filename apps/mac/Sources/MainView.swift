@@ -165,6 +165,7 @@ private struct HomeView: View {
                 } else {
                     Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
                         .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                    RemoveLink(viewer: viewer, device: device)
                 }
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))
