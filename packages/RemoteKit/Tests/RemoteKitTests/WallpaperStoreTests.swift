@@ -64,6 +64,21 @@ import Testing
         #expect(store.take(arrived(try file()), from: studio.id) && store.picture(of: studio.id) != nil, "A good one comes back")
     }
 
+    @Test func aStartSignIsKeptWithThePictureOrBothAreRefused() throws {
+        let store = store(), examples = try WallpaperVectors.read()
+        func come(_ file: Data, _ sign: Int) {
+            store.take(.picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: WallpaperFile.fingerprint(file), size: file.count, sign: sign, lightBar: true, bytes: WallpaperPieces.fill(file)))), from: studio.id)
+        }
+        for example in examples.goodSigns {
+            come(example.file, example.sign)
+            let kept = try #require(store.wallpaper(of: studio.id), "\(example.name)")
+            #expect(kept.hasLightBar && kept.sign.flatMap { WallpaperFile.size(of: $0) }?.width == 96, "\(example.name)")
+        }
+        for example in examples.refusedSigns { come(example.file, example.sign); #expect(store.wallpaper(of: studio.id) == nil, "\(example.name)") }
+        store.take(arrived(try file()), from: studio.id)
+        #expect(store.wallpaper(of: studio.id)?.sign == nil && store.wallpaper(of: studio.id)?.hasLightBar == false)
+    }
+
     @Test func itIsDeletedWhenItHasToBe() throws {
         let store = store()
         func fill() throws { for peer in [studio, air] { store.take(arrived(try file()), from: peer.id) } }

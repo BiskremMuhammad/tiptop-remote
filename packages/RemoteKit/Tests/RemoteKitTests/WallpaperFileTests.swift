@@ -10,7 +10,9 @@ struct WallpaperVectors: Decodable {
     struct Request: Decodable { let key, deviceKey, hostKey, transcript, message, signature: Data }
     struct Good: Decodable { let name: String, file: Data, width: Int, height: Int, fingerprint: Data }
     struct Refused: Decodable { let name: String, file: Data }
-    let request: Request, good: [Good], refused: [Refused]
+    struct GoodSign: Decodable { let name: String, file: Data, sign: Int, width: Int, height: Int, fingerprint: Data }
+    struct RefusedSign: Decodable { let name: String, file: Data, sign: Int }
+    let request: Request, good: [Good], refused: [Refused], goodSigns: [GoodSign], refusedSigns: [RefusedSign]
     static func read() throws -> WallpaperVectors {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: URL(filePath: #filePath).appending(path: "../../../../protocol/vectors/wallpaper-v1.json").standardized))
     }
@@ -32,7 +34,7 @@ func painted(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage
 @Suite struct WallpaperFileTests {
     @Test func theReaderAgreesWithTheExamples() throws {
         let examples = try WallpaperVectors.read()
-        #expect(examples.good.count == 9 && examples.refused.count == 54)
+        #expect(examples.good.count == 9 && examples.refused.count == 57 && examples.goodSigns.count == 3 && examples.refusedSigns.count == 12)
         for example in examples.good {
             let size = WallpaperFile.size(of: example.file)
             #expect(size?.width == example.width && size?.height == example.height, "\(example.name)")
@@ -41,6 +43,16 @@ func painted(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage
             #expect(file.remade() != nil, "\(example.name)")
         }
         for example in examples.refused { #expect(WallpaperFile(example.file) == nil, "\(example.name)") }
+        for example in examples.goodSigns {
+            let parcel = WallpaperParcel(fingerprint: example.fingerprint, size: example.file.count, sign: example.sign, bytes: WallpaperPieces.fill(example.file))
+            let both = try #require(parcel.opened(), "\(example.name)"), size = WallpaperFile.size(of: both.wallpaper.data)
+            #expect(size?.width == example.width && size?.height == example.height, "\(example.name)")
+            #expect(both.sign?.data.count == example.sign, "\(example.name)")
+        }
+        for example in examples.refusedSigns {
+            let parcel = WallpaperParcel(fingerprint: WallpaperFile.fingerprint(example.file), size: example.file.count, sign: example.sign, bytes: WallpaperPieces.fill(example.file))
+            #expect(parcel.opened() == nil, "\(example.name)")
+        }
     }
 
     /// No byte may make the reader itself fall over.
@@ -63,7 +75,7 @@ func painted(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage
 
     @Test func theParcelHasToFitItsFingerprintAndEndInZeros() throws {
         let file = try #require(WallpaperFile(painted(64, 40))), full = file.data + Data(count: 65_536 - file.data.count)
-        func opened(_ fingerprint: Data, _ size: Int, _ bytes: Data) -> WallpaperFile? { WallpaperParcel(fingerprint: fingerprint, size: size, bytes: bytes).opened() }
+        func opened(_ fingerprint: Data, _ size: Int, _ bytes: Data) -> WallpaperFile? { WallpaperParcel(fingerprint: fingerprint, size: size, bytes: bytes).opened()?.wallpaper }
         #expect(opened(file.fingerprint, file.data.count, full) == file)
         #expect(opened(Data(count: 32), file.data.count, full) == nil)
         #expect(opened(file.fingerprint, file.data.count + 1, full) == nil)

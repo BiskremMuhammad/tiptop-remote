@@ -128,7 +128,7 @@ import Testing
         let before = (try Data(contentsOf: list), try Data(contentsOf: tries))
         let (news, host) = try await visit()
         guard case .picture(let new) = try news.get() else { Issue.record("No picture"); return }
-        #expect(new.parcel.opened() == wallpaper && isWasVisit(host))
+        #expect(new.parcel.opened()?.wallpaper == wallpaper && new.parcel.sign == nil && new.parcel.lightBar == nil && isWasVisit(host))
         #expect(viewerKey.used.value == 0 && deviceKey.used.value == 1, "Nobody is asked")
         #expect(try Data(contentsOf: list) == before.0 && Data(contentsOf: tries) == before.1)
     }
@@ -314,13 +314,26 @@ import Testing
         defer { far.close() }
         do { return .success(try await news) } catch { return .failure(error) }
     }
-    func said(_ fingerprint: Data?, _ size: Int?) throws -> (MessageType, Data) { (.wallpaper, try JSONEncoder().encode(WallpaperAnswer(fingerprint: fingerprint, size: size))) }
+    func said(_ fingerprint: Data?, _ size: Int?, sign: Int? = nil, light: Bool? = nil) throws -> (MessageType, Data) {
+        (.wallpaper, try JSONEncoder().encode(WallpaperAnswer(fingerprint: fingerprint, size: size, sign: sign, lightBar: light)))
+    }
+
+    /// From a Windows PC.
+    @Test func aStartSignComesInTheSameFile() async throws {
+        let sign = try #require(WallpaperFile(painted(96, 96))), both = wallpaper.data + sign.data, bytes = WallpaperPieces.fill(both)
+        let pieces = (0..<WallpaperPieces.count(both.count)).map { (MessageType.wallpaperData, bytes.subdata(in: ($0 * 16_384)..<(($0 + 1) * 16_384))) }
+        guard case .picture(let new) = try await visited([said(WallpaperFile.fingerprint(both), both.count, sign: sign.data.count, light: true)] + pieces).get() else { Issue.record("No picture"); return }
+        let opened = try #require(new.parcel.opened())
+        #expect(opened.wallpaper == wallpaper && opened.sign == sign && new.parcel.lightBar == true)
+    }
 
     @Test func theViewerClosesOnAnAnswerThatDoesNotFit() async throws {
         let other = Data(count: 32), piece = (MessageType.wallpaperData, Data(count: 16_384))
         let bad: [(String, [(MessageType, Data)])] = [
             ("no size", [try said(other, nil)]), ("size 0", [try said(other, 0)]), ("less than nothing", [try said(other, -1)]), ("too big", [try said(other, 524_289)]),
-            ("a size without a picture", [try said(nil, 5)]), ("a size for the same one", [try said(wallpaper.fingerprint, 5)]), ("a short fingerprint", [try said(Data(count: 31), 5)]),
+            ("a size without a picture", [try said(nil, 5)]), ("a size for the same one", [try said(wallpaper.fingerprint, 5)]), ("a sign bigger than allowed", [try said(other, 20_000, sign: 16_385)]), ("a sign of 0", [try said(other, 500, sign: 0)]),
+            ("nothing but a sign", [try said(other, 500, sign: 500)]), ("a sign without a picture", [try said(nil, nil, sign: 5)]),
+            ("a bar for the same one", [try said(wallpaper.fingerprint, nil, light: true)]), ("a short fingerprint", [try said(Data(count: 31), 5)]),
             ("a piece before the answer", [piece]), ("answered twice", [try said(other, 5), try said(other, 5)]),
             ("a short piece", [try said(other, 5), (.wallpaperData, Data(count: 16_383))]), ("a long piece", [try said(other, 5), (.wallpaperData, Data(count: 16_385))]),
         ]

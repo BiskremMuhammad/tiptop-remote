@@ -12,7 +12,12 @@ public final class WallpaperStore: @unchecked Sendable {
         var fingerprint: Data?
         /// Made by us from the pixels. What arrived is never kept.
         var picture: Data?
+        /// Of a Windows PC.
+        var sign: Data?, lightBar: Bool?
     }
+
+    /// Plain JPEGs. `sign` is for the drawn bar of a computer that is drawn as a Windows PC, and for nothing else.
+    public struct Kept: Equatable, Sendable { public let picture: Data; public let sign: Data?; public let hasLightBar: Bool }
 
     /// How soon to ask again: while there is no picture, and when one came. Also when that one was refused, or a computer that was taken over
     /// could crash the app again and again with pictures that differ a little.
@@ -35,8 +40,10 @@ public final class WallpaperStore: @unchecked Sendable {
         removeUnlisted()
     }
 
-    /// A plain JPEG.
-    public func picture(of id: String) -> Data? { lock.withLock { read(id)?.picture } }
+    public func wallpaper(of id: String) -> Kept? {
+        lock.withLock { read(id).flatMap { record in record.picture.map { Kept(picture: $0, sign: record.sign, hasLightBar: record.lightBar == true) } } }
+    }
+    func picture(of id: String) -> Data? { wallpaper(of: id)?.picture }
     /// What to send along as `have`.
     public func fingerprint(of id: String) -> Data? { lock.withLock { read(id)?.fingerprint } }
 
@@ -75,17 +82,28 @@ public final class WallpaperStore: @unchecked Sendable {
             let had = picture(of: id) != nil, fingerprint = new.parcel.fingerprint
             // Written down before anything looks at it. If the app crashes on the way, this is what stays: known, and without a picture.
             guard change(id, { $0 = Record(asked: $0.asked, answered: now, fingerprint: fingerprint) }, then: { trying[id] = fingerprint }) else { return false }
-            guard let file = new.parcel.opened(), let ours = remake(file) else { lock.withLock { trying[id] = nil }; return had }
+            guard let ours = remade(new.parcel) else { lock.withLock { trying[id] = nil }; return had }
             return keep(ours, fingerprint, for: id, now) || had
         }
     }
 
-    private func keep(_ ours: WallpaperFile, _ fingerprint: Data, for id: String, _ now: Date) -> Bool {
+    /// One bad picture takes the other one along.
+    private func remade(_ parcel: WallpaperParcel) -> Kept? {
+        guard let file = parcel.opened(), let picture = remake(file.wallpaper) else { return nil }
+        var sign: Data?
+        if let theirs = file.sign {
+            guard let ours = remake(theirs) else { return nil }
+            sign = ours.data
+        }
+        return Kept(picture: picture.data, sign: sign, hasLightBar: parcel.lightBar == true)
+    }
+
+    private func keep(_ ours: Kept, _ fingerprint: Data, for id: String, _ now: Date) -> Bool {
         lock.withLock {
             // The computer may have been removed meanwhile.
             guard isListed(id), trying[id] == fingerprint else { return false }
             trying[id] = nil
-            do { try write(Record(asked: asked[id], answered: now, fingerprint: fingerprint, picture: ours.data), id); return true } catch {
+            do { try write(Record(asked: asked[id], answered: now, fingerprint: fingerprint, picture: ours.picture, sign: ours.sign, lightBar: ours.hasLightBar ? true : nil), id); return true } catch {
                 // The phone was just locked, or the disk is full. The note would say that the picture was refused, and it is a good one.
                 try? FileManager.default.removeItem(at: file(id))
                 return false

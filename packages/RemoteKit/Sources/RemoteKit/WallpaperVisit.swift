@@ -153,6 +153,8 @@ public struct WallpaperVisitor: Sendable {
         case (let type, _): throw ChannelError.unexpected(type)
         }
 
+        // These belong to a picture that follows.
+        guard answer.size != nil || answer.sign == nil && answer.lightBar == nil else { throw ChannelError.malformed }
         guard let fingerprint = answer.fingerprint else {
             guard answer.size == nil else { throw ChannelError.malformed }
             return .nothing
@@ -163,6 +165,7 @@ public struct WallpaperVisitor: Sendable {
             return .same
         }
         guard let size = answer.size, (1...WallpaperFile.largest).contains(size) else { throw ChannelError.malformed }
+        if let sign = answer.sign { guard (1...WallpaperSign.largest).contains(sign), sign < size else { throw ChannelError.malformed } }
 
         var bytes = Data(capacity: WallpaperPieces.total(size))
         for piece in 1...WallpaperPieces.count(size) {
@@ -172,6 +175,6 @@ public struct WallpaperVisitor: Sendable {
             bytes.append(payload)
             try channel.send(.wallpaperAck, json: WallpaperAck(pieces: piece))
         }
-        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, bytes: bytes)))
+        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, sign: answer.sign, lightBar: answer.lightBar, bytes: bytes)))
     }
 }

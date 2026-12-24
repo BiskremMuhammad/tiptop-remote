@@ -11,6 +11,8 @@ public struct WallpaperFile: Sendable, Equatable {
     public let fingerprint: Data
 
     init?(_ data: Data) {
+        // Never a slice of something bigger.
+        let data = Data(data)
         guard Self.size(of: data) != nil else { return nil }
         self.data = data
         fingerprint = Self.fingerprint(data)
@@ -152,7 +154,8 @@ public struct WallpaperFile: Sendable, Equatable {
             var components: [Component] = []
             for start in stride(from: 6, to: body.count, by: 3) {
                 let id = body[start], sampling = body[start + 1], table = body[start + 2]
-                guard (1...2).contains(sampling >> 4), (1...2).contains(sampling & 15), table <= 3, !components.contains(where: { $0.id == id }) else { return false }
+                let isPlain = components.isEmpty ? (1...2).contains(sampling >> 4) && (1...2).contains(sampling & 15) : sampling == 0x11
+                guard isPlain, table <= 3, !components.contains(where: { $0.id == id }) else { return false }
                 components.append(Component(id: id, table: table))
             }
             frame = (width, height, components)
@@ -196,16 +199,28 @@ public struct WallpaperFile: Sendable, Equatable {
 /// What came from another computer, whole but not believed yet.
 struct WallpaperParcel: Sendable {
     let fingerprint: Data, size: Int
+    /// How many of the last bytes are the Start sign of a Windows PC, and whether its bar is light.
+    var sign: Int?, lightBar: Bool?
     /// The file, filled up with zeros.
     let bytes: Data
 
-    /// Steps 1 and 2 under "Wallpaper" in PROTOCOL.md.
-    func opened() -> WallpaperFile? {
-        guard size > 0, size <= bytes.count, bytes.dropFirst(size).allSatisfy({ $0 == 0 }),
-              let file = WallpaperFile(Data(bytes.prefix(size))), file.fingerprint == fingerprint else { return nil }
-        return file
+    /// Steps 1 and 2 under "Wallpaper" in PROTOCOL.md. Both pictures are good, or neither counts.
+    func opened() -> (wallpaper: WallpaperFile, sign: WallpaperFile?)? {
+        guard size > 0, size <= bytes.count, bytes.dropFirst(size).allSatisfy({ $0 == 0 }) else { return nil }
+        let file = Data(bytes.prefix(size))
+        guard WallpaperFile.fingerprint(file) == fingerprint else { return nil }
+        guard let sign else {
+            guard let wallpaper = WallpaperFile(file) else { return nil }
+            return (wallpaper, nil)
+        }
+        guard (1...WallpaperSign.largest).contains(sign), sign < size, let wallpaper = WallpaperFile(file.prefix(size - sign)),
+              let start = WallpaperFile(Data(file.suffix(sign))), let side = WallpaperFile.size(of: start.data), side == (WallpaperSign.side, WallpaperSign.side) else { return nil }
+        return (wallpaper, start)
     }
 }
+
+/// The Start sign that a Windows PC draws from what is installed there. No other computer sends one.
+enum WallpaperSign { static let side = 96, largest = 16_384 }
 
 extension WallpaperFile {
     /// Steps 4 and 5: the system's decoder, as JPEG only, and then a new picture of the pixels. Only after its fingerprint was written down.

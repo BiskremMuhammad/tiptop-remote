@@ -155,7 +155,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 | Type | From | Payload |
 |---|---|---|
 | 80 wallpaperRequest | viewer | `key` (the viewer key), `signature` by the device key over `"tiptop wallpaper v1"` `\|` transcript `\|` host key, optional `have`: fingerprint (32 bytes) of the wallpaper it has from this computer |
-| 81 wallpaper | host | optional `fingerprint` (32), `size`. Both left out: there is none to show |
+| 81 wallpaper | host | optional `fingerprint` (32), `size`. Both left out: there is none to show. With a `size` also optional: `sign`, `lightBar` |
 | 82 wallpaperData | host | binary: exactly 16,384 bytes |
 | 83 wallpaperAck | viewer | `pieces` received so far |
 
@@ -196,6 +196,9 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The file is filled up with zeros to a multiple of 65,536 bytes and sent in pieces of 16,384. So somebody on the line learns only its rough size. The host sends the next piece only after the last one was confirmed. If the visit ends first, the viewer drops what it has.
 - The picture is a baseline JPEG: 8 bits, sRGB, one or three colour components, at most 1280 pixels on its longer side. It has no other information in it: only the segments SOI, APP0, DQT, DHT, SOF0, DRI, SOS and EOI. The host always makes this file itself and never passes on the original. A plain colour is a small picture of that colour. With several screens it is the wallpaper of the main one, and of a moving one it is a still.
 - The host shows only the wallpaper: no windows, icons, file names, widgets or notifications. If it can't get it like that, there is none.
+- A Windows PC may add its own Start sign: a second picture of the same plain kind, exactly 96 by 96 pixels and at most 16,384 bytes, directly after the wallpaper in the same file. `sign` is its size in bytes and has to be smaller than `size`, which counts both, and so does the fingerprint. `lightBar` is true when the PC's bar is light.
+- The viewer splits the file there and checks both pictures in the same five steps. If one fails, it refuses both. It shows the sign only in the drawn bar of a computer that it draws as a Windows PC.
+- The PC draws the sign itself from what Windows has installed. It never takes it from the screen: the bar shows open programs and messages.
 
 The host closes the connection on a `have` that isn't 32 bytes, or a wallpaperAck that doesn't fit what it sent. The viewer accepts only `hostAuth`, `denied`, `wallpaper` and `wallpaperData`, in that order. It closes on anything else, on a second wallpaper, a `fingerprint` that isn't 32 bytes, a `size` that is missing, not expected or outside the limits, a piece of another length, or one too many.
 
@@ -208,7 +211,7 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
    - No filling between segments. Every length fits the file and what the segment says about itself.
    - APP0 is optional: only directly after SOI, only `JFIF`, without a small picture inside.
    - DQT: 8-bit tables, numbers 0 to 3. DHT: numbers 0 and 1, codes that fit their lengths, and values a baseline picture can have. Tables come before SOS.
-   - SOF0: 8 bits, one or three components with different ids, sampled 1 or 2 times each way.
+   - SOF0: 8 bits, one or three components with different ids, the first sampled 1 or 2 times each way, the others once.
    - SOS: all components in the order of SOF0, whose tables were all there before, and 0, 63, 0 at the end.
    - After SOS: at least one byte. An FF is followed by 00, by the restart marker that is next if DRI gave a distance, or by the D9 of EOI, and those are the last two bytes.
 3. It writes down the fingerprint as "being tried". If the app crashes, it finds this at its next start and refuses that picture for good.
@@ -217,4 +220,4 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
 
 **Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once and keeps the dark screen. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
 
-`vectors/wallpaper-v1.json` has a signed request, pictures that step 2 must take, and pictures it must refuse. Every platform is tested against it.
+`vectors/wallpaper-v1.json` has a signed request, files that step 2 must take, and files it must refuse, with and without a Start sign. Every platform is tested against it.
