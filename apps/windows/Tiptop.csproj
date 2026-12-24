@@ -47,6 +47,8 @@
   <ItemGroup>
     <!-- Only the part with the screens. The whole of it also brings 60 MB for machine learning. -->
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <!-- Comes along with it, to show web pages, which this app never does. So nothing of it goes inside. The version that WinUI asks for. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" ExcludeAssets="all" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <Compile Remove="tests/**" />
     <Compile Include="obj/engine/tiptop.cs" Link="Engine.cs" />
