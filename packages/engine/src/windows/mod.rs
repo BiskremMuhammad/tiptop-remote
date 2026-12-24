@@ -46,9 +46,10 @@ pub use host::{Host, HostEvents, HostState, PairingRequest};
 use crate::{
     Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
+    drawing::{BarPicture, ScreenPicture},
     peers::Storage,
     wallpaper::{
-        Pixels, PlainJpeg,
+        Pixels,
         lit::{Bar, ScreenPlace, light},
     },
 };
@@ -89,18 +90,7 @@ pub struct Bitmap {
     pub pixels: Vec<u8>,
 }
 
-/// A computer's own wallpaper, ready to be drawn on its picture.
-#[derive(uniffi::Object)]
-pub struct ScreenPicture(Pixels);
-
-/// `jpeg`: the one from `Wallpapers.wallpaper`.
-#[uniffi::export]
-pub fn open_screen_picture(jpeg: Vec<u8>) -> Option<Arc<ScreenPicture>> {
-    let pixels = PlainJpeg::new(jpeg)?.pixels()?;
-    Some(Arc::new(ScreenPicture(pixels)))
-}
-
-/// The same for a wallpaper that belongs to the app.
+/// Like `open_screen_picture`, for a wallpaper that belongs to the app.
 #[uniffi::export]
 pub fn open_own_picture(path: String) -> Option<Arc<ScreenPicture>> {
     let webp = WebP::read(&path)?;
@@ -110,10 +100,6 @@ pub fn open_own_picture(path: String) -> Option<Arc<ScreenPicture>> {
     let pixels = Pixels::new(webp.width, webp.height, rgb.collect())?;
     Some(Arc::new(ScreenPicture(pixels)))
 }
-
-/// The dock, taskbar or side dock that a system shows, ready to be drawn over a wallpaper.
-#[derive(uniffi::Object)]
-pub struct BarPicture(Bar);
 
 /// `None` if it isn't there.
 #[uniffi::export]
