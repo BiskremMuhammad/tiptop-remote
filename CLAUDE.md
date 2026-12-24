@@ -21,7 +21,7 @@ make android   # build the Android app; apps/android/README.md says what it need
 cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
 make package   # dist/Tiptop-mac.zip, to copy to another Mac. Not scanned by Apple
-make release   # the same zip for people: Developer ID, scanned by Apple, opens without a warning
+make release   # dist/Tiptop-mac-release.zip, for people: Developer ID, scanned by Apple, opens without a warning. Only from main as it is at GitHub
 make version   # stamp today's date as the version; read VERSIONING.md before any release
 cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```

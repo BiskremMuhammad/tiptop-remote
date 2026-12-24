@@ -309,6 +309,15 @@ impl App {
         code
     }
 
+    pub async fn delete_account(&self, server: &Server) {
+        let nonce = server.challenge().await;
+        let message = delete_message(HOST, &nonce, self.log.account());
+        let signature = self.viewer.sign(&message);
+        let request = json!({ "nonce": base64(nonce), "signature": base64(signature) });
+        let deleted = server.send("DELETE", "account", &self.token, Some(request));
+        assert_eq!(deleted.await, (OK, json!({})));
+    }
+
     pub async fn ask_to_join(&self, server: &Server, nonce: &Nonce) -> String {
         let commit = join_commit(nonce, &self.record);
         let (status, answer) = self

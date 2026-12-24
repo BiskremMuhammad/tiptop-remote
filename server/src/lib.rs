@@ -53,7 +53,6 @@ const LARGEST_BODY: usize = 16 * 1024;
 const LARGEST_PROFILE: usize = 176 * 1024;
 const CONNECTIONS: usize = 20_000;
 const LIVE_SOCKETS: usize = 20_000;
-const RELAYS: usize = 2_000;
 
 struct App {
     config: Config,
@@ -89,12 +88,16 @@ pub async fn serve(
             "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit, and one stranger can use it up."
         );
     }
+    if !config.new_accounts {
+        tracing::info!("no new accounts, because of TIPTOP_NO_NEW_ACCOUNTS");
+    }
     let store = Store::open(&config.database).map_err(|error| {
         format!(
             "Can't open the database {}: {error}",
             config.database.display()
         )
     })?;
+    let relays = config.relays;
     let app = Arc::new(App {
         providers: config
             .providers
@@ -103,13 +106,17 @@ pub async fn serve(
             .map(idtoken::Provider::new)
             .collect(),
         limits: limits::Limits::new(config.loose_limits),
-        traffic: traffic::Traffic::new(config.relay_per_account, config.relay_in_all),
+        traffic: traffic::Traffic::new(
+            config.relay_per_account,
+            config.relay_in_all,
+            config.relay_speed,
+        ),
         config,
         store,
         challenges: challenge::Challenges::new(),
         hub: Default::default(),
         live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
-        relay_slots: Arc::new(Semaphore::new(RELAYS)),
+        relay_slots: Arc::new(Semaphore::new(relays as usize)),
     });
     let cleaning = tokio::spawn(clean(app.clone()));
     let router = router(app.clone());
@@ -148,7 +155,7 @@ pub async fn serve(
     app.hub.close_all();
     let sockets = async {
         let _ = app.live_slots.acquire_many(LIVE_SOCKETS as u32).await;
-        let _ = app.relay_slots.acquire_many(RELAYS as u32).await;
+        let _ = app.relay_slots.acquire_many(relays).await;
     };
     let _ = timeout(Duration::from_secs(5), sockets).await;
     app.store.finish();
@@ -300,6 +307,7 @@ async fn clean(app: Arc<App>) {
         minute.tick().await;
         app.challenges.clean();
         app.limits.clean();
+        app.traffic.clean();
         let _ = app.store.run(store::clean).await;
     }
 }

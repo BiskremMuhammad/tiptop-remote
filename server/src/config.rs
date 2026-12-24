@@ -11,17 +11,23 @@ pub struct Config {
     pub test_provider: bool,
     /// Fifty times the usual rate limits. Only together with the test provider.
     pub loose_limits: bool,
+    /// Whether someone who has no account here yet can start one.
+    pub new_accounts: bool,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
     pub heartbeat: Duration,
     /// How long a viewer waits for the computer it called.
     pub call_wait: Duration,
-    /// The fastest a relay goes, each way, in bytes per second.
+    /// The fastest all relays of one account go together, each way, in bytes per second.
     pub relay_speed: u32,
     /// The most the relay passes on in a day, in bytes: for one account, and for everyone together.
+    /// Someone who deletes the account and starts again goes on with the same share.
     pub relay_per_account: u64,
     pub relay_in_all: Option<u64>,
+    /// The most relays at once. Messages that nobody takes wait in memory. With 300 of them stuck, the server stays within
+    /// the 512 MB ours has.
+    pub relays: u32,
     /// Which build this is, for `/v1/health`.
     pub build: String,
 }
@@ -67,12 +73,14 @@ impl Config {
             providers: vec![],
             test_provider: false,
             loose_limits: false,
+            new_accounts: true,
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
             relay_speed: 2_500_000,
             relay_per_account: 25 * GB,
             relay_in_all: None,
+            relays: 300,
             build: String::new(),
         }
     }
@@ -95,6 +103,7 @@ impl Config {
         config.test_provider = test_provider;
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
+        config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
         if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {

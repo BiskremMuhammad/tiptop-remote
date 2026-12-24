@@ -3,6 +3,7 @@ use axum::extract::ws::WebSocket;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 use tiptop_account::Id;
 use tokio::sync::{Notify, oneshot, watch};
@@ -14,7 +15,10 @@ pub const NOT_ALLOWED: u16 = 1008;
 pub const TRY_LATER: u16 = 1013;
 
 const CALLS_AT_ONCE: usize = 8;
-const RELAYS_PER_ACCOUNT: usize = 16;
+/// Every app opens one computer at a time, and every computer lets one device in at a time.
+const RELAYS_PER_ACCOUNT: usize = 4;
+/// With those that were told to end, which takes a few seconds.
+const RELAYS_WITH_ENDING: usize = 2 * RELAYS_PER_ACCOUNT;
 /// Connections of devices that signed in but aren't on the list.
 const WAITING_PER_ACCOUNT: usize = 16;
 
@@ -42,6 +46,7 @@ struct Relay {
     host: Id,
     /// Taken by the host when it comes.
     waiting: Option<oneshot::Sender<WebSocket>>,
+    since: Instant,
     close: Closer,
 }
 
@@ -264,6 +269,7 @@ impl Hub {
     }
 
     /// Asks a computer to come to the relay. None when it isn't connected, isn't hosting, or is too busy.
+    /// If the account has all its relays, the oldest between the same two devices ends: it is usually a dead one.
     pub fn call(
         &self,
         account: Id,
@@ -276,8 +282,22 @@ impl Hub {
                 .live
                 .get(&host)
                 .filter(|live| live.active && live.hosting && viewer != host)?;
-            if room.relays.len() >= RELAYS_PER_ACCOUNT || !live.connection.call(id) {
+            let relays = || {
+                room.relays
+                    .values()
+                    .filter(|relay| relay.close.borrow().is_none())
+            };
+            let older = if relays().count() >= RELAYS_PER_ACCOUNT {
+                let same = relays().filter(|relay| relay.viewer == viewer && relay.host == host);
+                Some(same.min_by_key(|relay| relay.since)?)
+            } else {
+                None
+            };
+            if room.relays.len() >= RELAYS_WITH_ENDING || !live.connection.call(id) {
                 return None;
+            }
+            if let Some(older) = older {
+                older.close.send_replace(Some(DONE));
             }
             let (close, closed) = watch::channel(None);
             let (waiting, host_comes) = oneshot::channel();
@@ -287,6 +307,7 @@ impl Hub {
                     viewer,
                     host,
                     waiting: Some(waiting),
+                    since: Instant::now(),
                     close,
                 },
             );

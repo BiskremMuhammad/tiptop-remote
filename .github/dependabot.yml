@@ -1,0 +1,11 @@
+# Dependabot proposes newer versions of what is pinned to its exact content. Each comes as a pull request with all tests.
+version: 2
+updates:
+  # The images our server is built from, and the one tiptop-verify runs. The first two make a new build of the server, because its name comes from the Dockerfile too.
+  - package-ecosystem: docker
+    directories: [/server, /server/deploy]
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }

@@ -34,7 +34,11 @@ where
     tokio::spawn(async move {
         let out = async {
             let mut buffer = BytesMut::new();
-            while let Ok(1..) = from_app.read_buf(&mut buffer).await {
+            // Reading takes as much as there is room for, and an empty buffer makes room for only 64 bytes by itself.
+            while let Ok(1..) = {
+                buffer.reserve(LARGEST_MESSAGE);
+                from_app.read_buf(&mut buffer).await
+            } {
                 while !buffer.is_empty() {
                     let part = buffer.split_to(buffer.len().min(LARGEST_MESSAGE)).freeze();
                     let sent = timeout(STUCK, to_server.send(Message::Binary(part))).await;
@@ -97,6 +101,23 @@ mod tests {
         let mut all = vec![0; sent];
         near.read_exact(&mut all).await.unwrap();
         assert!(all.iter().all(|byte| *byte == 7));
+    }
+
+    /// The server counts every message as somewhat larger than it is.
+    #[tokio::test]
+    async fn a_picture_goes_out_in_few_messages() {
+        let (mut near, mut far) = relay().await;
+        let sending = tokio::spawn(async move {
+            near.write_all(&vec![7; 200_000]).await.unwrap();
+            near
+        });
+        let (mut messages, mut size) = (0, 0);
+        while size < 200_000 {
+            size += far.next().await.unwrap().unwrap().into_data().len();
+            messages += 1;
+        }
+        assert!(messages <= 10, "{messages}");
+        drop(sending.await);
     }
 
     #[tokio::test]

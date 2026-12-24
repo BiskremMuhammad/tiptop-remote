@@ -136,6 +136,7 @@ pub async fn sign_in(
         .and_then(|name| Some(name.as_str()?.to_owned()));
     let platform = platform.ok_or(Fail::BROKEN)?;
     let limits = app.clone();
+    let new_account = app.config.new_accounts.then(|| Id(random()));
     let signed_in = app.store.run(move |db| {
         let (id, key) = (record.id(), &record.device_key);
         let signed_in = store::sign_in(
@@ -145,7 +146,7 @@ pub async fn sign_in(
             id,
             key,
             &platform,
-            Id(random()),
+            new_account,
         )?;
         // An error here undoes the sign-in, so a stranger can't push out the owner's own new device with made-up ones.
         if signed_in.is_new {
