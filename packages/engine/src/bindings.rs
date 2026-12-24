@@ -170,18 +170,26 @@ impl Link {
 struct AccountNews {
     link: Weak<Link>,
     events: Arc<dyn AccountEvents>,
+    /// Also from before the app started: the first news may be that this device is out.
     was_active: AtomicBool,
+}
+
+fn is_active(account: &AccountService) -> bool {
+    matches!(account.state().phase, AccountPhase::Active)
 }
 
 impl AccountEvents for AccountNews {
     fn changed(&self) -> Result<(), PlatformError> {
         if let Some(link) = self.link.upgrade() {
             let account = link.account().upgrade();
-            let is_active = account
-                .is_some_and(|account| matches!(account.state().phase, AccountPhase::Active));
-            let was_active = self.was_active.swap(is_active, Ordering::SeqCst);
-            if let Some(wallpapers) = link.wallpapers() {
-                if was_active && !is_active {
+            let is_active = account.is_some_and(|account| is_active(&account));
+            let wallpapers = link.wallpapers();
+            if is_active {
+                self.was_active.store(true, Ordering::SeqCst);
+            }
+            if let Some(wallpapers) = wallpapers {
+                // Stays set until there is somebody to tell.
+                if !is_active && self.was_active.swap(false, Ordering::SeqCst) {
                     wallpapers.rounds.signed_out();
                 }
                 // A computer may have come online.
@@ -277,7 +285,7 @@ impl Tiptop {
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
         let link = self.link.clone();
-        let events = Arc::new(AccountNews {
+        let news = Arc::new(AccountNews {
             link: Arc::downgrade(&link),
             events,
             was_active: AtomicBool::new(false),
@@ -292,7 +300,7 @@ impl Tiptop {
             storage: self.storage.clone(),
             hosts: self.hosts.clone(),
             devices: self.devices.clone(),
-            events,
+            events: news.clone(),
             called: Arc::new(move |stream| {
                 let door = link.door().clone();
                 if let Some(open) = door {
@@ -300,6 +308,7 @@ impl Tiptop {
                 }
             }),
         })?);
+        news.was_active.store(is_active(&account), Ordering::SeqCst);
         let mut current = self.link.account();
         account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
         *current = Arc::downgrade(&account);

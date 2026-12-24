@@ -755,6 +755,45 @@ async fn a_restart_keeps_the_account_and_deleting_forgets_it() {
     assert_eq!(laptop.phase(), AccountPhase::Active, "it was deleted");
 }
 
+/// The first news after the app started. A computer that was paired by hand stays on the list, but its wallpaper goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_right_after_a_start_deletes_the_wallpapers() {
+    impl WallpaperEvents for News {
+        fn changed(&self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let by_hand = SoftwareKey::new().public();
+    let by_hand = (laptop.hosts).trust(&by_hand, "Office".into(), None, None);
+    let name = format!("wallpaper-{}", by_hand.unwrap().id());
+    let (keys, storage) = (
+        (laptop.viewer_key.clone(), laptop.device_key.clone()),
+        laptop.storage.clone(),
+    );
+    drop(laptop);
+    let id = name.trim_start_matches("wallpaper-");
+    let list = serde_json::json!({ "is_off": false, "off": [], "kept": [id] });
+    for (name, content) in [("wallpapers", &list), (name.as_str(), &serde_json::json!({}))] {
+        let bytes = serde_json::to_vec(content).unwrap();
+        storage.0.lock().unwrap().insert(name.into(), bytes);
+    }
+
+    let tiptop = Tiptop::new("Laptop".into(), keys.0, keys.1, storage.clone()).unwrap();
+    let _wallpapers = tiptop.wallpapers(Arc::new(News::default())).unwrap();
+    let news = Arc::new(News::default());
+    let account = tiptop.account(server.url.clone(), DevicePlatform::Windows, None, news);
+    let account = account.unwrap();
+    let has_it = || storage.0.lock().unwrap().contains_key(&name);
+    assert!(has_it() && account.state().phase == AccountPhase::Active);
+    account.sign_out().await;
+    until("it is deleted", || !has_it()).await;
+    assert_eq!(tiptop.hosts().len(), 1);
+}
+
 // MARK: What must not go wrong
 
 #[tokio::test(flavor = "multi_thread")]
