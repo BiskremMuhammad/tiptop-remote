@@ -80,6 +80,18 @@ jobs:
           $need = Get-ChildItem dist\app -Recurse -Include *.dll, *.exe | Where-Object { $latin.GetString([IO.File]::ReadAllBytes($_)) -match '(?i)\b(vcruntime|msvcp)140\w*\.dll' }
           "$([int]((Get-ChildItem dist\app -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB"
           if ($need) { throw "These need the C++ runtime: $($need.Name -join ', ')" }
+      # Only here is everything that goes into the app. When something changed, the right page is in the artifact "licences".
+      - name: Its page of licences says what is really inside
+        run: |
+          cargo fetch --locked
+          python licences\licences.py windows "dist\app\Tiptop Remote" "$env:RUNNER_TEMP\licences"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: licences
+          path: ${{ runner.temp }}/licences
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Without a security chip it says so, and makes no weaker key
         run: |
           $app = Start-Process "dist\app\Tiptop Remote\Tiptop Remote.exe" -PassThru
