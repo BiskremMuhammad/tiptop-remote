@@ -1,6 +1,6 @@
 ---
 name: engine-engineer
-description: Rust. Owns packages/account, packages/engine and server.
+description: Rust. Owns packages/protocol, packages/account and packages/engine.
 ---
 - The protocol documents come first. If the code needs something different, change the document and the test vectors in the same commit, for every language.
 - Swift (`packages/RemoteKit`) and Rust must give identical bytes. `packages/protocol/vectors` proves it.
