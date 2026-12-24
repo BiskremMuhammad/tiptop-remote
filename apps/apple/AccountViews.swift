@@ -6,6 +6,7 @@ struct AccountCards: View {
     @Bindable var account: AccountService
     @Binding var signingIn: Bool
     @State private var recovering = false
+    @State private var codeCanWait = false
 
     var body: some View {
         ZStack {
@@ -15,9 +16,10 @@ struct AccountCards: View {
                 if recovering { RecoverCard(account: account) { recovering = false } } else { WaitingCard(account: account, code: code) { recovering = true } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { signingIn = false; account.problem = nil } }
+            else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
         }
         .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)
-        .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering)
+        .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering).animation(Theme.settle, value: codeCanWait)
         .onChange(of: account.phase) { _, now in if now == .active { signingIn = false; recovering = false } }
     }
 }
@@ -166,7 +168,7 @@ private struct RecoveryCodeCard: View {
                 Text(code.groups.prefix(3).joined(separator: "  "))
                 Text(code.groups.suffix(2).joined(separator: "  "))
             }
-            .font(.system(size: 21, weight: .semibold, design: .monospaced)).padding(.vertical, 10).textSelection(.enabled)
+            .font(.system(size: 21, weight: .semibold, design: .monospaced)).padding(.vertical, 10)
             .accessibilityElement().accessibilityLabel("Recovery code").accessibilityValue(code.text.map(String.init).joined(separator: " "))
             Button("I saved it", action: saved).buttonStyle(MainButton())
             Button(copied ? "Copied" : "Copy") {
@@ -178,11 +180,26 @@ private struct RecoveryCodeCard: View {
     }
 }
 
-/// Marked secret, so clipboard managers and our own shared clipboard leave it alone.
+/// Nobody saved the code that works now, and it can't be shown again.
+private struct UnsavedCodeCard: View {
+    let account: AccountService
+    let later: () -> Void
+    @State private var busy = false
+
+    var body: some View {
+        Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.") {
+            Problem(text: account.problem)
+            Button("Show my code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(MainButton()).disabled(busy)
+            Button("Later", action: later).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        }
+    }
+}
+
+/// Marked secret and kept on this device, so clipboard managers, our own shared clipboard and Apple's leave it alone.
 @MainActor private func copySecret(_ text: String) {
     #if os(macOS)
     let board = NSPasteboard.general
-    board.clearContents()
+    board.prepareForNewContents(with: .currentHostOnly)
     board.setString(text, forType: .string)
     board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
     #else
@@ -232,13 +249,13 @@ struct AccountRows: View {
     var body: some View {
         VStack(spacing: 0) {
             if account.phase == .active {
-                Row(account.person ?? "Your account", account.problem ?? (account.isConnected ? "Signed in" : "Offline. Your devices still work on this network")) {
+                Row(account.person ?? "Your account", account.problem ?? (account.isConnected ? "Signed in" : offline)) {
                     Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(LinkButton())
                 }
                 ForEach(account.devices) { device in
                     SmallRow(device.name, status(device), device.isThis ? nil : "Remove") { asking = .remove(device) }
                 }
-                SmallRow("Recovery code", "", "Make a new one") { Task { await account.newRecoveryCode() } }
+                SmallRow("Recovery code", account.needsRecoveryCode ? "Not saved yet" : "", "Make a new one") { Task { await account.newRecoveryCode() } }
                 if !account.isOnlyDevice { SmallRow("", "", "Delete account…") { asking = .delete } }
             } else {
                 Row("Account", account.problem ?? "Sign in and your devices find each other") { Button("Sign in", action: signIn).buttonStyle(LinkButton()) }
@@ -258,6 +275,12 @@ struct AccountRows: View {
             case .remove: Text("It stops working with your other devices right away.")
             }
         }
+    }
+
+    /// A server that goes quiet could be hiding that a device was removed, so this says since when.
+    private var offline: String {
+        guard let checked = account.lastChecked else { return "Offline. Your devices still work on this network" }
+        return "Offline. Your devices were last checked " + checked.formatted(.relative(presentation: .named))
     }
 
     private var title: String {

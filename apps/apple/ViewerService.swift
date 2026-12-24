@@ -34,6 +34,7 @@ final class ViewerService {
     @ObservationIgnored private let pin: PINStore
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
+    @ObservationIgnored private var openKey: Data?
     @ObservationIgnored private let ownHostID: String
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored weak var account: AccountService?
@@ -103,9 +104,15 @@ final class ViewerService {
     /// The account's list of devices, or which of them are online, changed.
     func trust(_ peers: [Peer]) {
         do { try store.matchAccount(peers) } catch { problem = error.localizedDescription }
+        leaveUntrusted()
         refresh()
     }
     func accountChanged() { refresh() }
+
+    /// A computer that was removed gets nothing more from this device, also when it is open right now.
+    private func leaveUntrusted() {
+        if let openKey, store.peer(withKey: openKey) == nil { session?.leave() }
+    }
 
     func open(_ device: Device) {
         guard device.isReachable else { return }
@@ -147,15 +154,17 @@ final class ViewerService {
                                                         askPIN: { _, question in await self.askPIN(question) },
                                                         confirmCode: { host, code in await self.confirm(host, code) })
                 let (channel, peer) = try await authenticator.authenticate(stream, expected: expected)
-                // Called off at the last moment, for example by leaving the app.
-                guard !Task.isCancelled else { channel.close(); return }
+                // It may have been removed while the person was asked, or called off at the last moment, for example by leaving the app.
+                guard store.peer(withKey: peer.key) != nil, !Task.isCancelled else { channel.close(); return }
                 let session = RemoteSession(channel: channel, name: peer.name)
                 session.onEnd = { [weak self, weak session] reason in
                     guard let self, let session, self.session === session else { return }
                     self.session = nil
+                    openKey = nil
                     problem = reason
                 }
                 self.session = session
+                openKey = peer.key
             } catch IdentityError.cancelled, AuthError.codeRejected {
                 // The user changed their mind; nothing to explain.
             } catch {
@@ -179,6 +188,7 @@ final class ViewerService {
     func remove(_ device: Device) {
         guard let peer = store.all.first(where: { $0.id == device.id }) else { return }
         do { try store.remove(key: peer.key) } catch { problem = error.localizedDescription }
+        leaveUntrusted()
         UserDefaults.standard.removeObject(forKey: "look." + device.id)
         refresh()
     }

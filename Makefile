@@ -2,7 +2,7 @@
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: demo test mac ios run install package version server test-accounts
+.PHONY: demo test trial mac ios run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -48,6 +48,14 @@ run: mac
 package: mac
 	mkdir -p dist && rm -f dist/Tiptop-mac.zip
 	ditto -c -k --keepParent "$(APP)" dist/Tiptop-mac.zip
+
+# A copy for trying accounts on your own Macs before Google and Apple sign-in are set up. Keep "make server" running on this Mac meanwhile.
+trial:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
+		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' TIPTOP_TEST_SIGN_IN=YES -quiet build
+	mkdir -p dist
+	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
 install: mac
 	mkdir -p $(HOME)/Applications && rm -rf "$(HOME)/Applications/Tiptop Remote.app" && ditto "$(APP)" "$(HOME)/Applications/Tiptop Remote.app"

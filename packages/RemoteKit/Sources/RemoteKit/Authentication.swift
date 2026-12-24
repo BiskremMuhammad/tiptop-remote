@@ -207,6 +207,8 @@ public struct ViewerAuthenticator: Sendable {
 
             let hostName = host.name.asDeviceName
             if let known = hosts.peer(withKey: host.key) {
+                // Its first picture may arrive before we get to read that it said yes.
+                stream.allowLargeFrames()
                 try await unlock(channel, known, hostName)
                 channel.allowLargeFrames()
                 return (channel, known)

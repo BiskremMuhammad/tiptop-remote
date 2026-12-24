@@ -64,10 +64,14 @@ public final class PeerStore: @unchecked Sendable {
 
     private func update(_ change: (inout [Peer]) -> Void) throws {
         try lock.withLock {
-            var next = peers
-            change(&next)
-            try JSONEncoder().encode(next).writePrivately(to: file)
-            peers = next
+            let before = peers
+            change(&peers)
+            do { try JSONEncoder().encode(peers).writePrivately(to: file) } catch {
+                // The disk may be full. What was removed stays removed for as long as the app runs; nothing else changes.
+                let kept = Set(peers.map(\.key))
+                peers = before.filter { kept.contains($0.key) }
+                throw error
+            }
         }
     }
 }

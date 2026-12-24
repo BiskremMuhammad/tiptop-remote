@@ -796,3 +796,42 @@ async fn deleting_an_account_needs_a_person_and_leaves_nothing() {
     assert_eq!(phone.state, "new");
     assert_ne!(phone.log.account(), account);
 }
+
+#[tokio::test]
+async fn a_long_list_comes_in_pages() {
+    let server = Server::start().await;
+    let (mut mac, mut phone) = (
+        App::new("Mac", Platform::Mac),
+        App::new("Phone", Platform::Ios),
+    );
+    mac.start(&server, "sam").await;
+    mac.add(&server, &mut phone, "sam").await;
+    // As big as an entry can be.
+    for _ in 0..40 {
+        let recovery_key = Pair::new().public();
+        let change = Change::Recovery {
+            recovery_key: &recovery_key,
+        };
+        let mut body = mac.log.write(&change, 0);
+        body.pop();
+        body.extend_from_slice(br#","pad":""#);
+        body.resize(MAX_BODY - 2, b'x');
+        body.extend_from_slice(br#""}"#);
+        let entry = Entry {
+            signature: mac.viewer.sign(&entry_message(&body)),
+            signer: mac.viewer.public(),
+            body,
+        };
+        mac.log.append(entry.clone()).unwrap();
+        assert_eq!(mac.post(&server, "entries", json!(entry)).await.0, OK);
+    }
+    let mut pages = 0;
+    while phone.log.entries().len() < mac.log.entries().len() {
+        let before = phone.log.entries().len();
+        phone.read(&server).await;
+        assert!((1..=20).contains(&(phone.log.entries().len() - before)));
+        pages += 1;
+    }
+    assert_eq!((pages, phone.log.head()), (3, mac.log.head()));
+    phone.read(&server).await;
+}
