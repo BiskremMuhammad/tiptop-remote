@@ -66,7 +66,7 @@ Keep these true:
 
 - `HostAuthenticator.authenticate` is the only way to a `HostSession`.
 - `EnclaveKey.sign` makes a new `LAContext` every time. Reusing one would skip the prompt.
-- The real Mac app keeps its keys in the keychain (`KeychainStorage`) and never writes one to a file. A key that was there and is gone is an error, never a reason to make a new one: the owner's other devices would no longer know this Mac.
+- The real Mac app keeps its keys in the keychain (`KeychainStorage`) and never writes one to a file. When the keychain fails, the app doesn't start; it never uses files instead. Only `OldFiles.swift` reads files of older versions, and it goes before the first public release. A key that was there and is gone is an error, never a reason to make a new one: the owner's other devices would no longer know this Mac.
 - What decides who is trusted is read and written through `Lists`, never as a file directly. On the Mac a list that doesn't fit its fingerprint in the keychain is refused; it never turns into an empty one without the owner. A new list goes into `ListName.all`.
 - The biometric prompt always comes first. The PIN is asked every time, needs the trusted device's key too, and turns off after 5 wrong tries.
 - A PIN record is only sent or accepted next to a biometric signature.

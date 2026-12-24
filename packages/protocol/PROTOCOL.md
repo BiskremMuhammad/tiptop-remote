@@ -83,9 +83,13 @@ A change is written to a second file first, and counts from the moment the keych
 
 What this doesn't do:
 
-- The first start after the update believes the files it finds, once. What other software changed before that start stays, and nothing shows it. Look through the list of devices after updating.
+- Until the first start has finished, the app believes the files it finds: it takes them for those of an older version. Other software can use that in two ways, and nothing shows it.
+  - On a Mac with an older version, it can change the lists before the update. Look through the list of devices after updating.
+  - On a Mac that never ran Tiptop, it can put a whole older version there: keys it made itself in this Mac's chip, lists, an account and a PIN. Then the attacker has chosen this Mac's own identity and keeps a copy of its device key, so it can pretend to be this Mac, for good. It has also chosen who may open the Mac, if hosting is turned on. The key that opens other computers still asks for a person each time.
+
+  Only the owner's own Macs have files of an older version. The code that moves them is one file, `OldFiles.swift`, and has to be deleted before the first public release. This limit goes with it.
 - Other software can still damage or delete the files. That opens nothing, but the owner has to set the lists up again.
-- If the keychain takes nothing at all, not even the keys, the app works on with plain files as before the update, and says so in its settings.
+- When the keychain doesn't answer, the app doesn't start, and nobody can open the Mac until it does. It changes nothing meanwhile, and never uses files instead. Somebody has to press “Try again” at the Mac.
 - If the power fails just after a change, macOS may lose the keychain's part of it. Then the list from before the change counts again. This is untested.
 
 Adding a device, turning on hosting, and setting the PIN each need the owner's biometric or system password on that computer.
