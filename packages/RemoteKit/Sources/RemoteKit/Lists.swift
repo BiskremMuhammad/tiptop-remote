@@ -13,10 +13,13 @@ public protocol Lists: Sendable {
 
 public enum ListError: LocalizedError, Equatable {
     case refused, openTwice
+    /// Somebody was removed, but a restart now would bring them back. `GuardedLists` keeps trying.
+    case notYet
     public var errorDescription: String? {
         switch self {
         case .refused: "Something else changed Tiptop’s saved data. To be safe, nobody can open this Mac with Tiptop until you set it up again."
         case .openTwice: "Tiptop is open twice. Quit both, then open it again."
+        case .notYet: "Tiptop couldn’t save your last change, and keeps trying."
         }
     }
 }
@@ -46,6 +49,10 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     private let lock = NSLock()
     /// The fingerprints as this copy of the app last saw them.
     private var prints: [String: Data]
+    /// What was taken away but isn't in the keychain yet, by list. Nil removes the whole list.
+    private var unsaved: [String: Data?] = [:]
+    private var trying: Task<Void, Never>?
+    private var tryLater: (() -> Task<Void, Never>)?
     private let log = Logger(subsystem: "com.biskremer.tiptop", category: "lists")
 
     /// `old` gives the files of an older version. It is asked the first time ever, for all lists at once, and never again after that.
@@ -75,30 +82,69 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 
     public func read(_ name: String) throws -> Data? { try lock.withLock { try find(name).data } }
 
-    public func write(_ name: String, _ data: Data, takesAway: Bool) throws {
+    public func write(_ name: String, _ data: Data, takesAway: Bool) throws { try change(name, data, mustHold: takesAway) }
+
+    public func remove(_ name: String) throws { try change(name, nil, mustHold: true) }
+
+    /// From now on, what is taken away and can't be saved is tried again until it is. `changed` says whether something is waiting.
+    public func keepTrying(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, changed: @escaping @Sendable (Bool) -> Void) {
+        lock.withLock {
+            tryLater = { [weak self] in
+                Task {
+                    changed(true)
+                    while let self, self.isWaiting { do { try await sleep(.seconds(10)) } catch { return }; self.tryAgain() }
+                    changed(false)
+                }
+            }
+        }
+    }
+
+    /// Something taken away isn't saved yet.
+    public var isUnsaved: Bool { lock.withLock { !unsaved.isEmpty } }
+
+    /// Also ends the trying, in one step with the look, so that a change that fails right now starts it again.
+    private var isWaiting: Bool { lock.withLock { if unsaved.isEmpty { trying = nil }; return !unsaved.isEmpty } }
+
+    private func tryAgain() {
+        lock.withLock {
+            for (name, data) in unsaved {
+                do { try save(name, data, mustHold: true) } catch { log.error("\(name, privacy: .public) still isn't saved: \(error.localizedDescription, privacy: .public)") }
+            }
+        }
+    }
+
+    private func change(_ name: String, _ data: Data?, mustHold: Bool) throws {
         try lock.withLock {
-            try checkOnlyCopy()
+            do { try save(name, data, mustHold: mustHold) } catch {
+                guard mustHold, let tryLater else { throw error }
+                log.error("\(name, privacy: .public) isn't saved: \(error.localizedDescription, privacy: .public)")
+                unsaved.updateValue(data, forKey: name)
+                if trying == nil { trying = tryLater() }
+                throw ListError.notYet
+            }
+        }
+    }
+
+    private func save(_ name: String, _ data: Data?, mustHold: Bool) throws {
+        // Without its file, hosting is off after a restart even when the keychain fails right here. The others would be refused then.
+        if data == nil, name == ListName.hosting { for file in files(name) { try? FileManager.default.removeItem(at: file) } }
+        try checkOnlyCopy()
+        if let data {
             let slot = (try? find(name).slot) == files(name)[0] ? files(name)[1] : files(name)[0]
             do {
                 try data.writePrivately(to: slot)
                 try slot.flush()
-            } catch {
-                // The disk is full, or somebody locked the file. Better no list at the next start than one with a removed device.
-                if takesAway { try commit(name, Self.print(name, data)) }
-                throw error
+                try commit(name, Self.print(name, data))
+            } catch let error as IdentityError { throw error } catch {
+                // The disk is full, or somebody locked the file. A removal has to hold, so the keychain takes the whole list until the next change.
+                guard mustHold else { throw error }
+                try commit(name, Self.print(name, data), whole: data)
             }
-            try commit(name, Self.print(name, data))
-        }
-    }
-
-    public func remove(_ name: String) throws {
-        try lock.withLock {
-            // Without its file, hosting is off after a restart even when the keychain fails right here. The others would be refused then.
-            if name == ListName.hosting { for file in files(name) { try? FileManager.default.removeItem(at: file) } }
-            try checkOnlyCopy()
+        } else {
             try commit(name, Self.none)
             for file in files(name) { try? FileManager.default.removeItem(at: file) }
         }
+        unsaved.removeValue(forKey: name)
     }
 
     /// These names aren't needed in the keychain any more.
@@ -121,6 +167,7 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     private func find(_ name: String) throws -> (data: Data?, slot: URL?) {
         let expected = prints[name] ?? Self.none
         if expected == Self.none { return (nil, nil) }
+        if let whole = prints[Self.whole(name)], Self.print(name, whole) == expected { return (whole, nil) }
         for file in files(name) {
             if let data = try? Data(contentsOf: file), Self.print(name, data) == expected { return (data, file) }
         }
@@ -133,9 +180,12 @@ public final class GuardedLists: Lists, @unchecked Sendable {
         guard let now: [String: Data] = try keychain.read(item)?.decoded(), now == prints else { throw ListError.openTwice }
     }
 
-    private func commit(_ name: String, _ print: Data) throws {
+    private static func whole(_ name: String) -> String { name + " whole" }
+
+    private func commit(_ name: String, _ print: Data, whole: Data? = nil) throws {
         var next = prints
         next[name] = print
+        next[Self.whole(name)] = whole
         try keychain.replace(item, JSONEncoder().encode(next))
         prints = next
     }

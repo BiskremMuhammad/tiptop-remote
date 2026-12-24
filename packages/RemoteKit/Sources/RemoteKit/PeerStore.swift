@@ -74,7 +74,10 @@ public final class PeerStore: @unchecked Sendable {
             let before = peers
             change(&peers)
             let kept = Set(peers.map(\.key))
-            do { try lists.write(name, JSONEncoder().encode(peers), takesAway: before.contains { !kept.contains($0.key) }) } catch {
+            do { try lists.write(name, JSONEncoder().encode(peers), takesAway: before.contains { !kept.contains($0.key) }) } catch ListError.notYet {
+                // All of it is waiting to be saved.
+                throw ListError.notYet
+            } catch {
                 // The disk may be full. What was removed stays removed; nothing else changes.
                 peers = before.filter { kept.contains($0.key) }
                 throw error

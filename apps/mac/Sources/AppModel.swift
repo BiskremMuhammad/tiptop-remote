@@ -9,6 +9,8 @@ final class AppModel {
     let pin: PINStore
     /// Nil when this copy was built without a server.
     let account: AccountService?
+    /// Something was removed or turned off, and a restart now could undo it. It is tried again until it holds.
+    private(set) var isUnsaved = false
     @ObservationIgnored var showWindow: (() -> Void)?
 
     enum Way {
@@ -39,6 +41,9 @@ final class AppModel {
         let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
         let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #else
+        // Also an older version that still runs: it would save over the files while this one takes them into the keychain.
+        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        guard copies.allSatisfy({ $0.isTerminated || $0.processIdentifier == getpid() }) else { throw ListError.openTwice }
         let folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port, name = macName
         let keys = KeychainStorage(folder: folder, wasHosting: UserDefaults.standard.bool(forKey: "hostEnabled")), chip = try SecureEnclaveChip()
         if way == .newKeys { try keys.forgetOldFiles() }
@@ -63,6 +68,10 @@ final class AppModel {
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: lists, viewerKey: viewerKey, deviceKey: hostKey, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
+        #if !DEBUG
+        // Before the account, which can bring a removal at once.
+        lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }
+        #endif
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()

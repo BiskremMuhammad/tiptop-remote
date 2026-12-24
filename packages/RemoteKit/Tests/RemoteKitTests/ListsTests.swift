@@ -1,6 +1,7 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import RemoteKit
 
@@ -166,12 +167,55 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         #expect(throws: (any Error).self) { try store.trust(key: evil.publicKey, name: "New") }
         #expect(try names(start()) == ["Phone", "Laptop"])
-        #expect(throws: (any Error).self) { try store.remove(key: phone.publicKey) }
-        #expect(try store.all.map(\.name) == ["Laptop"] && start().refused == [ListName.devices])
-        // With room again, the next change saves everything and nobody has to set anything up.
+        // The keychain takes the shorter list itself, so the other devices are still there after a restart.
+        try store.remove(key: phone.publicKey)
+        #expect(try store.all.map(\.name) == ["Laptop"] && start().refused.isEmpty && names(start()) == ["Laptop"])
+        // With room again, the next change goes into a file as always, and the keychain has only fingerprints.
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         try store.rename(key: laptop.publicKey, to: "My laptop")
         #expect(try names(start()) == ["My laptop"])
+        #expect(try JSONDecoder().decode([String: Data].self, from: keychain.items[GuardedLists.item]!).values.allSatisfy { $0.count <= 32 })
+    }
+
+    /// The owner is told until the removal holds, and it is tried again until it does.
+    @Test(arguments: [false, true]) @MainActor func aRemovalIsTriedUntilTheKeychainTakesIt(isWholeList: Bool) async throws {
+        defer { cleanUp() }
+        let lists = try inUse(), store = try PeerStore(ListName.devices, in: lists), clock = PretendClock(), said = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+        lists.keepTrying(sleep: clock.sleep) { waiting in said.withLock { $0.append(waiting) } }
+        keychain.refusesToReplace = true
+        #expect(throws: ListError.notYet) { if isWholeList { try lists.remove(ListName.devices) } else { try store.remove(key: phone.publicKey) } }
+        if !isWholeList { #expect(store.all.map(\.name) == ["Laptop"]) }
+        for _ in 1...3 { await clock.isWaiting(); await clock.ring() }
+        #expect(said.withLock { $0 } == [true])
+        // Adding somebody fails meanwhile, and doesn't undo the removal.
+        if !isWholeList { #expect(throws: IdentityError.self) { try store.trust(key: evil.publicKey, name: "New") } }
+        keychain.refusesToReplace = false
+        await clock.isWaiting(); await clock.ring()
+        for _ in 1...1000 where said.withLock({ $0.count }) < 2 { await Task.yield() }
+        #expect(said.withLock { $0 } == [true, false] && clock.sleepers == 0)
+        #expect(try start().refused.isEmpty && names(start()) == (isWholeList ? [] : ["Laptop"]))
+        // The next failure starts it again.
+        keychain.refusesToReplace = true
+        #expect(throws: ListError.notYet) { try lists.remove(ListName.hosts) }
+        await clock.isWaiting()
+        #expect(said.withLock { $0 } == [true, false, true])
+        keychain.refusesToReplace = false
+        await clock.ring()
+        #expect(try names(start(), ListName.hosts) == [])
+    }
+
+    /// A newer change that is saved replaces the waiting one, which must not come back over it.
+    @Test @MainActor func aWaitingRemovalNeverUndoesANewerChange() async throws {
+        defer { cleanUp() }
+        let lists = try inUse(), store = try PeerStore(ListName.devices, in: lists), clock = PretendClock()
+        lists.keepTrying(sleep: clock.sleep) { _ in }
+        keychain.refusesToReplace = true
+        #expect(throws: ListError.notYet) { try store.remove(key: phone.publicKey) }
+        await clock.isWaiting()
+        keychain.refusesToReplace = false
+        _ = try store.trust(key: evil.publicKey, name: "New")
+        await clock.ring()
+        #expect(try names(start()) == ["Laptop", "New"] && clock.sleepers == 0)
     }
 
     @Test func aSecondCopyOfTheAppCannotPutAnOldListBack() throws {

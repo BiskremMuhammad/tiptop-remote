@@ -679,7 +679,7 @@ public final class AccountService {
             let saved = try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes,
                                          profile: profileVersion >= 0 ? profile : nil, profileVersion: profileVersion))
             try lists.write(ListName.account, saved, takesAway: takesAway)
-        } catch { problem = error.localizedDescription }
+        } catch ListError.notYet {} catch { problem = error.localizedDescription }
     }
 
     private func publish() {
