@@ -9,6 +9,7 @@ import RemoteKit
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
 
+    private static weak var viewer: ViewerService?
     private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
     /// Where the demo saves files.
     nonisolated static let folder: URL? = ProcessInfo.processInfo.environment["TIPTOP_DEMO"].map { _ in .temporaryDirectory.appending(path: "tiptop-demo-files") }
@@ -31,6 +32,7 @@ struct Demo {
         let found = try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
         let viewer = viewer
+        Self.viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
     }
 
@@ -63,6 +65,8 @@ struct Demo {
             // Files dropped on the picture.
             case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
             case "hold": screen(in: window.contentView)?.files?.isDropping = part[1] == "1"
+            // As if another device took the first computer off the account.
+            case "remove": viewer.map { viewer in viewer.devices.first.map(viewer.remove) }
             case "wait": try? await Task.sleep(for: .milliseconds(Int(part[1]) ?? 0))
             case "shot":
                 print("shot \(part[1]) \(window.windowNumber)"); fflush(stdout)

@@ -317,7 +317,9 @@ final class RemoteScreenView: UIView {
         let special = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", "\u{8}"]
         return ("abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./".map(String.init) + special).flatMap { input in
             ([.command, [.command, .shift], [.command, .alternate], [.command, .control], [.command, .alternate, .shift]] as [UIKeyModifierFlags]).map { flags in
-                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(shortcut))
+                // ⌘V as the system's own paste, so iOS knows the person asked for the clipboard.
+                let isPaste = input == "v" && flags == .command
+                let command = UIKeyCommand(input: input, modifierFlags: flags, action: isPaste ? #selector(paste(_:)) : #selector(shortcut))
                 command.wantsPriorityOverSystemBehavior = true
                 command.repeatBehavior = .repeatable
                 return command
@@ -332,8 +334,17 @@ final class RemoteScreenView: UIView {
         keys.tap(usage)
     }
 
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        action == #selector(UIResponderStandardEditActions.paste) || super.canPerformAction(action, withSender: sender)
+    }
+    override func paste(_ sender: Any?) {
+        // With a Windows keyboard's keys swapped, what iOS calls ⌘ is Option.
+        if KeySwap.isOn, !keys.modifiers.contains(.command) { return keys.tap(KeySender.v) }
+        clipboard?.sendCurrent()
+        keys.paste()
+    }
     /// The system's own paste button hands over the text without asking.
-    func paste(_ text: String?) {
+    func paste(text: String?) {
         clipboard?.send(text)
         keys.paste()
     }

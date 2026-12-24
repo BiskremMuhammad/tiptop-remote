@@ -99,10 +99,26 @@ final class TiptopUITests: XCTestCase {
         press("Leave")
     }
 
+    /// Copy in another app here, paste there. In the simulator only the paste button hands over the text: iOS gives ⌘V nothing.
+    func testPaste() throws {
+        UIPasteboard.general.string = "from another app"
+        try openTestComputer()
+        screen.typeKey("b", modifierFlags: [])
+        screen.typeKey("v", modifierFlags: .command)
+        sleep(2)
+        picture("pasted")
+        press("Keyboard")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        press("Paste")
+        sleep(2)
+        picture("paste-button")
+        press("Leave")
+    }
+
     /// Everything a connected keyboard types goes to the computer, also what this app could use itself.
     func testConnectedKeyboard() throws {
         try openTestComputer()
-        for key in "acvwnzfpts,1" { screen.typeKey(String(key), modifierFlags: .command) }
+        for key in "bacvwnzfpts,1" { screen.typeKey(String(key), modifierFlags: .command) }
         screen.typeKey(.leftArrow, modifierFlags: .option)
         screen.typeKey(.escape, modifierFlags: [])
         screen.typeKey("x", modifierFlags: [.control, .shift])

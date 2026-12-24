@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Testing
 @testable import RemoteKit
 
@@ -268,18 +269,18 @@ private final class LossyNetwork: @unchecked Sendable {
 
     private func join(_ app: NWConnection) {
         let far = NWConnection(to: server, using: .tcp)
-        var dropsAnswer = false   // only touched on `queue`
-        func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
+        let dropsAnswer = OSAllocatedUnfairLock(initialState: false)
+        @Sendable func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
             from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
-                if let data, isAnswer, dropsAnswer {
-                    _ = data
+                if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
                     lock.withLock { hasLost += 1 }
                     app.forceCancel(); far.cancel()
                     return
                 }
                 if let data {
                     if !isAnswer, data.range(of: Data("POST /v1/entries".utf8)) != nil {
-                        dropsAnswer = lock.withLock { () -> Bool in if toLose > 0 { toLose -= 1; return true }; return false }
+                        let drops = lock.withLock { () -> Bool in if toLose > 0 { toLose -= 1; return true }; return false }
+                        dropsAnswer.withLock { $0 = drops }
                     }
                     to.send(content: data, completion: .idempotent)
                 }
