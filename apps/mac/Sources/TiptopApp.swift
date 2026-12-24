@@ -4,17 +4,17 @@ import SwiftUI
 @main
 struct TiptopApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var start = Result { try AppModel() }
+    @State private var starting = Starting { try AppModel() }
     @AppStorage("appearance") private var appearance = "auto"
-    private var model: AppModel? { try? start.get() }
+    private var model: AppModel? { try? starting.result.get() }
 
     var body: some Scene {
         Window("Tiptop Remote", id: "main") {
             Group {
-                switch start {
+                switch starting.result {
                 case .success(let model): MainWindow().environment(model)
-                case .failure(ListError.refused): LockedView { start = Result { try AppModel(startsOver: true) } }
-                case .failure(let error): CannotStart(error: error) { start = Result { try AppModel() } }
+                case .failure(ListError.refused): LockedView { starting.tryAgain { try AppModel(startsOver: true) } }
+                case .failure(let error): CannotStart(error: error) { starting.tryAgain() }
                 }
             }
             .frame(minWidth: 820, minHeight: 600)

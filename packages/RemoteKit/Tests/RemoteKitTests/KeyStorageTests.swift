@@ -141,5 +141,131 @@ final class PretendKeychain: Keychain {
         // The next try works: this Mac's own keys and list, nothing to set up again.
         #expect(try start().isEmpty && keychain.items == kept)
     }
+
+    // MARK: Trying again by itself
+
+    func files() throws -> [String: Data] {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
+        return try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path).map { ($0, try Data(contentsOf: file($0))) })
+    }
+    /// A Mac in use with one device, whose keychain stops answering.
+    func inUseThenFailing() throws {
+        _ = try start()
+        let keys = KeychainStorage(folder: folder, keychain: keychain)
+        for name in names { _ = try keys.blob(name, works: { _ in true }) { Data() } }
+        _ = try PeerStore(ListName.devices, in: keys.lists()).trust(key: SoftwareKey().publicKey, name: "Phone")
+        keychain.refusesToRead = true
+    }
+
+    @Test @MainActor func afterThreeFailuresItStartsByItselfAndChangedNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try inUseThenFailing()
+        let before = try files(), kept = keychain.items, clock = PretendClock()
+        var attempts = 0
+        let starting = Starting(sleep: clock.sleep) { attempts += 1; return try start() }
+        for wait in [2, 5, 15] {
+            await clock.isWaiting()
+            #expect(clock.waits.last == .seconds(wait) && (try? starting.result.get()) == nil)
+            #expect(try files() == before && keychain.items == kept)
+            if wait == 15 { keychain.refusesToRead = false }
+            await clock.ring()
+        }
+        #expect(try starting.result.get() == ["Phone"] && attempts == 4)
+        #expect(try files() == before && keychain.items == kept && clock.waits.count == 3)
+    }
+
+    @Test @MainActor func itGoesOnEveryMinute() async throws {
+        let clock = PretendClock()
+        let starting = Starting<Int>(sleep: clock.sleep) { throw IdentityError.keychain(errSecInteractionNotAllowed) }
+        for _ in 1...6 { await clock.isWaiting(); await clock.ring() }
+        await clock.isWaiting()
+        #expect(clock.waits == [2, 5, 15, 30, 60, 60, 60].map { .seconds($0) })
+        // Waking up doesn't wait for the minute, and there is still only one timer.
+        starting.keychainMayWork()
+        for _ in 1...20 { await Task.yield() }
+        await clock.isWaiting()
+        #expect(clock.waits.count == 8 && clock.sleepers == 1)
+    }
+
+    @Test @MainActor func aListThatTurnsOutChangedIsRefusedAndNotTriedAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try inUseThenFailing()
+        for slot in [ListName.devices, ListName.devices + ".2"] { try JSONEncoder().encode([Peer(key: evil.publicKey, name: "Evil")]).write(to: file(slot)) }
+        let clock = PretendClock()
+        var attempts = 0
+        let starting = Starting(sleep: clock.sleep) { attempts += 1; return try start() }
+        await clock.isWaiting()
+        keychain.refusesToRead = false
+        await clock.ring()
+        #expect(throws: ListError.refused) { try starting.result.get() }
+        starting.keychainMayWork()
+        for _ in 1...20 { await Task.yield() }
+        #expect(attempts == 2 && clock.waits.count == 1 && clock.sleepers == 0)
+    }
+
+    /// Lost keys, and everything else that isn't the keychain failing.
+    @Test @MainActor func lostKeysAreNotTriedAgain() async {
+        let clock = PretendClock()
+        var attempts = 0
+        let starting = Starting<Int>(sleep: clock.sleep) { attempts += 1; throw IdentityError.keysLost }
+        starting.keychainMayWork()
+        for _ in 1...20 { await Task.yield() }
+        #expect(attempts == 1 && clock.waits.isEmpty)
+        starting.tryAgain()
+        #expect(attempts == 2)
+    }
+
+    /// In both orders, and pressed while an attempt runs: the app starts once.
+    @Test(arguments: [true, false]) @MainActor func theButtonAndTheTimerAtTheSameMomentStartOnce(_ timerFirst: Bool) async {
+        let clock = PretendClock()
+        var attempts = 0, running = 0, most = 0, fails = true
+        var again: () -> Void = {}
+        let starting = Starting<Int>(sleep: clock.sleep) {
+            attempts += 1; running += 1; most = max(most, running)
+            defer { running -= 1 }
+            again()
+            if fails { throw IdentityError.keychain(errSecInteractionNotAllowed) }
+            return attempts
+        }
+        again = { starting.tryAgain(); starting.keychainMayWork() }
+        await clock.isWaiting()
+        fails = false
+        if timerFirst { await clock.ring(); starting.tryAgain() } else { clock.ringWithoutWaiting(); starting.tryAgain() }
+        for _ in 1...20 { await Task.yield() }
+        #expect((try? starting.result.get()) == 2 && attempts == 2 && most == 1 && clock.waits.count == 1)
+    }
+
+    @Test @MainActor func settingUpAgainIsNeverRepeatedByTheTimer() async {
+        let clock = PretendClock()
+        var normal = 0, startedOver = 0
+        let starting = Starting<Int>(sleep: clock.sleep) { normal += 1; throw ListError.refused }
+        starting.tryAgain { startedOver += 1; throw IdentityError.keychain(errSecInteractionNotAllowed) }
+        await clock.isWaiting()
+        await clock.ring()
+        #expect(startedOver == 1 && normal == 2)
+        #expect(throws: ListError.refused) { try starting.result.get() }
+    }
+}
+
+/// Time only passes when the test says so.
+@MainActor final class PretendClock {
+    private(set) var waits: [Duration] = []
+    private var asleep: [Int: CheckedContinuation<Void, Never>] = [:]
+    var sleepers: Int { asleep.count }
+
+    nonisolated var sleep: @Sendable (Duration) async throws -> Void {
+        { [self] wait in
+            let id = await add(wait)
+            await withTaskCancellationHandler { await rest(id) } onCancel: { Task { @MainActor in self.wake(id) } }
+        }
+    }
+    private func add(_ wait: Duration) -> Int { waits.append(wait); return waits.count }
+    private func rest(_ id: Int) async { await withCheckedContinuation { if Task.isCancelled { $0.resume() } else { asleep[id] = $0 } } }
+    private func wake(_ id: Int) { asleep.removeValue(forKey: id)?.resume() }
+
+    /// Until exactly the newest wait is left.
+    func isWaiting() async { for _ in 1...1000 where asleep.count != 1 || asleep[waits.count] == nil { await Task.yield() } }
+    func ringWithoutWaiting() { for id in asleep.keys { wake(id) } }
+    func ring() async { ringWithoutWaiting(); for _ in 1...20 { await Task.yield() } }
 }
 #endif

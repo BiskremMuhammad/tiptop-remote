@@ -89,7 +89,7 @@ What this doesn't do:
 
   Only the owner's own Macs have files of an older version. The code that moves them is one file, `OldFiles.swift`, and has to be deleted before the first public release. This limit goes with it.
 - Other software can still damage or delete the files. That opens nothing, but the owner has to set the lists up again.
-- When the keychain doesn't answer, the app doesn't start, and nobody can open the Mac until it does. It changes nothing meanwhile, and never uses files instead. Somebody has to press “Try again” at the Mac.
+- When the keychain doesn't answer, the app doesn't start, and nobody can open the Mac until it does. It changes nothing meanwhile, and never uses files instead. It tries again by itself: after 2, 5, 15 and 30 seconds, then every minute, and when the Mac wakes or is unlocked. A refused list is never tried again by itself.
 - If the power fails just after a change, macOS may lose the keychain's part of it. Then the list from before the change counts again. This is untested.
 
 Adding a device, turning on hosting, and setting the PIN each need the owner's biometric or system password on that computer.
