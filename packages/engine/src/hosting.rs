@@ -202,7 +202,7 @@ impl Hosting {
     }
 
     /// What the owner's other devices get to see as this computer's wallpaper. `None`: there is none, or the owner doesn't want
-    /// it shown. Until the first call nobody is told that there is such a thing.
+    /// it shown. Others are told from the start that they can ask. Until the first call they wait 10 seconds and get no answer.
     pub fn show_wallpaper(&self, file: Option<WallpaperFile>) {
         self.0.visits.show(file);
     }
