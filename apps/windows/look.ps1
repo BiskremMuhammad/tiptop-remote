@@ -1,0 +1,40 @@
+﻿# Goes through every screen of the demo as a person would, and saves what is on the real screen.
+#   apps\windows\look.ps1 -App <Tiptop Remote.exe built with -Demo> -Pictures <folder>
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Pictures)
+$ErrorActionPreference = 'Stop'
+$App = (Resolve-Path $App).Path
+$Pictures = (New-Item -ItemType Directory -Force $Pictures).FullName
+$log = "$Pictures\log.txt"
+# GitHub's machines have a small screen.
+if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ } }
+
+$failed = @()
+function See($name, $options, $steps) {
+    Add-Content $log "== $name"
+    $start = @('--demo', '--shots', "`"$Pictures`"", '--steps', "`"$steps`"") + $options
+    $run = Start-Process $App $start -PassThru
+    if (-not $run.WaitForExit(90000)) { $run.Kill(); Add-Content $log 'FAILED took too long' }
+    if ($run.ExitCode -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $($run.ExitCode)" }
+}
+
+foreach ($look in 'light', 'dark') {
+    See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look"
+    See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look press:Leave wait:1800 shot:left-$look"
+}
+See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
+See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
+See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
+See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Dark wait:700 shot:settings-switched'
+See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
+See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
+See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
+foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
+    $first = if ($scene -eq 'signin') { 'shot:account-outside press:Settings wait:600 press:Sign_in wait:900' } else { 'wait:300' }
+    See "account-$scene" @('--look', 'light', '--account', $scene) "$first shot:account-$scene"
+}
+See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
+See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
+See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Sign_out wait:900 shot:account-signout'
+
+Get-Content $log -Encoding utf8
+if ($failed) { throw "These didn't work: $($failed -join ', ')" }

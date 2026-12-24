@@ -36,6 +36,8 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+#[cfg(all(windows, feature = "uniffi"))]
+pub mod windows;
 
 pub use account::{
     AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,

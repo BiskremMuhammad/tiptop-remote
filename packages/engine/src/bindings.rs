@@ -57,7 +57,7 @@ static RUNTIME: LazyLock<Result<Runtime, String>> = LazyLock::new(|| {
         .map_err(|error| error.to_string())
 });
 
-fn runtime() -> Result<&'static Handle, Error> {
+pub(crate) fn runtime() -> Result<&'static Handle, Error> {
     RUNTIME
         .as_ref()
         .map(Runtime::handle)
@@ -83,12 +83,27 @@ async fn run<T: Send + 'static>(
     })
 }
 
+/// Work that waits for the person or the disk, away from the threads the network needs.
+#[cfg(windows)]
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    run(async move {
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|error| Error::Platform {
+                why: error.to_string(),
+            })?
+    })
+    .await
+}
+
 /// This device. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct Tiptop {
-    name: String,
+    pub(crate) name: String,
     key: Arc<dyn SigningKey>,
-    device_key: Arc<dyn SigningKey>,
+    pub(crate) device_key: Arc<dyn SigningKey>,
     storage: Arc<dyn Storage>,
     hosts: Arc<PeerStore>,
     devices: Arc<PeerStore>,
@@ -403,6 +418,11 @@ impl Session {
     /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.
     pub fn restart_video(&self) {
         self.inner.restart_video();
+    }
+
+    /// This device can't show HEVC after all. If the other computer knows H.264, that comes next, with its `format`.
+    pub fn show_only_h264(&self) {
+        self.inner.show_only_h264();
     }
 
     /// Moves the pointer. Positions are fractions of the picture, from the top left.

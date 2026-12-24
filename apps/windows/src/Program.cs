@@ -1,0 +1,113 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.XamlTypeInfo;
+using Microsoft.Windows.AppLifecycle;
+
+namespace Tiptop;
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        WinRT.ComWrappersSupport.InitializeComWrappers();
+        // One copy at a time. A second start brings up the first.
+        var own = AppInstance.FindOrRegisterForKey(IsDemo ? "demo" : "main");
+        if (!own.IsCurrent)
+        {
+            var started = AppInstance.GetCurrent().GetActivatedEventArgs();
+            Task.Run(async () => await own.RedirectActivationToAsync(started)).Wait();
+            return;
+        }
+        Application.Start(started =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+            new App(own);
+        });
+    }
+
+#if DEMO
+    static bool IsDemo => Demo.IsOn;
+#else
+    static bool IsDemo => false;
+#endif
+}
+
+/// The screens are written in C# alone, so this says what a XAML file would.
+sealed partial class App : Application, IXamlMetadataProvider
+{
+    readonly XamlControlsXamlMetaDataProvider types = new();
+    readonly AppInstance instance;
+    MainWindow? window;
+    AppModel? model;
+    Tray? tray;
+
+    public App(AppInstance instance)
+    {
+        this.instance = instance;
+#if DEMO
+        UnhandledException += (_, e) => { e.Handled = true; Demo.Fail(e.Exception); };
+#endif
+    }
+
+    public IXamlType GetXamlType(Type type) => types.GetXamlType(type);
+    public IXamlType GetXamlType(string fullName) => types.GetXamlType(fullName);
+    public XmlnsDefinition[] GetXmlnsDefinitions() => types.GetXmlnsDefinitions();
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        Resources.MergedDictionaries.Add(new XamlControlsResources());
+        Theme.Apply("auto");
+        window = new MainWindow();
+        var queue = window.DispatcherQueue;
+        try { model = new AppModel(queue, window.Handle); }
+        catch (Exception error)
+        {
+            Native.MessageBox(0, Words.For(error), "Tiptop can’t start", 0x10);
+            Environment.Exit(1);
+        }
+
+        Theme.Apply(model.Settings.Appearance);
+        Theme.Follow(() => queue.TryEnqueue(() => Theme.Apply(model.Settings.Appearance)));
+        window.Show(model);
+        window.StaysOpen = () => model.Host.IsOn;
+        window.Closed += (_, _) => Quit();
+        instance.Activated += (_, _) => queue.TryEnqueue(window.ComeForward);
+
+        tray = new Tray(window.Handle, Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"), window.ComeForward, Menu);
+        // An open computer closes when this PC locks or sleeps. Opening it again asks again.
+        tray.Left += () => model.Viewer.Session?.Leave();
+        model.Host.Changed += tray.Update;
+        // Requests that need an answer, even when the window is closed.
+        model.Host.Asked += window.ComeForward;
+        if (model.Account != null) model.Account.Asked += window.ComeForward;
+
+        model.Start();
+        if (!Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) window.Activate();
+#if DEMO
+        if (Demo.IsOn) Demo.Act(window, model);
+#endif
+    }
+
+    (string, (string, Action?)?[]) Menu()
+    {
+        var host = model!.Host;
+        var viewer = host.State.Viewer;
+        var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : "This PC can’t be opened";
+        return ($"Tiptop Remote\n{state}",
+        [
+            (state, null), viewer == null ? null : ($"Disconnect {viewer}", host.Disconnect), null,
+            ("Open Tiptop Remote", window!.ComeForward), ("Quit Tiptop Remote", Quit),
+        ]);
+    }
+
+    void Quit()
+    {
+        model?.Viewer.Session?.Leave();
+        model?.Host.Stop();
+        tray?.Dispose();
+        Environment.Exit(0);
+    }
+}

@@ -1,0 +1,214 @@
+using Microsoft.UI.Dispatching;
+using Tiptop.Engine;
+using Core = global::Tiptop.Engine.Tiptop;
+
+namespace Tiptop;
+
+/// A computer on the stage.
+sealed record Device(string Id, string Name, string? Address, ushort Port, bool IsPaired, DeviceLook Look, bool IsRemote, bool IsOwnPair = false)
+{
+    /// On this network, or connected to the account's server.
+    public bool IsReachable => Address != null || IsRemote;
+    // IsOwnPair: paired without an account. Those on the account are removed in Settings.
+}
+
+/// Finds other computers and opens them. Every open asks for Windows Hello; nothing here remembers that you unlocked.
+sealed class Viewer : Observable, NearbyEvents, HelloEvents
+{
+    public enum Step { Reaching, Hello, Pin, CheckingPin }
+
+    public Device[] Devices { get; private set; } = [];
+    /// The id of the computer being opened.
+    public string? Opening { get; private set; }
+    public Step Stage { get; private set; }
+    public PinQuestion? Question { get; private set; }
+    public (string Host, string Code)? CodeCheck { get; private set; }
+    public string? Problem { get; private set; }
+    public RemoteSession? Session { get; private set; }
+    public AccountModel? Account;
+
+    readonly WindowsPc pc;
+    readonly Core core;
+    readonly Settings settings;
+    readonly string ownId;
+    Nearby[] nearby = [];
+    Attempt? attempt;
+    TaskCompletionSource<PinAnswer>? pin;
+    TaskCompletionSource<bool>? code;
+
+    public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
+    {
+        (this.pc, this.core, this.settings, ownId) = (pc, core, settings, pc.OwnId());
+        pc.WatchHello(this);
+        Refresh();
+    }
+
+    public void Browse() => pc.Browse(this);
+    public bool HasPin => core.HasPin();
+
+    void NearbyEvents.Found(Nearby[] computers) => Queue.TryEnqueue(() => { nearby = computers; Refresh(); });
+
+    void HelloEvents.Asking(bool isAsking) => Queue.TryEnqueue(() =>
+    {
+        if (Opening == null || !isAsking) return;
+        Stage = Step.Hello;
+        Notify();
+    });
+
+    public void Refresh()
+    {
+        var online = (Account?.State.Devices ?? []).DistinctBy(device => device.Id).ToDictionary(device => device.Id);
+        var near = nearby.DistinctBy(computer => computer.Id).ToDictionary(computer => computer.Id);
+        var known = new HashSet<string> { ownId };
+        var all = new List<Device>();
+        foreach (var peer in core.Hosts())
+        {
+            var id = peer.Id();
+            known.Add(id);
+            var here = near.GetValueOrDefault(id);
+            var now = online.GetValueOrDefault(id);
+            // A computer on the account shows up once it may be opened, and stays while it is away.
+            if (peer.FromAccount && here == null && now is { LastSeen: not null, IsHosting: false }) continue;
+            all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
+        }
+        all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), false)));
+        Device[] sorted = [.. all.OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
+        if (sorted.SequenceEqual(Devices)) return;
+        Devices = sorted;
+        Notify();
+    }
+
+    /// The style the person chose, or else the one that matches the kind of computer it says it is.
+    DeviceLook Look(string id, string? hint) => DeviceLook.Read(settings.Looks.GetValueOrDefault(id)) ?? DeviceLook.Read(hint) ?? DeviceLook.Fallback;
+
+    public void SetLook(Device device, DeviceLook look)
+    {
+        settings.Looks[device.Id] = look.Id;
+        settings.Save();
+        Refresh();
+    }
+
+    public void Remove(Device device)
+    {
+        try { if (Peer(device) is { } peer) core.Forget(peer.Key); }
+        catch (EngineException error) { Problem = Words.For(error); }
+        settings.Looks.Remove(device.Id);
+        settings.Save();
+        Refresh();
+        Notify();
+    }
+
+    Peer? Peer(Device device) => core.Hosts().FirstOrDefault(peer => peer.Id() == device.Id);
+
+    public async void Open(Device device)
+    {
+        if (Opening != null || Session != null || !device.IsReachable) return;
+        (Opening, Stage, Problem, attempt) = (device.Id, Step.Reaching, null, new Attempt());
+        Notify();
+        var events = new Listener(Queue);
+        try
+        {
+            // The first time on this PC, this makes the key, and Windows Hello asks for that too.
+            await pc.Prepare();
+            var opened = await pc.Open(device.IsPaired ? Peer(device)?.Key : null, device.Address, device.Port, attempt, new Prompts(this), events);
+            var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
+            session.Ended += reason => { if (Session == session) { Session = null; Problem = reason; Notify(); } };
+            Session = session;
+        }
+        // The person changed their mind; nothing to explain.
+        catch (EngineException error) when (error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        catch (EngineException.Platform error)
+        {
+            // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
+            try { Problem = await AppModel.HasHello() ? Words.For(error) : AppModel.SetUpHello; }
+            catch (Exception) { Problem = Words.For(error); }
+        }
+        // It proved who it is and said it doesn't know this PC. Then pairing again is the only way in, so it shows up as new.
+        catch (EngineException.Denied { reason: DenialReason.UnknownDevice }) when (device.IsPaired && !device.IsOwnPair)
+        {
+            Problem = "That computer doesn't know this PC yet. Check that Tiptop is signed in there, then try again.";
+        }
+        catch (EngineException.Denied { reason: DenialReason.UnknownDevice } error)
+        {
+            Remove(device);
+            Problem = Words.For(error);
+        }
+        catch (Exception error) { Problem = Words.For(error); }
+        (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
+        attempt.Dispose();
+        attempt = null;
+        Refresh();
+        Notify();
+    }
+
+    public void Cancel()
+    {
+        AnswerPin(new PinAnswer.Cancel());
+        AnswerCode(false);
+        attempt?.Cancel();
+    }
+
+    public void AnswerPin(PinAnswer answer)
+    {
+        if (pin == null) return;
+        Stage = answer is PinAnswer.Pin ? Step.CheckingPin : Step.Reaching;
+        Question = null;
+        pin.TrySetResult(answer);
+        pin = null;
+        Notify();
+    }
+
+    public void AnswerCode(bool matches)
+    {
+        if (code == null) return;
+        CodeCheck = null;
+        code.TrySetResult(matches);
+        code = null;
+        Notify();
+    }
+
+    /// The engine asks on threads of its own. Its questions belong to one opening, and go away with it.
+    sealed class Prompts(Viewer viewer) : ViewerPrompts
+    {
+        readonly Attempt? attempt = viewer.attempt;
+
+        Task<T> Ask<T>(T no, Action<TaskCompletionSource<T>> show)
+        {
+            var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var asked = viewer.Queue.TryEnqueue(() =>
+            {
+                if (viewer.attempt != attempt || attempt == null) { answer.TrySetResult(no); return; }
+                show(answer);
+                viewer.Notify();
+            });
+            if (!asked) answer.TrySetResult(no);
+            return answer.Task;
+        }
+
+        public Task<PinAnswer> AskPin(string host, PinQuestion question) =>
+            Ask<PinAnswer>(new PinAnswer.Cancel(), answer => (viewer.pin, viewer.Question, viewer.Stage) = (answer, question, Step.Pin));
+
+        public Task<bool> ConfirmCode(string host, string code) =>
+            Ask(false, answer => (viewer.code, viewer.CodeCheck) = (answer, (host, code)));
+    }
+
+    /// Hears about the session, also before there is something on the screen to tell.
+    public sealed class Listener(DispatcherQueue queue) : SessionEvents
+    {
+        public RemoteSession? Session;
+        bool isOver;
+        string? early;
+
+        /// On the window's thread.
+        public void Attach(RemoteSession session)
+        {
+            Session = session;
+            if (early != null) session.Received(early);
+            if (isOver) session.Lost();
+        }
+
+        void SessionEvents.Clipboard(string text) => queue.TryEnqueue(() => { if (Session == null) early = text; else Session.Received(text); });
+        void SessionEvents.RoundTrip(double milliseconds) => queue.TryEnqueue(() => Session?.Measured(milliseconds));
+        void SessionEvents.Ended() => queue.TryEnqueue(() => { if (Session == null) isOver = true; else Session.Lost(); });
+    }
+}

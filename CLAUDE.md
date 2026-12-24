@@ -38,6 +38,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `apps/mac` | One app that opens other devices and can be opened. |
 | `apps/ios` | iPhone and iPad. Opens other devices, is never controlled. Its README says how to see it in the simulator. |
 | `apps/android` | Opens other devices from Android phones and tablets. Kotlin on top of `packages/engine`. |
+| `apps/windows` | The Windows app: C# and WinUI 3. Its Rust part is `packages/engine/src/windows`. |
 
 ## How opening a device works
 

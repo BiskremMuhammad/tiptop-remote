@@ -1,0 +1,113 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
+using Windows.UI;
+using Windows.UI.ViewManagement;
+
+namespace Tiptop;
+
+/// Deep, warm and quiet. The same colours as `Theme.swift`. Brushes change in place, so everything follows at once.
+static class Theme
+{
+    public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
+        ButtonText = new(), Panel = new(), Accent = new(), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+    public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
+    static readonly UISettings system = new();
+
+    /// Told after the colours changed.
+    public static event Action? Changed;
+    public static bool IsDark { get; private set; }
+
+    public static void Apply(string appearance)
+    {
+        var background = system.GetColorValue(UIColorType.Background);
+        IsDark = appearance == "dark" || appearance != "light" && background.R + background.G + background.B < 384;
+        void Set(SolidColorBrush brush, Color light, Color dark) => brush.Color = IsDark ? dark : light;
+        Set(Base, Hex(0xEFEAE4), Hex(0x171210));
+        Set(Veil, Hex(0xEFEAE4, 0.7), Hex(0x171210, 0.7));
+        Set(Text, Hex(0x241D19), Hex(0xF5EEE7));
+        Set(Soft, Hex(0x756A62), Hex(0xAB9D92));
+        Set(Line, Hex(0x3C281C, 0.1), Hex(0xFFEBDC, 0.09));
+        Set(Fill, Hex(0x463022, 0.07), Hex(0xFFEBDC, 0.08));
+        Set(Button, Hex(0x2A211C), Hex(0xF3E9DF));
+        Set(ButtonText, Hex(0xFBF7F2), Hex(0x231A15));
+        Set(Panel, Hex(0xFBF9F6), Hex(0x2A211D));
+        Set(Accent, Hex(0xA4583A), Hex(0xDD9A76));
+        Fade(Glow, IsDark ? Hex(0x241C18) : Hex(0xF8F5F1), 1);
+        Fade(Shadow, IsDark ? Hex(0) : Hex(0x4A3020), IsDark ? 0.42 : 0.2);
+        Changed?.Invoke();
+    }
+
+    /// Windows switched between light and dark. It says so on a thread of its own.
+    public static void Follow(Action changed) => system.ColorValuesChanged += (_, _) => changed();
+    public static bool IsStill => !system.AnimationsEnabled;
+
+    public static Color Hex(uint rgb, double opacity = 1) =>
+        Color.FromArgb((byte)Math.Round(opacity * 255), (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+
+    static RadialGradientBrush Radial(double x, double y, double radius) => new()
+    {
+        Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = radius, RadiusY = radius,
+    };
+
+    static void Fade(RadialGradientBrush brush, Color color, double strength)
+    {
+        brush.GradientStops.Clear();
+        // As soft as a blur: the middle keeps its colour, the edge has none.
+        for (var i = 0; i <= 8; i++)
+        {
+            var at = i / 8.0;
+            var left = (1 + Math.Cos(at * Math.PI)) / 2;
+            brush.GradientStops.Add(new GradientStop { Offset = at, Color = Color.FromArgb((byte)(255 * strength * left), color.R, color.G, color.B) });
+        }
+    }
+}
+
+/// Movement with the same curves as on the Mac.
+static class Motion
+{
+    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300);
+
+    public static CompositeTransform Transform(UIElement element)
+    {
+        if (element.RenderTransform is CompositeTransform own) return own;
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+        return (CompositeTransform)(element.RenderTransform = new CompositeTransform());
+    }
+
+    /// Moves `path` of `target` to a value. Returns when it is there.
+    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false)
+    {
+        var (x1, y1, x2, y2, ms) = curve;
+        var move = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = false };
+        var time = TimeSpan.FromMilliseconds(still || Theme.IsStill ? 0 : ms);
+        move.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = time, Value = value, KeySpline = new KeySpline { ControlPoint1 = new Point(x1, y1), ControlPoint2 = new Point(x2, y2) },
+        });
+        Storyboard.SetTarget(move, target);
+        Storyboard.SetTargetProperty(move, path);
+        var board = new Storyboard();
+        board.Children.Add(move);
+        board.Begin();
+    }
+
+    public static void Fade(UIElement element, bool show, (double, double, double, double, int)? curve = null)
+    {
+        element.IsHitTestVisible = show;
+        To(element, "Opacity", show ? 1 : 0, curve ?? Quick);
+    }
+
+    /// Something new on the screen comes in softly, `from` that many pixels lower.
+    public static void Arrive(UIElement element, double from = 10)
+    {
+        var place = Transform(element);
+        if (Theme.IsStill) { element.Opacity = 1; place.TranslateY = 0; return; }
+        element.Opacity = 0;
+        place.TranslateY = from;
+        To(element, "Opacity", 1, Settle);
+        To(place, "TranslateY", 0, Settle);
+    }
+}
