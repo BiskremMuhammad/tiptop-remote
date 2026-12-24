@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Monorepo for Tiptop Remote. In the owner's workspace, `../CLAUDE.md` holds the owner's rules and wins over everything here, and `../TIPTOP_PLAN.md` holds the plan.
 
+[`TEAM.md`](TEAM.md) says how a change travels from a task to a release, and who has to review it. Follow it for every change.
+
 ## Commands
 
 ```bash
