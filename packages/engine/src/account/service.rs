@@ -47,7 +47,10 @@ pub enum DevicePlatform {
 pub struct AccountDevice {
     /// The same id a computer advertises on the local network, and as [`Peer::id`] of a host.
     pub id: String,
+    /// What the owner calls it, on all their devices.
     pub name: String,
+    /// What it calls itself, which is signed. Show it too where it matters which device is meant, such as before removing one.
+    pub own_name: String,
     pub platform: DevicePlatform,
     pub look: Option<String>,
     pub is_this: bool,
@@ -112,6 +115,10 @@ pub struct AccountState {
     pub is_recovery_code_unsaved: bool,
     /// Who signed in, as the provider named them. Kept on this device only.
     pub person: Option<String>,
+    /// The owner's name and picture, the same on all their devices. The picture is a small JPEG from the server: check its size
+    /// before decoding it.
+    pub name: Option<String>,
+    pub photo: Option<Vec<u8>>,
     pub is_connected: bool,
     /// When the list was last checked, in milliseconds since 1970.
     pub last_checked: Option<i64>,
@@ -209,6 +216,8 @@ impl AccountService {
             state.account = Some(saved.account);
             state.person = saved.person;
             state.unsaved = saved.unsaved;
+            state.profile = saved.profile;
+            state.profile_version = saved.profile_version;
             state.log = Some(log);
             state.phase = AccountPhase::Active;
         }
@@ -428,6 +437,41 @@ impl AccountService {
             let _turn = inner.turn.lock().await;
             let era = inner.era();
             let result = inner.remove(era, id).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// The owner's own name, on all their devices. An empty one takes it away.
+    pub async fn set_name(&self, name: String) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = inner.era();
+            let result = inner.rename(era, &name).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// The owner's picture: a square JPEG of 256 pixels, at most 64 KiB, made anew by the app so that nothing else is in the file.
+    /// `None` takes it away.
+    pub async fn set_photo(&self, photo: Option<Vec<u8>>) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = inner.era();
+            let result = inner.set_photo(era, photo).await;
+            inner.report(era, result);
+        })
+        .await;
+    }
+
+    /// Changes what the owner's devices call it, everywhere. An empty name gives it back its own.
+    pub async fn rename_device(&self, device: String, name: String) {
+        let Ok(id) = device.parse::<Id>() else { return };
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = inner.era();
+            let result = inner.rename_device(era, id, &name).await;
             inner.report(era, result);
         })
         .await;

@@ -8,7 +8,7 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Uri,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
@@ -180,6 +180,20 @@ impl Server {
         } else {
             Err(refusal(status, &bytes))
         }
+    }
+
+    /// A picture from somewhere else, without telling them anything. `None` if it isn't there or too large.
+    pub async fn picture(&self, address: &str, largest: usize) -> Option<Vec<u8>> {
+        let request = Request::get(address).body(Full::default()).ok()?;
+        let fetch = async {
+            let reply = self.client.request(request).await.ok()?;
+            if !reply.status().is_success() {
+                return None;
+            }
+            let body = Limited::new(reply.into_body(), largest);
+            Some(body.collect().await.ok()?.to_bytes().to_vec())
+        };
+        timeout(PATIENCE, fetch).await.ok()?
     }
 
     /// Opens a WebSocket with the current token, such as `live`.

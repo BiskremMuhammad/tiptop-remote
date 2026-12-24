@@ -1313,3 +1313,102 @@ async fn a_device_comes_back_only_when_its_own_person_asks() {
     laptop.account.start();
     until("it is out", || laptop.is_out()).await;
 }
+
+/// Signs in as someone Google knows by name.
+struct Named(&'static str);
+
+#[async_trait::async_trait]
+impl IdTokens for Named {
+    async fn ask(&self, nonce: String) -> Result<String, PlatformError> {
+        let picture = "https://example.com/not-googles.jpg";
+        let claims =
+            serde_json::json!({ "sub": "me", "nonce": nonce, "name": self.0, "picture": picture });
+        Ok(claims.to_string())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_and_the_picture_are_the_same_everywhere() {
+    let server = Server::start().await;
+    let mac = Machine::new(&server, "Studio", DevicePlatform::Mac);
+    let tokens = Arc::new(Named("Alex Morgan"));
+    mac.account.sign_in("test".into(), tokens).await;
+    until("the name from the sign-in is used", || {
+        mac.state().name.as_deref() == Some("Alex Morgan")
+    })
+    .await;
+    assert_eq!(mac.state().photo, None);
+    mac.account.recovery_code_saved();
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &mac).await;
+    until("the new device has it", || {
+        phone.state().name.is_some() && phone.sees(&mac).is_some_and(|mac| mac.is_online)
+    })
+    .await;
+
+    // Both at once: neither change is lost.
+    let photo = [&[0xFF, 0xD8, 0xFF][..], &[7; 500]].concat();
+    tokio::join!(
+        mac.account.rename_device(mac.id(), "Desk\u{202E}".into()),
+        phone.account.rename_device(phone.id(), "Pocket".into()),
+        phone.account.set_photo(Some(photo.clone())),
+        mac.account.set_name("Sam".into()),
+    );
+    for machine in [&mac, &phone] {
+        until("both have everything", || {
+            let state = machine.state();
+            machine.names() == ["Desk", "Pocket"]
+                && (state.name.as_deref(), &state.photo) == (Some("Sam"), &Some(photo.clone()))
+        })
+        .await;
+        assert_eq!(machine.state().problem, None);
+    }
+    assert_eq!(phone.sees(&mac).unwrap().own_name, "Studio");
+    // Where computers are opened and devices are trusted they go by it too, and are still the same ones.
+    until("the new names are everywhere", || {
+        let host = phone.hosts.peer(&mac.device_key.public()).unwrap();
+        let device = mac.trusted.peer(&phone.viewer_key.public()).unwrap();
+        (&*host.name, &*device.name) == ("Desk", "Pocket")
+    })
+    .await;
+
+    // It is there without the server, and a picture that isn't one is refused.
+    let phone = phone.restarted(&server);
+    assert_eq!(phone.names(), ["Desk", "Pocket"]);
+    assert_eq!(phone.state().photo, Some(photo));
+    phone.account.start();
+    phone.account.set_photo(Some(b"<svg>".to_vec())).await;
+    assert!(matches!(
+        phone.state().problem,
+        Some(AccountProblem::Device { .. })
+    ));
+
+    // An empty name gives a device back its own.
+    phone.account.rename_device(phone.id(), " ".into()).await;
+    phone.account.set_photo(None).await;
+    until("the changes arrive", || {
+        mac.names() == ["Desk", "Phone"] && mac.state().photo.is_none()
+    })
+    .await;
+    phone.account.sign_out().await;
+    assert_eq!((phone.state().name, phone.names()), (None, vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_from_the_server_is_only_a_name() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let hex = |json: String| -> String { json.bytes().map(|b| format!("{b:02x}")).collect() };
+    let stranger = "f".repeat(32);
+    let body = serde_json::json!({ "name": "\u{202E}Eve", "photo": "aGk=", "devices": { mac.id(): "Fake", stranger: "Extra" } });
+    server.sql(&format!(
+        "INSERT OR REPLACE INTO profiles SELECT id, 9, X'{}' FROM accounts;",
+        hex(body.to_string())
+    ));
+    // Any change finds out that the server has another version.
+    mac.account.set_name("Sam".into()).await;
+    let state = mac.state();
+    assert_eq!((state.name.as_deref(), state.photo), (Some("Sam"), None));
+    assert_eq!(mac.names(), ["Fake"], "no device appears that isn't signed");
+    assert_eq!(mac.sees(&mac).unwrap().own_name, "Studio");
+}
