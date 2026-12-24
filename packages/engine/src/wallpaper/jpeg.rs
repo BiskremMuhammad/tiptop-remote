@@ -36,14 +36,19 @@ impl Pixels {
         }
     }
 
-    /// The same picture, no bigger than allowed. Each new pixel is the average of what it covers.
+    /// The same picture, no bigger than allowed.
     fn fitted(self) -> Self {
+        self.within(LONGEST_SIDE).unwrap_or(self)
+    }
+
+    /// Smaller, so that no side is longer than `most`. Each new pixel is the average of what it covers. `None` if it fits already.
+    pub(super) fn within(&self, most: u32) -> Option<Self> {
         let longest = self.width.max(self.height);
-        if longest <= LONGEST_SIDE {
-            return self;
+        if longest <= most {
+            return None;
         }
         let scaled = |side: u32| {
-            let side = u64::from(side) * u64::from(LONGEST_SIDE);
+            let side = u64::from(side) * u64::from(most);
             ((side + u64::from(longest) / 2) / u64::from(longest)).max(1) as u32
         };
         let (width, height) = (scaled(self.width), scaled(self.height));
@@ -66,7 +71,38 @@ impl Pixels {
                 rgb.extend(sum.map(|sum| ((sum + all / 2) / all) as u8));
             }
         }
-        Self { width, height, rgb }
+        Some(Self { width, height, rgb })
+    }
+}
+
+/// For drawing it on the picture of a computer.
+#[cfg(any(test, all(windows, feature = "uniffi")))]
+impl Pixels {
+    /// Width by height.
+    pub(super) fn ratio(&self) -> f64 {
+        f64::from(self.width) / f64::from(self.height)
+    }
+
+    /// The colour at a place between 0 and 1 each way, mixed from the four pixels around it.
+    pub(super) fn at(&self, u: f64, v: f64) -> [f64; 3] {
+        let around = |place: f64, side: u32| {
+            let last = f64::from(side - 1);
+            let place = (place * f64::from(side) - 0.5).clamp(0.0, last);
+            let next = (place + 1.0).min(last);
+            (place as usize, next as usize, place.fract())
+        };
+        let (left, right, across) = around(u, self.width);
+        let (top, bottom, down) = around(v, self.height);
+        let part = |x: usize, y: usize, part: usize| {
+            f64::from(self.rgb[(y * self.width as usize + x) * 3 + part])
+        };
+        std::array::from_fn(|colour| {
+            let row = |y: usize| {
+                let (left, right) = (part(left, y, colour), part(right, y, colour));
+                left + (right - left) * across
+            };
+            row(top) + (row(bottom) - row(top)) * down
+        })
     }
 }
 
@@ -139,6 +175,10 @@ impl PlainJpeg {
     /// Steps 4 and 5 under "Wallpaper" in `PROTOCOL.md`: decoded, and a new picture made of the pixels. Only after its
     /// fingerprint was written down.
     pub(super) fn remade(&self) -> Option<Self> {
+        Self::from_pixels(self.pixels()?)
+    }
+
+    pub(crate) fn pixels(&self) -> Option<Pixels> {
         let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(&self.data));
         decoder.set_max_decoding_buffer_size((LONGEST_SIDE * LONGEST_SIDE * 3) as usize);
         let pixels = decoder.decode().ok()?;
@@ -154,7 +194,7 @@ impl PlainJpeg {
             }
             _ => return None,
         };
-        Self::from_pixels(Pixels::new(width, height, rgb)?)
+        Pixels::new(width, height, rgb)
     }
 }
 

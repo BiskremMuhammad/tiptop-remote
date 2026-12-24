@@ -47,6 +47,10 @@ use crate::{
     Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     peers::Storage,
+    wallpaper::{
+        Pixels, PlainJpeg,
+        lit::{ScreenPlace, light},
+    },
 };
 use discovery::Browser;
 use keyboard::{KeyboardHook, Pressed};
@@ -85,9 +89,25 @@ pub struct Bitmap {
     pub pixels: Vec<u8>,
 }
 
-/// Reads one of the app's own pictures. Not every Windows can read WebP. `None` if it isn't there.
+/// A computer's own wallpaper, ready to be drawn on its picture.
+#[derive(uniffi::Object)]
+pub struct ScreenPicture(Pixels);
+
+/// `jpeg`: the one from `Wallpapers.wallpaper`.
 #[uniffi::export]
-pub fn read_webp(path: String) -> Option<Bitmap> {
+pub fn open_screen_picture(jpeg: Vec<u8>) -> Option<Arc<ScreenPicture>> {
+    let pixels = PlainJpeg::new(jpeg)?.pixels()?;
+    Some(Arc::new(ScreenPicture(pixels)))
+}
+
+/// Reads one of the app's own pictures. Not every Windows can read WebP. `None` if it isn't there.
+/// `screens`: where its black screens are. They get the `wallpaper`, or look switched off without one.
+#[uniffi::export]
+pub fn read_webp(
+    path: String,
+    screens: Vec<ScreenPlace>,
+    wallpaper: Option<Arc<ScreenPicture>>,
+) -> Option<Bitmap> {
     let bytes = std::fs::read(path).ok()?;
     let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
     let (width, height) = decoder.dimensions();
@@ -104,6 +124,9 @@ pub fn read_webp(path: String) -> Option<Bitmap> {
             alpha as u8,
         ]);
     }
+    let size = (width as usize, height as usize);
+    let wallpaper = wallpaper.as_ref().map(|wallpaper| &wallpaper.0);
+    light(&mut pixels, size, &screens, wallpaper);
     Some(Bitmap {
         width,
         height,
@@ -472,7 +495,8 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../apps/mac/Resources/Devices/"
         );
-        let picture = super::read_webp(format!("{folder}laptop-slim-sand-08.webp")).unwrap();
+        let file = format!("{folder}laptop-slim-sand-08.webp");
+        let picture = super::read_webp(file, vec![], None).unwrap();
         assert_eq!((picture.width, picture.height), (900, 720));
         assert_eq!(picture.pixels.len(), 900 * 720 * 4);
         let (corner, middle) = (
@@ -481,6 +505,6 @@ mod tests {
         );
         assert_eq!(corner, [0; 4], "nothing around the laptop");
         assert_eq!(middle[3], 255);
-        assert!(super::read_webp("nothing".into()).is_none());
+        assert!(super::read_webp("nothing".into(), vec![], None).is_none());
     }
 }

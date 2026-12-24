@@ -6,6 +6,8 @@
 mod jpeg;
 #[cfg(any(test, all(windows, feature = "uniffi")))]
 pub(crate) mod layout;
+#[cfg(any(test, all(windows, feature = "uniffi")))]
+pub(crate) mod lit;
 mod rounds;
 mod store;
 mod visitor;

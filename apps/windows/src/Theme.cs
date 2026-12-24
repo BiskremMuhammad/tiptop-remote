@@ -70,7 +70,7 @@ static class Theme
 /// Movement with the same curves as on the Mac.
 static class Motion
 {
-    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300);
+    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Light = (0, 0, 0.58, 1, 600);
 
     public static CompositeTransform Transform(UIElement element)
     {

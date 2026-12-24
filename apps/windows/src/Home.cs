@@ -55,12 +55,13 @@ sealed partial class Home : Grid
         stage.RenderTransform = camera;
         empty = new(() => { }) { Opacity = 0.45 };
         AutomationProperties.SetAccessibilityView(empty, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        empty.Show(DeviceLook.Read("desktop-studio-ceramic")!);
+        empty.Show(DeviceLook.Read("desktop-studio-ceramic")!, null);
         foreach (var part in (UIElement[])[stage, info, picker, live]) Children.Add(part);
         SizeChanged += (_, _) => Arrange(still: true);
         // The arrow keys move along the row.
         KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
         model.Viewer.Changed += Update;
+        model.Wallpapers.Changed += Update;
         model.Host.Changed += Update;
         if (model.Account != null) model.Account.Changed += Update;
         Update();
@@ -107,7 +108,7 @@ sealed partial class Home : Grid
                 prop = props[id] = new Prop(() => { chosen = id; Update(); });
                 stage.Children.Add(prop);
             }
-            prop.Show(one.Look);
+            prop.Show(one.Look, model.Wallpapers.Of(one.Id));
             AutomationProperties.SetName(prop, one.Name);
         }
         if (device == null && !stage.Children.Contains(empty)) stage.Children.Add(empty);
@@ -204,7 +205,12 @@ sealed partial class Home : Grid
         else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
         else info.Show((Viewer.Problem, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
-        if (page == Page.Look && device != null && !IsBusy) picker.Show(device, () => new LookPicker(device, look => Viewer.SetLook(device, look), () => window.Go(Page.Home)), from: 40, isStill: picker.Children.Count > 0);
+        if (page == Page.Look && device != null && !IsBusy)
+        {
+            picker.Show((device, model.Wallpapers.IsOn, model.Wallpapers.HasSwitches), () => new LookPicker(device, model.Wallpapers, look => Viewer.SetLook(device, look), () => window.Go(Page.Home)), from: 40, isStill: picker.Children.Count > 0);
+            // Not made again for this, or the switch would lose the keyboard while it moves.
+            (picker.Children.FirstOrDefault() as LookPicker)?.Light(model.Wallpapers.Of(device.Id));
+        }
         else picker.Show(null, () => null);
     }
 
@@ -270,10 +276,13 @@ sealed partial class Home : Grid
 sealed partial class Prop : Button
 {
     readonly Image image = new() { Stretch = Stretch.Uniform };
+    /// The same picture with the wallpaper on its screen, on top while it stands still.
+    readonly Image lit = new() { Stretch = Stretch.Uniform, Opacity = 0 };
     readonly Ellipse shadow = new() { Fill = Theme.Shadow };
     readonly CompositeTransform place;
     WriteableBitmap[] frames = [];
     DeviceLook? look;
+    RealWallpaper? wallpaper;
     int frame, play;
     (double, double, double, double)? moved;
 
@@ -284,14 +293,14 @@ sealed partial class Prop : Button
         Template = Ui.PlainTemplate;
         (Background, Padding, FocusVisualPrimaryBrush, FocusVisualSecondaryBrush) = (Theme.Clear, new Thickness(0), Theme.Accent, Theme.Clear);
         (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-        Content = new Canvas { Children = { shadow, image } };
+        Content = new Canvas { Children = { shadow, image, lit } };
         place = Motion.Transform(this);
         Click += (_, _) => pressed();
     }
 
     public void Fit(Size box, Point center)
     {
-        (Width, Height, image.Width, image.Height) = (box.Width, box.Height, box.Width, box.Height);
+        (Width, Height, image.Width, image.Height, lit.Width, lit.Height) = (box.Width, box.Height, box.Width, box.Height, box.Width, box.Height);
         // Wider than on the Mac, because this one is a gradient and not a blurred shape.
         (shadow.Width, shadow.Height) = (box.Width * 1.05, box.Height * 0.36);
         Canvas.SetLeft(shadow, (box.Width - shadow.Width) / 2);
@@ -312,20 +321,37 @@ sealed partial class Prop : Button
         Motion.To(this, "Opacity", opacity, Motion.Settle, still);
     }
 
-    public async void Show(DeviceLook now)
+    /// Without a wallpaper the screen is dark. One that comes later fades in.
+    public async void Show(DeviceLook now, RealWallpaper? paper)
     {
-        if (now == look) return;
-        look = now;
-        var picture = await DeviceArt.Still(now);
-        if (now == look && frames.Length == 0) image.Source = picture;
+        if (now == look && paper == wallpaper) return;
+        var isSame = now == look;
+        (look, wallpaper) = (now, paper);
+        await Rest(fades: isSame);
+    }
+
+    async Task Rest(bool fades)
+    {
+        if (look is not { } now) return;
+        var paper = wallpaper;
+        var dark = await DeviceArt.Still(now);
+        var bright = paper == null ? null : await DeviceArt.Still(now, paper);
+        // It turns, or something newer is on its way.
+        if (frames.Length > 0 || now != look || paper != wallpaper) return;
+        image.Source = dark;
+        // An old one stays while it fades out.
+        if (bright != null) lit.Source = bright;
+        Motion.To(lit, "Opacity", bright != null ? 1 : 0, Motion.Light, !fades);
     }
 
     public async Task Face(DeviceLook now)
     {
         var own = ++play;
-        var loaded = await DeviceArt.Turn(now);
+        var loaded = await DeviceArt.Turn(now, wallpaper);
         if (own != play || loaded.Length != DeviceArt.Frames) return;
         (frames, frame) = (loaded, 0);
+        image.Source = frames[0];
+        Motion.To(lit, "Opacity", 0, Motion.Light, still: true);
         await Play(own, Theme.IsStill ? null : 1);
     }
 
@@ -336,7 +362,7 @@ sealed partial class Prop : Button
         if (own != play) return;
         // Tens of megabytes; not needed while idle.
         frames = [];
-        if (look != null) image.Source = await DeviceArt.Still(look);
+        await Rest(fades: false);
     }
 
     /// `by`: null jumps to the front.
@@ -355,8 +381,12 @@ sealed partial class Prop : Button
 /// Pick a shape, then a finish.
 sealed partial class LookPicker : UserControl
 {
-    public LookPicker(Device device, Action<DeviceLook> pick, Action done)
+    readonly List<(Image, DeviceLook)> thumbnails = [];
+    RealWallpaper? wallpaper;
+
+    public LookPicker(Device device, WallpaperModel wallpapers, Action<DeviceLook> pick, Action done)
     {
+        wallpaper = wallpapers.Of(device.Id);
         var look = device.Look;
         var kinds = Ui.Across(2);
         foreach (var (kind, name, glyph) in ((string, string, string)[])[("desktop", "Screen", "\uE7F4"), ("laptop", "Laptop", "\uE7F8"), ("tower", "Tower", "\uE977")])
@@ -375,6 +405,7 @@ sealed partial class LookPicker : UserControl
             var one = look with { Shape = id };
             var isOn = one == look;
             var image = new Image { Stretch = Stretch.Uniform, Height = 84 };
+            thumbnails.Add((image, one));
             Fill(image, one);
             var button = Ui.Bare(Ui.Column(4, image, Ui.Text(name, 13, isOn ? Theme.Text : Theme.Soft)), () => pick(one), 16).Named(name);
             (button.Padding, button.HorizontalAlignment, button.Background) = (new Thickness(8), HorizontalAlignment.Stretch, isOn ? Theme.Fill : Theme.Clear);
@@ -396,11 +427,33 @@ sealed partial class LookPicker : UserControl
         MaxWidth = 720;
         Content = new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 18, 22, 18), Child = Ui.Column(14, top, shapes, finishes),
+            Background = Theme.Panel, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 18, 22, 18), Child = Ui.Column(14, top, shapes, finishes, wallpapers.HasSwitches ? WallpaperRow(device.Id, wallpapers) : null),
             Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 48),
         };
         static void SetColumn(FrameworkElement element, int column) => Grid.SetColumn(element, column);
     }
 
-    static async void Fill(Image image, DeviceLook look) => image.Source = await DeviceArt.Thumbnail(look);
+    /// For this computer. The one for all is in Settings, and when that is off, this one has nothing to say.
+    static UIElement WallpaperRow(string id, WallpaperModel wallpapers)
+    {
+        const string title = "Real wallpaper";
+        var isOn = wallpapers.IsOn;
+        FrameworkElement state = isOn ? Ui.Switch(title, wallpapers.IsOnFor(id), on => wallpapers.Set(id, on)) : Ui.Line("Off in Settings", 13, Theme.Soft);
+        return Ui.Column(12, Ui.Rule(), new Grid { MinHeight = 26, Children = { Ui.Line(title, 15, isOn ? null : Theme.Soft), state.With(across: HorizontalAlignment.Right) } });
+    }
+
+    /// The wallpaper came or went.
+    public void Light(RealWallpaper? now)
+    {
+        if (now == wallpaper) return;
+        wallpaper = now;
+        foreach (var (image, look) in thumbnails) Fill(image, look);
+    }
+
+    async void Fill(Image image, DeviceLook look)
+    {
+        var paper = wallpaper;
+        var picture = await DeviceArt.Thumbnail(look, paper);
+        if (paper == wallpaper) image.Source = picture;
+    }
 }

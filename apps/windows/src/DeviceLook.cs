@@ -49,24 +49,34 @@ static class DeviceArt
     public const int Frames = 16;
     static readonly string folder = Path.Combine(AppContext.BaseDirectory, "Devices");
     static readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> stills = new();
-    static readonly Dictionary<string, Rect> screens = ReadScreens();
+    static readonly Dictionary<string, Shape> shapes = ReadShapes();
 
-    public static Task<WriteableBitmap?> Still(DeviceLook look) => Cached($"{look.Id}-00");
-    public static Task<WriteableBitmap?> Thumbnail(DeviceLook look) => Cached($"s-{look.Id}");
-    static Task<WriteableBitmap?> Cached(string name) => stills.GetOrAdd(name, Load);
+    /// `Screen`: in the last frame, as fractions of the picture. `Places`: all screens in each frame, or empty when the pictures
+    /// have something on them already.
+    sealed record Shape(Rect Screen, ScreenPlace[][] Places);
+
+    /// The pictures have black screens, for what the computers really show.
+    public static bool HasScreens => shapes.Values.Any(shape => shape.Places.Length > 0);
+
+    /// Without a wallpaper its screen is dark.
+    public static Task<WriteableBitmap?> Still(DeviceLook look, RealWallpaper? wallpaper = null) => Cached($"{look.Id}-00", look, wallpaper);
+    public static Task<WriteableBitmap?> Thumbnail(DeviceLook look, RealWallpaper? wallpaper = null) => Cached($"s-{look.Id}", look, wallpaper);
+    static Task<WriteableBitmap?> Cached(string name, DeviceLook look, RealWallpaper? wallpaper) =>
+        (wallpaper?.Pictures ?? stills).GetOrAdd(name, _ => Load(name, look, 0, wallpaper));
 
     /// The device turning to face you. Large, so nobody keeps it longer than needed.
-    public static async Task<WriteableBitmap[]> Turn(DeviceLook look)
+    public static async Task<WriteableBitmap[]> Turn(DeviceLook look, RealWallpaper? wallpaper)
     {
-        var loaded = await Task.WhenAll(Enumerable.Range(0, Frames).Select(i => Load($"{look.Id}-{i:00}")));
+        var loaded = await Task.WhenAll(Enumerable.Range(0, Frames).Select(i => Load($"{look.Id}-{i:00}", look, i, wallpaper)));
         return [.. loaded.OfType<WriteableBitmap>()];
     }
 
     /// The engine reads WebP, because not every Windows does. Call it on the window's thread, which alone may make bitmaps.
-    static async Task<WriteableBitmap?> Load(string name)
+    static async Task<WriteableBitmap?> Load(string name, DeviceLook look, int frame, RealWallpaper? wallpaper)
     {
         var path = Path.Combine(folder, name + ".webp");
-        if (await Task.Run(() => EngineTools.ReadWebp(path)) is not { } picture) return null;
+        ScreenPlace[] places = shapes.GetValueOrDefault(look.Hint)?.Places is { Length: Frames } all ? all[frame] : [];
+        if (await Task.Run(() => EngineTools.ReadWebp(path, places, wallpaper?.Picture)) is not { } picture) return null;
         var bitmap = new WriteableBitmap((int)picture.Width, (int)picture.Height);
         picture.Pixels.CopyTo(bitmap.PixelBuffer);
         bitmap.Invalidate();
@@ -74,19 +84,33 @@ static class DeviceArt
     }
 
     /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
-    public static Rect Screen(DeviceLook look) => screens.TryGetValue(look.Hint, out var place) ? place : new Rect(0.35, 0.35, 0.3, 0.3);
+    public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : new Rect(0.35, 0.35, 0.3, 0.3);
 
-    static Dictionary<string, Rect> ReadScreens()
+    static Dictionary<string, Shape> ReadShapes()
     {
         try
         {
             using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "screens.json")));
-            return file.RootElement.EnumerateObject().ToDictionary(item => item.Name, item =>
-            {
-                double Side(string name) => item.Value.GetProperty(name).GetDouble();
-                return new Rect(Side("x"), Side("y"), Side("w"), Side("h"));
-            });
+            return file.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.ValueKind == JsonValueKind.Array ? WithScreens(item.Value) : WithoutScreens(item.Value));
         }
         catch (Exception error) when (error is IOException or JsonException) { return []; }
+    }
+
+    /// Something is on the screen in the pictures themselves.
+    static Shape WithoutScreens(JsonElement shape)
+    {
+        double Side(string name) => shape.GetProperty(name).GetDouble();
+        return new(new Rect(Side("x"), Side("y"), Side("w"), Side("h")), []);
+    }
+
+    /// A list of screens, the main one first, each with a row of points for every frame: `studies/looks/v2/pack.py`.
+    static Shape WithScreens(JsonElement screens)
+    {
+        ScreenPlace Place(JsonElement screen, int frame) => new(screen.GetProperty("ratio").GetSingle(), screen.GetProperty("corner").GetSingle(),
+            [.. screen.GetProperty("points")[frame].EnumerateArray().Select(number => number.GetSingle())]);
+        ScreenPlace[][] places = [.. Enumerable.Range(0, Frames).Select(frame => screens.EnumerateArray().Select(screen => Place(screen, frame)).ToArray())];
+        var points = places[^1][0].Points;
+        var (across, down) = (points.Where((_, i) => i % 2 == 0).ToArray(), points.Where((_, i) => i % 2 == 1).ToArray());
+        return new(new Rect(across.Min(), down.Min(), across.Max() - across.Min(), down.Max() - down.Min()), places);
     }
 }

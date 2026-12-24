@@ -82,8 +82,9 @@ sealed partial class SettingsView : UserControl
 
     UIElement ExperiencePage()
     {
-        var settings = model.Settings;
+        var (settings, wallpapers) = (model.Settings, model.Wallpapers);
         return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
+            wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
             Ui.Row("Share the clipboard", "Copy on one computer, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
             Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));

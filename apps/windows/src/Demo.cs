@@ -233,6 +233,14 @@ static partial class Demo
         Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
         File.Delete(file);
         Must(DeviceLook.Read("laptop-pro")?.Id == "laptop-pro-sand" && DeviceLook.Read("laptop-../x") == null && DeviceLook.Read(null) == null, "only looks that exist are accepted");
+        var (wallpapers, id) = (model.Wallpapers, model.Viewer.Devices[0].Id);
+        Must(wallpapers.HasSwitches && wallpapers.IsOn && wallpapers.IsOnFor(id), "real wallpapers are on from the start");
+        wallpapers.Set(id, false);
+        Must(!wallpapers.IsOnFor(id) && wallpapers.IsOnFor(model.Viewer.Devices[1].Id) && wallpapers.IsOn, "one computer can be without");
+        wallpapers.Set(id, true);
+        wallpapers.Set(false);
+        Must(!wallpapers.IsOn && wallpapers.IsOnFor(id), "or all, and each keeps its own switch");
+        wallpapers.Set(true);
         var was = LoginItem.IsOn;
         LoginItem.Set(true);
         Must(LoginItem.IsOn, "it starts with Windows");
