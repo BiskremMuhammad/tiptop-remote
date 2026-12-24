@@ -16,7 +16,7 @@ use crate::{
     Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer,
     PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
     bindings::{Tiptop, runtime},
-    message::{Button, Key, Pointer, Scroll},
+    message::{Button, Key, Pointer, Scroll, modifier},
     peers::Storage,
     session::HostInput,
 };
@@ -134,21 +134,102 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
         }
         Ok(())
     });
-    session.run(&video, &mut Ignored).await;
+    session.run(&video, &mut Listening).await;
     drop(video);
     let _ = tokio::task::spawn_blocking(move || painter.join()).await;
     Ok(())
 }
 
-struct Ignored;
+/// What the pretend computers were told to do.
+static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-impl HostInput for Ignored {
+fn heard() -> std::sync::MutexGuard<'static, Vec<String>> {
+    HEARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Listening;
+
+impl HostInput for Listening {
     fn pointer(&mut self, _: Pointer) {}
-    fn button(&mut self, _: Button) {}
-    fn scroll(&mut self, _: Scroll) {}
-    fn key(&mut self, _: Key) {}
+    fn button(&mut self, button: Button) {
+        let (number, way, clicks) = (button.button, way(button.down), button.clicks);
+        heard().push(format!(
+            "button {number} {way} x{clicks} held {}",
+            button.modifiers
+        ));
+    }
+    fn scroll(&mut self, scroll: Scroll) {
+        heard().push(format!(
+            "scroll {} {} held {}",
+            scroll.dx, scroll.dy, scroll.modifiers
+        ));
+    }
+    fn key(&mut self, key: Key) {
+        heard().push(format!(
+            "key {:02X} {} held {}",
+            key.usage,
+            way(key.down),
+            key.modifiers
+        ));
+    }
     fn release_all(&mut self) {}
     fn clipboard(&mut self, _: String) {}
+}
+
+fn way(down: bool) -> &'static str {
+    if down { "down" } else { "up" }
+}
+
+/// What the open pretend computer heard since the last call, except where the mouse went.
+#[uniffi::export]
+pub fn demo_heard() -> Vec<String> {
+    std::mem::take(&mut heard())
+}
+
+/// Really presses keys on this PC, as if someone sat here: Alt+Tab, the Windows key, a Control-click at this place on the screen
+/// and one notch of the wheel. Blocks for half a second.
+#[uniffi::export]
+pub fn demo_press(x: f64, y: f64) {
+    let mut hands = super::input::Injector::new(|_| {});
+    let key = |usage, down, modifiers| Key {
+        usage,
+        down,
+        is_repeat: false,
+        modifiers,
+    };
+    let click = |down| Button {
+        x,
+        y,
+        button: 0,
+        down,
+        clicks: 1,
+        modifiers: modifier::CONTROL,
+    };
+    let mut act = |act: &dyn Fn(&mut super::input::Injector)| {
+        act(&mut hands);
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    act(&|hands| hands.key(key(0xE2, true, modifier::OPTION)));
+    act(&|hands| hands.key(key(0x2B, true, modifier::OPTION)));
+    act(&|hands| hands.key(key(0x2B, false, modifier::OPTION)));
+    act(&|hands| hands.key(key(0xE2, false, 0)));
+    act(&|hands| hands.key(key(0xE3, true, modifier::COMMAND)));
+    act(&|hands| hands.key(key(0xE3, false, 0)));
+    act(&|hands| hands.pointer(Pointer { x, y }));
+    act(&|hands| hands.key(key(0xE0, true, modifier::CONTROL)));
+    act(&|hands| hands.button(click(true)));
+    act(&|hands| hands.button(click(false)));
+    act(&|hands| hands.key(key(0xE0, false, 0)));
+    act(&|hands| {
+        hands.scroll(Scroll {
+            dx: 0.0,
+            dy: -3.0,
+            precise: false,
+            modifiers: 0,
+        })
+    });
 }
 
 struct AlwaysYes;

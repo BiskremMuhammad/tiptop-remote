@@ -12,7 +12,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, and `--steps "press:Open wait:500 type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
@@ -71,6 +71,7 @@ static partial class Demo
                         Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
                         break;
                     case "check": Check(model); break;
+                    case "keys": await Keys(window); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
                     default: throw new ArgumentException(step);
@@ -114,10 +115,29 @@ static partial class Demo
         return Inside(window.Content);
     }
 
+    static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
+
+    /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
+    static async Task Keys(MainWindow window)
+    {
+        window.ComeForward();
+        await Task.Delay(700);
+        EngineTools.DemoHeard();
+        var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
+        var (x, y) = ((place.X + size.Width / 2.0) / Native.GetSystemMetrics(0), (place.Y + size.Height / 2.0) / Native.GetSystemMetrics(1));
+        await Task.Run(() => EngineTools.DemoPress(x, y));
+        await Task.Delay(800);
+        var heard = string.Join(", ", EngineTools.DemoHeard());
+        Log("heard: " + heard);
+        Must(heard.StartsWith("key E2 down held 4, key 2B down held 4, key 2B up held 4, key E2 up held 0, key E3 down held 8, key E3 up held 0"), "Alt+Tab and the Windows key go to the other computer");
+        Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
+        Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
+        Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
     /// The parts without a screen of their own.
     static void Check(AppModel model)
     {
-        static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
         Must(ClipboardText.Write("one\ntwo", isSecret: false) && ClipboardText.TryRead(out var text) && text == "one\ntwo", "copied text comes back with the same lines");
         Must(ClipboardText.Write("secret", isSecret: true) && ClipboardText.TryRead(out text) && text == null, "text marked as secret is never read");
         var file = Path.Combine(Folder, "settings.json");

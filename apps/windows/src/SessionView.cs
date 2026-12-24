@@ -44,7 +44,7 @@ sealed partial class SessionView : Grid
 
         Loaded += (_, _) =>
         {
-            window.SetTitleBar(drag);
+            window.DragBy(drag);
             window.AppWindow.Changed += WindowChanged;
             window.Activated += Activated;
             panel.CompositionScaleChanged += (_, _) => Fit();
@@ -55,6 +55,7 @@ sealed partial class SessionView : Grid
         {
             window.AppWindow.Changed -= WindowChanged;
             window.Activated -= Activated;
+            window.DragBy(null);
         };
         panel.SizeChanged += (_, _) => Fit();
         session.Changed += () => status.Text = session.Status;

@@ -31,9 +31,9 @@ sealed partial class SettingsView : UserControl
             Ui.Row("Appearance", "", Ui.Choice("Appearance", [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], settings.Appearance, look => { Save(() => settings.Appearance = look); Theme.Apply(look); })),
             Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft).With(new Thickness(0, 26, 0, 0)),
         ]) rows.Children.Add(row);
-        rows.MaxWidth = 520;
-        rows.VerticalAlignment = VerticalAlignment.Center;
-        Content = new ScrollViewer { Content = rows, Padding = new Thickness(24, 56, 24, 56), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        (rows.Width, rows.HorizontalAlignment, rows.VerticalAlignment, rows.Margin) = (520, HorizontalAlignment.Center, VerticalAlignment.Center, new Thickness(24, 8, 24, 48));
+        // Below the bar with Done.
+        Content = new ScrollViewer { Content = rows, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
         void Update() { if (IsLoaded) Fill(); }
         Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; };

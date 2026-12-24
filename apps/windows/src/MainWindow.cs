@@ -22,6 +22,7 @@ sealed partial class MainWindow : Window
     readonly Border handle = new() { Background = Theme.Clear };
     readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
+    UIElement? drag;
     AppModel? model;
     Home? home;
     bool isSigningIn, isRecovering;
@@ -57,7 +58,7 @@ sealed partial class MainWindow : Window
         bar.Children.Add(handle);
         bar.Children.Add(buttons);
         Content = root;
-        SetTitleBar(handle);
+        DragBy(null);
         Theme.Changed += Colour;
         Colour();
     }
@@ -141,6 +142,22 @@ sealed partial class MainWindow : Window
         Native.SetForegroundWindow(Handle);
     }
 
-    public void ToggleFullScreen() => AppWindow.SetPresenter(IsFull ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
+    /// The part of the screen that moves the window. Null: the bar of the window itself.
+    public void DragBy(UIElement? part) => SetTitleBar(drag = part ?? handle);
+
+    public void ToggleFullScreen()
+    {
+        var goesFull = !IsFull;
+        // A title bar of our own leaves a bright line along the top of a full screen.
+        ExtendsContentIntoTitleBar = !goesFull;
+        if (!goesFull)
+        {
+            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            SetTitleBar(drag);
+            Colour();
+        }
+        AppWindow.SetPresenter(goesFull ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+    }
+
     public void LeaveFullScreen() { if (IsFull) ToggleFullScreen(); }
 }

@@ -94,7 +94,10 @@ static class Ui
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Press(0.97)), true);
         button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Press(1)), true);
         button.PointerCaptureLost += (_, _) => Press(1);
-        button.IsEnabledChanged += (_, _) => button.Opacity = button.IsEnabled ? 1 : 0.35;
+        void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
+        button.IsEnabledChanged += (_, _) => Dim();
+        // It says nothing about a change before it is on the screen.
+        button.Loaded += (_, _) => Dim();
         return button;
     }
 
@@ -147,8 +150,8 @@ static class Ui
 
     static readonly Lazy<ControlTemplate> slide = new(() => Template("ToggleButton", """
         <Grid Background="Transparent">
-          <Border x:Name="Off" CornerRadius="99" Background="{TemplateBinding BorderBrush}" />
-          <Border x:Name="On" CornerRadius="99" Background="{TemplateBinding Background}" Opacity="0" />
+          <Border x:Name="Off" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding BorderBrush}" />
+          <Border x:Name="On" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}" Opacity="0" />
           <Ellipse x:Name="Knob" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Left" Margin="2" Width="{TemplateBinding MinWidth}">
             <Ellipse.RenderTransform><TranslateTransform x:Name="Place" /></Ellipse.RenderTransform>
           </Ellipse>
