@@ -191,7 +191,7 @@ import Testing
         if !isWholeList { #expect(throws: IdentityError.self) { try store.trust(key: evil.publicKey, name: "New") } }
         keychain.refusesToReplace = false
         await clock.isWaiting(); await clock.ring()
-        for _ in 1...1000 where said.withLock({ $0.count }) < 2 { await Task.yield() }
+        await until { said.withLock { $0.count } == 2 }
         #expect(said.withLock { $0 } == [true, false] && clock.sleepers == 0)
         #expect(try start().refused.isEmpty && names(start()) == (isWholeList ? [] : ["Laptop"]))
         // The next failure starts it again.
@@ -201,6 +201,7 @@ import Testing
         #expect(said.withLock { $0 } == [true, false, true])
         keychain.refusesToReplace = false
         await clock.ring()
+        await until { !lists.isUnsaved }
         #expect(try names(start(), ListName.hosts) == [])
     }
 
@@ -220,6 +221,7 @@ import Testing
         #expect(account.phase == .signedOut && account.problem == ListError.notYet.localizedDescription)
         keychain.refusesToReplace = false
         await clock.ring()
+        await until { !lists.isUnsaved }
         await account.signIn(provider)
         #expect(account.problem != nil && account.problem != ListError.notYet.localizedDescription)
         #expect(try start().read(ListName.account) == nil)
@@ -228,14 +230,16 @@ import Testing
     /// A newer change that is saved replaces the waiting one, which must not come back over it.
     @Test @MainActor func aWaitingRemovalNeverUndoesANewerChange() async throws {
         defer { cleanUp() }
-        let lists = try inUse(), store = try PeerStore(ListName.devices, in: lists), clock = PretendClock()
-        lists.keepTrying(sleep: clock.sleep) { _ in }
+        let lists = try inUse(), store = try PeerStore(ListName.devices, in: lists), clock = PretendClock(), isOver = OSAllocatedUnfairLock(initialState: false)
+        lists.keepTrying(sleep: clock.sleep) { waiting in isOver.withLock { $0 = !waiting } }
         keychain.refusesToReplace = true
         #expect(throws: ListError.notYet) { try store.remove(key: phone.publicKey) }
         await clock.isWaiting()
         keychain.refusesToReplace = false
         _ = try store.trust(key: evil.publicKey, name: "New")
         await clock.ring()
+        await until { isOver.withLock { $0 } }
+        #expect(isOver.withLock { $0 })
         #expect(try names(start()) == ["Laptop", "New"] && clock.sleepers == 0)
     }
 
