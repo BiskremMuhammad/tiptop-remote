@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,10 +92,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Where a picture stands. The computer itself ends at `floor`. */
-private class Spot(val box: Size, val center: Offset, val floor: Float)
+internal class Spot(val box: Size, val center: Offset, val floor: Float)
 
 /** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. */
-private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float) {
+internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float) {
     private val width = size.width.value
     private val height = size.height.value
     private val onSide = height < 500 && width > height
@@ -109,7 +110,8 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
     private val shelf = height - bottom - below
     /** A high phone has more air between the computer, its name, its state and the button. */
     private val air = ((height - 640) / 274).coerceIn(0f, 1f)
-    private val toName = lerp(35f, 52f, air)
+    /** To the box with the name in it. */
+    private val toName = lerp(48f, 64f, air) - LETTERS
     val toState = if (isPhone) lerp(2f, 5f, air) else 2f
     val toButton = if (isPhone) lerp(29f, 36f, air) else 20f
     private val state = max(48f, 38.3f * fonts) + toState + 21.1f * fonts
@@ -119,6 +121,10 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
     private val lowest = free - 5 - state
     /** 0 on the home page, 1 when the PIN or the looks have opened. */
     private val opened = (below / LOOKS).coerceAtMost(1f)
+    private val pin = ((below - LOOKS) / (PIN - LOOKS)).coerceIn(0f, 1f)
+    private val tallest = width * 0.68f
+    /** Every computer stands on this line. With a laptop on it, all of it is a little under the middle, which looks like the middle. */
+    private val line = (width * 0.567f).let { usual -> above + (dots - 7 - above - usual - words) / 2 + usual + lerp(5f, 6f, air) }
     /** From one computer to the next. */
     val step: Float
     /** Where the live picture will be, so that going into the screen ends exactly there. */
@@ -138,27 +144,30 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
         picture = Rect(screen.center.x - 8 * fit, screen.center.y - 5 * fit, screen.center.x + 8 * fit, screen.center.y + 5 * fit)
     }
 
-    /** `edges`: where the computer itself is in its picture. On a phone that is what counts: every one is as wide, and none is higher than that. */
-    fun spot(all: DeviceArt.Edges, turned: Float): Spot {
+    /** How much higher all of it has to be for words this `high`: a link or a message under the button would run into the dots. With very large letters the computer keeps some room. */
+    fun lift(high: Float) = if (isPhone) (line + toName + high + 8 - (dots - 7)).coerceIn(0f, max(0f, line - above - 66)) else 0f
+
+    /** `edges`: where the computer itself is in its picture. On a phone that is what counts: every one is as wide, and none is much higher than a screen. */
+    fun spot(all: DeviceArt.Edges, turned: Float, lift: Float = 0f): Spot {
         val edges = all.rest
         if (!isPhone) return Spot(box, center, 0f)
-        val room = dots - 7 - above
-        val most = min(width * 0.76f, room - words - 16)
+        var floor = line - lift
+        val most = min(tallest, max(60f, floor - above - 6))
         var wide = min(width * 0.76f / edges.width, most / (edges.height * 0.8f))
         var high = edges.height * 0.8f * wide
-        // A little under the middle, which looks like the middle.
-        var floor = above + (room - high - words) / 2 + high + lerp(5f, 6f, air)
         // Those two leave less under the computer.
         floor += lerp(0f, 9f, air) * opened
         // Above what is being typed.
-        if (floor > lowest - 14) {
-            floor = lowest - 14
+        val name = lerp(14f, 24f, air)
+        if (floor > lowest - name) {
+            floor = lowest - name
             val fits = min(1f, max(60f, floor - above - 6) / high)
             wide *= fits; high *= fits
         }
         // It only makes way for what opens from below when there is no other room for that.
-        if (floor > shelf - 10) {
-            floor = shelf - 10
+        val gap = 10 + lerp(0f, 10f, air) * pin
+        if (floor > shelf - gap) {
+            floor = shelf - gap
             val fits = min(1f, max(60f, floor - above) / high)
             wide *= fits; high *= fits
         }
@@ -167,15 +176,17 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
         return Spot(Size(wide, wide * 0.8f), Offset(width / 2 - (foot.x - 0.5f) * wide, floor - (foot.y - 0.5f) * wide * 0.8f), floor)
     }
 
-    /** How far down the panel something `high` begins on a phone: under the computer, but never on the dots. */
-    fun begin(floor: Float, high: Float, isOpening: Boolean) = max(0f, min(min(floor + if (isOpening) 26f else toName, dots - 7 - 8 - high), lowest) - above)
+    /** How far down the screen the words begin on a phone, `floor` being where the computer ends. */
+    fun begin(floor: Float, isOpening: Boolean = false) = min(floor + if (isOpening) 26f else toName, lowest)
 }
 
 /** From the lower edge of the screen, or the system's bar there, to the dots. */
 private const val DOTS = 27f
+/** From the top of the box around a name to its capital letters. Measured on a phone. */
+internal const val LETTERS = 12.4f
 /** Under a computer that asks for the PIN, or for a new look. */
-private const val PIN = 376f
-private const val LOOKS = 352f
+internal const val PIN = 376f
+internal const val LOOKS = 352f
 
 private const val TALLER = 1.12f
 
@@ -246,7 +257,10 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val unit = LocalDensity.current.density
 
         val screen = art.screen(device?.look ?: DeviceLook.fallback)
-        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(it)) }
+        /** How high the words are: what stands under the button differs. */
+        var high by remember { mutableFloatStateOf(0f) }
+        val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
+        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(it), lift) }
         LaunchedEffect(device?.look, busy) {
             val look = device?.look ?: return@LaunchedEffect
             if (busy || still) return@LaunchedEffect
@@ -329,7 +343,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             devices.forEachIndexed { i, item ->
                 if (abs(i - index) > 2) return@forEachIndexed
                 val image = stillOf(art, item.look)
-                val spot = plan.spot(art.edges(item.look), turn.turned(item.look))
+                val spot = plan.spot(art.edges(item.look), turn.turned(item.look), lift)
                 DevicePicture(turn.image(item.look) ?: image, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
@@ -346,13 +360,11 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         }
 
         // MARK: Below it
-        // On a phone the words stand under the computer and go along with a swipe.
-        val floors = devices.map { plan.spot(art.edges(it.look), 0f).floor }
+        // On a phone the words stand under the computer.
         fun words(isOpening: Boolean = false) = if (!plan.isPhone) Modifier else Modifier.layout { content, room ->
             val placed = content.measure(room.copy(minWidth = 0, minHeight = 0))
-            val at = row.value.coerceIn(0f, max(0, floors.lastIndex).toFloat())
-            val floor = if (floors.isEmpty()) front.floor else lerp(floors[at.toInt()], floors[min(at.toInt() + 1, floors.lastIndex)], at % 1)
-            layout(room.maxWidth, room.maxHeight) { placed.place((room.maxWidth - placed.width) / 2, (plan.begin(floor, placed.height / unit, isOpening) * unit).roundToInt()) }
+            if (!isOpening) high = placed.height / unit
+            layout(room.maxWidth, room.maxHeight) { placed.place((room.maxWidth - placed.width) / 2, ((plan.begin(front.floor, isOpening) - plan.panel.top) * unit).roundToInt()) }
         }
         val panel = Modifier.offset(plan.panel.left.dp, plan.panel.top.dp).size(plan.panel.width.dp, plan.panel.height.dp).graphicsLayer { alpha = 1 - (inside.value * 4).coerceAtMost(1f) }
         AnimatedContent(

@@ -1,0 +1,74 @@
+package com.biskremer.tiptop
+
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.biskremer.tiptop.ui.DeviceArt
+import com.biskremer.tiptop.ui.DeviceLook
+import com.biskremer.tiptop.ui.LETTERS
+import com.biskremer.tiptop.ui.LOOKS
+import com.biskremer.tiptop.ui.PIN
+import com.biskremer.tiptop.ui.Plan
+import java.io.File
+import java.security.MessageDigest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Where the computers stand on an upright phone. */
+class StageTest {
+    private class Phone(val wide: Int, val high: Int, val top: Float, val toName: Float, val whileTyping: Float, val abovePin: Float) {
+        fun plan(below: Float = 0f, free: Float = high.toFloat()) = Plan(DpSize(wide.dp, high.dp), top, 24f, 0f, 0f, below, 1f, free)
+    }
+    private val phones = listOf(Phone(360, 640, 24f, 48f, 14f, 10f), Phone(411, 914, 52f, 64f, 24f, 20f))
+
+    private val list = File("src/main/assets/edges.txt").readText()
+    private val edges = DeviceArt.readEdges(list)
+    private val looks = DeviceLook.Kind.entries.flatMap { kind -> kind.shapes.keys.flatMap { shape -> DeviceLook.Finish.entries.map { DeviceLook(kind, shape, it).id } } }
+
+    private fun every(check: (String, Phone, DeviceArt.Edges) -> Unit) { for (phone in phones) for (look in looks) check("$look on ${phone.wide} x ${phone.high}", phone, edges.getValue(look)) }
+    /** Where its lowest pixel ends up on the screen. */
+    private fun foot(plan: Plan, all: DeviceArt.Edges, turned: Float = 0f, lift: Float = 0f) =
+        plan.spot(all, turned, lift).let { it.center.y + ((if (turned == 1f) all.foot.y else all.rest.bottom) - 0.5f) * it.box.height }
+
+    @Test fun `the list was measured in the pictures that are shipped`() {
+        val pictures = File("../../mac/Resources/Devices")
+        assertEquals(looks.toSet(), edges.keys)
+        for (line in list.trim().lines()) {
+            val look = line.substringBefore(" ")
+            val hash = MessageDigest.getInstance("SHA-256").run { for (step in listOf("00", "15")) update(pictures.resolve("$look-$step.webp").readBytes()); digest() }
+            assertEquals("$look was changed: run design/devices/edges.py", hash.take(8).joinToString("") { "%02x".format(it) }, line.substringAfterLast(" "))
+        }
+    }
+
+    @Test fun `every computer stands on one line, as far above its name`() {
+        for (phone in phones) assertEquals(1, looks.map { Math.round(foot(phone.plan(), edges.getValue(it)) * 10) }.toSet().size)
+        every { what, phone, all ->
+            val plan = phone.plan()
+            for (turned in listOf(0f, 1f)) assertEquals(what, phone.toName, plan.begin(plan.spot(all, turned).floor) + LETTERS - foot(plan, all, turned), 0.1f)
+        }
+    }
+
+    /** 198 with a link under the button, 194 with a message in two lines, 225 with both. */
+    @Test fun `more words lift all of it and leave the distance as it is`() = every { what, phone, all ->
+        val plan = phone.plan()
+        for (high in listOf(150f, 198f, 194f, 225f)) {
+            val lift = plan.lift(high)
+            val spot = plan.spot(all, 0f, lift)
+            val name = plan.begin(spot.floor)
+            assertEquals(what, phone.toName, name + LETTERS - foot(plan, all, lift = lift), 0.1f)
+            assertTrue("$what: on the dots", name + high <= phone.high - 24 - 27 - 7 - 7.9f)
+            val top = spot.center.y + (all.rest.top - 0.5f) * spot.box.height
+            assertTrue("$what: under the top row", top >= phone.top + 48)
+        }
+    }
+
+    @Test fun `it stays above the name that is being typed`() = every { what, phone, all ->
+        val plan = phone.plan(free = phone.high - 336f)
+        assertEquals(what, phone.whileTyping, plan.begin(plan.spot(all, 0f).floor) - foot(plan, all), 0.1f)
+    }
+
+    @Test fun `it stays above the PIN`() = every { what, phone, all ->
+        assertEquals(what, phone.abovePin, phone.high - 24 - PIN - foot(phone.plan(below = PIN), all, turned = 1f), 0.1f)
+        assertTrue(what, foot(phone.plan(below = LOOKS), all) <= phone.high - 24 - LOOKS - 9.9f)
+    }
+}

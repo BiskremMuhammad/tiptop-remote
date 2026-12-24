@@ -59,9 +59,10 @@ class DeviceArt(context: Context) {
     }
     fun screen(look: DeviceLook) = screens[look.hint] ?: Rect(0.35f, 0.35f, 0.65f, 0.65f)
 
-    /** Where the computer itself is in its picture, as fractions of it. The rest is air. `foot`: the middle of its lower edge once it faces you. The finish changes neither. */
+    /** Where the computer itself is in its picture, as fractions of it. The rest is air. `foot`: the middle of its lower edge once it faces you. */
     class Edges(val rest: Rect, val foot: Offset)
-    fun edges(look: DeviceLook) = edges[look.hint] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
+    private val edges by lazy { readEdges(assets.open("edges.txt").bufferedReader().use { it.readText() }) }
+    fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
     fun ready(look: DeviceLook): ImageBitmap? = stills["${look.id}-00"]
     suspend fun still(look: DeviceLook) = ready(look) ?: withContext(Dispatchers.IO) { load("${look.id}-00") }?.also { stills.put("${look.id}-00", it) }
@@ -80,23 +81,13 @@ class DeviceArt(context: Context) {
 
     companion object {
         const val FRAMES = 16
-        private val edges = mapOf(
-            "desktop-duo" to Edges(Rect(0.121f, 0.184f, 0.843f, 0.849f), Offset(0.546f, 0.931f)),
-            "desktop-frame" to Edges(Rect(0.170f, 0.144f, 0.797f, 0.856f), Offset(0.500f, 0.948f)),
-            "desktop-round" to Edges(Rect(0.164f, 0.178f, 0.800f, 0.879f), Offset(0.500f, 0.949f)),
-            "desktop-studio" to Edges(Rect(0.142f, 0.176f, 0.819f, 0.863f), Offset(0.500f, 0.910f)),
-            "desktop-wide" to Edges(Rect(0.119f, 0.253f, 0.838f, 0.771f), Offset(0.500f, 0.801f)),
-            "laptop-classic" to Edges(Rect(0.114f, 0.166f, 0.857f, 0.884f), Offset(0.500f, 0.876f)),
-            "laptop-fold" to Edges(Rect(0.123f, 0.194f, 0.841f, 0.881f), Offset(0.500f, 0.856f)),
-            "laptop-power" to Edges(Rect(0.110f, 0.162f, 0.865f, 0.872f), Offset(0.500f, 0.842f)),
-            "laptop-pro" to Edges(Rect(0.107f, 0.150f, 0.867f, 0.884f), Offset(0.500f, 0.881f)),
-            "laptop-slim" to Edges(Rect(0.122f, 0.192f, 0.841f, 0.863f), Offset(0.500f, 0.853f)),
-            "tower-classic" to Edges(Rect(0.293f, 0.163f, 0.733f, 0.912f), Offset(0.500f, 0.884f)),
-            "tower-cube" to Edges(Rect(0.239f, 0.211f, 0.773f, 0.866f), Offset(0.500f, 0.828f)),
-            "tower-glass" to Edges(Rect(0.287f, 0.161f, 0.746f, 0.910f), Offset(0.499f, 0.878f)),
-            "tower-mini" to Edges(Rect(0.164f, 0.351f, 0.856f, 0.730f), Offset(0.500f, 0.657f)),
-            "tower-slim" to Edges(Rect(0.342f, 0.161f, 0.684f, 0.895f), Offset(0.500f, 0.873f)),
-        )
+
+        /** What `design/devices/edges.py` measured in the pictures. */
+        fun readEdges(text: String) = text.trim().lines().associate { line ->
+            val parts = line.split(" ")
+            val (left, top, right, bottom) = parts.subList(1, 5).map(String::toFloat)
+            parts[0] to Edges(Rect(left, top, right, bottom), Offset(parts[5].toFloat(), parts[6].toFloat()))
+        }
     }
 }
 
