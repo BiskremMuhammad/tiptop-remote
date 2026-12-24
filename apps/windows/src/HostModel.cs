@@ -94,7 +94,8 @@ sealed class HostModel : Observable, HostEvents
     {
         app.Settings.ShareWallpaper = on;
         app.Settings.Save();
-        host?.ShareWallpaper(on);
+        // While this PC can't be opened, nobody could get it. `TurnOn` says it then.
+        if (app.Settings.HostEnabled) host?.ShareWallpaper(on);
     }
 
     async Task<bool> Owner(string reason)
