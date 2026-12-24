@@ -105,8 +105,10 @@ impl Host {
         self.0.port()
     }
 
+    /// Also stops looking at the wallpaper, which nobody can get any more. Say `share_wallpaper` again before the next `start`.
     pub fn stop(&self) {
         self.0.stop();
+        self.share_wallpaper(false);
     }
 
     /// Sends the viewer away.
@@ -336,6 +338,20 @@ mod tests {
     fn open(who: &Arc<Tiptop>, port: u16, key: Option<Vec<u8>>) -> Result<Session, Error> {
         let (address, person) = ("127.0.0.1".into(), Arc::new(Person));
         runtime()?.block_on(who.open(address, port, key, person.clone(), person))
+    }
+
+    #[test]
+    fn turned_off_nothing_looks_at_the_wallpaper() {
+        let (send, _news) = mpsc::channel();
+        let host = Host::new(device("PC"), "tower-classic".into(), Arc::new(News(send))).unwrap();
+        let is_looking = || host.2.lock().unwrap().is_some();
+        for _ in 0..2 {
+            host.share_wallpaper(true);
+            host.start(0);
+            assert!(is_looking());
+            host.stop();
+            assert!(!is_looking());
+        }
     }
 
     /// The whole way between two of these apps: this machine's real screen, over TCP.

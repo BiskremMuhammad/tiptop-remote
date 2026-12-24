@@ -189,6 +189,8 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - Only while its app is in front, and on a phone only when the app is unlocked. Never in the background.
 - When a computer is new on the list or has no picture here yet: as soon as it can be reached, again at most every 15 minutes. If it never answered and never sent a picture: after 1 minute, then 5, then every 15.
 - Otherwise once in 24 hours for each computer, when it can be reached.
+- Once more after it was open here. The device writes that down as soon as the computer is open, so that it also counts if the app ends meanwhile, and asks when the session is over, without waiting for the 24 hours. So a new wallpaper, or one that isn't shared any more, arrives soon. One that is the same costs one short answer. All other limits stay: only in front, at most every 15 minutes, and the host gives a device ten pictures an hour. Any answer settles it until the next session.
+- After a picture that was refused here, or that the app crashed on, always 24 hours. A session changes nothing about that.
 - One computer after the other. Never while this device is opening a computer or has one open. If a person taps to open one, the visit ends first.
 - Directly on the same network if possible, otherwise through the relay. If the relay has no room, it tries again later.
 - Not at all when wallpapers are turned off here, for this computer or for all.
@@ -221,6 +223,6 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
 4. A decoder gets it as JPEG only: the system's, or one that is built without any unsafe code. It may use only as much memory as a picture of 1280 by 1280 needs. The size that comes out must be the one that was read in step 2. If it fails in any way, the picture is refused.
 5. The pixels are drawn into a new picture, and only that one is stored. The file that arrived is never written to the disk.
 
-**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once and keeps the dark screen. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
+**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once, keeps the dark screen and asks again after 24 hours. When it opens that computer and `hostAuth` now says `wallpaper: true`, those 24 hours are over. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
 
 `vectors/wallpaper-v1.json` has a signed request, files that step 2 must take, and files it must refuse, with and without a Start sign. Every platform is tested against it.
