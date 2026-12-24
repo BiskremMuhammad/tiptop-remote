@@ -102,6 +102,8 @@ struct HomeView: View {
         /// An upright phone: the computer, its name and the button are one group in the middle, and the dots stay at the bottom.
         let isUpright: Bool
         let dots: CGFloat
+        /// Between the name and the state, and from there to the button.
+        let underName: CGFloat, underState: CGFloat
         /// For all other screens: one place for every computer.
         private let box: CGSize, center: CGPoint
         /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
@@ -119,18 +121,25 @@ struct HomeView: View {
             dots = size.height - home - 31.1
 
             if isUpright {
-                let gap: CGFloat = 30, words: CGFloat = 128   // from the computer to the line of its name, and from there to the end of the button
+                let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name
+                underName = isSmall ? 7 : 8; underState = isSmall ? 28 : 31
+                // From the computer to the line of its name, and from there to the end of the button. Where room is needed below, everything is closer.
+                let wide: CGFloat = isSmall ? 42 : 49, words: CGFloat = isSmall ? 140 : 144
+                let gap: CGFloat = switch shows {
+                case .pin, .look: 30
+                case .name, .opening: typing ? 30 : wide
+                }
                 // In the middle for a computer of usual height, a little higher because of the round air below it.
-                let free = dots - top - size.width * 0.6 - gap - words
-                let middle = top + max(0, free) * 0.45 + size.width * 0.6
+                let free = dots - top - size.width * 0.6 - wide - words
+                let middle = top + max(0, free) * 0.48 + size.width * 0.6
                 // Only what wouldn't fit below moves the computer up, and only as far as it needs.
                 let needs: CGFloat = switch shows {
                 case .pin: gap + 376
                 case .look: gap + 316
-                case .name, .opening: safe.bottom > home ? gap + 76 : 0   // the keyboard, for a new name
+                case .name, .opening: typing ? gap + 73 + underName : 0
                 }
                 // The same for a link or a long message below the button, which would run into the dots.
-                ground = min(middle, bottom - needs, shows == .name ? dots - 16 - info - gap : .infinity)
+                ground = min(middle, bottom - needs, shows == .name && !typing ? dots - 16 - info - gap : .infinity)
                 // On a small phone it then also gets smaller, or it would reach the top row, or the status bar when that row is gone.
                 // Turned to the front, a laptop is up to 15% taller.
                 let room = shows == .pin ? (ground - safe.top - 12) / 1.15 : ground - top - 6
@@ -149,7 +158,7 @@ struct HomeView: View {
                 box = CGSize(width: width, height: width * 0.8)
                 center = CGPoint(x: room.midX, y: room.midY + box.height * 0.04)
                 step = onSide ? room.width * 0.62 : width * 0.6
-                ground = 0; largest = .zero
+                ground = 0; largest = .zero; underName = 3; underState = 20
             }
         }
 
@@ -226,13 +235,13 @@ struct HomeView: View {
         VStack(spacing: 0) {
             if !plan.isUpright { problem.padding(.bottom, 10) }
             if let device {
-                VStack(spacing: 3) {
+                VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
                     Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
-                .padding(.bottom, 20)
+                .padding(.bottom, plan.underState)
                 VStack(spacing: 0) {
                     let main = main(device)
                     Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
