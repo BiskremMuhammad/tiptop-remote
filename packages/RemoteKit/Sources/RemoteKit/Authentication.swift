@@ -2,6 +2,8 @@ import Foundation
 
 public enum AuthError: LocalizedError {
     case hostNotGenuine, hostChanged, codeRejected, pinDiffers, denied(DenialReason), timedOut
+    /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
+    case wasVisit
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +17,7 @@ public enum AuthError: LocalizedError {
         case .denied(.badSignature): "The other device rejected this one's key."
         case .denied(.pinNotSet): "That computer doesn't have your PIN yet. Open it once with \(Biometric.name)."
         case .denied(.pinLocked): "Too many wrong PINs. Open it with \(Biometric.name) to turn the PIN back on."
+        case .wasVisit: "That was only for the wallpaper."
         case .timedOut: "Took too long, so the connection was closed."
         }
     }
@@ -27,6 +30,7 @@ enum Proof {
     static func pair(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pair v1".utf8) + channel.transcript + host }
     static func pinRequest(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pin request v1".utf8) + channel.transcript + host }
     static func pin(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pin v1".utf8) + channel.transcript + host }
+    static func wallpaper(_ transcript: Data, host: Data) -> Data { Data("tiptop wallpaper v1".utf8) + transcript + host }
 }
 
 private enum PairingStep: Sendable {
@@ -47,10 +51,18 @@ public struct HostAuthenticator: Sendable {
     let timeout: Duration
     /// Returns nil when pairing isn't open. Must return promptly if its task is cancelled.
     let approve: @Sendable (PairingPrompt) async -> Bool?
+    let visits: WallpaperVisits?
+    /// Called once a visit has shown that it comes from a device on the list. False ends it.
+    let visitMayGoOn: @Sendable () async -> Bool
+    /// Called when a device on the list has asked for the PIN, and its owner is typing now.
+    let isTypingPIN: @Sendable (_ device: Data) async -> Void
 
     public init(key: any SigningKey, name: String, look: String? = nil, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120),
+                visits: WallpaperVisits? = nil, visitMayGoOn: @escaping @Sendable () async -> Bool = { true },
+                isTypingPIN: @escaping @Sendable (Data) async -> Void = { _ in },
                 approve: @escaping @Sendable (PairingPrompt) async -> Bool?) {
         self.key = key; self.name = name; self.look = look; self.devices = devices; self.pin = pin; self.timeout = timeout; self.approve = approve
+        self.visits = visits; self.visitMayGoOn = visitMayGoOn; self.isTypingPIN = isTypingPIN
     }
 
     public func authenticate(_ stream: ByteStream) async throws -> (SecureChannel, Peer) {
@@ -58,7 +70,7 @@ public struct HostAuthenticator: Sendable {
         return try await closing(stream, after: timeout) {
             let channel = try await SecureChannel.accept(over: stream)
             let proof = try await key.sign(Proof.host(channel), reason: "prove this is \(name)")
-            try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look))
+            try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look, wallpaper: visits?.isReady == true ? true : nil))
 
             var asking: Peer?   // someone we know who is typing a PIN
             while true {
@@ -76,7 +88,16 @@ public struct HostAuthenticator: Sendable {
                     let (peer, theirs) = try await pair(channel, payload.decoded(), deadline)
                     return try accept(channel, peer, theirs: theirs)
                 case .pinRequest where asking == nil:
-                    asking = try allowPIN(channel, payload.decoded())
+                    let known = try allowPIN(channel, payload.decoded())
+                    asking = known
+                    await isTypingPIN(known.key)
+                case .wallpaperRequest where asking == nil:
+                    guard let visits else { throw ChannelError.unexpected(type) }
+                    // Finished in there. It has no way back to a session.
+                    try await closing(stream, after: visits.longest) {
+                        try await visits.serve(channel, stream, payload, key: key.publicKey, devices: devices, mayGoOn: visitMayGoOn)
+                    }
+                    throw AuthError.wasVisit
                 case .pinProof:
                     guard let asking else { throw ChannelError.unexpected(type) }
                     switch try pin.check(payload.decoded(as: PINProof.self).proof, for: Proof.pin(channel, host: key.publicKey)) {
@@ -294,7 +315,7 @@ public struct ViewerAuthenticator: Sendable {
 }
 
 /// Closes the stream if `work` fails or overruns. Closing is what unblocks a pending receive.
-private func closing<T: Sendable>(_ stream: ByteStream, after timeout: Duration, _ work: () async throws -> T) async throws -> T {
+func closing<T: Sendable>(_ stream: ByteStream, after timeout: Duration, _ work: () async throws -> T) async throws -> T {
     let expired = Flag()
     let timer = Task {
         try await Task.sleep(for: timeout)

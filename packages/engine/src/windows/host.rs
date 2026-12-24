@@ -21,6 +21,7 @@ use super::{
     gpu::Gpu,
     input::Injector,
     start_media,
+    wallpaper::Sharing,
 };
 use crate::{
     Error, FileTransfers, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer,
@@ -56,7 +57,7 @@ pub struct PairingRequest {
 }
 
 #[derive(uniffi::Object)]
-pub struct Host(Hosting, Arc<Pc>);
+pub struct Host(Hosting, Arc<Pc>, Mutex<Option<Sharing>>);
 
 #[uniffi::export]
 impl Host {
@@ -76,7 +77,8 @@ impl Host {
             inbox: tiptop.inbox.clone(),
             files: Mutex::default(),
         });
-        Ok(Self(tiptop.hosting(Some(look), pc.clone())?, pc))
+        let hosting = tiptop.hosting(Some(look), pc.clone())?;
+        Ok(Self(hosting, pc, Mutex::default()))
     }
 
     pub fn state(&self) -> HostState {
@@ -129,6 +131,18 @@ impl Host {
             PairingAnswer::Decline
         };
         self.0.answer(&code, answer);
+    }
+
+    /// Whether the owner's other devices get this PC's wallpaper, for its picture there. Only the wallpaper: no windows and no
+    /// icons. Call it before `start`; until the first call they get no answer.
+    pub fn share_wallpaper(&self, on: bool) {
+        let mut sharing = self.2.lock().unwrap_or_else(PoisonError::into_inner);
+        if !on {
+            *sharing = None;
+            self.0.show_wallpaper(None);
+        } else if sharing.is_none() {
+            *sharing = Sharing::start(self.0.visits()).ok();
+        }
     }
 
     /// If it is viewing this PC right now, that ends too.

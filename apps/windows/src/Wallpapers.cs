@@ -1,0 +1,97 @@
+using System.Collections.Concurrent;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Tiptop.Engine;
+using Core = global::Tiptop.Engine.Tiptop;
+
+namespace Tiptop;
+
+/// The wallpaper that a computer really has, and the pictures of a device that it is already on.
+sealed class RealWallpaper(byte[] file, ScreenPicture picture)
+{
+    public byte[] File => file;
+    public ScreenPicture Picture => picture;
+    /// They go away together with it.
+    public readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> Pictures = new();
+}
+
+/// The wallpapers of the computers on the list, and the switches for them. The engine keeps both.
+/// It asks no computer yet: that begins with the engine's `SetNear` and `SetInUse`, which nobody calls.
+sealed class WallpaperModel : Observable, WallpaperEvents
+{
+    readonly Core core;
+    readonly Viewer viewer;
+    Dictionary<string, RealWallpaper> kept = [];
+    string[] ids = [];
+    Wallpapers? engine;
+    int look;
+
+    public WallpaperModel(DispatcherQueue queue, Core core, Viewer viewer) : base(queue)
+    {
+        (this.core, this.viewer) = (core, viewer);
+        // The first computer may only just have been paired.
+        viewer.Changed += () => { if (engine == null || !viewer.Devices.Select(device => device.Id).SequenceEqual(ids)) Look(); };
+        Look();
+    }
+
+    /// Not before the devices' pictures have a screen to put them on, and a computer that could have one.
+    /// Without a computer there may be no key yet either, and the engine would ask for Windows Hello to make it.
+    public bool HasSwitches
+    {
+        get
+        {
+#if DEMO
+            if (Demo.IsOn) return engine != null;
+#endif
+            return engine != null && DeviceArt.HasScreens;
+        }
+    }
+
+    public bool IsOn => engine?.IsOn() ?? true;
+    public bool IsOnFor(string id) => engine?.IsOnFor(id) ?? true;
+    public void Set(bool on) => Switch(() => engine?.SetOn(on));
+    public void Set(string id, bool on) => Switch(() => engine?.SetOnFor(id, on));
+
+    /// Null: the screen is dark. So it is for every computer whose system isn't known, because then its bar isn't either.
+    public Lit? On(string id, HostSystem? system)
+    {
+        if (system is not { } known) return null;
+        var wallpaper = kept.GetValueOrDefault(id) ?? (known == HostSystem.Mac ? DeviceArt.Copper : null);
+        return wallpaper == null ? null : new(wallpaper, known);
+    }
+
+    /// The computer may also have said for the first time which system it runs.
+    void WallpaperEvents.Changed() => Queue.TryEnqueue(() => { viewer.Refresh(); Look(); });
+
+    void Switch(Action change)
+    {
+        // It still counts until the app ends.
+        try { change(); } catch (EngineException) { }
+        Notify();
+    }
+
+    async void Look()
+    {
+        var own = ++look;
+        ids = [.. viewer.Devices.Select(device => device.Id)];
+        try { if (engine == null && core.Hosts().Length > 0) engine = core.Wallpapers(this); }
+        catch (EngineException) { return; }
+        if (engine is not { } asked) return;
+        var (all, before) = (ids, kept);
+        var now = await Task.Run(() =>
+        {
+            var found = new Dictionary<string, RealWallpaper>();
+            foreach (var id in all)
+            {
+                if (asked.Wallpaper(id)?.Picture is not { } file) continue;
+                // The same one stays, with everything that was drawn with it.
+                if (before.TryGetValue(id, out var same) && same.File.AsSpan().SequenceEqual(file)) found[id] = same;
+                else if (EngineTools.OpenScreenPicture(file) is { } picture) found[id] = new(file, picture);
+            }
+            return found;
+        });
+        if (own != look) return;
+        kept = now;
+        Notify();
+    }
+}

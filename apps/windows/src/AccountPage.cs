@@ -12,7 +12,7 @@ using Windows.Storage.Pickers;
 namespace Tiptop;
 
 /// You, your devices, and leaving. The first page of Settings.
-sealed class AccountPage(AccountModel account, Viewer viewer, MainWindow window, Action closed)
+sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wallpapers, MainWindow window, Action closed)
 {
     public UIElement Make()
     {
@@ -111,7 +111,8 @@ sealed class AccountPage(AccountModel account, Viewer viewer, MainWindow window,
         {
             var image = new Image { Stretch = Stretch.Uniform };
             picture = image;
-            Fill(image, viewer.LookOf(device));
+            HostSystem? system = device.Platform switch { DevicePlatform.Mac => HostSystem.Mac, DevicePlatform.Windows => HostSystem.Windows, DevicePlatform.Linux => HostSystem.Linux, _ => null };
+            Fill(image, viewer.LookOf(device), wallpapers.On(device.Id, system));
         }
         AutomationProperties.SetAccessibilityView(picture, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         var name = new NameField(device.Name, $"Rename {device.Name}", 15, async typed => await account.RenameDevice(device.Id, typed), closed);
@@ -139,5 +140,5 @@ sealed class AccountPage(AccountModel account, Viewer viewer, MainWindow window,
         return row;
     }
 
-    static async void Fill(Image image, DeviceLook look) => image.Source = await DeviceArt.Thumbnail(look);
+    static async void Fill(Image image, DeviceLook look, Lit? lit) => image.Source = await DeviceArt.Thumbnail(look, lit);
 }

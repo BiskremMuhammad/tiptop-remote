@@ -126,6 +126,7 @@ private struct HomeView: View {
                 }
                     .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home)
                     .accessibilityLabel(item.name).accessibilityHidden(front || abs(place) > 1)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && !busy && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(front ? (page == .look ? 0.72 : 1) : 0.36)
                     .opacity(front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
                     .position(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? -box.height * 0.12 : 0) : box.height * 0.1))
@@ -151,6 +152,9 @@ private struct HomeView: View {
         if !busy, !renaming, page == .home, viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id }
     }
 
+    /// What a press on the button or on the device in front does.
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { chosen = device.id; viewer.open(device) } }
+
     // MARK: Name and button
 
     @ViewBuilder private var info: some View {
@@ -164,14 +168,11 @@ private struct HomeView: View {
                 if renaming {
                     // Return belongs to the name now, not to the button.
                     Text("Return to save, Esc to cancel").font(.system(size: Theme.small)).foregroundStyle(Theme.soft).frame(height: 44)
-                } else if !device.isPaired, let account, account.phase != .active {
-                    // Signing in on both is the easy way. Pairing stays for whoever wants no account.
-                    Button("Sign in", action: signIn).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
-                    Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4)
                 } else {
-                    Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
-                        .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
-                    RemoveLink(viewer: viewer, device: device)
+                    let main = main(device)
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
+                    if main.isSignIn { Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
+                    else { RemoveLink(viewer: viewer, device: device) }
                 }
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))

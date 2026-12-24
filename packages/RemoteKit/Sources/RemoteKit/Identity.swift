@@ -115,9 +115,14 @@ func isValid(_ signature: Data, of message: Data, by publicKey: Data) -> Bool {
 }
 
 extension Data {
-    func writePrivately(to file: URL) throws {
+    /// `whileUnlocked`: on a phone nothing can read or write the file while it is locked.
+    func writePrivately(to file: URL, whileUnlocked: Bool = false) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #if os(iOS)
+        try write(to: file, options: whileUnlocked ? [.atomic, .completeFileProtection] : .atomic)
+        #else
         try write(to: file, options: .atomic)
+        #endif
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }

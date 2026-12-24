@@ -37,6 +37,7 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+mod wallpaper;
 #[cfg(all(windows, feature = "uniffi"))]
 pub mod windows;
 
@@ -54,12 +55,16 @@ pub use files::{
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
-pub use peers::{Peer, PeerStore, Storage};
+pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
+pub use wallpaper::{
+    Arrived, Busy, KeptWallpaper, Pixels, PlainJpeg, WallpaperFile, WallpaperNews, WallpaperRounds,
+    WallpaperStore, WallpaperVisitor, WallpaperVisits, WallpaperWays,
+};
 
 use std::{sync::Arc, time::Duration};
 

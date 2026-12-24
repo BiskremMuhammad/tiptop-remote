@@ -59,6 +59,8 @@ public final class AccountService {
 
     /// The other devices on the account, whenever that changes.
     @ObservationIgnored public var trust: (([DeviceRecord]) -> Void)?
+    /// This device signed out, or was removed from the account.
+    @ObservationIgnored public var left: (() -> Void)?
     /// Another of the owner's devices wants to open this one through the relay.
     @ObservationIgnored public var called: ((RelayStream) -> Void)?
 
@@ -701,6 +703,7 @@ public final class AccountService {
     }
 
     private func forget() {
+        let wasIn = log != nil
         era += 1
         disconnect()
         server.use(nil)
@@ -709,6 +712,7 @@ public final class AccountService {
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
+        if wasIn { left?() }
     }
 
     private func fail(_ error: Error) {

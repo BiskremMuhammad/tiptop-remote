@@ -67,7 +67,7 @@ sealed class HostModel : Observable, HostEvents
 
     void TurnOn()
     {
-        if (host != null) { host.Start(Port); Refresh(); }
+        if (host != null) { host.ShareWallpaper(app.Settings.ShareWallpaper); host.Start(Port); Refresh(); }
         else Show(State with { IsOn = true });
     }
 
@@ -88,6 +88,13 @@ sealed class HostModel : Observable, HostEvents
             if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false });
         }
         app.Settings.Save();
+    }
+
+    public void ShareWallpaper(bool on)
+    {
+        app.Settings.ShareWallpaper = on;
+        app.Settings.Save();
+        host?.ShareWallpaper(on);
     }
 
     async Task<bool> Owner(string reason)

@@ -27,6 +27,7 @@ sealed class AppModel
     public readonly WindowsPc Pc;
     public readonly Core Core;
     public readonly Viewer Viewer;
+    public readonly WallpaperModel Wallpapers;
     public readonly HostModel Host;
     /// Null when this copy was built without a server.
     public readonly AccountModel? Account;
@@ -54,6 +55,7 @@ sealed class AppModel
         if (Inbox.Folder is { } inbox) Core.SetInbox(inbox);
         Pc.SetWindow(window);
         Viewer = new(queue, Pc, Core, Settings);
+        Wallpapers = new(queue, Core, Viewer);
         Host = new(queue, this);
         Account = AccountModel.Make(queue, Core);
         if (Account != null)

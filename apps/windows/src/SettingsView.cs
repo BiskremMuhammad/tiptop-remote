@@ -22,7 +22,7 @@ sealed partial class SettingsView : UserControl
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
-        if (model.Account is { } mine) account = new(mine, model.Viewer, window, Fill);
+        if (model.Account is { } mine) account = new(mine, model.Viewer, model.Wallpapers, window, Fill);
         tab = account == null ? Tab.ThisPc : Tab.Account;
         (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
         var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; Fill(); }).With(across: HorizontalAlignment.Center);
@@ -82,8 +82,9 @@ sealed partial class SettingsView : UserControl
 
     UIElement ExperiencePage()
     {
-        var settings = model.Settings;
+        var (settings, wallpapers) = (model.Settings, model.Wallpapers);
         return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
+            wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
             Ui.Row("Share the clipboard", "Copy on one computer, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
             Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));
@@ -138,7 +139,7 @@ sealed partial class SettingsView : UserControl
     /// With an account, its devices are listed there and nobody needs a pairing code.
     UIElement ThisPcPage(HostModel host, Peer[] devices)
     {
-        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in";
+        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in", wallpaper = "Share my wallpaper";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
         toggle = Ui.Switch(title, host.IsOn, async on =>
         {
@@ -150,7 +151,8 @@ sealed partial class SettingsView : UserControl
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
         if (!host.IsOn) return Ui.Panel("", main);
         var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
-            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })));
+            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })),
+            Ui.Row(wallpaper, "With my own devices", Ui.Switch(wallpaper, model.Settings.ShareWallpaper, host.ShareWallpaper)));
         var hasAccount = model.Account?.IsActive == true;
         if (hasAccount && devices.Length == 0) return rows;
         var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();

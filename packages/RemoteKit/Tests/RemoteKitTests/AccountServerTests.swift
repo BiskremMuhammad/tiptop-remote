@@ -223,7 +223,10 @@ struct AccountServerTests {
         #expect(laptop.hosts.all.isEmpty && laptop.trusted.all.isEmpty && !FileManager.default.fileExists(atPath: laptop.file.path))
         try await add(laptop, by: mac)
         #expect(laptop.hosts.all.map(\.name) == ["Studio"])
+        let left = Counter()
+        laptop.account.left = { left.increment() }
         await laptop.account.signOut()
+        #expect(left.value == 1)
         #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
         try await until("the Mac notices") { mac.trusted.all.isEmpty }
     }

@@ -14,8 +14,9 @@ use crate::{
         Accepted, DenialReason, Denied, HostAuth, MessageType, PairConfirm, PairRequest,
         PinChallenge, PinProof, PinRequest, PinWrong, Unlock,
     },
-    peers::{Peer, PeerStore, device_name},
+    peers::{HostSystem, Peer, PeerStore, device_name},
     pin::{PinRecord, PinStore, Verdict},
+    wallpaper::WallpaperVisits,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,14 @@ pub trait HostPrompts: Send + Sync {
     /// Shows the name and the code. Allowing must need the owner's biometric or system password.
     /// When the viewer gives up or time runs out the future is dropped; take the dialog away then.
     async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError>;
+
+    /// A device on the list has asked for the PIN, and its owner is typing now.
+    fn is_typing_pin(&self, _device: &[u8]) {}
+
+    /// A visit has shown that it comes from a device on the list. `false` ends it.
+    fn visit_may_go_on(&self) -> bool {
+        true
+    }
 }
 
 /// Runs on the computer being opened. [`Opened`] from here is the ONLY path to a session.
@@ -39,9 +48,13 @@ pub struct HostAuthenticator {
     pub key: Arc<dyn SigningKey>,
     pub name: String,
     pub look: Option<String>,
+    /// So that others can draw it with the right bar. Normally [`HostSystem::here`].
+    pub system: Option<HostSystem>,
     pub devices: Arc<PeerStore>,
     pub pin: Arc<PinStore>,
     pub prompts: Arc<dyn HostPrompts>,
+    /// `None` when others never get this computer's wallpaper.
+    pub visits: Option<Arc<WallpaperVisits>>,
     /// For everything together. Normally [`crate::OPEN_TIMEOUT`].
     pub timeout: Duration,
 }
@@ -73,12 +86,23 @@ impl HostAuthenticator {
             key: host.clone(),
             signature,
             look: self.look.clone(),
+            wallpaper: self.visits.as_ref().map(|_| true),
+            system: self.system,
         };
         channel.sender.send_json(MessageType::HostAuth, &auth)?;
 
         let mut asking: Option<Peer> = None; // someone we know who is typing a PIN
         loop {
-            let (kind, payload) = channel.receiver.receive().await?;
+            let message = match &asking {
+                None => channel.receiver.receive().await,
+                Some(peer) => tokio::select! {
+                    biased;
+                    // Its owner removed it while somebody types.
+                    () = self.devices.removal(&peer.key) => return Err(deny(&channel, DenialReason::UnknownDevice)),
+                    message = channel.receiver.receive() => message,
+                },
+            };
+            let (kind, payload) = message?;
             match kind {
                 MessageType::Unlock => {
                     let unlock: Unlock = decode(&payload)?;
@@ -102,7 +126,18 @@ impl HostAuthenticator {
                     return self.accept(channel, peer, theirs);
                 }
                 MessageType::PinRequest if asking.is_none() => {
-                    asking = Some(self.allow_pin(&channel, decode(&payload)?, &host)?);
+                    let known = self.allow_pin(&channel, decode(&payload)?, &host)?;
+                    self.prompts.is_typing_pin(&known.key);
+                    asking = Some(known);
+                }
+                MessageType::WallpaperRequest if asking.is_none() => {
+                    let Some(visits) = &self.visits else {
+                        return Err(Error::unexpected(kind));
+                    };
+                    // The connection stays in there. It has no way back to a session.
+                    let visit =
+                        visits.serve(channel, &payload, &host, &self.devices, &*self.prompts);
+                    return Err(visit.await.err().unwrap_or(Error::Closed));
                 }
                 MessageType::PinProof => {
                     let Some(peer) = &asking else {
@@ -247,7 +282,7 @@ impl HostAuthenticator {
     }
 }
 
-fn deny(channel: &Channel, reason: DenialReason) -> Error {
+pub(crate) fn deny(channel: &Channel, reason: DenialReason) -> Error {
     match channel
         .sender
         .send_json(MessageType::Denied, &Denied { reason })
