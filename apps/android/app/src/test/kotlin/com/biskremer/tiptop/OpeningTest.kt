@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
 import java.lang.reflect.Proxy
@@ -34,6 +35,9 @@ class OpeningTest {
         var yes = CompletableDeferred<Unit>()
         override val hosts = listOf("a", "b", "gone").map { Opener.Host(it, it, it.toByteArray(), "laptop-slim") }
         override val hasPin = true
+        override val isPinLocked = false
+        override suspend fun isThePin(typed: String) = Verdict.Locked
+        override suspend fun forgivePin() {}
         override suspend fun setPin(pin: String) {}
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
