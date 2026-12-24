@@ -1,6 +1,8 @@
 # Build products stay out of this folder: Desktop may sync to iCloud, which breaks code signing.
 CACHE := $(HOME)/Library/Caches/Tiptop
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
+# Homebrew's rustup keeps cargo out of the usual PATH.
+export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
 .PHONY: demo test trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
@@ -13,11 +15,16 @@ version:
 test:
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 
-# A development server for this network. Anyone on it can sign in as anyone, so never use it for real devices.
+# Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
+-include google.local.mk
+comma := ,
+
+# A development server for this network. With Google's client ids it takes real Google accounts. Without them anyone can sign in as anyone, so never use that for real devices.
 LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
 server:
 	mkdir -p $(CACHE)
-	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 TIPTOP_DATABASE=$(CACHE)/dev-server.db CARGO_TARGET_DIR=$(CACHE)/cargo cargo run -p tiptop-server -- --test-provider
+	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 CARGO_TARGET_DIR=$(CACHE)/cargo \
+		$(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT_IDS=$(GOOGLE_APPLE)$(comma)$(GOOGLE_WEB)$(comma)$(GOOGLE_DESKTOP) TIPTOP_DATABASE=$(CACHE)/google-server.db cargo run -p tiptop-server,TIPTOP_DATABASE=$(CACHE)/dev-server.db cargo run -p tiptop-server -- --test-provider)
 
 # The app's account code against a real server, on this Mac only.
 test-accounts:
@@ -53,11 +60,11 @@ package: mac
 	mkdir -p dist && rm -f dist/Tiptop-mac.zip
 	ditto -c -k --keepParent "$(APP)" dist/Tiptop-mac.zip
 
-# A copy for trying accounts on your own Macs before Google and Apple sign-in are set up. Keep "make server" running on this Mac meanwhile.
+# A copy for trying accounts on your own Macs, with Google if google.local.mk is there and a test account if not. Keep "make server" running on this Mac meanwhile.
 trial:
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' TIPTOP_TEST_SIGN_IN=YES -quiet build
+		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE),TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	mkdir -p dist
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 

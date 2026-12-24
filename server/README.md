@@ -12,7 +12,7 @@ TIPTOP_HOST=127.0.0.1,localhost TIPTOP_DATABASE=/tmp/tiptop-test.db cargo run -p
 
 It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address, behind a proxy, or together with Google or Apple. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
 
-To try accounts on your own Macs before Google and Apple sign-in are set up: `make server` on one Mac and leave it running, `make trial`, then copy `dist/Tiptop-mac-trial.zip` to each Mac and choose the test account there. The copy knows this Mac by its address, so build it again when that changes. Only for a network you trust.
+To try accounts on your own Macs: `make server` on one Mac and leave it running, `make trial`, then copy `dist/Tiptop-mac-trial.zip` to each Mac and sign in there. With Google's client ids in `google.local.mk` (see the `Makefile`) that is real Google sign-in; without them it is a test account. The copy knows this Mac by its address, so build it again when that changes. Only for a network you trust.
 
 `cargo test -p tiptop-server` runs a real server and talks to it over HTTP and WebSocket.
 
