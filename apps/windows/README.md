@@ -6,6 +6,8 @@ Opens your other computers with Windows Hello, and can be opened by them. Window
 
 `apps\windows\build.ps1` needs Rust, the .NET 10 SDK and the C++ build tools. It makes a folder that runs anywhere: no store, no certificate, nothing to install first. `-Demo` adds pretend computers: start it with `--demo`. GitHub builds both on every push (`.github/workflows/windows.yml`), and `look.ps1` takes a picture of every screen there.
 
+Accounts need `$env:TiptopServer`, the account server's address, set before the build. Google sign-in also needs `$env:TiptopGoogleClient` and `$env:TiptopGoogleSecret`, from a Google OAuth client of the type "Desktop app". Google opens in the person's own browser. `dotnet run --project apps\windows\tests` tries that with a pretend Google.
+
 An installer package (MSIX) would need a certificate that the person has to trust first, or the Microsoft Store. That is why this is a plain folder. Windows warns about programs without a known signature, so before a release the files need a code signing certificate.
 
 ## What is where
@@ -36,4 +38,4 @@ Turning on "Let my devices open this PC", adding a device and setting the PIN as
 - One screen is shared: the main one, and only when it isn't rotated.
 - Files can be dropped on the picture or copied, not picked from a list. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
 - Windows Firewall asks once, the first time this PC is made openable.
-- Signing in with Apple or Google isn't there yet, only the test account of a development server.
+- Signing in with Apple isn't there yet: outside Apple's own systems it needs a page on our server.
