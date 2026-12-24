@@ -81,6 +81,8 @@ public struct EnclaveKey: SigningKey {
         defer { context.invalidate() }
         let dismiss = Dismiss(context: context)
         if protection == .userPresence {
+            OwnQuestion.begin()
+            defer { OwnQuestion.end() }
             do {
                 // Cancelling the task takes the prompt off the screen, for "Use PIN instead".
                 _ = try await withTaskCancellationHandler {
