@@ -50,7 +50,7 @@ use crate::{
     peers::Storage,
     wallpaper::{
         Pixels,
-        lit::{Bar, ScreenPlace, light},
+        lit::{Bar, ScreenPlace, light, lit_or_dark},
     },
 };
 use discovery::Browser;
@@ -146,7 +146,7 @@ impl WebP {
 
 /// Reads the picture of a device. `None` if it isn't there.
 /// `screens`: where its black screens are. They get the `wallpaper`, or look switched off without one. `bars`: one for each
-/// screen to lay over the wallpaper, or `None` where none belongs.
+/// screen to lay over the wallpaper, or `None` where none belongs. A wallpaper that can't be drawn counts as none.
 #[uniffi::export]
 pub fn read_webp(
     path: String,
@@ -154,7 +154,20 @@ pub fn read_webp(
     wallpaper: Option<Arc<ScreenPicture>>,
     bars: Vec<Option<Arc<BarPicture>>>,
 ) -> Option<Bitmap> {
-    let webp = WebP::read(&path)?;
+    let wallpaper = wallpaper.as_ref().map(|wallpaper| &wallpaper.0);
+    let bars: Vec<Option<&Bar>> = bars.iter().map(|bar| Some(&bar.as_ref()?.0)).collect();
+    lit_or_dark(wallpaper, |wallpaper| {
+        draw(&path, &screens, wallpaper, &bars)
+    })
+}
+
+fn draw(
+    path: &str,
+    screens: &[ScreenPlace],
+    wallpaper: Option<&Pixels>,
+    bars: &[Option<&Bar>],
+) -> Option<Bitmap> {
+    let webp = WebP::read(path)?;
     let (width, height) = (webp.width, webp.height);
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
     for [red, green, blue, alpha] in webp.pixels() {
@@ -162,9 +175,7 @@ pub fn read_webp(
         pixels.extend([dimmed(blue), dimmed(green), dimmed(red), alpha]);
     }
     let size = (width as usize, height as usize);
-    let wallpaper = wallpaper.as_ref().map(|wallpaper| &wallpaper.0);
-    let bars: Vec<Option<&Bar>> = bars.iter().map(|bar| Some(&bar.as_ref()?.0)).collect();
-    light(&mut pixels, size, &screens, wallpaper, &bars);
+    light(&mut pixels, size, screens, wallpaper, bars);
     Some(Bitmap {
         width,
         height,

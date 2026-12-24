@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 #[cfg(not(windows))]
-use crate::wallpaper::lit::{ScreenPlace, light};
-use crate::wallpaper::{Pixels, PlainJpeg, lit::Bar};
+use crate::wallpaper::lit::{ScreenPlace, light, lit_or_dark};
+use crate::wallpaper::{Pixels, PlainJpeg, guarded, lit::Bar};
 
 /// A computer's own wallpaper, ready to be drawn on its picture.
 #[derive(uniffi::Object)]
@@ -14,10 +14,10 @@ pub struct ScreenPicture(pub(crate) Pixels);
 #[derive(uniffi::Object)]
 pub struct BarPicture(pub(crate) Bar);
 
-/// `jpeg`: the one from `Wallpapers.wallpaper`.
+/// `jpeg`: the one from `Wallpapers.wallpaper`. `None` if it can't be opened, whatever the reason: the screen stays dark then.
 #[uniffi::export]
 pub fn open_screen_picture(jpeg: Vec<u8>) -> Option<Arc<ScreenPicture>> {
-    let pixels = PlainJpeg::new(jpeg)?.pixels()?;
+    let pixels = guarded(|| PlainJpeg::new(jpeg)?.pixels())?;
     Some(Arc::new(ScreenPicture(pixels)))
 }
 
@@ -46,7 +46,7 @@ pub fn bar_picture_of(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<BarP
 
 /// The picture of a device with its black `screens` lit. They get the `wallpaper`, or look switched off without one. `bars`: one
 /// for each screen to lay over the wallpaper, or `None` where none belongs. `rgba`: here the colours are dimmed by the opacity,
-/// and so they are in what comes back. It takes a while, so not on the thread that draws.
+/// and so they are in what comes back. A wallpaper that can't be drawn counts as none. It takes a while, so not on the thread that draws.
 #[cfg(not(windows))]
 #[uniffi::export]
 pub fn light_screens(
@@ -61,7 +61,12 @@ pub fn light_screens(
     let wallpaper = wallpaper.as_ref().map(|wallpaper| &wallpaper.0);
     let bars: Vec<Option<&Bar>> = bars.iter().map(|bar| Some(&bar.as_ref()?.0)).collect();
     swap_red_and_blue(&mut rgba);
-    light(&mut rgba, size, &screens, wallpaper, &bars);
+    let lit = lit_or_dark(wallpaper, |wallpaper| {
+        let mut lit = rgba.clone();
+        light(&mut lit, size, &screens, wallpaper, &bars);
+        Some(lit)
+    });
+    let mut rgba = lit.unwrap_or(rgba);
     swap_red_and_blue(&mut rgba);
     rgba
 }
@@ -118,6 +123,7 @@ mod tests {
         assert!(screen_picture_of(4, 4, vec![0; 63]).is_none());
         assert!(screen_picture_of(4, 4, vec![0; 60]).is_none());
         assert!(bar_picture_of(0, 0, vec![]).is_none());
+        assert!(open_screen_picture(vec![7; 40]).is_none());
         // Nothing is drawn when the size is wrong, and nothing breaks.
         let same = vec![7; 40];
         assert_eq!(
