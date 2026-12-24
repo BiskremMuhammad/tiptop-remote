@@ -36,8 +36,10 @@ public final class AccountService {
     /// How the app asks Apple or Google who this is. The ID token is made for `nonce`.
     public struct Provider: Sendable {
         public let id: String
-        let ask: @Sendable (_ nonce: String) async throws -> Identity
-        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> Identity) { self.id = id; self.ask = ask }
+        let ask: @Sendable (_ server: AccountServer, _ nonce: String) async throws -> Identity
+        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> Identity) { self.init(id: id) { _, nonce in try await ask(nonce) } }
+        /// For an answer that comes by way of our server.
+        init(id: String, through ask: @escaping @Sendable (_ server: AccountServer, _ nonce: String) async throws -> Identity) { self.id = id; self.ask = ask }
     }
 
     public private(set) var phase = Phase.signedOut
@@ -137,7 +139,7 @@ public final class AccountService {
         problem = nil
         do {
             let nonce = try await server.challenge()
-            let identity = try await provider.ask(nonce.base64EncodedString()), idToken = identity.idToken
+            let identity = try await ask(provider, nonce), idToken = identity.idToken
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
             account = signedIn.account
@@ -156,6 +158,20 @@ public final class AccountService {
             }
             try await askToJoin()
         } catch { fail(error) }
+    }
+
+    /// Only the page of Apple or Google can be left open. Everything after it goes on to its end.
+    private var asking: Task<Identity, Error>?
+    /// The person came back to the app without an answer from there.
+    public func stopAsking() { asking?.cancel() }
+
+    private func ask(_ provider: Provider, _ nonce: Data) async throws -> Identity {
+        let asking = Task { [server] in try await provider.ask(server, nonce.base64EncodedString()) }
+        self.asking = asking
+        defer { self.asking = nil }
+        let answer = await asking.result
+        if asking.isCancelled { throw CancellationError() }
+        return try answer.get()
     }
 
     private func startAccount(_ account: String) async throws {

@@ -1,0 +1,157 @@
+import Foundation
+import Testing
+@testable import RemoteKit
+
+/// Apple's sign-in in a browser, with the real server and a key of our own as Apple's. The test does the browser's work, so Apple's real page and its window stay untested.
+/// Needs `cargo build -p tiptop-server --example apple`.
+private let program = RustPeer.example("apple")
+
+@MainActor @Suite(.enabled(if: program != nil), .timeLimit(.minutes(2)))
+struct AppleSignInTests {
+    /// Our server together with "Apple's page". Both end with the test.
+    @MainActor final class Apple {
+        let server: URL, page: URL
+        private let process = Process(), input = Pipe()
+
+        init(isOn: Bool = true) throws {
+            let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), output = Pipe()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            process.executableURL = program
+            process.arguments = [folder.appending(path: "server.db").path] + (isOn ? [] : ["off"])
+            process.standardInput = input
+            process.standardOutput = output
+            try process.run()
+            var said = Data()
+            while !said.contains(10), case let more = output.fileHandleForReading.availableData, !more.isEmpty { said += more }
+            let addresses = String(decoding: said.prefix { $0 != 10 }, as: UTF8.self).split(separator: " ").compactMap { URL(string: String($0)) }
+            try #require(addresses.count == 2)
+            (server, page) = (addresses[0], addresses[1])
+        }
+        deinit { process.terminate() }
+
+        /// The person signs in, and the browser is led back.
+        func signIn(_ address: URL) async throws -> URL {
+            #expect(address.scheme == "https" && address.host() == "appleid.apple.com" && address.path() == "/auth/authorize")
+            var asked = URLComponents(url: page, resolvingAgainstBaseURL: false)!
+            asked.percentEncodedQuery = address.query(percentEncoded: true)
+            let (form, answer) = try await URLSession.shared.data(from: asked.url!)
+            try #require((answer as? HTTPURLResponse)?.statusCode == 200, "\(String(decoding: form, as: UTF8.self))")
+            var request = URLRequest(url: server.appending(path: "v1/apple/return"))
+            request.httpMethod = "POST"
+            request.httpBody = form
+            let (_, back) = try await URLSession.shared.data(for: request, delegate: Stay())
+            let led = try #require(back as? HTTPURLResponse)
+            #expect(led.statusCode == 303)
+            return try #require(led.value(forHTTPHeaderField: "Location").flatMap(URL.init))
+        }
+    }
+    /// Shows where the browser is sent instead of going there.
+    private final class Stay: NSObject, URLSessionTaskDelegate {
+        func urlSession(_: URLSession, task: URLSessionTask, willPerformHTTPRedirection: HTTPURLResponse, newRequest: URLRequest) async -> URLRequest? { nil }
+    }
+
+    private func machine(_ apple: Apple) throws -> AccountServerTests.Machine { try .init("Studio", through: apple.server) }
+
+    private func until(_ what: String, _ check: () -> Bool) async throws {
+        let end = Date.now + 15
+        while !check() {
+            guard Date.now < end else { Issue.record("never happened: \(what)"); throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    @Test func thePersonSignsInAndTheirNameIsSuggested() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        await mac.account.signIn(SignIn.appleInBrowser { address in
+            let back = try await apple.signIn(address)
+            #expect(back.scheme == AppleInBrowser.scheme)
+            return back
+        })
+        #expect(mac.account.phase == .active && mac.account.problem == nil, "\(mac.account.problem ?? "")")
+        mac.account.recoveryCodeSaved()
+        try await until("the name is there") { mac.account.name == "Sam Doe" }
+
+        // Later Macs of the same person come to the same account, and wait for the first one.
+        let other = try machine(apple)
+        await other.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
+        #expect(other.account.phase == .waiting(code: nil) && other.account.problem == nil)
+        try await until("the first one is asked") { mac.account.request != nil }
+    }
+
+    /// Back where they were, and nothing to read: they know what they did.
+    @Test func closingTheWindowOrSayingNoIsNoError() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        await mac.account.signIn(SignIn.appleInBrowser { _ in throw IdentityError.cancelled })
+        #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
+        await mac.account.signIn(SignIn.appleInBrowser { address in
+            var back = URLComponents(url: try await apple.signIn(address), resolvingAgainstBaseURL: false)!
+            back.queryItems!.removeAll { $0.name == "code" }
+            return back.url!
+        })
+        #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
+        await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
+        #expect(mac.account.phase == .active, "and then it still works")
+    }
+
+    /// "Not now" in the app while the page is still open somewhere.
+    @Test func thePersonCanComeBackWithoutAnAnswer() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        var isOpen = false
+        let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in
+            isOpen = true
+            try await Task.sleep(for: .seconds(60))
+            return address
+        }) }
+        try await until("the page is open") { isOpen }
+        #expect(mac.account.phase == .working)
+        mac.account.stopAsking()
+        try await until("it ends") { mac.account.phase == .signedOut }
+        await signingIn.value
+        #expect(mac.account.problem == nil)
+        // Nothing is asked now, so this must not touch what comes next.
+        mac.account.stopAsking()
+        await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
+        #expect(mac.account.phase == .active)
+    }
+
+    @Test func anAnswerToAnotherSignInIsRefused() async throws {
+        let apple = try Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
+        // Somebody else's finished sign-in, slipped to this person: with its own random value, and with ours.
+        for keepsOurs in [false, true] {
+            await mac.account.signIn(SignIn.appleInBrowser { address in
+                let nonce = try await AccountServer(url: apple.server)!.challenge().base64EncodedString()
+                let theirs = try await apple.signIn(AppleInBrowser().page(nonce: nonce, server: apple.server))
+                guard keepsOurs else { return theirs }
+                var mixed = URLComponents(url: try await apple.signIn(address), resolvingAgainstBaseURL: false)!
+                let code = URLComponents(url: theirs, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "code" }!
+                mixed.queryItems = mixed.queryItems!.map { $0.name == "code" ? code : $0 }
+                return mixed.url!
+            })
+            #expect(mac.account.phase == .signedOut && mac.account.problem == failed, "with our random value: \(keepsOurs)")
+        }
+    }
+
+    @Test func aServerThatDoesntKnowItSaysSoBeforeApplesPageOpens() async throws {
+        let apple = try Apple(isOn: false), mac = try machine(apple)
+        await mac.account.signIn(SignIn.appleInBrowser { address in Issue.record("opened"); return address })
+        #expect(mac.account.phase == .signedOut && mac.account.problem == AccountError.noAppleHere.localizedDescription)
+    }
+}
+
+/// These need no server.
+struct AppleAddressTests {
+    @Test func everythingInApplesAddressArrivesAsItWas() throws {
+        let nonce = Data(repeating: 0xFB, count: 31).base64EncodedString() + "/+=", server = URL(string: "https://api.example.com")!
+        let page = AppleInBrowser().page(nonce: nonce, server: server), query = try #require(page.query(percentEncoded: true))
+        #expect(nonce.contains("+") && query.contains("nonce=" + nonce.replacing("+", with: "%2B").replacing("/", with: "%2F").replacing("=", with: "%3D")))
+        #expect(query.contains("&response_type=code%20id_token&response_mode=form_post&scope=name&") && query.contains("redirect_uri=https%3A%2F%2Fapi.example.com%2Fv1%2Fapple%2Freturn&"))
+        let state = try #require(query.split(separator: "&").last).split(separator: "=")[1].split(separator: ".")
+        #expect(state.count == 3 && state[0] == "mac" && state[1...].allSatisfy { $0.wholeMatch(of: /[0-9a-f]{64}/) != nil })
+    }
+
+    @Test func theSecretStaysHere() throws {
+        let one = AppleInBrowser(), other = AppleInBrowser(), page = one.page(nonce: "n", server: URL(string: "https://api.example.com")!).absoluteString
+        #expect(one.secret.count == 32 && one.secret != other.secret)
+        #expect(!page.contains(one.secret.map { String(format: "%02x", $0) }.joined()) && !page.contains(one.secret.base64EncodedString().prefix(20)))
+    }
+}

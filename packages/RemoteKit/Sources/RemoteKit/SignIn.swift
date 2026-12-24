@@ -38,12 +38,59 @@ public enum SignIn {
     }
 
     public static func apple() -> AccountService.Provider {
+        #if os(macOS)
+        // Apple allows its built-in way only in apps from the App Store.
+        appleInBrowser { let sheet = Sheet(); return try await sheet.open($0, scheme: AppleInBrowser.scheme) }
+        #else
         .init(id: "apple") { nonce in let sheet = await AppleSheet(); return try await sheet.ask(nonce) }
+        #endif
+    }
+
+    /// `open` shows Apple's page and returns the address that led back here.
+    static func appleInBrowser(open: @escaping @MainActor @Sendable (URL) async throws -> URL) -> AccountService.Provider {
+        .init(id: "apple", through: { server, nonce in
+            guard try await server.offersAppleInBrowser() else { throw AccountError.noAppleHere }
+            let ours = AppleInBrowser()
+            let code = try ours.code(in: await open(ours.page(nonce: nonce, server: server.url)))
+            let answer = try await server.collect(code: code, secret: ours.secret)
+            return .init(idToken: answer.idToken, name: answer.name)
+        })
     }
 
     /// Only a development server accepts this.
     public static func test(name: String) -> AccountService.Provider {
         .init(id: "test") { nonce in .init(idToken: String(decoding: try JSONEncoder().encode(["sub": name, "nonce": nonce]), as: UTF8.self)) }
+    }
+}
+
+/// One sign-in on Apple's page. Apple answers only to a server, so ours passes it on: see "Signing in with Apple in a browser" in packages/protocol/ACCOUNT.md.
+struct AppleInBrowser {
+    /// Only our server sends the browser there, and only the window that this app opened catches it.
+    static let scheme = "com.biskremer.tiptop"
+    static let servicesID = "com.biskremer.tiptop.web"
+
+    /// Comes back through the browser, and shows that the answer belongs to this sign-in and not to one that somebody else started.
+    private let random = Data.random(32)
+    /// Never goes through the browser. Without it nobody gets anything for the code.
+    let secret = Data.random(32)
+
+    func page(nonce: String, server: URL) -> URL {
+        let items = [
+            ("client_id", Self.servicesID), ("redirect_uri", server.appending(path: "v1/apple/return").absoluteString),
+            ("response_type", "code id_token"), ("response_mode", "form_post"), ("scope", "name"), ("nonce", nonce),
+            ("state", "mac.\(random.hex).\(Data(SHA256.hash(data: secret)).hex)"),
+        ]
+        // Strictly: a + in the nonce would arrive as a space, and the sign-in would fail now and then.
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return URL(string: "https://appleid.apple.com/auth/authorize?" + items.map { "\($0)=\($1.addingPercentEncoding(withAllowedCharacters: plain)!)" }.joined(separator: "&"))!
+    }
+
+    /// The pickup code. An answer to this sign-in without one is a no.
+    func code(in answer: URL) throws -> String {
+        let items = URLComponents(url: answer, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard items.first(where: { $0.name == "state" })?.value == random.hex else { throw AccountError.signInFailed }
+        guard let code = items.first(where: { $0.name == "code" })?.value else { throw IdentityError.cancelled }
+        return code
     }
 }
 
@@ -60,8 +107,12 @@ private final class Sheet: NSObject, ASWebAuthenticationPresentationContextProvi
         session.presentationContextProvider = self
         self.session = session
         if !session.start() { feed.finish(throwing: AccountError.signInFailed) }
-        for try await answer in answers { return answer }
-        throw AccountError.signInFailed
+        return try await withTaskCancellationHandler {
+            for try await answer in answers { return answer }
+            throw AccountError.signInFailed
+        } onCancel: {
+            Task { @MainActor in self.session?.cancel() }
+        }
     }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { frontWindow }
 }
@@ -75,6 +126,7 @@ private var frontWindow: ASPresentationAnchor {
     #endif
 }
 
+#if !os(macOS)
 @MainActor
 private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
     private var continuation: CheckedContinuation<AccountService.Identity, Error>?
@@ -105,7 +157,9 @@ private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASA
         finish(.failure((error as? ASAuthorizationError)?.code == .canceled ? IdentityError.cancelled : AccountError.signInFailed))
     }
 }
+#endif
 
 private extension Data {
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
     var urlBase64: String { base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
 }
