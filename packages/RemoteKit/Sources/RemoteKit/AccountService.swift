@@ -37,6 +37,8 @@ public final class AccountService {
     public private(set) var request: Request?
     /// Set once, right after it is made. Forgotten when the person says they saved it.
     public private(set) var recoveryCode: RecoveryCode?
+    /// Nobody ever saved the code that works now: the app was closed too soon, or the answer that would have shown it was lost.
+    public private(set) var needsRecoveryCode = false
     /// Who signed in, as the provider named them. Kept on this device only.
     public private(set) var person: String?
     public private(set) var isConnected = false
@@ -48,7 +50,7 @@ public final class AccountService {
     /// Another of the owner's devices wants to open this one through the relay.
     @ObservationIgnored public var called: ((RelayStream) -> Void)?
 
-    private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String? }
+    private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String?; var unsavedCodes: [Data]? }
     private struct Joining { var id: String; var nonce: Data; var commit: Data; var head: Data?; var agreed = false; let started = Date.now }
 
     @ObservationIgnored private let file: URL
@@ -61,6 +63,10 @@ public final class AccountService {
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var presence: [AccountServer.Presence] = []
     @ObservationIgnored private var joining: Joining?
+    /// The newest recovery code made here, until the list says that it counts.
+    @ObservationIgnored private var newCode: RecoveryCode?
+    /// Public keys of recovery codes made here that nobody said they saved.
+    @ObservationIgnored private var unsavedCodes: [Data] = []
     @ObservationIgnored private var hosting = false
     @ObservationIgnored private var live: URLSessionWebSocketTask?
     @ObservationIgnored private var connection: Task<Void, Never>?
@@ -83,6 +89,8 @@ public final class AccountService {
         if FileManager.default.fileExists(atPath: file.path), let saved: Saved = try? Data(contentsOf: file).decoded(), saved.server == server,
            let log = try? AccountLog(account: saved.account, entries: saved.entries), log.devices.contains(where: { $0.id == id }) {
             self.log = log; account = saved.account; person = saved.person; phase = .active
+            unsavedCodes = saved.unsavedCodes ?? []
+            needsRecoveryCode = unsavedCodes.contains(log.recoveryKey)
         }
     }
 
@@ -114,7 +122,8 @@ public final class AccountService {
             account = signedIn.account
             person = Self.person(in: idToken)
             if signedIn.state == .active {
-                // The server has this device on a list this device no longer holds. Its word isn't enough, so start over as a new device.
+                // The server has this device on a list that this device doesn't hold. Its word isn't enough, so start over as a new device.
+                if try await takeOwnList(signedIn.account) { return }
                 try await leaveUnverified(signedIn.account)
                 signedIn.state = .pending
             }
@@ -123,11 +132,21 @@ public final class AccountService {
     }
 
     private func startAccount(_ account: String) async throws {
-        let code = RecoveryCode(), empty = AccountLog(account: account)
-        let entry = try await empty.entry(.start, device: record, recoveryKey: code.key.publicKey, signedBy: viewerKey, reason: "start your account with this device")
-        try await server.post(entry)
-        recoveryCode = code
-        try adopt(AccountLog(account: account, entries: [entry]))
+        let empty = AccountLog(account: account)
+        let entry = try await empty.entry(.start, device: record, recoveryKey: makeRecoveryCode(), signedBy: viewerKey, reason: "start your account with this device")
+        try await deliver(entry)
+        adopt(try AccountLog(account: account, entries: [entry]))
+    }
+
+    /// Taken without anyone vouching for it only when this is the one device on the list, because then it trusts nobody.
+    /// That happens when the answer to the entry that put it there was lost, or its own copy was.
+    private func takeOwnList(_ account: String) async throws -> Bool {
+        let entries = try await server.entries(after: -1)
+        guard let log = try? AccountLog(account: account, entries: entries), log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
+        joining = nil
+        unsavedCodes.append(log.recoveryKey)
+        adopt(log)
+        return true
     }
 
     private func leaveUnverified(_ account: String) async throws {
@@ -157,18 +176,18 @@ public final class AccountService {
         problem = nil
         do {
             let old = joining?.id
+            // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
+            if try await renew() == .active, try await takeOwnList(account) { return }
             _ = try await viewerKey.sign(Data("tiptop present v1".utf8) + Data.random(32), reason: "make this your only device")
-            let next = RecoveryCode()
             let head = try await server.head()
             let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
-                                               recoveryKey: next.key.publicKey, signedBy: code.key)
-            do { try await server.post(entry) } catch let refusal as AccountServer.Refusal where refusal.status == 400 { throw AccountError.wrongRecoveryCode }
+                                               recoveryKey: makeRecoveryCode(), signedBy: code.key)
+            do { try await deliver(entry) } catch let refusal as AccountServer.Refusal where refusal.status == 400 { throw AccountError.wrongRecoveryCode }
             let recovered = try AccountLog(account: account, entries: await server.entries(after: -1))
             guard recovered.entries.last == entry else { throw AccountError.untrustedList }
             if let old { try? await server.decline(old) }
             joining = nil
-            recoveryCode = next
-            try adopt(recovered)
+            adopt(recovered)
         } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
@@ -203,7 +222,7 @@ public final class AccountService {
         guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.untrustedList }
         guard log.continues(from: head, adding: record) else { throw AccountError.untrustedList }
         joining = nil
-        try adopt(log)
+        adopt(log)
     }
 
     // MARK: Another device is new
@@ -266,10 +285,23 @@ public final class AccountService {
     }
 
     public func newRecoveryCode() async {
-        let code = RecoveryCode()
-        if await manage({ try await self.change(.recovery, recoveryKey: code.key.publicKey, reason: "make a new recovery code") }) { recoveryCode = code }
+        let key = makeRecoveryCode()
+        save()
+        await manage { try await self.change(.recovery, recoveryKey: key, reason: "make a new recovery code") }
     }
-    public func recoveryCodeSaved() { recoveryCode = nil }
+    public func recoveryCodeSaved() {
+        recoveryCode = nil
+        unsavedCodes = []
+        save()
+    }
+
+    /// Returns its public key. The code is shown once the list says that it counts, however late we hear that.
+    private func makeRecoveryCode() -> Data {
+        let code = RecoveryCode(), key = code.key.publicKey
+        newCode = code
+        unsavedCodes.append(key)
+        return key
+    }
 
     public var isOnlyDevice: Bool { log?.devices.count == 1 }
 
@@ -295,30 +327,49 @@ public final class AccountService {
         } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
-    @discardableResult
-    private func manage(_ work: () async throws -> Void) async -> Bool {
+    private func manage(_ work: () async throws -> Void) async {
         problem = nil
-        do { try await work(); return true } catch { if !Self.isCancel(error) { problem = Self.text(error) }; return false }
+        do { try await work() } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
     private func change(_ action: AccountLog.Action, device: Data? = nil, deviceID: String? = nil, recoveryKey: Data? = nil, reason: String) async throws {
-        try adopt(await send(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: viewerKey, reason: reason))
+        let next = try await send(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: viewerKey, reason: reason)
+        // A look at the server in between may have brought even more.
+        if next.entries.count > log?.entries.count ?? 0 { adopt(next) }
     }
 
     /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new list.
     private func send(_ action: AccountLog.Action, device: Data? = nil, deviceID: String? = nil, recoveryKey: Data? = nil, signedBy key: any SigningKey, reason: String) async throws -> AccountLog {
         let era = era
-        var tries = 0
+        var tries = 0, sent: AccountEntry?
         while true {
             try await fetchEntries()
             guard var log, era == self.era else { throw AccountError.notOnAccount }
+            // It got there after all, and another change came on top.
+            if let sent, log.entries.contains(sent) { return log }
             let entry = try await log.entry(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: key, reason: reason)
             try log.append(entry)
             do {
-                try await authorized { try await server.post(entry) }
+                sent = entry
+                try await deliver(entry)
                 guard era == self.era else { throw CancellationError() }
                 return log
             } catch let refusal as AccountServer.Refusal where refusal.status == 409 && tries < 2 { tries += 1 }
+        }
+    }
+
+    /// Sends an entry until it is known what became of it: when only the answer got lost, it counts all the same.
+    private func deliver(_ entry: AccountEntry) async throws {
+        var mayBeThere = false
+        for wait in [0.5, 1, 2, nil] {
+            do { return try await authorized { try await server.post(entry) } } catch let refusal as AccountServer.Refusal where refusal.status == 409 && mayBeThere {
+                if try await server.head().previous == entry.hash { return }
+                throw refusal
+            } catch where AccountServer.isUnknown(error) {
+                guard let wait else { throw error }
+                mayBeThere = true
+                try await Task.sleep(for: .seconds(wait))
+            }
         }
     }
 
@@ -459,7 +510,7 @@ public final class AccountService {
         // Checked one by one. What was already verified is never replaced.
         for entry in new { try log.append(entry) }
         guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.notOnAccount }
-        try adopt(log)
+        adopt(log)
     }
 
     /// Runs a call again once with a fresh token.
@@ -488,14 +539,24 @@ public final class AccountService {
 
     // MARK: State
 
-    private func adopt(_ log: AccountLog) throws {
-        try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person)).writePrivately(to: file)
+    /// Believes a list. A removal must count at once, so this can't fail, even with a full disk.
+    private func adopt(_ log: AccountLog) {
         self.log = log
         account = log.account
         phase = .active
         problem = nil
+        if let newCode, newCode.key.publicKey == log.recoveryKey { recoveryCode = newCode; self.newCode = nil }
+        save()
         publish()
         connect()
+    }
+
+    private func save() {
+        needsRecoveryCode = recoveryCode == nil && log.map { unsavedCodes.contains($0.recoveryKey) } ?? false
+        guard let log else { return }
+        do {
+            try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes)).writePrivately(to: file)
+        } catch { problem = error.localizedDescription }
     }
 
     private func publish() {
@@ -518,6 +579,7 @@ public final class AccountService {
         server.use(nil)
         try? FileManager.default.removeItem(at: file)
         log = nil; account = nil; person = nil; joining = nil; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
+        newCode = nil; unsavedCodes = []; needsRecoveryCode = false
         phase = .signedOut
         publish()
     }
@@ -556,7 +618,7 @@ public final class AccountService {
 #if DEBUG
 /// For the apps' demo modes: every account screen, without a server.
 public extension AccountService {
-    enum Scene: String, CaseIterable { case signin, waiting, code, request, approve, recovery, devices }
+    enum Scene: String, CaseIterable { case signin, waiting, code, request, approve, recovery, unsaved, devices }
 
     static func pretend(_ scene: Scene, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform) throws -> AccountService {
         let service = try AccountService(server: URL(string: "http://127.0.0.1:9")!, file: .temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)/account.json"),
@@ -580,6 +642,7 @@ public extension AccountService {
         case .request: phase = .active; request = Request(id: "demo", platform: "ios")
         case .approve: phase = .active; request = Request(id: "demo", platform: "ios", name: "New iPhone", code: "402917")
         case .recovery: phase = .active; recoveryCode = RecoveryCode()
+        case .unsaved: phase = .active; needsRecoveryCode = true
         case .devices: phase = .active
         }
     }

@@ -271,9 +271,8 @@ fn make() -> Value {
                 },
                 0,
             ),
-            json!({ "later": { "a": [1, 2] } }),
+            json!({ "later": "é \\ \u{1} 🖥", "other": -7, "third": true }),
         );
-        let body = [b" \n", body.as_slice(), b"\n"].concat();
         let entry = mac.viewer.entry(body);
         log.append(entry).unwrap();
         for device in [&windows, &linux] {
@@ -697,7 +696,7 @@ fn make() -> Value {
         "remove without a device id",
         &two,
         mac.viewer
-            .entry(altered(remove_phone, json!({ "deviceId": null }))),
+            .entry(altered(remove_phone.clone(), json!({ "deviceId": null }))),
         Refusal::Malformed,
     );
     refuse(
@@ -717,6 +716,65 @@ fn make() -> Value {
         mac.viewer
             .entry(removed.write(&Change::Remove { device: phone.id() }, TIME)),
         Refusal::UnknownDevice,
+    );
+    // Readers disagree about all of these, so the form is checked before any reader sees them.
+    let with = |extra: &str| {
+        let body = String::from_utf8(remove_phone.clone()).unwrap();
+        mac.viewer
+            .entry(format!("{},{extra}}}", &body[..body.len() - 1]).into_bytes())
+    };
+    let deep = format!(r#""later":{}{}"#, "[".repeat(600), "]".repeat(600));
+    for (name, extra) in [
+        ("a list in a body", r#""later":[1]"#),
+        ("an object in a body", r#""later":{"a":1}"#),
+        ("a list 600 deep", deep.as_str()),
+        ("the same field twice", r#""deviceId":"""#),
+        ("an unknown field twice", r#""later":1,"later":2"#),
+        (
+            "a field name with a letter that looks like a K",
+            "\"recovery\u{212a}ey\":5",
+        ),
+        (
+            "a field name written with an escape",
+            r#""recover\u0079Key":5"#,
+        ),
+        ("half a character", r#""later":"\ud800""#),
+        ("a number with a fraction", r#""later":1.5"#),
+        ("a number with an exponent", r#""later":1e400"#),
+        ("a number of 19 digits", r#""later":1000000000000000000"#),
+        ("a space between fields", r#" "later":1"#),
+    ] {
+        refuse(name, &two, with(extra), Refusal::Malformed);
+    }
+    refuse(
+        "a line break after a body",
+        &two,
+        mac.viewer.entry([&remove_phone[..], b"\n"].concat()),
+        Refusal::Malformed,
+    );
+    refuse(
+        "bytes that aren't UTF-8",
+        &two,
+        mac.viewer.entry(
+            [
+                &remove_phone[..remove_phone.len() - 1],
+                b",\"later\":\"\xff\"}",
+            ]
+            .concat(),
+        ),
+        Refusal::Malformed,
+    );
+    refuse(
+        "a list in a record",
+        &two,
+        bad(json!({ "later": [1] })),
+        Refusal::Record,
+    );
+    refuse(
+        "a record with a field twice",
+        &two,
+        add_record(&[&phone.record[..phone.record.len() - 1], b",\"name\":\"\"}"].concat()),
+        Refusal::Record,
     );
     refuse(
         "a body that isn't JSON",

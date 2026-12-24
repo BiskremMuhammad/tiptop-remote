@@ -60,9 +60,16 @@ final class AccountServer: @unchecked Sendable {
         struct Body: Encodable { var deviceId: String; var nonce, signature: Data }
         return try await call("POST", "token", Body(deviceId: device, nonce: nonce, signature: signature), as: Token.self)
     }
+    /// The list comes in pages, until there is an empty one.
     func entries(after sequence: Int) async throws -> [AccountEntry] {
         struct Reply: Decodable { var entries: [AccountEntry] }
-        return try await call("GET", "entries?after=\(sequence)", as: Reply.self).entries
+        var all: [AccountEntry] = []
+        while true {
+            let page = try await call("GET", "entries?after=\(sequence + all.count)", as: Reply.self).entries
+            if page.isEmpty { return all }
+            all += page
+            guard all.count <= Self.mostEntries else { throw AccountError.server("tooLong") }
+        }
     }
     struct Head: Decodable { var sequence: Int; var previous: Data }
     func head() async throws -> Head { try await call("GET", "head", as: Head.self) }
@@ -94,6 +101,15 @@ final class AccountServer: @unchecked Sendable {
     // MARK: Plumbing
 
     struct Refusal: Error, Equatable { var status: Int; var code: String }
+    /// Nothing the server has to say is longer. A dishonest one could fill the memory otherwise.
+    private static let largestAnswer = 1 << 20
+    private static let mostEntries = 1100
+
+    /// Whether the server may have done what we asked although we never heard so.
+    static func isUnknown(_ error: Error) -> Bool {
+        if let refusal = error as? Refusal { return !(400..<500).contains(refusal.status) || refusal.status == 408 }
+        return error as? AccountError == .offline
+    }
     private struct Nothing: Codable {}
     private struct Failure: Decodable { var error: String }
 
@@ -115,8 +131,17 @@ final class AccountServer: @unchecked Sendable {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        var data = Data()
+        let response: URLResponse
+        do {
+            let bytes: URLSession.AsyncBytes
+            (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            for try await byte in bytes {
+                data.append(byte)
+                guard data.count <= Self.largestAnswer else { throw AccountError.server("tooLong") }
+            }
+        }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch is URLError { throw AccountError.offline }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

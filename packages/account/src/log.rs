@@ -1,4 +1,6 @@
-use crate::{Hash, Id, Key, Record, Signature, base64_bytes, is_key, sha256, verify};
+use crate::{
+    Hash, Id, Key, Record, Signature, base64_bytes, flat::is_flat, is_key, sha256, verify,
+};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_DEVICES: usize = 32;
@@ -213,6 +215,9 @@ impl AccountLog {
             serde_json::from_slice(&entry.body).map_err(|_| Refusal::Malformed)?;
         if version != 1 {
             return Err(Refusal::Version);
+        }
+        if !is_flat(&entry.body) {
+            return Err(Refusal::Malformed);
         }
         let body: Body = serde_json::from_slice(&entry.body).map_err(|_| Refusal::Malformed)?;
         if body.account != self.account.to_string() {

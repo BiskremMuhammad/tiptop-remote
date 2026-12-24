@@ -16,7 +16,7 @@ jobs:
       - name: Test, with a real account server
         run: |
           cargo build --locked -p tiptop-server
-          TIPTOP_HOST=127.0.0.1 TIPTOP_DATABASE="$RUNNER_TEMP/tiptop.db" TIPTOP_LISTEN=127.0.0.1:8080 target/debug/tiptop-server --test-provider &
+          TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_DATABASE="$RUNNER_TEMP/tiptop.db" TIPTOP_LISTEN=127.0.0.1:8080 target/debug/tiptop-server --test-provider &
           for i in $(seq 30); do curl -sf -X POST http://127.0.0.1:8080/v1/challenge && break; sleep 1; done
           TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --package-path packages/RemoteKit
       - name: Build the Mac app, unsigned
