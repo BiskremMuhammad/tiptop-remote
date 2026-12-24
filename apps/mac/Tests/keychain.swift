@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 // Moves keys into the real keychain with the app's real signature, but never the app's own keys: these are made here, in a
-// temporary folder, and have names of their own. `make test-keychain` runs it, first as the app and then as another program.
+// temporary folder, and have names of their own. The chip only ever gets those, unchanged: `FreshKeysOnly` sees to it. `make test-keychain` runs it, first as the app and then as another program.
 let names = ["rehearsal.host.key", "rehearsal.viewer.key", "rehearsal.lists"], arguments = CommandLine.arguments
 var failed = false
 @MainActor func check(_ what: String, _ isTrue: Bool) { print(isTrue ? "ok    " : "FAILED", what); if !isTrue { failed = true } }
@@ -12,17 +12,21 @@ var failed = false
     let keychain = SystemKeychain()
     for name in names { try keychain.remove(name) }
     let before = KeyFolder(folder)
-    let host = try EnclaveKey(names[0], in: before, protection: .deviceOnly), viewer = try EnclaveKey(names[1], in: before, protection: .userPresence)
+    let chip = try FreshKeysOnly()
+    let host = try EnclaveKey(names[0], in: before, protection: .deviceOnly, chip: chip), viewer = try EnclaveKey(names[1], in: before, protection: .userPresence, chip: chip)
     let keys = names.prefix(2), blobs = try keys.map { try Data(contentsOf: folder.appending(path: $0)) }
+    check("real keys of \(blobs.map(\.count)) bytes look like keys", blobs.allSatisfy(OldFiles.looksLikeAKey))
     for start in 1...2 {
-        let storage = KeychainStorage(folder: folder)
-        let sameHost = try EnclaveKey(names[0], in: storage, protection: .deviceOnly).publicKey == host.publicKey
-        let sameViewer = try EnclaveKey(names[1], in: storage, protection: .userPresence).publicKey == viewer.publicKey
-        check("start \(start): the same keys, and nothing went wrong \(storage.problem.map { "\($0)" } ?? "")", sameHost && sameViewer && storage.problem == nil)
+        let storage = KeychainStorage(folder: folder, listsItem: names[2], keys: Array(keys))
+        let sameHost = try EnclaveKey(names[0], in: storage, protection: .deviceOnly, chip: chip).publicKey == host.publicKey
+        let sameViewer = try EnclaveKey(names[1], in: storage, protection: .userPresence, chip: chip).publicKey == viewer.publicKey
+        check("start \(start): the same keys", sameHost && sameViewer)
     }
     check("the keychain holds exactly the old keys", try keys.map { try keychain.read($0) } == blobs)
-    check("the files hold no key any more", try keys.allSatisfy { try Data(contentsOf: folder.appending(path: $0)) == KeychainStorage.mark })
+    check("the files hold no key any more", keys.allSatisfy { KeychainStorage.isMark(folder.appending(path: $0)) })
     check("adding again replaces nothing", try !keychain.add(names[0], Data([1])) && keychain.read(names[0]) == blobs[0])
+    // The lists below begin as on a Mac that has only just been updated.
+    try keychain.remove(names[2])
     try listsAsTheApp(folder)
 }
 

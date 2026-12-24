@@ -13,6 +13,8 @@ version:
 	echo "Version $$v"
 
 test:
+	@! grep -rnE "SecureEnclaveChip|SecureEnclave\." packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
+		|| { echo "Tests only reach the real chip through FreshKeysOnly. Damaged key data in it has crashed a whole Mac."; exit 1; }
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 
 # Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
