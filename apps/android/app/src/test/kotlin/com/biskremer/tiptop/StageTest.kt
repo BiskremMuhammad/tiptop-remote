@@ -10,6 +10,7 @@ import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
 import com.biskremer.tiptop.ui.besideKeyboard
 import com.biskremer.tiptop.ui.canTap
+import com.biskremer.tiptop.ui.scrollFor
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -77,6 +78,14 @@ class StageTest {
         assertTrue(canTap(isPhone = true, renaming = false, keyboard = 0f) && canTap(isPhone = false, renaming = false, keyboard = 0f))
         assertTrue(!canTap(isPhone = true, renaming = true, keyboard = 336f) && !canTap(isPhone = false, renaming = true, keyboard = 0f))
         assertTrue("The keyboard was put away with Back", canTap(isPhone = true, renaming = true, keyboard = 0f))
+    }
+
+    @Test fun `the chosen shape can be seen when the looks open`() {
+        for (room in listOf(120, 200, 354)) for (row in 0..3) {
+            val scrolled = scrollFor(row, rows = 4, most = 354 - room, room = room)
+            assertTrue("row $row in $room", row * 89.5f >= scrolled - 1 && row * 89.5f + 85.5f <= scrolled + room + 1)
+        }
+        assertEquals("All of them have room", 0, scrollFor(3, rows = 4, most = 0, room = 354))
     }
 
     @Test fun `it stays above the PIN`() = every { what, phone, all ->

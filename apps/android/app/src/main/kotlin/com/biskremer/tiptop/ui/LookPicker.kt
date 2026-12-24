@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,11 +34,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.ViewerService
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** So many shapes fit side by side. */
 internal const val ONE_ROW = 5
 /** What the switch for the wallpaper takes. */
 internal const val SWITCH_ROW = 53f
+
+/** How far to scroll so that this row is in the middle, or as near to it as it goes. `most`: how far one can scroll. */
+internal fun scrollFor(row: Int, rows: Int, most: Int, room: Int) = ((row + 0.5f) * (most + room) / rows - room / 2f).roundToInt().coerceIn(0, most)
 
 /** One that was never opened has no wallpaper here, and the engine keeps no switch for it. */
 internal fun hasSwitch(device: ViewerService.Device?, wallpapers: RealWallpapers) = wallpapers.hasSwitches && device?.isPaired == true
@@ -67,7 +74,13 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
         }
         val shapes = look.kind.shapes.toList()
         val columns = if (shapes.size <= ONE_ROW) shapes.size else if (isNarrow) 3 else 6
-        Column(Modifier.padding(top = 11.dp).weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
+        val scroll = rememberScrollState()
+        // The chosen one is there to see when the page opens, also while that still grows. Whoever scrolls ends this.
+        LaunchedEffect(look.kind) {
+            val row = shapes.indexOfFirst { it.first == look.shape } / columns
+            withTimeoutOrNull(1000) { snapshotFlow { scroll.maxValue to scroll.viewportSize }.collect { (most, room) -> if (most != Int.MAX_VALUE) scroll.scrollTo(scrollFor(row, (shapes.size + columns - 1) / columns, most, room)) } }
+        }
+        Column(Modifier.padding(top = 11.dp).weight(1f, fill = false).verticalScroll(scroll), Arrangement.spacedBy(4.dp)) {
             for (row in shapes.chunked(columns)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
                 for ((id, name) in row) {
                     val one = look.copy(shape = id)
