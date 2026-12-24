@@ -442,6 +442,7 @@ impl Inner {
                 added: now(),
                 device_key: None,
                 look: device.record.look.clone(),
+                system: DevicePlatform::from(device.record.platform).system(),
                 from_account: true,
             });
         let devices = others().map(|device| Peer {
@@ -450,6 +451,7 @@ impl Inner {
             added: now(),
             device_key: Some(device.record.device_key.into()),
             look: None,
+            system: None,
             from_account: true,
         });
         // Both, even if the first can't be saved.

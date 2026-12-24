@@ -151,6 +151,7 @@ async fn main() {
             key,
             name: "Rust".into(),
             look: Some("desktop".into()),
+            system: HostSystem::here(),
             devices: peers.clone(),
             pin: pin.clone(),
             prompts: owner.clone(),

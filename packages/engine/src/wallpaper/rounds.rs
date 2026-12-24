@@ -205,7 +205,13 @@ impl Inner {
         let host = hosts.iter().find(|host| host.id() == id);
         let host = host.ok_or(Error::HostChanged)?;
         let stream = self.ways.reach(id).await?;
-        self.visitor.visit(stream, &host.key, have).await
+        let news = self.visitor.visit(stream, &host.key, have).await;
+        // It may have said which system it runs, even if there is no news about the wallpaper.
+        let now = self.hosts.peer(&host.key);
+        if now.is_some_and(|now| now.system != host.system) {
+            self.ways.changed();
+        }
+        news
     }
 }
 

@@ -79,6 +79,7 @@ impl Studio {
             key: self.key.clone(),
             name: "Studio".into(),
             look: None,
+            system: None,
             devices: self.devices.clone(),
             pin: self.pin.clone(),
             // Says yes to everything.
@@ -329,6 +330,7 @@ async fn the_viewer_takes_no_wallpaper_while_opening() {
                 signature: studio.key.signature(&proof::host(&channel)),
                 look: None,
                 wallpaper: Some(true),
+                system: None,
             };
             channel
                 .sender
@@ -722,6 +724,7 @@ async fn visited(says: Vec<(MessageType, Vec<u8>)>, have: Vec<u8>) -> Result<Wal
             signature: key.signature(&proof::host(&channel)),
             look: None,
             wallpaper: Some(true),
+            system: None,
         };
         channel
             .sender
@@ -744,6 +747,7 @@ fn visitor(key: &SoftwareKey, device_key: &Arc<SoftwareKey>) -> WallpaperVisitor
     WallpaperVisitor {
         viewer_key: key.public(),
         device_key: device_key.clone(),
+        hosts: no_devices(),
         timeout: Duration::from_secs(5),
     }
 }
@@ -761,6 +765,43 @@ impl Studio {
         assert!(ended.is_err(), "IT WAS OPENED");
         news
     }
+}
+
+/// The only thing about the computer that a visit changes.
+#[tokio::test]
+async fn a_visit_notes_the_system() {
+    let studio = Studio::new();
+    let hosts = no_devices();
+    let known = hosts.trust(&studio.key.public(), "Studio".into(), None, None);
+    let known = known.unwrap();
+    let me = || WallpaperVisitor {
+        hosts: hosts.clone(),
+        ..visitor(&studio.phone, &studio.phone_device)
+    };
+    let with = |system| Peer {
+        system,
+        ..known.clone()
+    };
+    for system in [Some(HostSystem::Windows), None, Some(HostSystem::Linux)] {
+        let mut host = studio.host();
+        (host.name, host.look, host.system) = ("New".into(), Some("tower-cube".into()), system);
+        let news = studio.visit_as(host, me(), None).await;
+        assert!(matches!(news, Ok(WallpaperNews::Picture(_))));
+        assert_eq!(hosts.all(), [with(system)]);
+    }
+    // Also when it answers no visits.
+    let mut older = studio.host();
+    (older.visits, older.system) = (None, Some(HostSystem::Mac));
+    let news = studio.visit_as(older, me(), None).await;
+    assert_eq!(news, Ok(WallpaperNews::NotOffered));
+    assert_eq!(hosts.all(), [with(Some(HostSystem::Mac))]);
+    // But not before it has proved who it is.
+    let mut fake = studio.host();
+    fake.key = Arc::new(FakeKey(studio.key.public(), |_| Ok(vec![1; 64])));
+    fake.system = Some(HostSystem::Windows);
+    let news = studio.visit_as(fake, me(), None).await;
+    assert_eq!(news, Err(Error::HostNotGenuine));
+    assert_eq!(hosts.all(), [with(Some(HostSystem::Mac))]);
 }
 
 #[tokio::test]
@@ -949,6 +990,7 @@ impl WallpaperWays for Ways {
                 signature: host.key.sign(message, SignReason::Unattended).await?,
                 look: None,
                 wallpaper: Some(true),
+                system: None,
             };
             channel.sender.send_json(MessageType::HostAuth, &auth)?;
             loop {
@@ -977,7 +1019,10 @@ impl Phone {
         let hosts = Arc::new(PeerStore::hosts(files.clone()).unwrap());
         let host = hosts.trust(&studio.key.public(), "Studio".into(), None, None);
         let id = host.unwrap().id();
-        let visitor = visitor(&studio.phone, &studio.phone_device);
+        let visitor = WallpaperVisitor {
+            hosts: hosts.clone(),
+            ..visitor(&studio.phone, &studio.phone_device)
+        };
         let ways = Arc::new(Ways {
             studio: Arc::new(studio),
             is_stuck,

@@ -14,7 +14,7 @@ use crate::{
         Accepted, DenialReason, Denied, HostAuth, MessageType, PairConfirm, PairRequest,
         PinChallenge, PinProof, PinRequest, PinWrong, Unlock,
     },
-    peers::{Peer, PeerStore, device_name},
+    peers::{HostSystem, Peer, PeerStore, device_name},
     pin::{PinRecord, PinStore, Verdict},
     wallpaper::WallpaperVisits,
 };
@@ -48,6 +48,8 @@ pub struct HostAuthenticator {
     pub key: Arc<dyn SigningKey>,
     pub name: String,
     pub look: Option<String>,
+    /// So that others can draw it with the right bar. Normally [`HostSystem::here`].
+    pub system: Option<HostSystem>,
     pub devices: Arc<PeerStore>,
     pub pin: Arc<PinStore>,
     pub prompts: Arc<dyn HostPrompts>,
@@ -85,6 +87,7 @@ impl HostAuthenticator {
             signature,
             look: self.look.clone(),
             wallpaper: self.visits.as_ref().map(|_| true),
+            system: self.system,
         };
         channel.sender.send_json(MessageType::HostAuth, &auth)?;
 

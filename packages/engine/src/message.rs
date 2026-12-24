@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{b64, pin::PinRecord};
+use crate::{b64, peers::HostSystem, pin::PinRecord};
 
 macro_rules! message_types {
     ($($name:ident = $value:literal),+ $(,)?) => {
@@ -40,6 +40,7 @@ message_types! {
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint. `wallpaper`: it answers visits.
+/// `system`: also only for drawing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostAuth {
     pub name: String,
@@ -51,6 +52,12 @@ pub struct HostAuth {
     pub look: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wallpaper: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "HostSystem::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub system: Option<HostSystem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

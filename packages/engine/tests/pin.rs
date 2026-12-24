@@ -92,6 +92,7 @@ impl Pair {
             key: self.host_key.clone(),
             name: "Air".into(),
             look: None,
+            system: None,
             devices: self.devices.clone(),
             pin: host.clone(),
             prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
@@ -440,6 +441,7 @@ async fn a_fake_computer_cannot_plant_a_pin() {
             signature,
             look: None,
             wallpaper: None,
+            system: None,
         };
         channel
             .sender
@@ -486,6 +488,7 @@ async fn a_device_removed_while_it_types_stays_out() {
         key: pair.host_key.clone(),
         name: "Air".into(),
         look: None,
+        system: None,
         devices: pair.devices.clone(),
         pin: pin.clone(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),

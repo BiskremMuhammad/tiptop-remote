@@ -359,6 +359,7 @@ impl Tiptop {
         let visitor = WallpaperVisitor {
             viewer_key: self.key.public_key()?,
             device_key: self.device_key.clone(),
+            hosts: self.hosts.clone(),
             timeout: WallpaperVisitor::LONGEST,
         };
         let ways = Arc::new(Ways {

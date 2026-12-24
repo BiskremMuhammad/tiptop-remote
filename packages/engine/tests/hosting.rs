@@ -94,6 +94,8 @@ impl Computer {
             self.hosting.answer(&code, PairingAnswer::Allow);
         };
         let (session, ()) = tokio::join!(self.is_open(viewer), allow);
+        let known = viewer.hosts.peer(&session.as_ref().unwrap().host.key);
+        assert_eq!(known.unwrap().system, HostSystem::here());
         session.unwrap()
     }
 }

@@ -13,6 +13,7 @@ use crate::{
         DenialReason, Denied, HostAuth, MessageType, WallpaperAck, WallpaperAnswer,
         WallpaperRequest,
     },
+    peers::PeerStore,
 };
 
 /// How a visit ended.
@@ -69,6 +70,8 @@ pub struct WallpaperVisitor {
     /// Only the public one.
     pub viewer_key: Vec<u8>,
     pub device_key: Arc<dyn SigningKey>,
+    /// A visit notes there which system the computer runs, and nothing else.
+    pub hosts: Arc<PeerStore>,
     /// Normally [`WallpaperVisitor::LONGEST`].
     pub timeout: Duration,
 }
@@ -76,7 +79,8 @@ pub struct WallpaperVisitor {
 impl WallpaperVisitor {
     pub const LONGEST: Duration = super::visits::LONGEST;
 
-    /// `host`: the key stored for that computer. `have` came from this same computer. Changes nothing that is stored about it.
+    /// `host`: the key stored for that computer. `have` came from this same computer. Of what is stored about
+    /// it, only its system changes.
     /// Dropping the future ends the visit at once.
     pub async fn visit<S>(
         &self,
@@ -113,6 +117,7 @@ impl WallpaperVisitor {
         if host.key != expected {
             return Err(Error::HostChanged);
         }
+        self.hosts.note_system(&host.key, host.system);
         if host.wallpaper != Some(true) {
             return Ok(WallpaperNews::NotOffered);
         }

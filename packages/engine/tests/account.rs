@@ -250,6 +250,12 @@ impl Machine {
             added: 0,
             device_key: None,
             look: None,
+            system: match self.platform {
+                DevicePlatform::Mac => Some(HostSystem::Mac),
+                DevicePlatform::Windows => Some(HostSystem::Windows),
+                DevicePlatform::Linux => Some(HostSystem::Linux),
+                DevicePlatform::Ios | DevicePlatform::Android => None,
+            },
             from_account: true,
         }
     }
@@ -381,6 +387,7 @@ fn host(machine: &Machine) -> HostAuthenticator {
         key: machine.device_key.clone(),
         name: machine.name.clone(),
         look: None,
+        system: None,
         devices: machine.trusted.clone(),
         pin: no_pin(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
