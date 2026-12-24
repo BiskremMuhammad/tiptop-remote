@@ -42,6 +42,8 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // So that a class with something of Android in it can be made in a test on this computer.
+    testOptions { unitTests.isReturnDefaultValues = true }
     // The Mac app's pictures of computers, straight from where they are.
     sourceSets["main"].assets.directories += repository.resolve("apps/mac/Resources/Devices").path
     lint {
@@ -49,6 +51,8 @@ android {
         abortOnError = true
         // New versions are taken on purpose, not because one came out. And there are no fragments here.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "InvalidFragmentVersionForActivityResult")
+        // The lock's icon is drawn for each size. Everything else is made smaller from one.
+        disable += setOf("IconDensities", "IconMissingDensityFolder")
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }

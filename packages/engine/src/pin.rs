@@ -97,9 +97,13 @@ fn stretch(pin: &str, salt: &[u8], rounds: i64) -> Result<Zeroizing<[u8; 32]>, E
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Verdict {
     Right,
-    Wrong { left: u32 },
+    Wrong {
+        left: u32,
+    },
+    /// No PIN, or too many wrong ones.
     Locked,
 }
 
@@ -183,8 +187,32 @@ impl PinStore {
         })
     }
 
-    /// A biometric unlock clears the wrong tries.
-    pub(crate) fn forgive(&self) -> Result<(), Error> {
+    /// Whether this is the owner's PIN, for the lock of the app on a phone. No computer has to be near. Each try counts on
+    /// disk before it is checked, like one from another device, and whatever goes wrong is a no. Slow.
+    /// Only for a phone, which nobody can open from another device. A desktop would need a count of its own for this: here
+    /// wrong tries at its own lock would also use up the PIN for opening it.
+    pub fn is_the_pin(&self, pin: &str) -> Verdict {
+        let Some(record) = self.record().filter(|_| !self.is_locked()) else {
+            return Verdict::Locked;
+        };
+        // Fresh bytes that never leave this function: the proof is good for nothing else.
+        let mut message = b"tiptop app lock v1".to_vec();
+        let mut fresh = [0; 32];
+        let checked = getrandom::fill(&mut fresh)
+            .map_err(|error| Error::Platform {
+                why: error.to_string(),
+            })
+            .and_then(|()| {
+                message.extend(fresh);
+                self.check(&record.proof(pin, &message)?, &message)
+            });
+        checked.unwrap_or_else(|_| Verdict::Wrong {
+            left: Self::MAX_TRIES.saturating_sub(self.lock().failures),
+        })
+    }
+
+    /// The biometric or the device's own passcode clears the wrong tries. Only call it right after one of them.
+    pub fn forgive(&self) -> Result<(), Error> {
         if self.lock().failures == 0 {
             return Ok(());
         }

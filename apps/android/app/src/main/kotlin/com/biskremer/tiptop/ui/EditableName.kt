@@ -28,6 +28,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -84,13 +85,16 @@ private fun Field(name: String, size: TextUnit, isBig: Boolean, placeholder: Str
         close()
     }
     val last by rememberUpdatedState(::finish)
-    BackHandler { over[0] = true; close() }
+    // The first Back only puts the keyboard away. This is the next one, and it keeps the name too.
+    BackHandler { finish() }
+    val shape = RoundedCornerShape(if (isBig) 12.dp else 8.dp)
     BasicTextField(
         typed, { typed = if (it.text.length <= 100) it else typed },
         Modifier.widthIn(max = if (isBig) 360.dp else 240.dp).fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder }
             // Tapping somewhere else keeps what was typed.
             .onFocusChanged { if (it.isFocused) hadFocus = true else if (hadFocus) finish() }
-            .background(Theme.colors.fill, RoundedCornerShape(if (isBig) 12.dp else 8.dp)).padding(horizontal = 10.dp, vertical = if (isBig) 5.dp else 4.dp),
+            // With the keyboard on a small phone the big one lies on the computer.
+            .background(if (isBig) Theme.colors.base else Color.Transparent, shape).background(Theme.colors.fill, shape).padding(horizontal = 10.dp, vertical = if (isBig) 5.dp else 4.dp),
         textStyle = TextStyle(Theme.colors.text, size, if (isBig) FontWeight.SemiBold else FontWeight.Medium, textAlign = align), cursorBrush = SolidColor(Theme.colors.accent), singleLine = true,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { finish() },
         decorationBox = { field ->
