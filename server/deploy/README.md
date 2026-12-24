@@ -8,7 +8,7 @@ Going back changes the program, not the database: apps may have written to it si
 
 **Backups.** Every night at 03:40 into `/opt/tiptop/backups`, and one before each update. None gets older than two weeks: we promise that to people who delete their account. A container that runs only for this makes the copy, so it also works while the server crashes, and the server can't reach any copy. Root checks each one before keeping it. If no copy can be made before an update, for example because the database is damaged, its files are kept as they are, in `before-update-as-is`, and the update goes on. All of it is on the same disk, so it doesn't help if the machine is lost, and nobody is told when a night's copy fails.
 
-**Limits.** 512 MB of memory, one processor. The relay passes on at most 100 GB a day for everyone, 25 GB for one account, and 20 megabits per second each way.
+**Limits.** 512 MB of memory, one processor. The relay passes on at most 100 GB a day for everyone and 25 GB for one person, and 20 megabits per second each way for one account. An account has at most four relays at once, everyone together 300. Until the public launch, `server.env` says that nobody new gets an account.
 
 ## By hand, as root on the machine
 
