@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: chip-guard profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -12,9 +12,12 @@ version:
 	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
 
-test:
-	@! grep -rnE "SecureEnclaveChip|SecureEnclave\." packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
+# Before anything that runs tests, in GitHub's checks too.
+chip-guard:
+	@! grep -rn "SecureEnclave" packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
 		|| { echo "Tests only reach the real chip through FreshKeysOnly. Damaged key data in it has crashed a whole Mac."; exit 1; }
+
+test: chip-guard
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 
 # Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
@@ -31,7 +34,7 @@ server:
 		$(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT_IDS=$(GOOGLE_APPLE)$(comma)$(GOOGLE_WEB)$(comma)$(GOOGLE_DESKTOP) TIPTOP_APPLE_CLIENT_IDS=com.biskremer.tiptop TIPTOP_DATABASE=$(CACHE)/google-server.db cargo run -p tiptop-server,TIPTOP_DATABASE=$(CACHE)/dev-server.db cargo run -p tiptop-server -- --test-provider)
 
 # The app's account code against a real server, on this Mac only.
-test-accounts:
+test-accounts: chip-guard
 	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
 	@rm -f $(CACHE)/test-server.db*; \
 	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
@@ -57,7 +60,7 @@ mac: profile
 	$(call check-signature,$(APP))
 
 # Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
-test-keychain: mac
+test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
 
 # Checks that the iPhone and iPad app builds, unsigned. To run it, open apps/ios/Tiptop.xcodeproj.
