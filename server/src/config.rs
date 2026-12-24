@@ -138,16 +138,10 @@ impl Config {
         if !services_id.is_empty() {
             config.apple_web = Some(ProviderConfig::apple(vec![services_id.into()]));
         }
-        config.android_fingerprints = list("TIPTOP_ANDROID_FINGERPRINTS");
-        if !config
-            .android_fingerprints
-            .iter()
-            .all(|text| is_fingerprint(text))
-        {
-            return Err(
-                "TIPTOP_ANDROID_FINGERPRINTS are SHA-256 fingerprints, such as 14:6D:E9:..., 32 pairs each.".into(),
-            );
-        }
+        config.android_fingerprints = (list("TIPTOP_ANDROID_FINGERPRINTS").iter())
+            .map(|text| fingerprint(text))
+            .collect::<Option<_>>()
+            .ok_or("TIPTOP_ANDROID_FINGERPRINTS are SHA-256 fingerprints, such as 14:6D:E9:..., 32 pairs each.")?;
         if test_provider && (config.behind_proxy || !config.sign_in_providers().is_empty()) {
             return Err(
                 "The test provider lets anyone sign in as anyone. Never run it behind a proxy or together with Google or Apple."
@@ -180,13 +174,18 @@ pub fn database() -> PathBuf {
     env::var_os("TIPTOP_DATABASE").map_or_else(|| "tiptop.db".into(), PathBuf::from)
 }
 
-/// The way Android and Google write one: 32 pairs in capitals with colons in between.
-fn is_fingerprint(text: &str) -> bool {
-    let pairs: Vec<&str> = text.split(':').collect();
-    let is_pair = |pair: &&str| {
-        pair.len() == 2 && (pair.bytes()).all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
+/// Written the way Android and Google want one: 32 pairs in capitals with colons in between. `keytool` prints that, `apksigner` small letters without colons.
+fn fingerprint(text: &str) -> Option<String> {
+    let text = text.to_ascii_uppercase();
+    let pairs: Vec<&str> = if text.contains(':') {
+        text.split(':').collect()
+    } else {
+        (text.as_bytes().chunks(2))
+            .map(|pair| std::str::from_utf8(pair).ok())
+            .collect::<Option<_>>()?
     };
-    pairs.len() == 32 && pairs.iter().all(is_pair)
+    let is_pair = |pair: &&str| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit());
+    (pairs.len() == 32 && pairs.iter().all(is_pair)).then(|| pairs.join(":"))
 }
 
 fn list(name: &str) -> Vec<String> {
@@ -214,17 +213,23 @@ mod tests {
     #[test]
     fn a_fingerprint_has_32_pairs() {
         let right = ["AB"; 32].join(":");
-        assert!(is_fingerprint(&right));
+        let bare = right.replace(':', "");
+        for same in [&right, &right.to_lowercase(), &bare, &bare.to_lowercase()] {
+            assert_eq!(fingerprint(same).as_ref(), Some(&right), "{same}");
+        }
         for wrong in [
             "",
             "AB",
-            &right.to_lowercase(),
             &right[3..],
+            &bare[1..],
+            &bare[2..],
+            &format!("{bare}AB"),
+            &format!("é{}", &bare[2..]),
+            &format!("aé{}", &bare[3..]),
             &format!("{right}:AB"),
-            &right.replace(':', ""),
             &right.replacen("AB", "+A", 1),
         ] {
-            assert!(!is_fingerprint(wrong), "{wrong}");
+            assert_eq!(fingerprint(wrong), None, "{wrong}");
         }
     }
 }
