@@ -394,6 +394,30 @@ mod tests {
         assert!(end.is_err() && start.elapsed() > PATIENCE);
     }
 
+    /// Windows' decoder used to hold one in four back until the next picture came. A still screen has no next one.
+    #[test]
+    fn the_first_picture_shows_at_once() {
+        start_media().unwrap();
+        let gpu = Arc::new(Gpu::new(None).unwrap());
+        let size = (1280, 720);
+        let screen = gpu
+            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)
+            .unwrap();
+        let pool = Arc::default();
+        let mut encoder = ScreenEncoder::new(gpu.clone(), H264);
+        let [first, second] = [true, false].map(|fresh| {
+            let picture = copy(&gpu, &screen, &pool).unwrap();
+            sent(&encoder.encode(&picture, fresh).unwrap())
+        });
+        for attempt in 0..60 {
+            let mut decoder = Decoder::new(&gpu, H264, size).unwrap();
+            for (name, data) in [("first", &first), ("second", &second)] {
+                let shown = decoder.decode(&gpu, data).unwrap().is_some();
+                assert!(shown, "the {name} picture of decoder {attempt} was held");
+            }
+        }
+    }
+
     /// Screen to encoder to decoder to screen, with whatever this machine has.
     fn round_trip(codec: &'static str) {
         let gpu = Arc::new(Gpu::new(None).unwrap());

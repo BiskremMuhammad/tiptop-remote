@@ -74,8 +74,12 @@ pub struct Decoded {
     pub size: (u32, u32),
 }
 
+/// "The picture before this is complete", in H.264.
+const DELIMITER: [u8; 6] = [0, 0, 0, 1, 9, 0xF0];
+
 pub struct Decoder {
     transform: IMFTransform,
+    is_h264: bool,
     /// What it decodes into. Set once it says how big.
     output: Option<Output>,
     time: i64,
@@ -142,6 +146,7 @@ impl Decoder {
             transform.SetInputType(0, &input, 0)?;
             let mut decoder = Self {
                 transform,
+                is_h264: format == MFVideoFormat_H264,
                 output: None,
                 time: 0,
             };
@@ -182,6 +187,28 @@ impl Decoder {
     /// `None`: it needs more before it can show something.
     pub fn decode(&mut self, gpu: &Gpu, data: &[u8]) -> Result<Option<Decoded>> {
         unsafe {
+            self.feed(data)?;
+            let mut newest = self.newest()?;
+            if newest.is_none() && self.is_h264 {
+                // Where it works on the processor, it sometimes waits for the next picture before it lets go of this one.
+                // On a still screen there is no next one.
+                self.feed(&DELIMITER)?;
+                newest = self.newest()?;
+            }
+            let Some(sample) = newest else {
+                return Ok(None);
+            };
+            let output = self.output.as_mut().expect("chosen when it started");
+            output.keep(gpu, &sample)?;
+            Ok(output.planes.as_ref().map(|planes| Decoded {
+                planes: planes.views.clone(),
+                size: output.size,
+            }))
+        }
+    }
+
+    unsafe fn feed(&mut self, data: &[u8]) -> Result<()> {
+        unsafe {
             let buffer = MFCreateMemoryBuffer(data.len() as u32)?;
             let mut place = std::ptr::null_mut();
             buffer.Lock(&mut place, None, None)?;
@@ -193,28 +220,22 @@ impl Decoder {
             // Pictures are shown as they come. The decoder only wants the times to grow.
             sample.SetSampleTime(self.time)?;
             self.time += 166_667;
-            self.transform.ProcessInput(0, &sample, 0)?;
+            self.transform.ProcessInput(0, &sample, 0)
+        }
+    }
 
-            let mut newest = None;
-            loop {
-                match self.take() {
-                    Ok(sample) => newest = Some(sample),
-                    Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
-                    Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
-                        self.choose_output()?
-                    }
-                    Err(error) => return Err(error),
+    /// The last picture that is ready.
+    unsafe fn newest(&mut self) -> Result<Option<IMFSample>> {
+        let mut newest = None;
+        loop {
+            match unsafe { self.take() } {
+                Ok(sample) => newest = Some(sample),
+                Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(newest),
+                Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    self.choose_output()?
                 }
+                Err(error) => return Err(error),
             }
-            let Some(sample) = newest else {
-                return Ok(None);
-            };
-            let output = self.output.as_mut().expect("chosen when it started");
-            output.keep(gpu, &sample)?;
-            Ok(output.planes.as_ref().map(|planes| Decoded {
-                planes: planes.views.clone(),
-                size: output.size,
-            }))
         }
     }
 
