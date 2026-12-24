@@ -151,7 +151,9 @@ final class OldFiles {
         case .none: throw OldFileError.cutOff
         // Not for a Tiptop that was only closed: then the Mac is still running, so the key did it no harm.
         case .works: if last.boot != mac.boot { throw OldFileError.cutOff }
-        case .locked: if last.times >= Self.lockedLimit { throw OldFileError.unclear }
+        case .locked:
+            if last.boot != mac.boot { throw OldFileError.cutOff }
+            if last.times >= Self.lockedLimit { throw OldFileError.unclear }
         case .unusable: throw OldFileError.unusable
         case .unclear: throw OldFileError.unclear
         }
@@ -219,8 +221,18 @@ final class OldFiles {
     private func finishStartingOver() throws -> [String: Data] {
         for name in keys { try keychain.remove(name) }
         for name in keys + ListName.all.flatMap({ [$0, $0 + ".2"] }) + [Self.note] { try? FileManager.default.removeItem(at: file(name)) }
-        try keychain.replace(listsItem, JSONEncoder().encode([String: Data]()))
-        return [:]
+        // A mark that can't be deleted says nothing about the new Mac, until that has a key of its own.
+        let stuck = Dictionary(uniqueKeysWithValues: keys.filter { KeychainStorage.isMark(file($0)) }.map { (Self.stuck($0), Data([1])) })
+        try keychain.replace(listsItem, JSONEncoder().encode(stuck))
+        return stuck
+    }
+    private static func stuck(_ name: String) -> String { name + " stuck mark" }
+
+    func isStuckMark(_ name: String) throws -> Bool { try settle()[Self.stuck(name)] != nil }
+    /// The new Mac has this key now, so its mark counts again.
+    func markCounts(_ name: String) throws {
+        var kept = try settle()
+        if kept.removeValue(forKey: Self.stuck(name)) != nil { try keychain.replace(listsItem, JSONEncoder().encode(kept)) }
     }
 }
 

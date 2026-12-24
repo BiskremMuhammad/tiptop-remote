@@ -208,6 +208,18 @@ final class PretendKeychain: Keychain {
         #expect(attempts == 2 && clock.waits.count == 1 && clock.sleepers == 0)
     }
 
+    /// During an update the old copy may still be quitting.
+    @Test @MainActor func itStartsOnceTheOtherCopyIsGone() async throws {
+        let clock = PretendClock()
+        var isOpenTwice = true
+        let starting = Starting<Int>(sleep: clock.sleep) { if isOpenTwice { throw ListError.openTwice }; return 1 }
+        await clock.isWaiting()
+        #expect(clock.waits == [.seconds(2)])
+        isOpenTwice = false
+        await clock.ring()
+        #expect(try starting.result.get() == 1 && clock.sleepers == 0)
+    }
+
     /// Lost keys, and everything else that isn't the keychain failing.
     @Test @MainActor func lostKeysAreNotTriedAgain() async {
         let clock = PretendClock()

@@ -9,7 +9,10 @@ public protocol Lists: Sendable {
     /// `takesAway`: somebody is trusted no longer. That has to hold after a restart even when the new list can't be saved.
     func write(_ name: String, _ data: Data, takesAway: Bool) throws
     func remove(_ name: String) throws
+    /// Something taken away isn't saved yet.
+    var isUnsaved: Bool { get }
 }
+extension Lists { public var isUnsaved: Bool { false } }
 
 public enum ListError: LocalizedError, Equatable {
     case refused, openTwice
@@ -99,7 +102,6 @@ public final class GuardedLists: Lists, @unchecked Sendable {
         }
     }
 
-    /// Something taken away isn't saved yet.
     public var isUnsaved: Bool { lock.withLock { !unsaved.isEmpty } }
 
     /// Also ends the trying, in one step with the look, so that a change that fails right now starts it again.

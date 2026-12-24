@@ -204,6 +204,27 @@ import Testing
         #expect(try names(start(), ListName.hosts) == [])
     }
 
+    /// Otherwise the waiting sign-out could be saved after the new sign-in, and take it away.
+    @Test @MainActor func nobodySignsInWhileASignOutIsWaiting() async throws {
+        defer { cleanUp() }
+        let lists = try inUse(), clock = PretendClock()
+        // Nobody listens there, so a sign-in that does begin fails at once.
+        let account = try #require(try AccountService(server: URL(string: "http://127.0.0.1:9")!, lists: lists, viewerKey: SoftwareKey(), deviceKey: SoftwareKey(), name: "Mac", platform: .mac, look: nil))
+        let provider = AccountService.Provider(id: "test") { _ in throw IdentityError.cancelled }
+        lists.keepTrying(sleep: clock.sleep) { _ in }
+        try lists.write(ListName.account, Data("an account".utf8), takesAway: false)
+        keychain.refusesToReplace = true
+        account.cancelJoining()
+        await clock.isWaiting()
+        await account.signIn(provider)
+        #expect(account.phase == .signedOut && account.problem == ListError.notYet.localizedDescription)
+        keychain.refusesToReplace = false
+        await clock.ring()
+        await account.signIn(provider)
+        #expect(account.problem != nil && account.problem != ListError.notYet.localizedDescription)
+        #expect(try start().read(ListName.account) == nil)
+    }
+
     /// A newer change that is saved replaces the waiting one, which must not come back over it.
     @Test @MainActor func aWaitingRemovalNeverUndoesANewerChange() async throws {
         defer { cleanUp() }

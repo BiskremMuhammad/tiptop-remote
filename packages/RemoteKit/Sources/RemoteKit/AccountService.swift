@@ -131,6 +131,8 @@ public final class AccountService {
 
     public func signIn(_ provider: Provider) async {
         guard phase == .signedOut else { return }
+        // A sign-out that is still waiting could be saved later, and take the new sign-in away.
+        guard !lists.isUnsaved else { problem = ListError.notYet.localizedDescription; return }
         phase = .working
         problem = nil
         do {

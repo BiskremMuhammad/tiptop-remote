@@ -116,12 +116,14 @@ public final class KeychainStorage: KeyStorage {
         let isOld = try old.settle()[name] != nil
         if let kept = try keychain.read(name) {
             try old.isKept(kept, name)
+            try old.markCounts(name)
             leaveMark(name)
             return kept
         }
         // Never make a new key for a Mac that had one. Its owner has to know.
-        if !isOld, Self.isMark(folder.appending(path: name)) { throw IdentityError.keysLost }
+        if !isOld, Self.isMark(folder.appending(path: name)), try !old.isStuckMark(name) { throw IdentityError.keysLost }
         let key = try old.move(name, check: check) ?? keychain.keep(make(), name)
+        try old.markCounts(name)
         leaveMark(name)
         return key
     }

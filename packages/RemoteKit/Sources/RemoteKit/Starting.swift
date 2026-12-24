@@ -2,7 +2,7 @@
 import AppKit
 import Observation
 
-/// Starts the app, and when the keychain fails tries again by itself, because maybe nobody is at the Mac to do it.
+/// Starts the app, and when the keychain fails or another copy still runs tries again by itself, because maybe nobody is at the Mac to do it.
 /// Every other failure waits for a person: a refused list or a lost key doesn't get better with time.
 ///
 /// Each attempt is the whole start from its beginning, and runs to its end before the next one can begin.
@@ -23,7 +23,7 @@ public final class Starting<App> {
         for (center, name) in [(mac, NSWorkspace.didWakeNotification), (mac, NSWorkspace.sessionDidBecomeActiveNotification), (all, Notification.Name("com.apple.screenIsUnlocked"))] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.keychainMayWork() } }
         }
-        waitIfKeychainFailed()
+        waitIfItMayPass()
     }
 
     /// For the button. `other` is a different way to start, for this one attempt only: the timer always starts the normal way.
@@ -34,16 +34,21 @@ public final class Starting<App> {
         isTrying = true
         result = Result(catching: other ?? start)
         isTrying = false
-        waitIfKeychainFailed()
+        waitIfItMayPass()
     }
 
     /// The Mac woke up or was unlocked.
-    func keychainMayWork() { if keychainFailed { tryAgain() } }
+    func keychainMayWork() { if mayPass { tryAgain() } }
 
-    private var keychainFailed: Bool { if case .failure(IdentityError.keychain) = result { true } else { false } }
+    private var mayPass: Bool {
+        switch result {
+        case .failure(IdentityError.keychain), .failure(ListError.openTwice): true
+        default: false
+        }
+    }
 
-    private func waitIfKeychainFailed() {
-        guard keychainFailed else { return }
+    private func waitIfItMayPass() {
+        guard mayPass else { return }
         let wait = Duration.seconds(waits.first ?? 60)
         timer = Task { [weak self, sleep] in
             try? await sleep(wait)

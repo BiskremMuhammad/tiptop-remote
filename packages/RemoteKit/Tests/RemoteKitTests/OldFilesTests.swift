@@ -191,7 +191,7 @@ final class PretendMac { var boot = "first", isLocked = false }
         #expect(isSame(try starting.result.get(), before))
     }
 
-    /// The system says unlocked but the chip says locked: the timer hands the key over three times at most, also across restarts.
+    /// The system says unlocked but the chip says locked: the timer hands the key over three times at most.
     @Test @MainActor func aChipThatKeepsSayingLockedIsNotAskedForever() async throws {
         defer { cleanUp() }
         let before = try oldMac(), clock = PretendClock(), blob = try Data(contentsOf: file(KeyName.host))
@@ -199,12 +199,25 @@ final class PretendMac { var boot = "first", isLocked = false }
         func handedOver() -> Int { chip.given.filter { $0 == blob }.count }
         let already = handedOver()
         #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try start() }
-        mac.boot = "second"
         let starting = Starting(sleep: clock.sleep) { try start() }
         for _ in 1...5 { for _ in 1...50 { await Task.yield() }; await clock.ring() }
         #expect(handedOver() - already == OldFiles.lockedLimit && clock.sleepers == 0)
         #expect(throws: OldFileError.unclear) { try starting.result.get() }
         chip.answers = nil
+        #expect(isSame(try start(onceMore: true), before))
+    }
+
+    /// The Mac may have gone down a moment after that answer, because of the key.
+    @Test func afterLockedAndARestartAPersonIsAsked() throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        chip.answers = PretendChip.locked
+        #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try start() }
+        chip.answers = nil
+        mac.boot = "second"
+        let given = chip.given.count
+        for _ in 1...2 { #expect(throws: OldFileError.cutOff) { try start() } }
+        #expect(chip.given.count == given)
         #expect(isSame(try start(onceMore: true), before))
     }
 
@@ -282,13 +295,13 @@ final class PretendMac { var boot = "first", isLocked = false }
     /// Cut off after each step, or with files that can't be deleted, every start goes on until this is a new Mac. Also its first key goes, which had already moved.
     @Test(arguments: [false, true]) func settingUpAgainMakesANewMacWhereverItIsCutOff(isBlocked: Bool) throws {
         defer { release(); cleanUp() }
-        for steps in 0...8 {
+        for steps in 0...12 {
             release(); cleanUp(); keychain.items = [:]
             let before = try oldMac(), foreign = try PretendChip().newSigningKey(.userPresence)
             try replace(KeyName.viewer, foreign)
             #expect(throws: OldFileError.unusable) { try start(wasHosting: true) }
             #expect(keychain.items[KeyName.host] != nil)
-            if isBlocked { try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file(ListName.devices).path) }
+            if isBlocked { for name in blocked { try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file(name).path) } }
             keychain.stepsLeft = steps
             let direct = try? start(newKeys: true, wasHosting: true)
             keychain.stepsLeft = .max
@@ -301,9 +314,14 @@ final class PretendMac { var boot = "first", isLocked = false }
             #expect(now.host != before.host && now.viewer != before.viewer && now.pin == nil && now.devices.isEmpty && !now.isHosting, "after \(steps) steps")
             let again = try start(holds: true)
             #expect(isSame(again, now))
+            // From here on the mark counts again: a lost key is never quietly replaced.
+            keychain.items[KeyName.host] = nil
+            #expect(throws: IdentityError.keysLost) { try start() }
         }
     }
-    func release() { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file(ListName.devices).path) }
+    /// A list, and the mark of the key that had moved.
+    let blocked = [ListName.devices, KeyName.host]
+    func release() { for name in blocked { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file(name).path) } }
 
     /// The marks are folders. Setting up the lists again leaves them and the keys alone, and so does asking to forget old files on a Mac in use.
     @Test func aMacInUseKeepsItsKeys() throws {
