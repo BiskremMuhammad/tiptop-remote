@@ -103,12 +103,14 @@ import Testing
 
     @Test func anAnswerWithoutEndIsCutOff() async throws {
         let listener = try NWListener(using: .tcp, on: .any), chunk = Data(repeating: 0x20, count: 1 << 20)
-        let sent = OSAllocatedUnfairLock(initialState: 0)
+        let sent = OSAllocatedUnfairLock(initialState: 0), hungUp = OSAllocatedUnfairLock(initialState: false)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
                 @Sendable func more() {
-                    connection.send(content: chunk, completion: .contentProcessed { error in if error == nil { sent.withLock { $0 += 1 }; more() } })
+                    connection.send(content: chunk, completion: .contentProcessed { error in
+                        if error == nil { sent.withLock { $0 += 1 }; more() } else { hungUp.withLock { $0 = true } }
+                    })
                 }
                 connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n".utf8), completion: .contentProcessed { _ in more() })
             }
@@ -118,11 +120,11 @@ import Testing
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         let api = try #require(AccountServer(url: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!))
         await #expect(throws: AccountError.server("tooLong")) { try await api.joins() }
-        try await Task.sleep(for: .milliseconds(300))
-        let first = sent.withLock { $0 }
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(sent.withLock { $0 } == first, "It hung up")
-        print("megabytes taken before hanging up: \(first)")
+        // What was on its way still arrives, so the end shows when nothing more can be sent.
+        await until { hungUp.withLock { $0 } }
+        let megabytes = sent.withLock { $0 }
+        #expect(hungUp.withLock { $0 } && megabytes < 64, "It hung up")
+        print("megabytes taken before hanging up: \(megabytes)")
     }
 
     @Test func aRemovalCountsEvenWhenItCantBeSaved() throws {
