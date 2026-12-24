@@ -175,6 +175,7 @@ final class PretendKeychain: Keychain {
             if wait == 15 { keychain.refusesToRead = false }
             await clock.ring()
         }
+        await until { attempts == 4 }
         #expect(try starting.result.get() == ["Phone"] && attempts == 4)
         #expect(try files() == before && keychain.items == kept && clock.waits.count == 3)
     }
@@ -202,6 +203,7 @@ final class PretendKeychain: Keychain {
         await clock.isWaiting()
         keychain.refusesToRead = false
         await clock.ring()
+        await until { attempts == 2 }
         #expect(throws: ListError.refused) { try starting.result.get() }
         starting.keychainMayWork()
         for _ in 1...20 { await Task.yield() }
@@ -217,6 +219,7 @@ final class PretendKeychain: Keychain {
         #expect(clock.waits == [.seconds(2)])
         isOpenTwice = false
         await clock.ring()
+        await until { (try? starting.result.get()) != nil }
         #expect(try starting.result.get() == 1 && clock.sleepers == 0)
     }
 
@@ -259,6 +262,7 @@ final class PretendKeychain: Keychain {
         starting.tryAgain { startedOver += 1; throw IdentityError.keychain(errSecInteractionNotAllowed) }
         await clock.isWaiting()
         await clock.ring()
+        await until { normal == 2 }
         #expect(startedOver == 1 && normal == 2)
         #expect(throws: ListError.refused) { try starting.result.get() }
     }
@@ -281,8 +285,15 @@ final class PretendKeychain: Keychain {
     private func wake(_ id: Int) { asleep.removeValue(forKey: id)?.resume() }
 
     /// Until exactly the newest wait is left.
-    func isWaiting() async { for _ in 1...1000 where asleep.count != 1 || asleep[waits.count] == nil { await Task.yield() } }
+    func isWaiting() async { await until { asleep.count == 1 && asleep[waits.count] != nil } }
     func ringWithoutWaiting() { for id in asleep.keys { wake(id) } }
+    /// What it wakes may need longer than this. A test that needs the result waits for it with `until`.
     func ring() async { ringWithoutWaiting(); for _ in 1...20 { await Task.yield() } }
+}
+
+/// Waits for something that will come, however slow the machine is. After ten seconds the check that follows says what is missing.
+@MainActor func until(_ what: () -> Bool) async {
+    let end = ContinuousClock.now + .seconds(10)
+    while !what(), .now < end { try? await Task.sleep(for: .milliseconds(1)) }
 }
 #endif
