@@ -519,7 +519,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         let host = try End(h, isHost: true).listen()
         let viewer = try End(v, isHost: false)
         let file = try temporaryFolder().appending(path: "big.bin")
-        try noise(9_000_000).write(to: file)
+        try noise(20_000_000).write(to: file)
         let times = Times()
         viewer.reader = Task {
             while let (type, payload) = try? await v.receive() {
