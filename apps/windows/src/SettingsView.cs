@@ -138,7 +138,7 @@ sealed partial class SettingsView : UserControl
     /// With an account, its devices are listed there and nobody needs a pairing code.
     UIElement ThisPcPage(HostModel host, Peer[] devices)
     {
-        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in";
+        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in", wallpaper = "Share my wallpaper";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
         toggle = Ui.Switch(title, host.IsOn, async on =>
         {
@@ -150,7 +150,8 @@ sealed partial class SettingsView : UserControl
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
         if (!host.IsOn) return Ui.Panel("", main);
         var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
-            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })));
+            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })),
+            Ui.Row(wallpaper, "With my own devices", Ui.Switch(wallpaper, model.Settings.ShareWallpaper, host.ShareWallpaper)));
         var hasAccount = model.Account?.IsActive == true;
         if (hasAccount && devices.Length == 0) return rows;
         var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();

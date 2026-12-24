@@ -23,6 +23,7 @@ mod keyboard;
 mod keys;
 mod scancodes;
 mod screen;
+mod wallpaper;
 
 use std::{
     path::Path,

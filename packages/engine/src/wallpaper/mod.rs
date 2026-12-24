@@ -4,12 +4,15 @@
 //! It travels on a visit: a connection of its own that carries this and nothing else, and never becomes an opened one.
 
 mod jpeg;
+#[cfg(any(test, all(windows, feature = "uniffi")))]
+pub(crate) mod layout;
 mod rounds;
 mod store;
 mod visitor;
 mod visits;
 
 pub use jpeg::{Pixels, PlainJpeg};
+#[cfg(feature = "uniffi")]
 pub(crate) use rounds::now;
 pub use rounds::{Busy, WallpaperRounds, WallpaperWays};
 pub use store::{KeptWallpaper, WallpaperStore};

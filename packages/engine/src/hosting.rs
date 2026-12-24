@@ -207,6 +207,11 @@ impl Hosting {
         self.0.visits.show(file);
     }
 
+    /// For whoever keeps it up to date from a thread of its own.
+    pub fn visits(&self) -> Arc<WallpaperVisits> {
+        self.0.visits.clone()
+    }
+
     pub fn state(&self) -> HostingState {
         let state = self.0.lock();
         HostingState {
