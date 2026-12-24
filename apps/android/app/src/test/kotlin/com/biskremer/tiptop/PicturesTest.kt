@@ -3,12 +3,16 @@ package com.biskremer.tiptop
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.engine.HostSystem
+import com.biskremer.tiptop.engine.InternalException
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
+import com.biskremer.tiptop.ui.litOrDark
+import com.biskremer.tiptop.ui.unlessItBreaks
 import java.lang.reflect.Proxy
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
@@ -18,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +86,14 @@ class PicturesTest {
     @Test fun `it is the same wallpaper only when it is the same file`() {
         assertTrue(before == before.copy() && before.hashCode() == before.copy().hashCode())
         assertTrue(before != after && before != before.copy(system = HostSystem.LINUX))
+    }
+
+    @Test fun `a wallpaper that breaks the engine leaves a dark screen`() {
+        assertEquals("lit", litOrDark("wallpaper") { if (it == null) "dark" else "lit" })
+        assertEquals("dark", litOrDark("wallpaper") { if (it == null) "dark" else throw InternalException("panicked") })
+        assertNull(litOrDark<String, String>("wallpaper") { throw InternalException("panicked") })
+        assertNull(unlessItBreaks<String> { throw InternalException("panicked") })
+        assertThrows(CancellationException::class.java) { litOrDark<String, String>("wallpaper") { throw CancellationException("gone") } }
     }
 
     @Test fun `the first steps are loaded again for another wallpaper`() = runBlocking {

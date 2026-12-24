@@ -42,6 +42,7 @@ import com.biskremer.tiptop.engine.openScreenPicture
 import com.biskremer.tiptop.engine.screenPictureOf
 import java.io.IOException
 import java.nio.ByteBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,15 @@ data class Lit(val wallpaper: ByteArray?, val system: HostSystem) {
     override fun hashCode() = System.identityHashCode(wallpaper) * 31 + system.hashCode()
 }
 
+/** Null when the engine fails. It keeps the wallpaper, so the app would otherwise end at every start. */
+internal inline fun <T> unlessItBreaks(work: () -> T): T? = try { work() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+
+/** Without the wallpaper when it can't be drawn with it, and null when even that fails. */
+internal inline fun <W : Any, P : Any> litOrDark(wallpaper: W?, draw: (W?) -> P): P? {
+    for (one in listOf(wallpaper, null).distinct()) unlessItBreaks { draw(one) }?.let { return it }
+    return null
+}
+
 /**
  * Loads the rendered pictures, which Gradle takes from the Mac app. With nothing `lit` the screens in them are dark.
  * The engine draws what is on the screens, never on the main thread.
@@ -75,7 +85,7 @@ class DeviceArt(context: Context) {
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
     /** By their file, or by the name of ours. */
     private val wallpapers = object : LruCache<Any, ScreenPicture>(3) {
-        override fun create(key: Any) = if (key is ByteArray) openScreenPicture(key) else read(key as String, ::screenPictureOf)
+        override fun create(key: Any) = if (key is ByteArray) unlessItBreaks { openScreenPicture(key) } else read(key as String, ::screenPictureOf)
     }
     private val bars = object : LruCache<String, BarPicture>(4) { override fun create(key: String) = read(key, ::barPictureOf) }
 
@@ -109,14 +119,14 @@ class DeviceArt(context: Context) {
         val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true } ?: return null
         val wallpaper = lit?.let { wallpapers[it.wallpaper ?: OURS] }
         val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars["bar-${lit.system.name.lowercase()}-$it.webp"] } }
-        val pixels = lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, wallpaper, over)
-        picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+        val pixels = litOrDark(wallpaper) { lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, it, over) }
+        if (pixels != null) picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
         return (picture.copy(Bitmap.Config.HARDWARE, false)?.also { picture.recycle() } ?: picture).asImageBitmap()
     }
 
     /** For the engine: with the colours as they are, not dimmed by the opacity. */
     private fun <T> read(name: String, make: (UInt, UInt, ByteArray) -> T?): T? =
-        decode(name) { inPreferredConfig = Bitmap.Config.ARGB_8888; inPremultiplied = false }?.let { make(it.width.toUInt(), it.height.toUInt(), it.bytes()) }
+        decode(name) { inPreferredConfig = Bitmap.Config.ARGB_8888; inPremultiplied = false }?.let { unlessItBreaks { make(it.width.toUInt(), it.height.toUInt(), it.bytes()) } }
 
     private fun decode(name: String, options: BitmapFactory.Options.() -> Unit): Bitmap? = try {
         assets.open(name).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply(options)) }
