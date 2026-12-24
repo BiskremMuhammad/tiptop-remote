@@ -53,6 +53,34 @@ final class TiptopUITests: XCTestCase {
         XCTAssertFalse(screen.exists)
     }
 
+    /// Two devices, one account: a computer that signs in later shows up here by itself. Needs a development server in
+    /// TEST_RUNNER_TIPTOP_SERVER, and a computer named Studio that signs in to it once this phone has.
+    func testAccount() throws {
+        guard let server = ProcessInfo.processInfo.environment["TIPTOP_SERVER"] else { throw XCTSkip("needs TIPTOP_SERVER") }
+        let phone = ["TIPTOP_COPY": UUID().uuidString, "TIPTOP_SERVER": server]
+        start(phone)
+        press("Sign in")
+        press("Continue with a test account")
+        XCTAssert(app.buttons["I saved it"].waitForExistence(timeout: 30))
+        picture("saved")
+        press("I saved it")
+        XCTAssert(app.buttons["Yes, it’s me"].waitForExistence(timeout: 120))
+        picture("request")
+        press("Yes, it’s me")
+        XCTAssert(app.buttons["Approve"].waitForExistence(timeout: 30))
+        picture("codes")
+        press("Approve")
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 60))
+        XCTAssert(app.staticTexts["Studio"].exists)
+        picture("found")
+        app.terminate()
+        start(phone)
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30), "Still there after a restart")
+        press("Settings")
+        XCTAssert(app.staticTexts["Signed in"].waitForExistence(timeout: 20))
+        picture("list")
+    }
+
     private func openTestComputer() throws {
         guard let port = ProcessInfo.processInfo.environment["TIPTOP_HOST"] else { throw XCTSkip("needs TIPTOP_HOST") }
         start(["TIPTOP_DEMO": "1", "TIPTOP_HOST": port])
