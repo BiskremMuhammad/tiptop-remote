@@ -1,0 +1,49 @@
+import CryptoKit
+import Foundation
+import Security
+
+// Moves keys into the real keychain with the app's real signature, but never the app's own keys: these are made here, in a
+// temporary folder, and have names of their own. `make test-keychain` runs it, first as the app and then as another program.
+let names = ["rehearsal.host.key", "rehearsal.viewer.key"], arguments = CommandLine.arguments
+var failed = false
+@MainActor func check(_ what: String, _ isTrue: Bool) { print(isTrue ? "ok    " : "FAILED", what); if !isTrue { failed = true } }
+
+@MainActor func asTheApp(_ folder: URL) throws {
+    let keychain = SystemKeychain()
+    for name in names { try keychain.remove(name) }
+    let before = KeyFolder(folder)
+    let host = try EnclaveKey(names[0], in: before, protection: .deviceOnly), viewer = try EnclaveKey(names[1], in: before, protection: .userPresence)
+    let blobs = try names.map { try Data(contentsOf: folder.appending(path: $0)) }
+    for start in 1...2 {
+        let storage = KeychainStorage(folder: folder)
+        let sameHost = try EnclaveKey(names[0], in: storage, protection: .deviceOnly).publicKey == host.publicKey
+        let sameViewer = try EnclaveKey(names[1], in: storage, protection: .userPresence).publicKey == viewer.publicKey
+        check("start \(start): the same keys, and nothing went wrong \(storage.problem.map { "\($0)" } ?? "")", sameHost && sameViewer && storage.problem == nil)
+    }
+    check("the keychain holds exactly the old keys", try names.map { try keychain.read($0) } == blobs)
+    check("the files hold no key any more", try names.allSatisfy { try Data(contentsOf: folder.appending(path: $0)) == KeychainStorage.mark })
+    check("adding again replaces nothing", try !keychain.add(names[0], Data([1])) && keychain.read(names[0]) == blobs[0])
+}
+
+/// Asks the keychain directly, because SystemKeychain gives up by itself in a program without the app's signature.
+@MainActor func asAnotherProgram(_ group: String) {
+    for name in names {
+        for named in [true, false] {
+            var question: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecUseDataProtectionKeychain: true, kSecAttrAccount: name, kSecReturnData: true]
+            if named { question[kSecAttrAccessGroup] = group }
+            var answer: CFTypeRef?
+            let status = SecItemCopyMatching(question as CFDictionary, &answer)
+            check("another program gets nothing (\(status))", status != errSecSuccess && answer == nil)
+        }
+    }
+}
+
+switch arguments[1] {
+case "app": do { try asTheApp(URL(filePath: arguments[2])) } catch { check("\(error)", false) }
+case "other": asAnotherProgram(arguments[2])
+case "clean":
+    for name in names { do { try SystemKeychain().remove(name) } catch { check("cleaning up: \(error)", false) } }
+    try? FileManager.default.removeItem(at: URL(filePath: arguments[2]))
+default: failed = true
+}
+exit(failed ? 1 : 0)
