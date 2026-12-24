@@ -129,7 +129,7 @@ static class Ui
     }
 
     /// A few things to do, right under what you clicked.
-    public static void Menu(FrameworkElement under, params (string Name, Action Act, bool IsAlert)[] actions)
+    public static void Menu(FrameworkElement under, (string Name, Action Act, bool IsAlert)[] actions, bool atEnd = false)
     {
         var look = new Style(typeof(FlyoutPresenter));
         foreach (var (what, value) in ((DependencyProperty, object)[])
@@ -138,7 +138,7 @@ static class Ui
             (Control.PaddingProperty, new Thickness(6)), (FrameworkElement.MinWidthProperty, 160.0),
         ]) look.Setters.Add(new Setter(what, value));
         var list = new StackPanel();
-        var menu = new Flyout { Content = list, FlyoutPresenterStyle = look, Placement = FlyoutPlacementMode.Bottom };
+        var menu = new Flyout { Content = list, FlyoutPresenterStyle = look, Placement = atEnd ? FlyoutPlacementMode.BottomEdgeAlignedRight : FlyoutPlacementMode.Bottom };
         Action? chosen = null;
         foreach (var (name, act, isAlert) in actions)
         {
@@ -158,7 +158,7 @@ static class Ui
     {
         var box = new TextBox
         {
-            PlaceholderText = placeholder, FontSize = size, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Height = height, MinHeight = 0,
+            PlaceholderText = placeholder, FontSize = size, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, SelectionHighlightColor = Theme.Selection, Height = height, MinHeight = 0,
             Padding = new Thickness(12, Math.Max(0, (height - size * 1.34) / 2), 12, 0), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(Math.Min(14, height / 3)),
         }.Named(name);
         foreach (var key in (string[])["TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused"]) box.Resources[key] = Theme.Fill;

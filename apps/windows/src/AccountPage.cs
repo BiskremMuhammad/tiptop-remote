@@ -42,16 +42,18 @@ sealed class AccountPage(AccountModel account, Viewer viewer, MainWindow window,
         var camera = new Border
         {
             Width = 30, Height = 30, CornerRadius = new CornerRadius(15), Background = Theme.Button, BorderBrush = Theme.Base, BorderThickness = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = Ui.Glyph("\uE722", 12, Theme.ButtonText),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = Ui.Glyph("\uE722", 12, Theme.ButtonText), IsHitTestVisible = false,
         };
         Button? photo = null;
-        photo = Ui.Bare(new Grid { Children = { Avatar(state.Photo, state.Name, 88), camera } }, () =>
+        photo = Ui.Bare(Avatar(state.Photo, state.Name, 88), () =>
         {
             if (state.Photo == null) Choose();
-            else Ui.Menu(photo!, ("Choose a photo…", Choose, false), ("Remove photo", async () => await account.SetPhoto(null), true));
-        }, 44).Named("Your photo").With(across: HorizontalAlignment.Center);
+            else Ui.Menu(photo!, [("Choose a photo…", Choose, false), ("Remove photo", async () => await account.SetPhoto(null), true)]);
+        }, 44).Named("Your photo");
+        // On top of the button, whose round shape would cut it off.
+        var both = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Children = { photo, camera } };
         var name = new NameField(state.Name ?? "", "Change your name", 24, async typed => await account.SetName(typed), closed, "Add your name").With(new Thickness(0, 10, 0, 0));
-        return Ui.Column(2, photo, name, state.Person == null ? null : Ui.Text(state.Person, 13, Theme.Soft));
+        return Ui.Column(2, both, name, state.Person == null ? null : Ui.Text(state.Person, 13, Theme.Soft));
     }
 
     async void Choose()
@@ -122,8 +124,8 @@ sealed class AccountPage(AccountModel account, Viewer viewer, MainWindow window,
         Button? more = null;
         more = Ui.Bare(Ui.Glyph("\uE712", 15), () =>
         {
-            if (device.IsThis) Ui.Menu(more!, ("Rename", name.Edit, false));
-            else Ui.Menu(more!, ("Rename", name.Edit, false), ("Remove…", AskRemove, true));
+            if (device.IsThis) Ui.Menu(more!, [("Rename", name.Edit, false)], atEnd: true);
+            else Ui.Menu(more!, [("Rename", name.Edit, false), ("Remove…", AskRemove, true)], atEnd: true);
         }, 16).Named($"More for {device.Name}");
         (more.Width, more.Height, more.VerticalAlignment) = (32, 32, VerticalAlignment.Center);
 

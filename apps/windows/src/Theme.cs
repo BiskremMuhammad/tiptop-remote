@@ -12,7 +12,7 @@ namespace Tiptop;
 static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
-        ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+        ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0xA4583A)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     static readonly UISettings system = new();
 

@@ -43,6 +43,9 @@ sealed partial class NameField : Grid
         var own = box = Ui.Field(placeholder, placeholder, size, IsBig ? 44 : 32);
         (own.Text, own.MaxLength, own.Width, own.FontWeight) = (name, 100, IsBig ? 360 : 260, IsBig ? FontWeights.SemiBold : FontWeights.Medium);
         own.TextAlignment = IsBig ? TextAlignment.Center : TextAlignment.Left;
+        // A little higher than the name, and nothing around it moves.
+        var extra = (own.Height - size * 1.33) / 2;
+        own.Margin = new Thickness(0, -extra, 0, -extra);
         // Its menus would take the focus, which ends the typing.
         (own.ContextFlyout, own.SelectionFlyout) = (null, null);
         own.Loaded += (_, _) => { own.Focus(FocusState.Programmatic); own.SelectAll(); };
