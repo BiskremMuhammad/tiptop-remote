@@ -158,8 +158,14 @@ private struct HomeView: View {
             if let device {
                 Text(device.name).font(.system(size: 28, weight: .semibold)).lineLimit(1)
                 Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft).padding(.top, 3).padding(.bottom, 18)
-                Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
-                    .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                if !device.isPaired, let account, account.phase != .active {
+                    // Signing in on both is the easy way. Pairing stays for whoever wants no account.
+                    Button("Sign in", action: signIn).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
+                    Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4)
+                } else {
+                    Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
+                        .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                }
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))
                 Text(emptyHelp).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 460).padding(.top, 3).padding(.bottom, 18)

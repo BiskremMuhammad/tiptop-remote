@@ -168,8 +168,14 @@ struct HomeView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
                 .padding(.bottom, 20)
-                Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
-                    .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                if !device.isPaired, let account, account.phase != .active {
+                    // Signing in on both is the easy way. Pairing stays for whoever wants no account.
+                    Button("Sign in", action: signIn).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
+                    Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4)
+                } else {
+                    Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
+                        .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
+                }
                 HStack(spacing: 8) {
                     ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
                 }
