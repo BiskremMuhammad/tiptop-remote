@@ -20,6 +20,8 @@ pub enum Rule {
     Device,
     /// Changes to the list, per device on it.
     Entry,
+    /// Changes to the name, picture and device names, per device.
+    Profile,
     /// Changes to the list from devices that aren't on it, per address. Each one costs a check of the whole log.
     Outsider,
     /// Devices that sign in to an account for the first time, per account and address.
@@ -38,6 +40,7 @@ impl Rule {
             Rule::SignIn => (90, Duration::from_millis(700)),
             Rule::Device => (300, Duration::from_millis(50)),
             Rule::Entry => (60, Duration::from_secs(60)),
+            Rule::Profile => (60, Duration::from_secs(10)),
             Rule::Outsider => (30, Duration::from_secs(10)),
             Rule::Newcomer => (6, Duration::from_secs(120)),
             Rule::Join => (20, Duration::from_secs(30)),

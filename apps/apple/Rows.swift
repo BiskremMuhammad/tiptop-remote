@@ -5,6 +5,19 @@ import SwiftUI
 
 struct Line: View { var body: some View { Theme.line.frame(height: 1) } }
 
+/// Settings that belong together.
+struct Panel<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String = "", @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !title.isEmpty { Text(title).font(.system(size: Theme.small, weight: .medium)).foregroundStyle(Theme.soft).padding(.leading, 18).accessibilityAddTraits(.isHeader) }
+            VStack(spacing: 0) { content }.padding(.horizontal, 18).background(Theme.panel, in: .rect(cornerRadius: 18)).overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.line) }
+        }
+    }
+}
+
 /// A few words side by side; one is chosen.
 struct Choice<Value: Hashable>: View {
     let options: [(Value, String)]
@@ -15,27 +28,12 @@ struct Choice<Value: Hashable>: View {
             ForEach(options, id: \.0) { value, name in
                 Button { chosen = value } label: {
                     Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(height: Theme.choiceHeight)
-                        .background(value == chosen ? Theme.panel : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
+                        .background(value == chosen ? Theme.raised : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : [])
             }
         }
         .padding(3).background(Theme.fill, in: .rect(cornerRadius: 13)).fixedSize()
-    }
-}
-
-struct SmallRow: View {
-    let text: String, note: String, button: String?
-    let action: () -> Void
-    init(_ text: String, _ note: String = "", _ button: String?, _ action: @escaping () -> Void) { self.text = text; self.note = note; self.button = button; self.action = action }
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(text).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).lineLimit(1)
-            Spacer()
-            Text(note).font(.system(size: Theme.small - 1)).foregroundStyle(Theme.soft).lineLimit(1).padding(.trailing, button == nil ? 10 : 0)
-            if let button { Button(button, action: action).buttonStyle(LinkButton()) }
-        }
-        .frame(minHeight: Theme.rowHeight).padding(.leading, 14)
     }
 }
 
@@ -52,7 +50,7 @@ struct Row<Control: View>: View {
             Spacer(minLength: 0)
             control
         }
-        .frame(minHeight: 64)
+        .padding(.vertical, 10).frame(minHeight: note.isEmpty ? 54 : 66)
     }
 }
 

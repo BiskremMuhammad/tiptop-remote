@@ -54,4 +54,4 @@ Run it with the server's `TIPTOP_DATABASE`. It is safe while the server runs; co
 
 Restore by putting the copy in place of `TIPTOP_DATABASE` with the server stopped. Use the newest one: devices remember every change they have seen, and a device that saw one the copy doesn't have can't change the list any more.
 
-The file holds public keys, device names and each person's id at Apple or Google. It holds no private keys, no email addresses and no usable tokens.
+The file holds public keys, device names, each person's id at Apple or Google, and the name and picture they chose. It holds no private keys, no email addresses and no usable tokens.

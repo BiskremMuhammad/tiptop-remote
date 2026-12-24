@@ -99,6 +99,16 @@ Recovering needs a sign-in **and** the code. It removes every other device and m
 
 A new code counts as soon as its entry is saved, even when the answer never comes back. So the app keeps a code in memory until the list says which one counts, shows it then, and remembers the public key of a code that nobody said they saved, to offer a new one.
 
+## Name, picture and device names
+
+One small JSON document for the account, the same on all its devices: `name` (at most 48 Unicode scalars), `photo` (a JPEG, at most 64 KiB) and `devices` (device id to the name the owner gave it, at most 48 scalars). At most 128 KiB in all. A device that isn't in `devices` goes by the name in its record.
+
+It is **for showing only**. It isn't signed, so the server could change it, and nothing may depend on it: read it as hostile, clean every name like a device name, and where it matters which device is meant, such as before removing one, show the name in its record too.
+
+Each change makes a new `version`. To change something, make the change on top of the newest one and send all of it. On `409` another device was quicker: get that one and make the change again. A version may go down when the server was restored from a copy, so take whichever the server has.
+
+An account without one gets its first from the sign-in: the name, and Google's picture made small again on the device.
+
 ## Server
 
 HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in (only `401 signIn` as the answer to `POST /token` means that this device is no longer on the account; any other refusal, such as one from a proxy, must not make it forget anything), `400` a request that breaks a rule, `403` not in this `state`, `409` something else came first, `429` too many tries. `400 nonce` means an old or used challenge: get a new one. A reply with nothing to say is `{}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
@@ -112,6 +122,8 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | `GET /head` | anyone signed in | `sequence` of the next entry and `previous`, the hash of the last. Enough to sign `recover` without reading the list |
 | `POST /entries` | active, or anyone signed in for `start` and `recover` | one entry. The server checks it by the same rules; the error is the `reason` in the vectors. `409` when it isn't the next one. After a lost answer send the same entry again: on `409`, it was saved if `previous` of `GET /head` is its hash |
 | `GET /devices` | active | `devices`: `id`, `online`, `hosting`, and `lastSeen` (milliseconds since 1970) unless it is signed out |
+| `GET /profile?have=n` | active | `version` (0 when there is none), and `body` unless that is `n` |
+| `PUT /profile` | active | `version`, the next one, and `body`. `409` when it isn't the next one |
 | `POST /joins` | pending | `commit`. Returns `id`. Replaces the device's last one |
 | `GET /joins` | active: all. pending: its own | `joins`: `id`, `commit`, `platform`, and once they exist `answer` (`nonce`, `head`, `by`), `reveal` (`nonce`, `device`), `declined` |
 | `POST /joins/{id}/answer` | active | `nonce`, `head`. `409` if already answered |
@@ -123,7 +135,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 
 A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. The server stores only its hash. Removing a device ends its tokens and connections.
 
-**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Said while the device waits to be added, it counts from the moment it is. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
+**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices" | "profile"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Said while the device waits to be added, it counts from the moment it is. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
 
 **Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. `/relay?to=` is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
 
@@ -131,6 +143,6 @@ Both WebSockets are pinged, and end when nothing comes back.
 
 Limits are counted per device, and per address for sign-ins and for devices that aren't on the list. Never per account: whoever only has the owner's Google or Apple account, or a removed device, could use up what the owner needs to remove a device. At most 16 devices per account can wait to be added; the one unseen for longest makes room, and one address brings six at once, then one every two minutes. The server hangs up on someone who doesn't read its answer for 30 seconds. Apps stop reading an answer after 1 MiB.
 
-The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. Not the email address, not the name of the person, nothing about sessions. An account holds 1,000 entries; after that only `remove` works.
+The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address, nothing about sessions. An account holds 1,000 entries; after that only `remove` works.
 
 `test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.

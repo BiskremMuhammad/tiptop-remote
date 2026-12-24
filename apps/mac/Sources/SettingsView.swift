@@ -5,40 +5,39 @@ struct SettingsView: View {
     let model: AppModel
     let signIn: () -> Void
     let done: () -> Void
-    @AppStorage(IdleClose.setting) private var idleMinutes = 15
-    @AppStorage("appearance") private var appearance = "auto"
-    @AppStorage(ClipboardSync.setting) private var clipboard = true
-    @AppStorage(KeySwap.setting) private var altIsCommand = false
+    @AppStorage(IdleClose.setting) fileprivate var idleMinutes = 15
+    @AppStorage("appearance") fileprivate var appearance = "auto"
+    @AppStorage(ClipboardSync.setting) fileprivate var clipboard = true
+    @AppStorage(KeySwap.setting) fileprivate var altIsCommand = false
+
+    private enum Page: Hashable { case account, thisMac, security, general }
+    @State private var page: Page?
+    @State private var isTyping = false
+    private var shown: Page { page ?? (model.account == nil ? .thisMac : .account) }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                Text("Settings").font(.system(size: 28, weight: .semibold)).padding(.bottom, 22)
-                if let account = model.account { AccountRows(account: account, signIn: signIn); Line() }
-                PINRow(pin: model.pin)
-                Line()
-                ThisMacRows(host: model.host, hasAccount: model.account?.phase == .active)
-                Line()
-                Row("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", $clipboard) }
-                Line()
-                Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
-                Line()
-                Row("Close when I stop using it", "And when this Mac locks") {
-                    Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+            VStack(spacing: 28) {
+                Choice((model.account == nil ? [] : [(Page.account, "Account")]) + [(.thisMac, "This Mac"), (.security, "Security"), (.general, "General")], Binding { shown } set: { page = $0 })
+                Group {
+                    switch shown {
+                    case .account: if let account = model.account { AccountPage(account: account, viewer: model.viewer, signIn: signIn) }
+                    case .thisMac: ThisMacPage(host: model.host, hasAccount: model.account?.phase == .active)
+                    case .security: security
+                    case .general: general
+                    }
                 }
-                Line()
-                Row("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
-                Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.system(size: 12)).foregroundStyle(Theme.soft).padding(.top, 26)
+                .transition(.opacity)
             }
-            .frame(maxWidth: 520).padding(.horizontal, 24).padding(.vertical, 56).frame(maxWidth: .infinity)
+            .animation(.easeOut(duration: 0.2), value: shown)
+            .frame(maxWidth: 560).padding(.horizontal, 24).padding(.top, 56).padding(.bottom, 40).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .defaultScrollAnchor(.center)
         .background(Backdrop())
         .overlay(alignment: .topTrailing) {
-            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
         }
+        .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
         .task {
             // macOS doesn't announce permission changes.
             while !Task.isCancelled {
@@ -49,9 +48,35 @@ struct SettingsView: View {
     }
 }
 
+private extension SettingsView {
+    var security: some View {
+        Panel {
+            PINRow(pin: model.pin)
+            if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
+            Line()
+            Row("Close when I stop using it", "Also when this Mac locks") {
+                Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+            }
+        }
+    }
+    var general: some View {
+        VStack(spacing: 24) {
+            Panel {
+                Row("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
+                Line()
+                Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
+                Line()
+                Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
+            }
+            Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                .font(.system(size: 12)).foregroundStyle(Theme.soft)
+        }
+    }
+}
+
 // MARK: This Mac
 
-private struct ThisMacRows: View {
+private struct ThisMacPage: View {
     let host: HostService
     let hasAccount: Bool
     @State private var opensAtLogin = LoginItem.isOn
@@ -61,32 +86,32 @@ private struct ThisMacRows: View {
     private var paired: [Peer] { host.devices.filter { $0.fromAccount != true } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Row("Let my devices open this Mac", host.problem ?? "Touch ID or your PIN, every time") { Switch("Let my devices open this Mac", Binding { host.isOn } set: { host.setOn($0) }) }
-            if host.isOn {
-                if !host.canCapture { small("Allow screen recording, so they can see this Mac", "Allow…", host.askForCapture) }
-                if !host.canControl { small("Allow control, so they can use its mouse and keyboard", "Allow…", host.askForControl) }
-                option("Open Tiptop when this Mac starts", Binding { opensAtLogin } set: { LoginItem.set($0); opensAtLogin = LoginItem.isOn })
-                option("Keep this Mac awake while plugged in", $staysAwake)
-                ForEach(paired) { device in small(device.name, "Remove") { host.remove(device) } }
-                if !hasAccount {
-                    if host.isPairing { small("Now click Pair on your other device", "Cancel", host.closePairing) }
-                    else { small(paired.isEmpty ? "No devices added yet" : "", "Add a device", host.openPairing) }
+        VStack(spacing: 22) {
+            Panel {
+                Row("Let my devices open this Mac", host.problem ?? "See and use this Mac from your other devices. Each time, they first ask for your fingerprint, your face or your PIN.") {
+                    Switch("Let my devices open this Mac", Binding { host.isOn } set: { host.setOn($0) })
+                }
+                if host.isOn {
+                    if !host.canCapture { Line(); Row("Allow screen recording", "So your devices can see this Mac") { Button("Allow…", action: host.askForCapture).buttonStyle(LinkButton()) } }
+                    if !host.canControl { Line(); Row("Allow control", "So they can use its mouse and keyboard") { Button("Allow…", action: host.askForControl).buttonStyle(LinkButton()) } }
+                    Line()
+                    Row("Open Tiptop when this Mac starts") { Switch("Open Tiptop when this Mac starts", Binding { opensAtLogin } set: { LoginItem.set($0); opensAtLogin = LoginItem.isOn }) }
+                    Line()
+                    Row("Keep this Mac awake while plugged in") { Switch("Keep this Mac awake while plugged in", $staysAwake) }
+                }
+            }
+            if host.isOn, !hasAccount || !paired.isEmpty {
+                Panel("Paired without an account") {
+                    ForEach(paired) { device in Row(device.name) { Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()) }; if device != paired.last || !hasAccount { Line() } }
+                    if !hasAccount {
+                        if host.isPairing { Row("Now click Pair on your other device") { Button("Cancel", action: host.closePairing).buttonStyle(LinkButton()) } }
+                        else { Row(paired.isEmpty ? "No devices added yet" : "Another device") { Button("Add a device", action: host.openPairing).buttonStyle(LinkButton()) } }
+                    }
                 }
             }
         }
-        .padding(.bottom, host.isOn ? 10 : 0)
+        .animation(.easeOut(duration: 0.2), value: host.isOn)
         .onChange(of: host.isOn) { opensAtLogin = LoginItem.isOn }
         .onChange(of: staysAwake) { host.settingsChanged() }
-    }
-
-    private func small(_ text: String, _ button: String, _ action: @escaping () -> Void) -> some View { SmallRow(text, "", button, action) }
-    private func option(_ text: String, _ on: Binding<Bool>) -> some View {
-        HStack {
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.soft)
-            Spacer()
-            Switch(text, on).controlSize(.mini).padding(.trailing, 10)
-        }
-        .frame(height: 32).padding(.leading, 14)
     }
 }

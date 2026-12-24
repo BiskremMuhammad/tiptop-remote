@@ -13,7 +13,10 @@ public final class AccountService {
         case active
     }
     public struct Device: Identifiable, Equatable, Sendable {
-        public let id: String, name: String, platform: DeviceRecord.Platform, look: String?
+        public let id: String, name: String
+        /// What it called itself when it was added. Signed, unlike a name given later.
+        public let ownName: String
+        public let platform: DeviceRecord.Platform, look: String?
         public let isThis: Bool, isOnline: Bool, isHosting: Bool, lastSeen: Date?
     }
     /// Someone signed in on a new device and wants to be added.
@@ -25,11 +28,16 @@ public final class AccountService {
         public fileprivate(set) var code: String?
         fileprivate var nonce = Data(), head = Data(), commit = Data(), record = Data()
     }
-    /// How the app asks Apple or Google who this is. Returns the ID token made for `nonce`.
+    /// What Apple or Google says about the person.
+    public struct Identity: Sendable {
+        let idToken: String, name: String?
+        public init(idToken: String, name: String? = nil) { self.idToken = idToken; self.name = name }
+    }
+    /// How the app asks Apple or Google who this is. The ID token is made for `nonce`.
     public struct Provider: Sendable {
         public let id: String
-        let ask: @Sendable (_ nonce: String) async throws -> String
-        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> String) { self.id = id; self.ask = ask }
+        let ask: @Sendable (_ nonce: String) async throws -> Identity
+        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> Identity) { self.id = id; self.ask = ask }
     }
 
     public private(set) var phase = Phase.signedOut
@@ -41,6 +49,10 @@ public final class AccountService {
     public private(set) var needsRecoveryCode = false
     /// Who signed in, as the provider named them. Kept on this device only.
     public private(set) var person: String?
+    private var profile = Profile()
+    /// The owner's name and picture, the same on all their devices.
+    public var name: String? { profile.name }
+    public var photo: Data? { profile.photo }
     public private(set) var isConnected = false
     public private(set) var lastChecked: Date?
     public var problem: String?
@@ -50,7 +62,7 @@ public final class AccountService {
     /// Another of the owner's devices wants to open this one through the relay.
     @ObservationIgnored public var called: ((RelayStream) -> Void)?
 
-    private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String?; var unsavedCodes: [Data]? }
+    private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String?; var unsavedCodes: [Data]?; var profile: Profile?; var profileVersion: Int? }
     private struct Joining { var id: String; var nonce: Data; var commit: Data; var head: Data?; var agreed = false; let started = Date.now }
 
     @ObservationIgnored private let file: URL
@@ -62,6 +74,10 @@ public final class AccountService {
     @ObservationIgnored private var log: AccountLog?
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var presence: [AccountServer.Presence] = []
+    /// Which one the server gave us. 0 is none yet, -1 that we haven't asked.
+    @ObservationIgnored private var profileVersion = -1
+    /// Name and picture from Apple or Google, for an account that has none.
+    @ObservationIgnored private var introduction: (name: String?, picture: URL?)?
     @ObservationIgnored private var joining: Joining?
     /// The newest recovery code made here, until the list says that it counts.
     @ObservationIgnored private var newCode: RecoveryCode?
@@ -90,6 +106,7 @@ public final class AccountService {
            let log = try? AccountLog(account: saved.account, entries: saved.entries), log.devices.contains(where: { $0.id == id }) {
             self.log = log; account = saved.account; person = saved.person; phase = .active
             unsavedCodes = saved.unsavedCodes ?? []
+            profile = saved.profile ?? Profile(); profileVersion = saved.profileVersion ?? -1
             needsRecoveryCode = unsavedCodes.contains(log.recoveryKey)
         }
     }
@@ -116,11 +133,13 @@ public final class AccountService {
         problem = nil
         do {
             let nonce = try await server.challenge()
-            let idToken = try await provider.ask(nonce.base64EncodedString())
+            let identity = try await provider.ask(nonce.base64EncodedString()), idToken = identity.idToken
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
             account = signedIn.account
-            person = Self.person(in: idToken)
+            let claims = Claims(idToken: idToken)
+            person = claims?.email ?? (provider.id == "test" ? claims?.sub : nil)
+            introduction = (identity.name ?? claims?.name, claims?.picture.flatMap(URL.init))
             if signedIn.state == .active {
                 // The server has this device on a list that this device doesn't hold. Its word isn't enough, so start over as a new device.
                 if try await takeOwnList(signedIn.account) { return }
@@ -304,7 +323,7 @@ public final class AccountService {
 
     public func remove(_ device: Device) async {
         if device.isThis { await signOut(); return }
-        await manage { try await self.change(.remove, deviceID: device.id, reason: "remove \(device.name) from your account") }
+        await manage { try await self.change(.remove, deviceID: device.id, reason: "remove \(device.fullName) from your account") }
     }
 
     public func newRecoveryCode() async {
@@ -509,6 +528,8 @@ public final class AccountService {
                 case .waiting: try await checkJoin()
                 case .active:
                     try await fetchEntries()
+                    // Before the devices, so a new one shows up with its name. Without it everything else still works.
+                    do { try await fetchProfile() } catch is AccountServer.Refusal {}
                     let now = try await server.devices()
                     guard era == self.era else { continue }
                     presence = now
@@ -524,6 +545,74 @@ public final class AccountService {
             } catch is CancellationError {
             } catch { if era == self.era { fail(error) } }
         } while syncAgain
+    }
+
+    // MARK: Name, picture and device names
+
+    public func rename(_ name: String) async { await manage { try await self.edit { $0.name = name.asName } } }
+    /// Any picture; nil takes it away.
+    public func setPhoto(_ picture: Data?) async {
+        guard let picture else { return await manage { try await self.edit { $0.photo = nil } } }
+        guard let photo = await Task.detached(operation: { ProfilePhoto.make(from: picture) }).value else { problem = "Tiptop can't read that picture."; return }
+        await manage { try await self.edit { $0.photo = photo } }
+    }
+    /// Changes what the owner's devices call it, everywhere. An empty name gives it back its own.
+    public func rename(device id: String, to name: String) async {
+        await manage {
+            try await self.edit { profile in
+                let own = self.log?.devices.first { $0.id == id }?.name.asDeviceName, name = name.asName
+                // Those that left the account go too.
+                var names = (profile.devices ?? [:]).filter { item in self.log?.devices.contains { $0.id == item.key } == true }
+                names[id] = name == own ? nil : name
+                profile.devices = names
+            }
+        }
+    }
+
+    private func fetchProfile() async throws {
+        let era = era, had = profileVersion, now = try await authorized { try await server.profile(unless: had) }
+        guard era == self.era, had == profileVersion else { return }
+        if now.version != had {
+            // One we can't read is as good as none.
+            use(now.body.flatMap(Profile.read) ?? Profile(), version: now.version)
+        }
+        if now.version == 0, let new = introduction, phase == .active {
+            introduction = nil
+            var photo: Data?
+            if let picture = new.picture { photo = await ProfilePhoto.fetch(picture) }
+            guard era == self.era, new.name?.asName != nil || photo != nil else { return }
+            // Whatever a person typed meanwhile counts more.
+            try? await edit { if $0.name == nil { $0.name = new.name?.asName }; if $0.photo == nil { $0.photo = photo } }
+        } else if now.version > 0 { introduction = nil }
+    }
+
+    /// Makes one change on top of the newest profile, and again if another device was quicker.
+    private func edit(_ change: (inout Profile) -> Void) async throws {
+        let era = era
+        for attempt in 0... {
+            var next = profile
+            change(&next)
+            if next == profile, profileVersion >= 0 { return }
+            let version = max(profileVersion, 0) + 1
+            do {
+                let body = try JSONEncoder().encode(next)
+                try await authorized { try await server.setProfile(body, version: version) }
+                guard era == self.era else { return }
+                return use(next, version: version)
+            } catch let refusal as AccountServer.Refusal where refusal.status == 409 && attempt < 3 {
+                let now = try await authorized { try await server.profile(unless: -1) }
+                guard era == self.era else { return }
+                use(now.body.flatMap(Profile.read) ?? Profile(), version: now.version)
+            }
+        }
+    }
+
+    private func use(_ profile: Profile, version: Int) {
+        let renamed = profile.devices != self.profile.devices
+        self.profile = profile
+        profileVersion = version
+        save()
+        if renamed { publish() }
     }
 
     private func fetchEntries() async throws {
@@ -585,19 +674,22 @@ public final class AccountService {
         needsRecoveryCode = recoveryCode == nil && log.map { unsavedCodes.contains($0.recoveryKey) } ?? false
         guard let log else { return }
         do {
-            try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes)).writePrivately(to: file)
+            try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes,
+                                         profile: profileVersion >= 0 ? profile : nil, profileVersion: profileVersion)).writePrivately(to: file)
         } catch { problem = error.localizedDescription }
     }
 
     private func publish() {
         showDevices()
-        trust?(log?.devices.filter { $0.id != id } ?? [])
+        trust?((log?.devices ?? []).filter { $0.id != id }.map { var device = $0; device.name = name(of: $0); return device })
     }
+
+    private func name(of device: DeviceRecord) -> String { profile.devices?[device.id] ?? device.name.asDeviceName }
 
     private func showDevices() {
         devices = (log?.devices ?? []).map { device in
             let now = presence.first { $0.id == device.id }
-            return Device(id: device.id, name: device.name.asDeviceName, platform: device.platform, look: device.look, isThis: device.id == id,
+            return Device(id: device.id, name: name(of: device), ownName: device.name.asDeviceName, platform: device.platform, look: device.look, isThis: device.id == id,
                           isOnline: device.id == id ? isConnected : isConnected && now?.online == true, isHosting: device.id == id ? hosting : now?.hosting == true,
                           lastSeen: now?.lastSeen.map { Date(timeIntervalSince1970: Double($0) / 1000) })
         }
@@ -609,7 +701,7 @@ public final class AccountService {
         server.use(nil)
         try? FileManager.default.removeItem(at: file)
         log = nil; account = nil; person = nil; joining = nil; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
-        newCode = nil; unsavedCodes = []; needsRecoveryCode = false
+        newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
     }
@@ -633,16 +725,26 @@ public final class AccountService {
         return error.localizedDescription
     }
 
-    /// The email in the ID token, to show who is signed in. For the eye only; the server decides who it is.
-    private static func person(in idToken: String) -> String? {
-        struct Claims: Decodable { var email: String?; var sub: String? }
-        if let claims: Claims = try? Data(idToken.utf8).decoded() { return claims.email ?? claims.sub }
-        let parts = idToken.split(separator: ".")
-        guard parts.count == 3 else { return nil }
-        var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-        return Data(base64Encoded: payload).flatMap { try? $0.decoded(as: Claims.self) }?.email
+    /// What the ID token says, to show who is signed in. For the eye only; the server decides who it is.
+    private struct Claims: Decodable {
+        var email, sub, name, picture: String?
+
+        init?(idToken: String) {
+            // The test provider's isn't signed.
+            if let claims: Claims = try? Data(idToken.utf8).decoded() { self = claims; return }
+            let parts = idToken.split(separator: ".")
+            guard parts.count == 3 else { return nil }
+            var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+            guard let claims: Claims = try? Data(base64Encoded: payload)?.decoded() else { return nil }
+            self = claims
+        }
     }
+}
+
+public extension AccountService.Device {
+    /// With its signed name when that is another one, for when it matters which device this is.
+    var fullName: String { name == ownName ? name : "\(name) (\(ownName))" }
 }
 
 #if DEBUG
@@ -659,14 +761,15 @@ public extension AccountService {
 
     func show(_ scene: Scene, name: String, platform: DeviceRecord.Platform) {
         person = "you@example.com"
-        devices = [.init(id: "this", name: name, platform: platform, look: nil, isThis: true, isOnline: true, isHosting: false, lastSeen: nil),
-                   .init(id: "air", name: "MacBook Air", platform: .mac, look: "laptop-slim", isThis: false, isOnline: true, isHosting: true, lastSeen: .now),
-                   .init(id: "phone", name: "iPhone", platform: .ios, look: nil, isThis: false, isOnline: false, isHosting: false, lastSeen: .now - 7200)]
+        profile.name = "Alex Morgan"
+        devices = [.init(id: "this", name: name, ownName: name, platform: platform, look: nil, isThis: true, isOnline: true, isHosting: false, lastSeen: nil),
+                   .init(id: "air", name: "Travel Mac", ownName: "MacBook Air", platform: .mac, look: "laptop-slim", isThis: false, isOnline: true, isHosting: true, lastSeen: .now),
+                   .init(id: "phone", name: "iPhone", ownName: "iPhone", platform: .ios, look: nil, isThis: false, isOnline: false, isHosting: false, lastSeen: .now - 7200)]
         isConnected = true
         request = nil
         recoveryCode = nil
         switch scene {
-        case .signin: phase = .signedOut; devices = []; person = nil
+        case .signin: phase = .signedOut; devices = []; person = nil; profile = Profile()
         case .waiting: phase = .waiting(code: nil)
         case .code: phase = .waiting(code: "402917")
         case .request: phase = .active; request = Request(id: "demo", platform: "ios")

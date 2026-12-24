@@ -70,8 +70,17 @@ CREATE TABLE joins (
 ) STRICT;
 CREATE INDEX joins_by_account ON joins (account);
 CREATE INDEX joins_by_device ON joins (device);
-PRAGMA user_version = 1;
 ";
+/// What came later, one step for each version of the file.
+const STEPS: [&str; 1] = ["
+-- The person's name and picture and what they call their devices. For showing only.
+CREATE TABLE profiles (
+    account BLOB PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    body BLOB NOT NULL
+) STRICT;
+"];
+const VERSION: i64 = 1 + STEPS.len() as i64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
@@ -124,11 +133,18 @@ impl Store {
         // "Forgets everything" means the bytes in the file too.
         db.pragma_update(None, "secure_delete", true)?;
         let tx = db.transaction()?;
-        match tx.pragma_query_value(None, "user_version", |row| row.get(0))? {
-            0 => tx.execute_batch(SCHEMA)?,
-            1 => {}
-            newer => return Err(rusqlite::Error::IntegralValueOutOfRange(0, newer)),
+        let mut version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 {
+            tx.execute_batch(SCHEMA)?;
+            version = 1;
         }
+        if !(1..=VERSION).contains(&version) {
+            return Err(rusqlite::Error::IntegralValueOutOfRange(0, version));
+        }
+        for step in &STEPS[version as usize - 1..] {
+            tx.execute_batch(step)?;
+        }
+        tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
         Ok(Store(Arc::new(Mutex::new(db))))
     }
@@ -411,6 +427,29 @@ pub fn last_seen(db: &Transaction, account: Id) -> Result<Vec<(Id, Option<i64>)>
     )?;
     let rows = query.query_map([account.0], |row| Ok((Id(row.get(0)?), row.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Its version, and the profile itself unless the caller has that version. Version 0 means there is none.
+pub fn profile(db: &Transaction, account: Id, have: i64) -> Result<(i64, Option<Vec<u8>>)> {
+    let found = db.query_row(
+        "SELECT version, CASE WHEN version <> ?2 THEN body END FROM profiles WHERE account = ?1",
+        params![account.0, have],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+    Ok(found.optional()?.unwrap_or_default())
+}
+
+/// Refuses it when another device changed the profile first.
+pub fn save_profile(db: &Transaction, account: Id, version: i64, body: &[u8]) -> Result<()> {
+    if version != profile(db, account, -1)?.0 + 1 {
+        return Err(Fail::STALE);
+    }
+    db.execute(
+        "INSERT INTO profiles (account, version, body) VALUES (?1, ?2, ?3)
+         ON CONFLICT (account) DO UPDATE SET version = excluded.version, body = excluded.body",
+        params![account.0, version, body],
+    )?;
+    Ok(())
 }
 
 pub fn delete_account(db: &Transaction, account: Id) -> Result<()> {

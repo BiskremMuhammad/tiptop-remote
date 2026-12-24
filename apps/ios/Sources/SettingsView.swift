@@ -12,24 +12,28 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                Text("Settings").font(.system(size: 30, weight: .semibold)).padding(.bottom, 18)
-                if let account = model.account { AccountRows(account: account, signIn: signIn); Line() }
-                PINRow(pin: model.pin)
-                Line()
-                Row("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", $clipboard) }
-                Line()
-                Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }
-                Line()
-                wide("Close when I stop using it", "And when I leave the app") {
-                    Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+            VStack(spacing: 24) {
+                Text("Settings").font(.system(size: 30, weight: .semibold))
+                if let account = model.account { AccountPage(account: account, viewer: model.viewer, signIn: signIn) }
+                Panel("Security") {
+                    PINRow(pin: model.pin)
+                    if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
+                    Line()
+                    wide("Close when I stop using it", "Also when you leave the app") {
+                        Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
+                    }
                 }
-                Line()
-                wide("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
+                Panel("General") {
+                    wide("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
+                    Line()
+                    Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
+                    Line()
+                    Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }
+                }
                 Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.system(size: 13)).foregroundStyle(Theme.soft).padding(.top, 26)
+                    .font(.system(size: 13)).foregroundStyle(Theme.soft)
             }
-            .frame(maxWidth: 520).padding(.horizontal, 24).padding(.top, 52).padding(.bottom, 32).frame(maxWidth: .infinity)
+            .frame(maxWidth: 560).padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 32).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Backdrop())
@@ -42,7 +46,7 @@ struct SettingsView: View {
     private func wide(_ title: String, _ note: String = "", @ViewBuilder _ control: () -> some View) -> some View {
         let control = control()
         return ViewThatFits(in: .horizontal) {
-            Row(title, note) { control }.frame(minWidth: 480)
+            Row(title, note) { control }.frame(minWidth: 440)
             VStack(alignment: .leading, spacing: 0) { Row(title, note) { EmptyView() }; control.padding(.bottom, 16) }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }

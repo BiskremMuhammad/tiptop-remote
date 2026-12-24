@@ -24,6 +24,8 @@ enum Theme {
     static let button = Color(Color(hex: 0x2A211C), Color(hex: 0xF3E9DF))
     static let buttonText = Color(Color(hex: 0xFBF7F2), Color(hex: 0x231A15))
     static let panel = Color(Color(hex: 0xFBF9F6), Color(hex: 0x2A211D))
+    /// The chosen one in a group, also on top of a panel.
+    static let raised = Color(Color(hex: 0xFFFFFF), Color(hex: 0x4A3D36))
     static let shadow = Color(Color(hex: 0x4A3020, opacity: 0.2), Color(hex: 0x000000, opacity: 0.42))
     static let accent = Color(Color(hex: 0xA4583A), Color(hex: 0xDD9A76))
 

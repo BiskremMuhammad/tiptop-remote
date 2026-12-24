@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Network
 import os
 import SQLite3
@@ -142,6 +144,44 @@ struct AccountServerTests {
     }
 
     /// The whole point: turn it on, sign in, and it is there.
+    @Test func namesAndThePictureAreTheSameEverywhere() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        await mac.account.rename("  Sam\u{202E} Doe ")
+        #expect(mac.account.name == "Sam Doe" && mac.account.problem == nil)
+        await mac.account.setPhoto(try picture(width: 900, height: 500))
+        await mac.account.rename(device: mac.id, to: "Desk")
+        try await add(phone, by: mac)
+        try await until("the phone hears the names") { phone.account.name == "Sam Doe" && phone.hosts.peer(withKey: mac.deviceKey.publicKey)?.name == "Desk" }
+        #expect(phone.account.photo == mac.account.photo && phone.account.photo != nil)
+        #expect(phone.account.devices.first { $0.id == mac.id }?.fullName == "Desk (Studio)")
+
+        // Both at once: neither change is lost.
+        async let one: Void = mac.account.rename(device: phone.id, to: "Pocket")
+        async let two: Void = phone.account.rename(device: mac.id, to: "Office")
+        _ = await (one, two)
+        try await until("both know both") { [mac, phone].allSatisfy { $0.account.devices.first { $0.id == mac.id }?.name == "Office" && $0.account.devices.first { $0.id == phone.id }?.name == "Pocket" } }
+        #expect(phone.account.problem == nil && mac.account.problem == nil)
+
+        // Nothing typed means its own name again. And it is all kept.
+        await phone.account.rename(device: mac.id, to: " ")
+        #expect(phone.hosts.peer(withKey: mac.deviceKey.publicKey)?.name == "Studio")
+        phone.account.pause()
+        try phone.restart()
+        #expect(phone.account.name == "Sam Doe" && phone.account.devices.first { $0.id == phone.id }?.name == "Pocket")
+        await phone.account.setPhoto(Data("not a picture".utf8))
+        #expect(phone.account.problem != nil && phone.account.photo != nil)
+    }
+
+    private func picture(width: Int, height: Int) throws -> Data {
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.8, green: 0.4, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let file = NSMutableData(), writer = try #require(CGImageDestinationCreateWithData(file, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, try #require(context.makeImage()), nil)
+        try #require(CGImageDestinationFinalize(writer))
+        return file as Data
+    }
+
     @Test func aComputerThatIsAlreadyOnShowsUpAsSoonAsItIsAdded() async throws {
         let (phone, _) = try await first("Phone"), mac = try Machine("Studio")
         mac.account.setHosting(true)
