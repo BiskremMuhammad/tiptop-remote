@@ -70,7 +70,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         app.asker.attach(this)
         isLink(intent)
-        app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
         // Asked by the page before this one, which Android has replaced meanwhile.
         app.asker.passcode.name?.let(::passcodeLauncher)
         if (app.model == null) Demo.prepare(intent)
@@ -129,6 +128,7 @@ class MainActivity : ComponentActivity() {
         if (!app.page.isIt(this)) app.lock.show = cover
         app.page.visible(this)
         app.asker.attach(this)
+        app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
         app.lock.visible()
         val running = app.model
         if (running != null) ready(running) else app.begin(intent, ready = ::ready)
