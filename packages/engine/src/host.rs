@@ -156,6 +156,7 @@ impl HostAuthenticator {
                             return Ok(Opened {
                                 peer: peer.clone(),
                                 channel,
+                                offers_wallpaper: false,
                                 trusted: self.devices.clone(),
                             });
                         }
@@ -190,6 +191,7 @@ impl HostAuthenticator {
         Ok(Opened {
             channel,
             peer,
+            offers_wallpaper: false,
             trusted: self.devices.clone(),
         })
     }

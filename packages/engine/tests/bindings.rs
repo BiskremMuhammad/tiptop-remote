@@ -245,6 +245,13 @@ async fn a_computer_shows_its_wallpaper_on_the_phone() {
     let hosts = PeerStore::hosts(storage.clone()).unwrap();
     let studio = hosts.trust(&studio_key.public(), "Studio".into(), None, None);
     let (studio, port) = (studio.unwrap(), hosting.port().unwrap());
+    // It had an older version a moment ago, which would mean a day until the next visit.
+    let earlier = WallpaperStore::open(
+        storage.clone(),
+        Arc::new(PeerStore::hosts(storage.clone()).unwrap()),
+    );
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    earlier.take(WallpaperNews::NotOffered, &studio.id(), now);
     let tiptop = Tiptop::new("Pixel".into(), key.clone(), device_key, storage).unwrap();
     let log = Arc::new(Log::default());
     let wallpapers = tiptop.wallpapers(log.clone()).unwrap();

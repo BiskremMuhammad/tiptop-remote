@@ -459,11 +459,16 @@ impl Tiptop {
             let opened = opened.await.inspect_err(|error| {
                 const REASON: DenialReason = DenialReason::UnknownDevice;
                 if let (Error::Denied { reason: REASON }, Some(wallpapers), Some(host)) =
-                    (error, wallpapers, &expected)
+                    (error, &wallpapers, &expected)
                 {
                     wallpapers.is_unknown_at(host);
                 }
             })?;
+            if let Some(wallpapers) = wallpapers {
+                let (id, offers) = (opened.peer.id(), opened.offers_wallpaper);
+                let note = move || wallpapers.rounds.store().opened(&id, offers);
+                let _ = tokio::task::spawn_blocking(note).await;
+            }
             Ok(Session {
                 busy: Mutex::new(busy),
                 inner: ViewerSession::showing(opened, codecs, inbox, events),

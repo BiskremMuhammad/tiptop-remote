@@ -243,6 +243,15 @@ impl WallpaperStore {
         }
     }
 
+    /// This device just opened that computer. `offers`: whether it said that it has a wallpaper to ask for.
+    pub fn opened(&self, id: &str, offers: bool) {
+        let mut state = self.lock();
+        let is_older = self.note(&state, id).is_some_and(|note| note.is_older);
+        if is_older && offers {
+            self.change(&mut state, id, |note| note.is_older = false);
+        }
+    }
+
     /// What the visit brought. Returns whether the picture changed.
     pub fn take(&self, news: WallpaperNews, id: &str, now: i64) -> bool {
         let had = self.wallpaper(id).is_some();
@@ -799,6 +808,34 @@ mod tests {
             assert!(store.wallpaper(id).is_none());
             assert_eq!(store.next(&ids, START + DAILY - 1), None);
         }
+    }
+
+    #[test]
+    fn a_newer_version_is_noticed_when_the_computer_is_opened() {
+        let phone = Phone::new();
+        let (store, id) = (phone.store(), &phone.studio);
+        let is_due = |after: i64| {
+            let next = store.next(std::slice::from_ref(id), START + after);
+            next.is_some()
+        };
+        store.is_asking(id, START);
+        store.take(WallpaperNews::NotOffered, id, START);
+        store.opened(id, false);
+        assert!(!is_due(DAILY - 1), "still the older one");
+        store.opened(id, true);
+        assert!(!is_due(SOON - 1) && is_due(SOON));
+        // A refused picture still waits.
+        let store = phone.store_with(|_| None);
+        store.take(good(), id, START);
+        store.take(WallpaperNews::NotOffered, id, START);
+        store.opened(id, true);
+        assert_eq!(
+            store.next(std::slice::from_ref(id), START + DAILY - 1),
+            None
+        );
+        // Nothing is written for a computer that nobody asked yet.
+        store.opened(&phone.air, true);
+        assert!(!phone.disk.names().contains(&note_of(&phone.air)));
     }
 
     /// Not a crash of the app, but the decoder gives up in the middle.

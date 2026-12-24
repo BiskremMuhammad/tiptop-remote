@@ -78,6 +78,8 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Opened {
     channel: Channel,
     pub peer: Peer,
+    /// The computer said that it has a wallpaper to ask for. Only the device that opened it learns that.
+    pub offers_wallpaper: bool,
     /// Where the peer is trusted. The session ends when it is removed there.
     trusted: Arc<PeerStore>,
 }
