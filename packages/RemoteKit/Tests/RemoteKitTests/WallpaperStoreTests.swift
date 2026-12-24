@@ -110,7 +110,8 @@ import Testing
             #expect(store.wallpaper(of: studio.id) == nil, "Also before it is deleted")
             store.removeUnwanted()
             #expect(files == (everything ? [] : [air.id]))
-            #expect(store.next(of: [studio.id]) == nil && !store.take(arrived(try file()), from: studio.id))
+            let isKept = store.take(arrived(try file()), from: studio.id)
+            #expect(!isKept && store.next(of: [studio.id]) == nil)
             #expect(files == (everything ? [] : [air.id]))
             if everything { settings.set(true) } else { settings.set(true, for: studio.id) }
             #expect(store.next(of: [studio.id]) == studio.id, "Turned on again, it asks at once")

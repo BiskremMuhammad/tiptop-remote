@@ -16,7 +16,8 @@ import Testing
         }
         var peer: Peer { Peer(key: key.publicKey, name: "Studio") }
         func connect() async throws -> any ByteStream {
-            let (near, far) = try await connectedPair()
+            // On its own: a visit that ends while it connects must not cancel the helper in the middle.
+            let (near, far) = try await Task { try await connectedPair() }.value
             calls += 1
             streams.append(near)
             let isSlow = isSlow
@@ -59,8 +60,8 @@ import Testing
         try await moment()
         #expect(studio.calls == 0 && air.calls == 0)
         rounds.isInUse = true
-        try await until("both pictures") { has(studio) && has(air) }
-        #expect(studio.calls == 1 && air.calls == 1 && changes.value >= 2)
+        try await until("both pictures, and the screen hears of both") { has(studio) && has(air) && changes.value >= 2 }
+        #expect(studio.calls == 1 && air.calls == 1)
         #expect(viewerKey.used.value == 0, "Nobody was asked")
         try await moment()
         #expect(studio.calls == 1 && air.calls == 1, "Not again today")

@@ -7,14 +7,16 @@ import Testing
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
     let devices: PeerStore, pin: PINStore, visits = WallpaperVisits()
     let list: URL, tries: URL
+    /// Several pieces long. Made once: these tests start a hundred times.
+    static let shared = try? WallpaperFile(painted(800, 500, noise: true))
     let wallpaper: WallpaperFile
 
     init() throws {
         let folder = keyFolder()
+        wallpaper = try #require(Self.shared)
         (list, tries) = (folder.appending(path: "devices.json"), folder.appending(path: "pin"))
         devices = try PeerStore(file: list)
         pin = try temporaryPINs("246810", file: tries)
-        wallpaper = try #require(WallpaperFile(painted(800, 500, noise: true)))
         _ = try devices.trust(key: viewerKey.publicKey, name: "Phone", deviceKey: deviceKey.publicKey)
         visits.show(wallpaper)
     }
