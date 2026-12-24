@@ -78,6 +78,7 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
             Shown.SignIn -> SignInCard(account) {
                 close()
                 SignIn.apple?.stop()
+                SignIn.apple?.problemSeen()
                 // Also in the moments when the browser isn't open yet, or has just answered.
                 if (account.phase == Phase.Working) account.cancelJoining()
                 account.problemSeen()
@@ -93,9 +94,11 @@ private fun SignInCard(account: Account, close: () -> Unit) {
     val apple = SignIn.apple
     // Outside of both cards, because it lasts from one to the other.
     val scope = rememberCoroutineScope()
-    if (apple?.isAsking == true) Card("Finish in your browser", "Apple asks you there. Then this goes on by itself.") {
+    if (apple?.isAsking == true) Card("Finish in your browser", "Sign in there, then tap Back to Tiptop.") {
+        val activity = LocalActivity.current
         BackHandler(onBack = apple::stop)
         Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
+        if (activity != null) QuietButton("Open the page again") { apple.openAgain { SignIn.openPage(activity, it) } }
         LinkButton("Cancel", action = apple::stop)
     } else WaysToSignIn(account, scope, close)
 }
@@ -104,12 +107,12 @@ private fun SignInCard(account: Account, close: () -> Unit) {
 private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> Unit) = Card("Sign in", "Use the same account on all your devices. They find each other by themselves.") {
     BackHandler(onBack = close)
     val activity = LocalActivity.current
-    fun signIn(provider: Account.Provider) { scope.launch { account.signIn(provider) } }
-    Problem(account.problem)
+    fun signIn(provider: Account.Provider) { SignIn.apple?.problemSeen(); scope.launch { account.signIn(provider) } }
+    Problem(SignIn.apple?.problem ?: account.problem)
     if (account.phase == Phase.Working) Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
-        SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) { scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } } } }
+        SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) { apple.problemSeen(); scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } } } }
         SignIn.google?.let { client -> if (activity != null) GoogleButton(wide) { signIn(SignIn.google(activity, client)) } }
         if (SignIn.test) MainButton("Continue with a test account", wide) { signIn(SignIn.test("test@example.com")) }
     }

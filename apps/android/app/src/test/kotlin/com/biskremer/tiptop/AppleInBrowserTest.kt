@@ -74,6 +74,41 @@ class AppleInBrowserTest {
             val late = async { short.ask(PAGE, "late") {} }
             delay(100)
             assertTrue(isCancelled(late) && !short.isAsking)
+            assertEquals("That took too long. Try again.", short.problem)
+            assertEquals("Who cancels knows why", null, apple.problem)
+        }
+    }
+
+    @Test fun `the page opens again for the same try`() = runBlocking {
+        val apple = browser()
+        val pages = mutableListOf<String>()
+        apple.openAgain(pages::add)
+        val asking = async { apple.ask(PAGE, "ours", pages::add) }
+        yield()
+        apple.openAgain(pages::add)
+        assertEquals(listOf(PAGE, PAGE), pages)
+        assertFalse(asking.isCompleted)
+        apple.came("$BACK?code=1&state=ours")
+        assertEquals("$BACK?code=1&state=ours", asking.await())
+        apple.openAgain(pages::add)
+        assertEquals("Nobody waits any more", 2, pages.size)
+    }
+
+    @Test fun `it doesn't open again before it was open, and says when there is no browser`() = runBlocking {
+        supervisorScope {
+            val unlocked = CompletableDeferred<Unit>()
+            val apple = browser().apply { untilUnlocked = { unlocked.await() } }
+            val asking = async { apple.ask(PAGE, "ours") {} }
+            yield()
+            apple.openAgain { error("Behind the lock") }
+            unlocked.complete(Unit)
+            yield()
+            assertTrue(apple.isAsking)
+            apple.openAgain { throw AppleInBrowser.NoBrowser("No browser") }
+            assertTrue(runCatching { asking.await() }.exceptionOrNull() is AppleInBrowser.NoBrowser)
+            assertTrue(!apple.isAsking && apple.problem == "No browser")
+            apple.problemSeen()
+            assertEquals(null, apple.problem)
         }
     }
 

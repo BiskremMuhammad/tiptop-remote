@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
@@ -15,18 +16,22 @@ import kotlinx.coroutines.withTimeout
  * On the main thread. `isAnswer` is the engine's.
  */
 class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAnswer: (address: String, state: String) -> Boolean) {
-    private class Waiting(val state: String) { val answer = CompletableDeferred<String>() }
+    private class Waiting(val page: String, val state: String) { val answer = CompletableDeferred<String>(); var isOpened = false }
+    class NoBrowser(message: String) : Exception(message)
     /** The browser never opens from behind the app's lock. */
     var untilUnlocked: suspend () -> Unit = {}
     private var waiting by mutableStateOf<Waiting?>(null)
     /** The browser has the question. */
     val isAsking get() = waiting != null
+    /** What went wrong here. The engine only hears that it did. */
+    var problem by mutableStateOf<String?>(null); private set
+    fun problemSeen() { problem = null }
 
     /** The address that led back here. It has no code when the person said no. Cancelled when they changed their mind here, or took too long. */
     suspend fun ask(page: String, state: String, open: (String) -> Unit): String {
         require(page.startsWith("https://")) { "Only web pages" }
         stop()
-        val mine = Waiting(state)
+        val mine = Waiting(page, state)
         waiting = mine
         try {
             return withTimeout(patience) {
@@ -34,9 +39,18 @@ class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAns
                 // Stopped meanwhile: then no page may open any more.
                 mine.answer.ensureActive()
                 open(page)
+                mine.isOpened = true
                 mine.answer.await()
             }
-        } finally { if (waiting === mine) waiting = null }
+        } catch (late: TimeoutCancellationException) { problem = "That took too long. Try again."; throw late }
+        catch (none: NoBrowser) { problem = none.message; throw none }
+        finally { if (waiting === mine) waiting = null }
+    }
+
+    /** For who closed the page or can't find it any more. It is the same try, so an answer from either page counts, once. */
+    fun openAgain(open: (String) -> Unit) {
+        val now = waiting?.takeIf { it.isOpened } ?: return
+        try { open(now.page) } catch (error: Exception) { now.answer.completeExceptionally(error) }
     }
 
     /** Somebody opened a link to this app. */
