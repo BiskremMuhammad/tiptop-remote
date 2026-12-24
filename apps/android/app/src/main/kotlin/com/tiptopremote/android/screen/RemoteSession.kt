@@ -72,7 +72,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     override fun shown() { frames.incrementAndGet(); if (!hasPicture) main { hasPicture = true } }
     override fun roundTrip(milliseconds: Double) { roundTrip = milliseconds }
     override fun clipboard(text: String) = main { received?.invoke(text) }
-    override fun filesCopied(count: Int, name: String) = main { files.copied(count, name) }
+    override fun filesCopied(now: SharedFiles.Copied) = main { files.copied(now) }
     override fun filesMoved(progress: FileProgress) = main { files.moved(progress) }
     override fun ended(why: String?) = main { end(why) }
 }

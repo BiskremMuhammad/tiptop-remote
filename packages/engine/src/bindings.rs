@@ -510,10 +510,11 @@ impl Session {
         );
     }
 
-    /// Gets what `SessionEvents::files_copied` announced. It goes to the inbox.
-    pub fn fetch_files(&self) {
+    /// Gets what `SessionEvents::files_copied` announced with this id. It goes to the inbox. Nothing happens when something else
+    /// was copied meanwhile, which is then announced too.
+    pub fn fetch_files(&self, id: u32) {
         if let Some(files) = self.inner.files() {
-            files.fetch();
+            files.fetch(id);
         }
     }
 
@@ -550,7 +551,7 @@ impl Session {
         let lent = |file: PickedFile| Outgoing::Lent {
             name: file.name,
             size: file.size,
-            content: file.content,
+            content: crate::Lent::new(file.content),
         };
         self.send(files.into_iter().map(lent).collect());
     }

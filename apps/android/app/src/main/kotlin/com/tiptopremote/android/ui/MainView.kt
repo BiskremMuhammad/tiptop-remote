@@ -34,12 +34,13 @@ import com.tiptopremote.android.AppModel
 import com.tiptopremote.android.ViewerService
 import com.tiptopremote.android.account.Account
 import com.tiptopremote.android.screen.RemoteScreenView
+import com.tiptopremote.android.screen.SharedFiles
 
 enum class Page { Home, Look, Settings }
 
 /** `secret`: something on screen that no picture of the screen may show. `full`: hide the system's bars. */
 @Composable
-fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, saveFiles: () -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
+fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, saveFiles: (SharedFiles.Copied) -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
     val viewer = model.viewer
     val account = model.account
     var page by rememberSaveable { mutableStateOf(Page.Home) }

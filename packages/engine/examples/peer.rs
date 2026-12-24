@@ -46,8 +46,8 @@ struct Files {
 struct Listening(mpsc::UnboundedSender<FileNews>);
 
 impl SessionEvents for Listening {
-    fn files_copied(&self, count: u32, name: String) -> Result<(), PlatformError> {
-        let _ = self.0.send(FileNews::Copied { count, name });
+    fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError> {
+        let _ = self.0.send(FileNews::Copied { id, count, name });
         Ok(())
     }
     fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError> {
@@ -68,7 +68,7 @@ impl SessionEvents for Listening {
 struct Silent;
 
 impl SessionEvents for Silent {
-    fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+    fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
@@ -210,17 +210,18 @@ async fn watch(opened: Opened, count: u32) -> usize {
 async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
     let (news, mut told) = mpsc::unbounded_channel();
     let mut ended = Vec::new();
-    let mut note = |new| {
-        if let FileNews::Moved(progress) = new {
+    // What can be fetched.
+    let mut note = |new| match new {
+        FileNews::Moved(progress) => {
             let way = if progress.is_sending { "sent" } else { "got" };
             match progress.state {
                 FileState::Moving => {}
                 FileState::Done { .. } => ended.push(format!("{way} {}", progress.name)),
                 FileState::Stopped { why } => ended.push(format!("{way} {why:?}")),
             }
-            return false;
+            None
         }
-        true
+        FileNews::Copied { id, .. } => Some(id),
     };
     if is_viewer {
         let codecs = vec![HEVC.into(), H264.into()];
@@ -229,8 +230,8 @@ async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
         let transfers = session.files().unwrap();
         transfers.send(vec![Outgoing::Path(files.send)]);
         while let Some(new) = told.recv().await {
-            if note(new) {
-                transfers.fetch();
+            if let Some(id) = note(new) {
+                transfers.fetch(id);
             }
         }
     } else {

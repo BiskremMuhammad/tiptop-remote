@@ -24,7 +24,7 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
         painter?.join()
         surface = on ?: return
         listener.size(WIDTH, HEIGHT)
-        if (copiesFiles) listener.filesCopied(1, COPIED)
+        if (copiesFiles) listener.filesCopied(SharedFiles.Copied(2u, 1, COPIED))
         painter = thread(name = "demo") {
             var time = 0f
             while (surface === on) {
@@ -63,7 +63,7 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
     override fun leave() { surface = null }
 
     override fun send(files: List<PickedFile>) = pretend(1u, true, files.first().name, files.size)
-    override fun fetchFiles() = pretend(2u, false, COPIED, 1)
+    override fun fetchFiles(id: UInt) = pretend(2u, false, COPIED, 1)
     override fun stopFiles(id: UInt) { stopped = id }
     @Volatile private var stopped = 0u
     private fun pretend(id: UInt, isSending: Boolean, name: String, count: Int) {

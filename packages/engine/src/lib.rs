@@ -48,8 +48,8 @@ pub use account::{
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
 pub use files::{
-    FileContent, FileNews, FileProblem, FileProgress, FileState, FileTransfers, Limits, Outgoing,
-    remove_leftovers,
+    FileContent, FileNews, FileProblem, FileProgress, FileState, FileTransfers, Lent, Limits,
+    Outgoing, remove_leftovers,
 };
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tiptopremote.android.account.Account
 import com.tiptopremote.android.account.EngineAccount
+import com.tiptopremote.android.screen.Picked
 import com.tiptopremote.android.security.Asker
 import com.tiptopremote.android.security.DeviceKey
 import com.tiptopremote.android.security.SealedStorage
@@ -58,6 +59,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             })
             val tiptop = Tiptop(name(context), key, DeviceKey(), storage)
             tiptop.setInbox(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
+            Picked.removeLeftovers(context)
             // The engine writes straight into the folder. Without this, a saved photo only shows up in other apps much later.
             val opener = EngineOpener(tiptop) { places -> MediaScannerConnection.scanFile(context, places.toTypedArray(), null, null) }
             val service = ViewerService(opener, settings, scope)

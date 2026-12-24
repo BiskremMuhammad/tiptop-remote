@@ -5,16 +5,62 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
-use super::{FileContent, FileProblem, MOST_ITEMS, Outgoing, is_name};
+use super::{FileProblem, Lent, MOST_ITEMS, MOST_NAMES, Outgoing, is_name};
 use crate::message::FileItem;
 
-/// Windows and Android can't store every name a Mac can.
-const STRICT: bool = cfg!(any(windows, target_os = "android"));
-
 // MARK: Names
+
+/// What a disk can store.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// Windows and Android can't store every name a Mac can.
+    strict: bool,
+    /// Only Windows: names that mean something to it, wherever they are.
+    has_reserved: bool,
+    /// 255 is the limit everywhere, but of bytes or of UTF-16 units.
+    counts_bytes: bool,
+}
+
+const HERE: Rules = Rules {
+    strict: cfg!(any(windows, target_os = "android")),
+    has_reserved: cfg!(windows),
+    counts_bytes: cfg!(not(windows)),
+};
+
+impl Rules {
+    fn length(self, character: char) -> usize {
+        if self.counts_bytes {
+            character.len_utf8()
+        } else {
+            character.len_utf16()
+        }
+    }
+
+    /// `base` and `end`, with as much of `base` as fits.
+    fn fit(self, base: &str, end: &str) -> String {
+        let mut left = 255usize.saturating_sub(end.chars().map(|one| self.length(one)).sum());
+        let mut name = String::with_capacity(base.len() + end.len());
+        for character in base.chars() {
+            let length = self.length(character);
+            if length > left {
+                break;
+            }
+            left -= length;
+            name.push(character);
+        }
+        name + end
+    }
+}
+
+/// "Photo" and ".jpg".
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && (2..=100).contains(&(name.len() - dot)) => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
 
 pub fn name(path: &Path) -> Option<String> {
     path.file_name()?.to_str().map(Into::into)
@@ -22,10 +68,10 @@ pub fn name(path: &Path) -> Option<String> {
 
 /// Characters that turn text around, or can't be seen, can make a name look like something it isn't.
 pub fn safe(name: &str) -> String {
-    safe_for(name, STRICT)
+    safe_for(name, HERE)
 }
 
-fn safe_for(name: &str, strict: bool) -> String {
+fn safe_for(name: &str, rules: Rules) -> String {
     let replaced = |character: char| match character {
         '\u{200B}'
         | '\u{200E}'
@@ -34,16 +80,12 @@ fn safe_for(name: &str, strict: bool) -> String {
         | '\u{2060}'..='\u{206F}'
         | '\u{FEFF}' => '_',
         // On Windows these make another folder, another drive or a hidden part of a file.
-        '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' if strict => '_',
+        '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' if rules.strict => '_',
         character if character.is_control() => '_',
         character => character,
     };
     let mut safe: String = name.chars().map(replaced).collect();
-    if strict {
-        // Windows drops these without a word, and a different file would be there.
-        let end = safe.trim_end_matches(['.', ' ']).len();
-        let dropped = safe.len() - end;
-        safe.replace_range(end.., &"_".repeat(dropped));
+    if rules.strict {
         // The names of devices, whatever comes after the dot.
         let base = safe.split('.').next().unwrap_or("").trim_end();
         let base = base.to_uppercase();
@@ -58,43 +100,61 @@ fn safe_for(name: &str, strict: bool) -> String {
                     "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
                 )
             });
-        if is_device {
+        // This one changes how Windows shows the folder it is in, and may point to another computer.
+        let is_settings = rules.has_reserved
+            && safe
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case("desktop.ini");
+        if is_device || is_settings {
             safe.insert(0, '_');
         }
-        // One character more may be one too many.
-        while safe.encode_utf16().count() > 255 {
-            safe.pop();
-        }
+    }
+    let (base, end) = split(&safe);
+    let mut safe = rules.fit(base, end);
+    if rules.strict {
+        // Windows drops these without a word, and a different file would be there. Last: what was cut off may have hidden one.
+        let end = safe.trim_end_matches(['.', ' ']).len();
+        let dropped = safe.len() - end;
+        safe.replace_range(end.., &"_".repeat(dropped));
     }
     safe
 }
 
 /// "Photo 2.jpg", shortened when it wouldn't fit any more.
 pub fn numbered(name: &str, number: u32) -> String {
-    let (base, end) = match name.rsplit_once('.') {
-        Some((base, kind))
-            if !base.is_empty() && !kind.is_empty() && kind.encode_utf16().count() < 100 =>
-        {
-            (base, format!(" {number}.{kind}"))
-        }
-        _ => (name, format!(" {number}")),
-    };
-    let mut base = base.to_owned();
-    while base.encode_utf16().count() + end.encode_utf16().count() > 255 {
-        base.pop();
-    }
-    base + &end
+    numbered_for(name, number, HERE)
 }
 
-/// Two names that differ only in capitals are the same file on most computers.
-fn unused(name: &str, taken: &mut HashSet<String>) -> String {
-    let mut free = name.to_owned();
-    let mut number = 2;
-    while !taken.insert(free.to_lowercase()) {
-        free = numbered(name, number);
-        number += 1;
+fn numbered_for(name: &str, number: u32, rules: Rules) -> String {
+    let (base, end) = split(name);
+    rules.fit(base, &format!(" {number}{end}"))
+}
+
+/// The names in one folder.
+#[derive(Default)]
+struct Names {
+    taken: HashSet<String>,
+    /// The number to try next. Starting at 2 every time would take minutes for thousands of files with the same name.
+    next: HashMap<String, u32>,
+}
+
+impl Names {
+    /// Two names that differ only in capitals are the same file on most computers.
+    fn unused(&mut self, name: &str) -> String {
+        if self.taken.insert(name.to_lowercase()) {
+            return name.to_owned();
+        }
+        // What stays of a long name when it gets the longest number: all names that could meet share this.
+        let family = numbered(name, 99_999).to_lowercase();
+        let next = self.next.entry(family).or_insert(2);
+        loop {
+            let free = numbered(name, *next);
+            *next += 1;
+            if self.taken.insert(free.to_lowercase()) {
+                return free;
+            }
+        }
     }
-    free
 }
 
 // MARK: Sending
@@ -141,15 +201,6 @@ fn open(path: &Path) -> io::Result<File> {
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
     }
     options.open(path)
-}
-
-/// Tells the app that it isn't needed any more, however it went.
-pub struct Lent(Arc<dyn FileContent>);
-
-impl Drop for Lent {
-    fn drop(&mut self) {
-        let _ = self.0.finished();
-    }
 }
 
 pub struct Source {
@@ -243,17 +294,19 @@ pub struct List {
     pub files: Vec<Source>,
     /// Links and special files.
     pub left_out: u32,
+    /// Bytes in all names.
+    names: usize,
 }
 
 /// Everything to send, folders before what is in them.
 pub fn list(things: Vec<Outgoing>) -> Result<List, FileProblem> {
     let mut list = List::default();
-    let mut names = HashSet::new();
+    let mut names = Names::default();
     for thing in things {
         match thing {
             Outgoing::Path(path) => {
                 // Two files with the same name from different folders.
-                let name = unused(&name(&path).ok_or(FileProblem::Failed)?, &mut names);
+                let name = names.unused(&name(&path).ok_or(FileProblem::Failed)?);
                 list.add(&path, vec![name])?;
             }
             Outgoing::Lent {
@@ -261,11 +314,10 @@ pub fn list(things: Vec<Outgoing>) -> Result<List, FileProblem> {
                 size,
                 content,
             } => {
-                let content = Lent(content);
                 // Some apps put a whole path there.
                 let name = name.rsplit('/').next().unwrap_or_default();
                 let name = if is_name(name) { name } else { "File" };
-                let path = vec![unused(name, &mut names)];
+                let path = vec![names.unused(name)];
                 list.push(path, Some(size))?;
                 let from = Origin::Lent(content);
                 list.files.push(Source { size, from });
@@ -281,7 +333,11 @@ pub fn list(things: Vec<Outgoing>) -> Result<List, FileProblem> {
 
 impl List {
     fn push(&mut self, path: Vec<String>, size: Option<u64>) -> Result<(), FileProblem> {
-        if self.items.len() >= MOST_ITEMS || (size.is_none() && path.len() >= 32) {
+        self.names += path.iter().map(String::len).sum::<usize>();
+        if self.items.len() >= MOST_ITEMS
+            || self.names > MOST_NAMES
+            || (size.is_none() && path.len() >= 32)
+        {
             return Err(FileProblem::TooMany);
         }
         if !path.last().is_some_and(|name| is_name(name)) {
@@ -374,14 +430,14 @@ pub type Prepared = (Vec<PathBuf>, VecDeque<(PathBuf, u64)>);
 /// first byte arrives.
 pub fn prepare(folder: &Path, items: &[FileItem]) -> io::Result<Prepared> {
     // Names may change on the way to this disk, and so may become the same.
-    let mut places: HashMap<&[String], (PathBuf, HashSet<String>)> =
-        HashMap::from([(&[][..], (folder.into(), HashSet::new()))]);
+    let mut places: HashMap<&[String], (PathBuf, Names)> =
+        HashMap::from([(&[][..], (folder.into(), Names::default()))]);
     let (mut top, mut files) = (Vec::new(), VecDeque::new());
     for item in items {
         let split = item.path.split_last();
         let place = split.and_then(|(name, parent)| {
-            let (place, taken) = places.get_mut(parent)?;
-            Some(place.join(unused(&safe(name), taken)))
+            let (place, names) = places.get_mut(parent)?;
+            Some(place.join(names.unused(&safe(name))))
         });
         let place = place.ok_or(io::ErrorKind::InvalidInput)?;
         if item.path.len() == 1 {
@@ -390,7 +446,7 @@ pub fn prepare(folder: &Path, items: &[FileItem]) -> io::Result<Prepared> {
         match item.size {
             None => {
                 fs::create_dir(&place)?;
-                places.insert(&item.path, (place, HashSet::new()));
+                places.insert(&item.path, (place, Names::default()));
             }
             Some(0) => Writing::create(&place)?.finish()?,
             Some(size) => files.push_back((place, size)),
@@ -441,7 +497,7 @@ pub fn place(item: &Path, inbox: &Path) -> io::Result<PathBuf> {
 /// Takes the name first, with something empty. Renaming then replaces only that. Not every disk of an Android phone can do both
 /// in one step.
 #[cfg(unix)]
-fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     if from.is_dir() {
         fs::create_dir(to)?;
         fs::rename(from, to).inspect_err(|_| _ = fs::remove_dir(to))
@@ -452,7 +508,7 @@ fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-use crate::windows::files::move_new;
+pub use crate::windows::files::move_new;
 
 /// Leaves the device some room to work.
 pub fn free_space(folder: &Path) -> u64 {
@@ -467,9 +523,24 @@ pub fn free_space(folder: &Path) -> u64 {
 mod tests {
     use super::*;
 
+    const MAC: Rules = Rules {
+        strict: false,
+        has_reserved: false,
+        counts_bytes: true,
+    };
+    const ANDROID: Rules = Rules {
+        strict: true,
+        ..MAC
+    };
+    const WINDOWS: Rules = Rules {
+        strict: true,
+        has_reserved: true,
+        counts_bytes: false,
+    };
+
     #[test]
     fn names_cant_pretend() {
-        let mac = |name| safe_for(name, false);
+        let mac = |name| safe_for(name, MAC);
         assert_eq!(mac("Photo\u{202E}gpj.exe"), "Photo_gpj.exe");
         assert_eq!(mac("a\nb\u{7F}"), "a_b_");
         assert_eq!(mac("\u{FEFF}.."), "_..");
@@ -479,7 +550,7 @@ mod tests {
 
     #[test]
     fn names_from_a_mac_stay_in_their_folder_on_windows() {
-        let pc = |name| safe_for(name, true);
+        let pc = |name| safe_for(name, WINDOWS);
         assert_eq!(pc("..\\..\\evil.exe"), ".._.._evil.exe");
         assert_eq!(pc("C:evil"), "C_evil");
         assert_eq!(pc("note.txt:Zone.Identifier"), "note.txt_Zone.Identifier");
@@ -501,6 +572,32 @@ mod tests {
         assert_eq!(pc("COM10"), "COM10");
         let long = "nul.".to_owned() + &"x".repeat(251);
         assert_eq!(pc(&long).encode_utf16().count(), 255);
+        // The dot was in the middle before the name was cut.
+        let long = "nul.".to_owned() + &"x".repeat(249) + ".y";
+        let cut = pc(&long);
+        assert!(!cut.ends_with('.') && cut.len() == 255);
+        assert_eq!(pc("Desktop.ini"), "_Desktop.ini");
+        assert_eq!(pc("desktop.ini."), "_desktop.ini_");
+    }
+
+    #[test]
+    fn long_names_fit_on_android_and_keep_their_kind() {
+        let name = "صورة".repeat(50) + ".jpg";
+        let fits = safe_for(&name, ANDROID);
+        assert!(fits.len() <= 255 && fits.len() > 250 && fits.ends_with(".jpg"));
+        let next = numbered_for(&fits, 2, ANDROID);
+        assert!(next.len() <= 255 && next.ends_with(" 2.jpg"));
+        // Windows has room for it.
+        assert_eq!(safe_for(&name, WINDOWS), name);
+        for name in [
+            "🏝️".repeat(60),
+            "a".repeat(255),
+            ".".repeat(255),
+            "ش".repeat(128) + ".",
+        ] {
+            let fits = safe_for(&name, ANDROID);
+            assert!(!fits.is_empty() && fits.len() <= 255 && !fits.ends_with('.'));
+        }
     }
 
     #[test]
@@ -514,15 +611,34 @@ mod tests {
             "a.".to_owned() + &"x".repeat(253),
             "x".repeat(255),
         ] {
-            let next = numbered(&name, 12);
-            assert!(next.encode_utf16().count() <= 255 && next.contains(" 12") && next != name);
+            for rules in [WINDOWS, ANDROID] {
+                let next = numbered_for(&name, 12, rules);
+                let length: usize = next.chars().map(|one| rules.length(one)).sum();
+                assert!(length <= 255 && next.contains(" 12") && next != name);
+            }
         }
     }
 
     #[test]
     fn names_that_become_the_same_are_kept_apart() {
-        let mut taken = HashSet::new();
-        let names = ["a_b.txt", "A_B.txt", "a_b.txt"].map(|name| unused(name, &mut taken));
-        assert_eq!(names, ["a_b.txt", "A_B 2.txt", "a_b 3.txt"]);
+        let mut names = Names::default();
+        let all = ["a_b 2.txt", "a_b.txt", "A_B.txt", "a_b.txt"].map(|name| names.unused(name));
+        assert_eq!(all, ["a_b 2.txt", "a_b.txt", "A_B 3.txt", "a_b 4.txt"]);
+    }
+
+    /// Someone else chooses the names. This took minutes.
+    #[test]
+    fn thousands_of_names_that_become_the_same_are_quick() {
+        let start = std::time::Instant::now();
+        let mut names = Names::default();
+        let long = "ش".repeat(120);
+        for number in 0..5_000 {
+            // Twice each, and all the same once a number has to fit.
+            let name = format!("{long}{number:05}.txt");
+            let twice = [names.unused(&name), names.unused(&name)];
+            assert_ne!(twice[0], twice[1]);
+        }
+        assert_eq!(names.taken.len(), 10_000);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 }

@@ -198,19 +198,19 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         public RemoteSession? Session;
         bool isOver;
         string? early;
-        (uint, string) copied;
+        (uint, uint, string) copied;
 
         /// On the window's thread.
         public void Attach(RemoteSession session)
         {
             Session = session;
             if (early != null) session.Received(early);
-            session.Files.Copied(copied.Item1, copied.Item2);
+            session.Files.Copied(copied.Item1, copied.Item2, copied.Item3);
             if (isOver) session.Lost();
         }
 
         void SessionEvents.Clipboard(string text) => queue.TryEnqueue(() => { if (Session == null) early = text; else Session.Received(text); });
-        void SessionEvents.FilesCopied(uint count, string name) => queue.TryEnqueue(() => { if (Session == null) copied = (count, name); else Session.Files.Copied(count, name); });
+        void SessionEvents.FilesCopied(uint id, uint count, string name) => queue.TryEnqueue(() => { if (Session == null) copied = (id, count, name); else Session.Files.Copied(id, count, name); });
         void SessionEvents.FilesMoved(FileProgress progress) => queue.TryEnqueue(() => Session?.Files.Moved(progress));
         void SessionEvents.RoundTrip(double milliseconds) => queue.TryEnqueue(() => Session?.Measured(milliseconds));
         void SessionEvents.Ended() => queue.TryEnqueue(() => { if (Session == null) isOver = true; else Session.Lost(); });

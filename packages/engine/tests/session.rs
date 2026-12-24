@@ -71,7 +71,7 @@ impl Events {
 }
 
 impl SessionEvents for Events {
-    fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+    fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {

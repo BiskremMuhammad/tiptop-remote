@@ -22,7 +22,7 @@ import com.tiptopremote.engine.FileState
 
 /** One line about files: what is moving, how it ended, or what can be saved. Nothing when there is nothing to say. */
 @Composable
-fun FileLine(files: SharedFiles, modifier: Modifier, save: () -> Unit) {
+fun FileLine(files: SharedFiles, modifier: Modifier, save: (SharedFiles.Copied) -> Unit) {
     val now = files.moving.firstOrNull()
     val ended = files.ended
     val note = files.note
@@ -45,7 +45,7 @@ fun FileLine(files: SharedFiles, modifier: Modifier, save: () -> Unit) {
             }
         }
         note != null -> Pill(modifier) { Said(note, isProblem = true) }
-        copied != null -> Pill(modifier.tap(CircleShape, action = save)) { Said("Save ${if (copied.first > 1) "${copied.first} copied files" else "“${copied.second}”"} here", isProblem = true) }
+        copied != null -> Pill(modifier.tap(CircleShape) { save(copied) }) { Said("Save ${if (copied.count > 1) "${copied.count} copied files" else "“${copied.name}”"} here", isProblem = true) }
     }
 }
 

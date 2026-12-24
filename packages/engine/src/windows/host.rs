@@ -299,7 +299,7 @@ mod tests {
         fn clipboard(&self, _: String) -> Result<(), PlatformError> {
             Ok(())
         }
-        fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+        fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
             Ok(())
         }
         fn files_moved(&self, _: crate::FileProgress) -> Result<(), PlatformError> {

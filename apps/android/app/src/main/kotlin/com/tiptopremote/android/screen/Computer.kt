@@ -16,7 +16,7 @@ interface Computer {
         fun roundTrip(milliseconds: Double)
         fun clipboard(text: String)
         /** Files were copied over there and can be fetched. 0: no longer. */
-        fun filesCopied(count: Int, name: String)
+        fun filesCopied(now: SharedFiles.Copied)
         fun filesMoved(progress: FileProgress)
         fun ended(why: String?)
     }
@@ -38,7 +38,7 @@ interface Computer {
     /** To the Downloads folder over there. */
     fun send(files: List<PickedFile>)
     /** Gets what was copied over there. It goes to Downloads. */
-    fun fetchFiles()
+    fun fetchFiles(id: UInt)
     fun stopFiles(id: UInt)
     fun leave()
 }

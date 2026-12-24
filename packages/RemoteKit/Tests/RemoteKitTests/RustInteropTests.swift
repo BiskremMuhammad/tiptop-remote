@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 import Testing
 @testable import RemoteKit
 
@@ -176,8 +177,8 @@ struct RustInteropTests {
             rust = try RustPeer(scenario(knowsMe: true, files: known))
             (channel, _) = try await open(rust, hosts: knowingRust())
         }
-        let ended = Codes(), copies = Codes()
-        let files = FileTransfers(channel: channel, isHost: rustIsViewer, inbox: swiftInbox, onCopied: { copies.add("\($1) \($0)") }, onChange: {
+        let ended = Codes(), copies = Codes(), shown = OSAllocatedUnfairLock<UInt32>(initialState: 0)
+        let files = FileTransfers(channel: channel, isHost: rustIsViewer, inbox: swiftInbox, onCopied: { id, count, name in shown.withLock { $0 = id }; copies.add("\(name) \(count)") }, onChange: {
             switch $0.state {
             case .moving: break
             case .done: ended.add("\($0.isSending ? "sent" : "got") \($0.name)")
@@ -201,7 +202,7 @@ struct RustInteropTests {
         if rustIsViewer { files.copied([one]) } else {
             files.send([one])
             try await wait { copies.all.first == "Été 🏝️ 1" }
-            files.fetch()
+            files.fetch(shown.withLock { $0 })
         }
         try await wait { ended.all.count == 2 }
         #expect(Set(ended.all) == ["got Été 🏝️", "sent one.bin"])

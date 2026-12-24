@@ -20,7 +20,7 @@ class Picked(private val context: Context, private val uri: Uri) {
 
     /** Whoever keeps the file can't say how big it is before it was read. */
     private fun copied(name: String): PickedFile {
-        val copy = File.createTempFile("picked", null, context.cacheDir)
+        val copy = File.createTempFile(COPY, null, context.cacheDir)
         try {
             open().use { from -> copy.outputStream().use(from::copyTo) }
         } catch (error: Exception) { copy.delete(); throw error }
@@ -31,6 +31,12 @@ class Picked(private val context: Context, private val uri: Uri) {
 
     private fun name() = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         ?: uri.lastPathSegment ?: "File"
+
+    companion object {
+        private const val COPY = "picked"
+        /** Call when the app starts: it may have been closed before it could delete them. */
+        fun removeLeftovers(context: Context) { context.cacheDir.listFiles { file -> file.name.startsWith(COPY) }?.forEach(File::delete) }
+    }
 
     /** Opened when its turn comes. The engine reads it on its own thread, one piece after the other. */
     private class Content(private val whenOver: () -> Unit = {}, open: () -> InputStream) : FileContent {

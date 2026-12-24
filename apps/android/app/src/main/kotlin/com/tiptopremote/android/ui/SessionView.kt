@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -48,6 +49,7 @@ import com.tiptopremote.android.screen.Box as Area
 import com.tiptopremote.android.screen.ClipboardSync
 import com.tiptopremote.android.screen.RemoteScreenView
 import com.tiptopremote.android.screen.RemoteSession
+import com.tiptopremote.android.screen.SharedFiles
 import com.tiptopremote.android.screen.Usages
 
 /** How high the bar above the picture is, in dp. */
@@ -56,7 +58,7 @@ const val BAR = 52
 /** Inside a computer: its picture, a way out, and a keyboard. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, save: () -> Unit, screen: (RemoteScreenView?) -> Unit) = key(session) {
+fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, save: (SharedFiles.Copied) -> Unit, screen: (RemoteScreenView?) -> Unit) = key(session) {
     var view by remember { mutableStateOf<RemoteScreenView?>(null) }
     var full by remember { mutableStateOf(NOWHERE) }
     var free by remember { mutableStateOf(NOWHERE) }
@@ -88,7 +90,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
             RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
-            RoundButton("Send files", Icon.Send, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), send)
+            RoundButton("Send files", Icon.Send, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), session.files.isFree, send)
             RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
         }
         FileLine(session.files, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
@@ -107,14 +109,15 @@ private fun Bar(session: RemoteSession, wide: Boolean, isTyping: Boolean, send: 
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
         if (wide) Text(session.status, size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
-        Box(Modifier.size(48.dp).tap(label = "Send files", action = send), Alignment.Center) { Icon(Icon.Send, 22.dp, Theme.colors.soft) }
+        val canSend = session.files.isFree
+        Box(Modifier.size(48.dp).alpha(if (canSend) 1f else 0.35f).tap(enabled = canSend, label = "Send files", action = send), Alignment.Center) { Icon(Icon.Send, 22.dp, Theme.colors.soft) }
         Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }
     }
 }
 
 @Composable
-private fun RoundButton(label: String, icon: Icon, modifier: Modifier, action: () -> Unit) =
-    Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action).padding(3.dp).background(Color(0x59000000), CircleShape).background(Color.White.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon, 20.dp, Color.White.copy(alpha = 0.88f)) }
+private fun RoundButton(label: String, icon: Icon, modifier: Modifier, enabled: Boolean = true, action: () -> Unit) =
+    Box(modifier.size(48.dp).alpha(if (enabled) 1f else 0.35f).tap(CircleShape, enabled, label, action = action).padding(3.dp).background(Color(0x59000000), CircleShape).background(Color.White.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon, 20.dp, Color.White.copy(alpha = 0.88f)) }
 
 // MARK: The keys an on-screen keyboard doesn't have
 

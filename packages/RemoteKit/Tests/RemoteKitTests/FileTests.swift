@@ -8,14 +8,14 @@ private final class End: @unchecked Sendable {
     let channel: SecureChannel, inbox: URL
     private(set) var files: FileTransfers!
     private let lock = NSLock()
-    private var log: [FileProgress] = [], copies: [(Int, String)] = []
+    private var log: [FileProgress] = [], copies: [(id: UInt32, count: Int, name: String)] = []
     var reader: Task<Void, Never>?
 
     init(_ channel: SecureChannel, isHost: Bool, free: UInt64 = .max, answerTime: DispatchTimeInterval = .seconds(10), stallTime: Duration = .seconds(60)) throws {
         self.channel = channel
         inbox = try temporaryFolder()
         files = FileTransfers(channel: channel, isHost: isHost, inbox: inbox, answerTime: answerTime, stallTime: stallTime, freeSpace: { _ in free },
-                              onCopied: { [weak self] count, name in self?.lock.withLock { self?.copies.append((count, name)) } },
+                              onCopied: { [weak self] id, count, name in self?.lock.withLock { self?.copies.append((id, count, name)) } },
                               onChange: { [weak self] progress in self?.lock.withLock { self?.log.append(progress) } })
     }
 
@@ -32,8 +32,10 @@ private final class End: @unchecked Sendable {
     }
 
     var last: FileProgress? { lock.withLock { log.last } }
-    var copied: Int? { lock.withLock { copies.last?.0 } }
-    var offers: [String] { lock.withLock { copies.map { "\($1) \($0)" } } }
+    var copied: Int? { lock.withLock { copies.last?.count } }
+    var offers: [String] { lock.withLock { copies.map { "\($0.name) \($0.count)" } } }
+    /// Presses the button for what was last copied.
+    func fetch() { files.fetch(lock.withLock { copies.last!.id }) }
     private var all: [String] { (try? FileManager.default.contentsOfDirectory(atPath: inbox.path).sorted()) ?? [] }
     var saved: [String] { all.filter { !$0.hasPrefix(".tiptop-") } }
     /// Folders where files wait until everything is there.
@@ -121,15 +123,15 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         host.files.copied([file])
         try await until { viewer.copied == 1 }
         #expect(viewer.saved.isEmpty)   // only when asked
-        viewer.files.fetch()
+        viewer.fetch()
         try await until { viewer.saved == ["a.bin"] }
         try await until { if case .done(let urls)? = viewer.last?.state { urls.map(\.lastPathComponent) == ["a.bin"] } else { false } }
         try await Task.sleep(for: .milliseconds(50))
-        viewer.files.fetch()
+        viewer.fetch()
         try await until { viewer.saved == ["a 2.bin", "a.bin"] }
         host.files.copied([])
         try await until { viewer.copied == 0 }
-        viewer.files.fetch()
+        viewer.fetch()
         try await Task.sleep(for: .milliseconds(100))
         #expect(viewer.saved.count == 2)
         viewer.channel.close()
@@ -264,6 +266,34 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         v.close()
     }
 
+    /// The host announces something else just before the button is pressed.
+    @Test func whatWasNotShownIsNotFetched() async throws {
+        let (v, h) = try await pair()
+        let viewer = try End(v, isHost: false).listen()
+        try h.send(.filesCopied, json: FilesCopied(id: 2, count: 1, name: "photo.jpg"))
+        try h.send(.filesCopied, json: FilesCopied(id: 4, count: 1, name: "program.command"))
+        try await until { viewer.offers.count == 2 }
+        viewer.files.fetch(2)
+        viewer.files.fetch(4)
+        let (type, payload) = try await h.receive()
+        #expect(type == .fileRequest)
+        #expect(try payload.decoded(as: FileRequest.self).id == 4)
+        v.close()
+    }
+
+    /// Each path is short enough and there are few of them, but together they would fill the memory of a phone.
+    @Test func anOfferWithEndlessNamesIsRefused() async throws {
+        let (v, h) = try await pair()
+        let host = try End(h, isHost: true)
+        let deep = Array(repeating: String(repeating: "n", count: 255), count: 31)
+        func offer(_ path: [String]) throws { _ = try host.files.receive(.fileOffer, JSONEncoder().encode(FileOffer(id: 1, items: [.init(path: path, size: nil)], more: true))) }
+        for depth in 1...31 { try offer(Array(deep.prefix(depth))) }
+        var many = 0
+        while many < 9000, (try? offer(deep + ["\(many)"])) != nil { many += 1 }
+        #expect((900..<1100).contains(many), "\(many)")
+        v.close()
+    }
+
     /// Pressing Save always says something, and saves only what the button said.
     @Test func savingSaysWhyItDidNotWork() async throws {
         let (v, h) = try await pair()
@@ -274,13 +304,13 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: gone)
         host.files.copied([app])
         try await until { viewer.copied == 1 }
-        viewer.files.fetch()
+        viewer.fetch()
         let refused = try await viewer.finished()
         #expect(refused.state == .stopped(.isApp) && refused.name == "Tool.app" && !refused.isSending)
         host.files.copied([link, gone])
         try await until { viewer.offers.last == "gone.txt 1" }
         try FileManager.default.removeItem(at: gone)
-        viewer.files.fetch()
+        viewer.fetch()
         try await until { viewer.last?.state == .stopped(.failed) }
         #expect(viewer.saved.isEmpty)
         v.close()
@@ -289,7 +319,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         let careful = try End(v2, isHost: false).listen()
         try h2.send(.filesCopied, json: FilesCopied(id: 2, count: 1, name: "holiday.jpg"))
         try await until { careful.copied == 1 }
-        careful.files.fetch()
+        careful.fetch()
         #expect(try await h2.receive().type == .fileRequest)
         try h2.send(.fileOffer, json: FileOffer(id: 2, items: [.init(path: ["other\u{202E}gpj.command"], size: 0)]))
         let other = try await careful.finished()
@@ -375,7 +405,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
     @Test func longOrTooManyMessagesCloseTheConnection() async throws {
         let (v, h) = try await pair()
         let stuck = DispatchSemaphore(value: 0)
-        let files = FileTransfers(channel: h, isHost: true, inbox: try temporaryFolder(), answerTime: .seconds(10), freeSpace: { _ in stuck.wait(); return .max }, onCopied: { _, _ in }, onChange: { _ in })
+        let files = FileTransfers(channel: h, isHost: true, inbox: try temporaryFolder(), answerTime: .seconds(10), freeSpace: { _ in stuck.wait(); return .max }, onCopied: { _, _, _ in }, onChange: { _ in })
         let long = String(repeating: "x", count: 5000)
         #expect(throws: ChannelError.self) { try files.receive(.fileStop, JSONEncoder().encode(FileStop(id: 1, reason: long))) }
         #expect(throws: ChannelError.self) { try files.receive(.filesCopied, JSONEncoder().encode(FilesCopied(id: 1, count: 1, name: long))) }

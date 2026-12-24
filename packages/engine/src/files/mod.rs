@@ -35,6 +35,8 @@ const PIECE: usize = 64 * 1024;
 /// Received but not yet dealt with.
 const MOST_WAITING: usize = 8 << 20;
 const MOST_ITEMS: usize = 10_000;
+/// All names of an offer together, in bytes.
+const MOST_NAMES: usize = 8 << 20;
 /// An offer is cut into parts of about this size.
 const PART: usize = 64 * 1024;
 const LARGEST_PART: usize = 128 * 1024;
@@ -135,6 +137,8 @@ pub struct FileProgress {
 pub enum FileNews {
     /// Files were copied on the host and can be fetched. `count` 0: no longer.
     Copied {
+        /// For [`FileTransfers::fetch`].
+        id: u32,
         count: u32,
         name: String,
     },
@@ -150,6 +154,21 @@ pub trait FileContent: Send + Sync {
     fn finished(&self) -> Result<(), PlatformError>;
 }
 
+/// Tells the app that it isn't needed any more, however it went.
+pub struct Lent(Arc<dyn FileContent>);
+
+impl Lent {
+    pub fn new(content: Arc<dyn FileContent>) -> Self {
+        Self(content)
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let _ = self.0.finished();
+    }
+}
+
 /// Something to send.
 pub enum Outgoing {
     /// A file or folder.
@@ -158,7 +177,7 @@ pub enum Outgoing {
     Lent {
         name: String,
         size: u64,
-        content: Arc<dyn FileContent>,
+        content: Lent,
     },
 }
 
@@ -198,7 +217,7 @@ struct Post {
 enum Job {
     Send(Vec<Outgoing>),
     Copy(Vec<PathBuf>),
-    Fetch,
+    Fetch(u32),
     Cancel(u32),
     Close,
     // From the other side:
@@ -269,9 +288,10 @@ impl FileTransfers {
         self.post(Job::Copy(paths));
     }
 
-    /// Viewer: gets what was copied on the host.
-    pub fn fetch(&self) {
-        self.post(Job::Fetch);
+    /// Viewer: gets what [`FileNews::Copied`] told about. Nothing if something else was copied meanwhile: the person agreed to
+    /// what they saw.
+    pub fn fetch(&self, id: u32) {
+        self.post(Job::Fetch(id));
     }
 
     pub fn cancel(&self, id: u32) {
@@ -315,7 +335,8 @@ impl FileTransfers {
             MessageType::FileRequest => Job::Request(decode::<FileRequest>(&payload)?.id),
             MessageType::FileOffer => self.listed(decode(&payload)?)?,
             MessageType::FileAck => Job::Ack(decode(&payload)?),
-            MessageType::FileData if payload.len() > 4 => Job::Data(payload),
+            // A copy: a small piece may sit in the buffer of a large message and keep all of it alive.
+            MessageType::FileData if payload.len() > 4 => Job::Data(payload[..].into()),
             MessageType::FileData => return Err(Error::broken("no data")),
             _ => {
                 let stop: FileStop = decode(&payload)?;
@@ -359,6 +380,8 @@ struct Listing {
     left_out: u32,
     folders: HashSet<Vec<String>>,
     seen: HashSet<Vec<String>>,
+    /// Bytes in all names.
+    names: usize,
 }
 
 impl Listing {
@@ -370,6 +393,7 @@ impl Listing {
             left_out: 0,
             folders: HashSet::from([Vec::new()]),
             seen: HashSet::new(),
+            names: 0,
         }
     }
 
@@ -387,7 +411,9 @@ impl Listing {
             let Some((_, parent)) = item.path.split_last() else {
                 return Err(bad());
             };
+            self.names += item.path.iter().map(String::len).sum::<usize>();
             if item.path.len() > 32
+                || self.names > MOST_NAMES
                 || !item.path.iter().all(|name| is_name(name))
                 || !self.folders.contains(parent)
                 || !self.seen.insert(item.path.clone())
@@ -515,17 +541,19 @@ impl Worker {
                 self.send_next();
             }
             Job::Copy(paths) => self.copy(paths),
-            Job::Fetch => {
-                if let (Some(offered), None, None) = (&self.offered, &self.asked, &self.receiving) {
+            Job::Fetch(id) => {
+                if let (Some(offered), None, None) = (&self.offered, &self.asked, &self.receiving)
+                    && offered.id == id
+                {
                     self.asked = Some(offered.clone());
                     self.tell(MessageType::FileRequest, &FileRequest { id: offered.id });
                 }
             }
             Job::Cancel(id) => self.stop(id, FileProblem::Cancelled, true),
             Job::Copied(copied) => {
-                let (count, name) = (copied.count, copied.name.clone());
+                let (id, count, name) = (copied.id, copied.count, copied.name.clone());
                 self.offered = (count > 0).then_some(copied);
-                (self.news)(FileNews::Copied { count, name });
+                (self.news)(FileNews::Copied { id, count, name });
             }
             Job::Request(id) => self.requested(id),
             Job::Part(id) => {
@@ -867,7 +895,7 @@ impl Worker {
                 Ok(to) => places.push(to),
                 Err(error) => {
                     for (from, to) in now.top.iter().zip(&places) {
-                        let _ = std::fs::rename(to, from);
+                        let _ = disk::move_new(to, from);
                     }
                     return Err(error.into());
                 }

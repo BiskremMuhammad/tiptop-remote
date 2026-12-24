@@ -36,7 +36,7 @@ pub trait SessionEvents: Send + Sync {
     /// Network round trip, about once a second.
     fn round_trip(&self, milliseconds: f64) -> Result<(), PlatformError>;
     /// Files were copied on the other device and can be fetched. `count` 0: no longer.
-    fn files_copied(&self, count: u32, name: String) -> Result<(), PlatformError>;
+    fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError>;
     /// Files are on their way, arrived or didn't. For files only, these two run on a thread of their own.
     fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError>;
     /// The other device or the network ended it. Not called when this side left.
@@ -82,7 +82,7 @@ impl ViewerSession {
             let events = events.clone();
             let files = FileTransfers::start(channel.sender.clone(), false, inbox, move |news| {
                 let _ = match news {
-                    FileNews::Copied { count, name } => events.files_copied(count, name),
+                    FileNews::Copied { id, count, name } => events.files_copied(id, count, name),
                     FileNews::Moved(progress) => events.files_moved(progress),
                 };
             });

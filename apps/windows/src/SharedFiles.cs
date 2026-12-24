@@ -44,7 +44,7 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
     FileProgress? ended;
     string? note;
     /// Files copied over there that can be saved here.
-    (uint Count, string Name)? copied;
+    (uint Id, uint Count, string Name)? copied;
     long lastMoved;
 
     public string Computer => computer;
@@ -54,7 +54,7 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
 
     public void Send(string[] paths) { if (paths.Length > 0) session.SendPaths(paths); }
 
-    public void Copied(uint count, string name) { copied = count > 0 ? (count, name) : null; Notify(); }
+    public void Copied(uint id, uint count, string name) { copied = count > 0 ? (id, count, name) : null; Notify(); }
 
     public void Moved(FileProgress now)
     {
@@ -79,7 +79,8 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
 
     async void Later(Action work) { await Task.Delay(ShownFor); work(); Notify(); }
 
-    void Save() { copied = null; session.FetchFiles(); Notify(); }
+    /// `id`: what the button said. Something else may have been copied since.
+    void Save(uint id) { copied = null; session.FetchFiles(id); Notify(); }
 
     /// What there is to say. The same as long as only `Percent` changes.
     public object? What => moving.FirstOrDefault() is { } now ? now.Id : ended ?? note ?? (object?)copied;
@@ -105,7 +106,7 @@ sealed class SharedFiles(DispatcherQueue queue, Session session, string computer
         }
         if (ended is { State: FileState.Stopped stopped }) return Said($"{Name(ended)}: {Words.For(stopped.Why)}", isProblem: true);
         if (note != null) return Said(note, isProblem: true);
-        if (copied is var (count, name)) return Ui.Link($"Save {(count > 1 ? $"{count} copied files" : $"“{name}”")} here", Save);
+        if (copied is var (id, count, name)) return Ui.Link($"Save {(count > 1 ? $"{count} copied files" : $"“{name}”")} here", () => Save(id));
         return null;
     }
 

@@ -23,13 +23,18 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
     var note by mutableStateOf<String?>(null); private set
     /** How many files are being fetched from wherever they are, maybe from the internet. */
     var preparing by mutableStateOf(0); private set
-    /** Files copied over there that can be saved here: how many, and the first name. */
-    var copied by mutableStateOf<Pair<Int, String>?>(null); private set
+    /** Files copied over there that can be saved here. */
+    var copied by mutableStateOf<Copied?>(null); private set
     private var lastMoved = 0L
+
+    /** `name`: of the first. */
+    data class Copied(val id: UInt, val count: Int, val name: String)
 
     val computer get() = session.computer.name
     /** Something is really moving. A transfer that hangs doesn't keep the computer open. */
     val isBusy get() = preparing > 0 || (moving.isNotEmpty() && SystemClock.elapsedRealtime() - lastMoved < 60_000)
+    /** Picking files closes the computer for a moment, and that would end a transfer. */
+    val isFree get() = preparing == 0 && moving.isEmpty()
 
     fun send(files: List<Picked>) {
         scope.launch {
@@ -41,7 +46,8 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
         }
     }
 
-    fun save() { copied = null; session.computer.fetchFiles() }
+    /** `what`: as the button said. Something else may have been copied since. */
+    fun save(what: Copied) { if (copied == what) copied = null; session.computer.fetchFiles(what.id) }
     fun stop(id: UInt) = session.computer.stopFiles(id)
 
     private fun say(text: String) {
@@ -49,7 +55,7 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
         scope.launch { delay(SHOWN_FOR); if (note == text) note = null }
     }
 
-    fun copied(count: Int, name: String) { copied = if (count > 0) count to name else null }
+    fun copied(now: Copied) { copied = now.takeIf { it.count > 0 } }
 
     fun moved(now: FileProgress) {
         lastMoved = SystemClock.elapsedRealtime()

@@ -77,6 +77,21 @@ impl End {
         })
     }
 
+    /// Presses the button for what was last copied.
+    fn fetch(&self) {
+        let id = self
+            .news
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|new| match new {
+                FileNews::Copied { id, .. } => Some(*id),
+                FileNews::Moved(_) => None,
+            });
+        self.files.fetch(id.unwrap());
+    }
+
     fn all(&self) -> Vec<String> {
         names(&self.inbox)
     }
@@ -224,18 +239,18 @@ async fn what_was_copied_on_the_host_can_be_fetched_again_and_again() {
     host.files.copied(vec![file]);
     until(|| viewer.copied() == Some(1)).await;
     assert!(viewer.saved().is_empty(), "only when asked");
-    viewer.files.fetch();
+    viewer.fetch();
     let place = viewer.inbox.join("a.bin").to_string_lossy().into_owned();
     let done = FileState::Done {
         places: vec![place],
     };
     assert_eq!(viewer.finished().await.state, done);
     sleep(Duration::from_millis(50)).await;
-    viewer.files.fetch();
+    viewer.fetch();
     until(|| viewer.saved() == ["a 2.bin", "a.bin"]).await;
     host.files.copied(vec![]);
     until(|| viewer.copied() == Some(0)).await;
-    viewer.files.fetch();
+    viewer.fetch();
     sleep(Duration::from_millis(100)).await;
     assert_eq!(viewer.saved().len(), 2);
 }
@@ -275,7 +290,7 @@ fn lent(name: &str, size: u64, content: &Arc<Memory>) -> Outgoing {
     Outgoing::Lent {
         name: name.into(),
         size,
-        content: content.clone(),
+        content: Lent::new(content.clone()),
     }
 }
 
@@ -556,7 +571,7 @@ async fn only_what_the_person_agreed_to_is_saved() {
     };
     (host.sender.send_json(MessageType::FilesCopied, &copied)).unwrap();
     until(|| viewer.copied() == Some(1)).await;
-    viewer.files.fetch();
+    viewer.fetch();
     assert_eq!(
         host.receiver.receive().await.unwrap().0,
         MessageType::FileRequest
@@ -575,4 +590,92 @@ async fn only_what_the_person_agreed_to_is_saved() {
         .unwrap();
     assert_eq!(viewer.stopped().await, FileProblem::Changed);
     assert!(viewer.all().is_empty());
+}
+
+/// The host announces something else just before the button is pressed.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_not_shown_is_not_fetched() {
+    let (viewer, mut host) = channels(1 << 20).await;
+    let viewer = End::new(viewer, false, PLENTY);
+    for (id, name) in [(2, "photo.jpg"), (4, "program.exe")] {
+        let name = name.into();
+        let copied = FilesCopied { id, count: 1, name };
+        (host.sender.send_json(MessageType::FilesCopied, &copied)).unwrap();
+    }
+    until(|| viewer.news.lock().unwrap().len() == 2).await;
+    viewer.files.fetch(2);
+    let asked = tokio::time::timeout(Duration::from_millis(200), host.receiver.receive()).await;
+    assert!(asked.is_err(), "nobody agreed to that one");
+    viewer.files.fetch(4);
+    let (kind, payload) = host.receiver.receive().await.unwrap();
+    assert_eq!(kind, MessageType::FileRequest);
+    assert_eq!(decode::<FileRequest>(&payload).unwrap().id, 4);
+}
+
+/// The app deletes its copy when it hears that. Also when nothing was sent at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_files_are_always_given_back() {
+    let (viewer, host) = channels(1 << 20).await;
+    let viewer = End::new(viewer, false, PLENTY);
+    let picked: Vec<_> = (0..4).map(|_| Memory::new(noise(1000))).collect();
+    let is_back = |number: usize| picked[number].is_closed.load(Ordering::SeqCst);
+    // The other side doesn't answer, so the second one waits.
+    viewer.files.send(vec![lent("one", 1000, &picked[0])]);
+    viewer.files.send(vec![lent("two", 1000, &picked[1])]);
+    sleep(Duration::from_millis(50)).await;
+    assert!(!is_back(0) && !is_back(1));
+    viewer.files.close();
+    until(|| is_back(0) && is_back(1)).await;
+    viewer.files.send(vec![lent("three", 1000, &picked[2])]);
+    until(|| is_back(2)).await;
+    drop(host);
+
+    // An offer that can't be made.
+    let gone = Outgoing::Path(temporary().join("gone"));
+    let viewer = End::new(channels(1 << 20).await.0, false, PLENTY);
+    (viewer.files).send(vec![gone, lent("four", 1000, &picked[3])]);
+    until(|| is_back(3)).await;
+}
+
+/// Each path is short enough and there are few of them, but together they would fill the memory of a phone.
+#[test]
+fn an_offer_with_endless_names_is_refused() {
+    let name = "n".repeat(255);
+    let mut list = Listing::new(1);
+    let mut add = |path: Vec<String>| {
+        let items = vec![FileItem { path, size: None }];
+        list.add(FileOffer {
+            id: 1,
+            items,
+            more: Some(true),
+            left_out: None,
+        })
+    };
+    let deep = vec![name; 31];
+    for depth in 1..=31 {
+        add(deep[..depth].to_vec()).unwrap();
+    }
+    let many = (0..MOST_ITEMS - 31)
+        .take_while(|number| add([&deep[..], &[number.to_string()]].concat()).is_ok())
+        .count();
+    assert!((900..1100).contains(&many), "{many}");
+}
+
+/// A piece may be a small part of a buffer that a large message left behind.
+#[test]
+fn a_small_piece_does_not_keep_a_large_buffer() {
+    let (jobs, posts) = mpsc::channel();
+    let files = FileTransfers {
+        jobs,
+        waiting: Arc::default(),
+        listing: Mutex::default(),
+    };
+    let mut large = BytesMut::zeroed(16 << 20);
+    let place = large.as_ptr() as usize;
+    let piece = large.split_to(5);
+    files.receive(MessageType::FileData, piece).unwrap();
+    let Job::Data(kept) = posts.recv().unwrap().job else {
+        panic!()
+    };
+    assert!(kept.as_ptr() as usize != place && kept.capacity() < 1000);
 }

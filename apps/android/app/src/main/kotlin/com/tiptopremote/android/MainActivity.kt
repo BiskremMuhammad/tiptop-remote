@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.tiptopremote.android.screen.Picked
 import com.tiptopremote.android.screen.RemoteScreenView
+import com.tiptopremote.android.screen.SharedFiles
 import com.tiptopremote.android.ui.CannotStart
 import com.tiptopremote.android.ui.MainView
 import com.tiptopremote.android.ui.TiptopTheme
@@ -40,7 +41,9 @@ class MainActivity : ComponentActivity() {
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { app.model?.cameBack(this) }
     private val pickFiles = registerForActivityResult(OpenFiles()) { files -> app.model?.viewer?.send(files.map { Picked(applicationContext, it) }) }
     /** Only up to Android 10. Since then an app may put files in Downloads, and touch only its own there. */
-    private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) app.model?.viewer?.session?.files?.save() }
+    private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) toSave?.let { what -> app.model?.viewer?.session?.files?.save(what) }; toSave = null }
+    /** What the button said when it was tapped. */
+    private var toSave: SharedFiles.Copied? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,10 +104,10 @@ class MainActivity : ComponentActivity() {
         try { pickFiles.launch(arrayOf("*/*")) } catch (_: ActivityNotFoundException) {}
     }
 
-    private fun saveFiles() {
+    private fun saveFiles(what: SharedFiles.Copied) {
         val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
-        if (Build.VERSION.SDK_INT <= 29 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) askForStorage.launch(permission)
-        else app.model?.viewer?.session?.files?.save()
+        if (Build.VERSION.SDK_INT <= 29 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) { toSave = what; askForStorage.launch(permission) }
+        else app.model?.viewer?.session?.files?.save(what)
     }
 
     /** Without what is only a link to something, such as a contact. */

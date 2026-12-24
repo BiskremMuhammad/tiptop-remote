@@ -126,7 +126,7 @@ pub fn pins(record: PinRecord) -> Arc<PinStore> {
 pub struct Quiet;
 
 impl SessionEvents for Quiet {
-    fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+    fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
     fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {

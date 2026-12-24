@@ -5,6 +5,8 @@ use std::{
     io,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -25,6 +27,26 @@ fn long(path: &Path) -> HSTRING {
 
 /// Fails if there is something at `to`.
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let start = Instant::now();
+    loop {
+        match move_now(from, to) {
+            // A folder can't be moved while anything in it is open, and virus scanners look into whatever is new.
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ACCESS_DENIED | SHARING_VIOLATION)
+                ) && start.elapsed() < Duration::from_secs(3) =>
+            {
+                sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn move_now(from: &Path, to: &Path) -> io::Result<()> {
     unsafe { MoveFileExW(&long(from), &long(to), MOVE_FILE_FLAGS(0)) }
         .map_err(|error| io::Error::from_raw_os_error(error.code().0 & 0xFFFF))
 }
@@ -72,6 +94,17 @@ mod tests {
         assert!(mark.contains("ZoneId=3"));
 
         let (one, two) = (folder.join("one"), folder.join("two"));
+        fs::create_dir(&one).unwrap();
+        // A virus scanner is still looking into it.
+        fs::write(one.join("new.txt"), "new").unwrap();
+        let scanned = fs::File::open(one.join("new.txt")).unwrap();
+        let scanner = std::thread::spawn(move || {
+            sleep(Duration::from_millis(400));
+            drop(scanned);
+        });
+        move_new(&one, &folder.join("moved")).unwrap();
+        assert!(folder.join("moved").join("new.txt").is_file());
+        scanner.join().unwrap();
         fs::create_dir(&one).unwrap();
         fs::create_dir(&two).unwrap();
         let error = move_new(&one, &two).unwrap_err();

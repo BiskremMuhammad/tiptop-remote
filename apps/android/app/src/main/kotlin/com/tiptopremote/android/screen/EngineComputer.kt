@@ -14,11 +14,11 @@ import kotlin.concurrent.withLock
 
 /** Hears from the engine before there is a session to hear about, because opening needs it. `saved`: these files and folders are new here. */
 class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
-    private var copied: Pair<Int, String>? = null
+    private var copied: SharedFiles.Copied? = null
     var listener: Computer.Listener? = null
         @Synchronized get
-        @Synchronized set(value) { field = value; copied?.let { (count, name) -> value?.filesCopied(count, name) } }
-    @Synchronized override fun filesCopied(count: UInt, name: String) { copied = count.toInt() to name; listener?.filesCopied(count.toInt(), name) }
+        @Synchronized set(value) { field = value; copied?.let { value?.filesCopied(it) } }
+    @Synchronized override fun filesCopied(id: UInt, count: UInt, name: String) { SharedFiles.Copied(id, count.toInt(), name).let { copied = it; listener?.filesCopied(it) } }
     override fun filesMoved(progress: FileProgress) {
         val state = progress.state
         if (state is FileState.Done && state.places.isNotEmpty()) saved(state.places)
@@ -98,7 +98,7 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     override fun releaseAll() = session.releaseAll()
     override fun sendClipboard(text: String) { session.sendClipboard(text) }
     override fun send(files: List<PickedFile>) = session.sendFiles(files)
-    override fun fetchFiles() = session.fetchFiles()
+    override fun fetchFiles(id: UInt) = session.fetchFiles(id)
     override fun stopFiles(id: UInt) = session.stopFiles(id)
 
     override fun leave() {
