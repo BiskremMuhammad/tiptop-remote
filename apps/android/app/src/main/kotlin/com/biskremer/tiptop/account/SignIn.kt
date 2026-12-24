@@ -24,7 +24,7 @@ object SignIn {
     fun google(activity: Activity, client: String) = Account.Provider("google") { nonce ->
         val request = GetCredentialRequest.Builder().addCredentialOption(GetSignInWithGoogleOption.Builder(client).setNonce(nonce).build()).build()
         try {
-            val answer = (activity.application as TiptopApp).asker.questions.during { CredentialManager.create(activity).getCredential(activity, request) }
+            val answer = (activity.application as TiptopApp).asker.inFront { CredentialManager.create(activity).getCredential(activity, request) }
             GoogleIdTokenCredential.createFrom(answer.credential.data).idToken
         } catch (_: GetCredentialCancellationException) { throw CancellationException("The person closed it") }
         catch (_: NoCredentialException) { throw IllegalStateException("There is no Google account on this device. Add one in its settings, then try again.") }
