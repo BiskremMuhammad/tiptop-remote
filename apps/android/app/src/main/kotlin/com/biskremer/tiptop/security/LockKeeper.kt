@@ -48,6 +48,12 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     // The app is a moment from being in front again. If it isn't by then, someone is in the list of recent apps.
     init { questions.ended = { scope.launch { delay(500); update() } } }
 
+    /** Whether somebody uses the app: it is in front, and the owner opened it. Told at once, each time that changes. */
+    var used: (Boolean) -> Unit = {}
+        set(value) { if (isUsed) field.invoke(false); field = value; if (isUsed) value(true) }
+    private var isUsed = false
+        set(value) { if (value != field) { field = value; used(value) } }
+
     fun toFront() {
         val isUnlocked = lock.toFront()
         update()
@@ -90,6 +96,7 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     fun update() {
         if (phone.isReady && !phone.isOff) lock.askByItself()?.let(::ask)
         isOpen.value = !isLocked
+        isUsed = !isLocked && lock.isInFront
         show(Look(
             if (phone.isOff) AppLock.Page.Open else lock.shows(questions.isOpen, phone.computerIsOpen),
             canUsePin, phone.pin?.let { it.hasPin && it.isPinLocked } == true,
