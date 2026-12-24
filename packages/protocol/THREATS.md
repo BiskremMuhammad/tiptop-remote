@@ -19,6 +19,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | 2. A new device on the account | Signing in **and** approval on a device already on the list, with the biometric, after comparing six digits on both screens. Or signing in **and** the recovery code |
 | 2b. A new device without an account | Pairing opened by hand on the computer, six digits compared on both screens, and the biometric on both sides |
 | 3. Helping someone | Not built. Off until it has its own design and review |
+| 4. A computer's wallpaper, and nothing else | A device on the list, without its owner. It can't lead to the other doors |
 
 ## Who might try
 
@@ -70,6 +71,21 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Keep a session open by sending files very slowly | **Not stopped.** A transfer that hangs doesn't count as use, one that crawls does |
 | Take any file from a computer while you have it open | **Not stopped.** Whoever controls the mouse can copy anything there |
 | Record what you do while you are inside it | **Not stopped.** A computer that is taken over sees everything typed on it |
+
+### Somebody after your wallpapers
+| Attack | What stops it |
+|---|---|
+| Fetch wallpapers with a **locked** stolen phone | The phone's lock. Our app doesn't run there, and the stored pictures can't be read |
+| The same with an **unlocked** one | The app's own lock on a phone. On a computer **not stopped** |
+| Fetch them from a device that was **taken over** | **Not stopped** until it is removed. It gets the newest wallpaper of each computer that is on, and learns when that changes. No screen, input, clipboard, files or PIN. A computer that hasn't heard of the removal yet goes on answering |
+| Fetch them as another program of the same user on a Windows PC | **Not stopped**, because there such a program can use the device key (known limit) |
+| Turn a visit into an opened computer | Two separate ways in the host. After a wallpaperRequest it accepts nothing but confirmations |
+| Fetch them as a stranger, as the server, or with your Google or Apple account | The signature of a device on the signed list |
+| Send a picture that attacks the app which opens it | One simple format, read by our own strict check first. A mistake in the system's own JPEG decoder is **not stopped**. New with visits: a computer on your list that was taken over can try this without you opening it. The same picture can't crash the app twice |
+| Send a picture that shows something false or ugly | **Not stopped.** It only appears inside the drawn screen, never as text or a button. Turning off the wallpaper of that computer removes it |
+| Keep the wallpapers on a device that was removed | It deletes them when it learns that it was removed. **Not stopped** while it is offline, or if it was taken over |
+
+**What others learn.** The server sees which device calls which computer, when, and roughly how much: so it now learns that your app is in front, even if you open nothing. It can guess that a call was only for a wallpaper, not which one. It already knows your devices and when they are online. Somebody on your own network sees that two devices talked, and the rough size. Neither can read, swap or send a picture.
 
 ### Other software on the same computer
 | Attack | What stops it |
