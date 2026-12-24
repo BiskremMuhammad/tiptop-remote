@@ -123,7 +123,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 
 A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. The server stores only its hash. Removing a device ends its tokens and connections.
 
-**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
+**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Said while the device waits to be added, it counts from the moment it is. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
 
 **Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. `/relay?to=` is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
 

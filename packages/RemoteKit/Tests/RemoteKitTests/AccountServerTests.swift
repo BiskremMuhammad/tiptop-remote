@@ -115,6 +115,19 @@ struct AccountServerTests {
         }
     }
 
+    /// The whole point: turn it on, sign in, and it is there.
+    @Test func aComputerThatIsAlreadyOnShowsUpAsSoonAsItIsAdded() async throws {
+        let (phone, _) = try await first("Phone"), mac = try Machine("Studio")
+        mac.account.setHosting(true)
+        try await add(mac, by: phone)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+        // And after it lost its connection for a moment.
+        mac.account.pause()
+        try await until("it is gone") { phone.account.devices.first { $0.id == mac.id }?.isHosting == false }
+        mac.account.resume()
+        try await until("it is back") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+    }
+
     @Test func aStrangerOnTheRelayGetsNowhere() async throws {
         let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
         try await add(phone, by: mac)
