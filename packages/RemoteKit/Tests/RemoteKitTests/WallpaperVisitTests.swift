@@ -263,7 +263,7 @@ import Testing
     }
 
     @Test func tenPicturesInAnHour() async throws {
-        let clock = Clock(), visits = WallpaperVisits { clock.now }
+        let clock = Clock(), visits = WallpaperVisits(now: { clock.now })
         visits.show(wallpaper)
         func gets(have: Data? = nil) async throws -> Bool {
             let (near, far) = try await connectedPair()
@@ -348,6 +348,99 @@ import Testing
         #expect(isUnexpected(error, type))
     }
 
+    /// Whoever confirms nothing is out after the time for one visit, not after the longer one for typing a PIN.
+    @Test func aVisitHasItsOwnTimeLimit() async throws {
+        let visits = WallpaperVisits(longest: .milliseconds(300)), (near, far) = try await connectedPair()
+        visits.show(wallpaper)
+        async let ended = answer(far, HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(30), visits: visits) { _ in nil })
+        let (channel, _) = try await call(near), started = ContinuousClock.now
+        try await channel.send(.wallpaperRequest, json: request(channel))
+        let error = await ended
+        #expect({ if case AuthError.timedOut = error { true } else { false } }(), "\(error)")
+        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(WallpaperVisits().longest == .seconds(60) && WallpaperVisitor.longest == .seconds(60))
+        near.close()
+    }
+
+    // MARK: Beside an opened computer
+
+    func open(_ devices: PeerStore, _ host: HostAuthenticator) async throws -> (viewer: SecureChannel, host: SecureChannel) {
+        let hosts = try temporaryStore(), (near, far) = try await connectedPair()
+        _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        async let h = host.authenticate(far)
+        async let v = viewer.authenticate(near, expected: hostKey.publicKey)
+        return try await (v.0, h.0)
+    }
+
+    @Test func aVisitDoesNotDisturbAnOpenComputer() async throws {
+        let opened = try await open(devices, host()), other = SoftwareKey()
+        _ = try devices.trust(key: other.publicKey, name: "Tablet", deviceKey: other.publicKey)
+        // Picture and keys go on in both directions while others visit.
+        let working = Task {
+            for number in 0..<200 {
+                let bytes = Data("\(number)".utf8)
+                try opened.host.send(.videoFrame, bytes); try opened.viewer.send(.key, bytes)
+                guard try await opened.viewer.receive() == (.videoFrame, bytes), try await opened.host.receive() == (.key, bytes) else { throw Opened() }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        for _ in 1...3 {
+            guard case .picture = try await visit(as: other, device: other).news.get() else { Issue.record("No picture"); return }
+            guard case .picture = try await visit().news.get() else { Issue.record("No picture for the one that has it open"); return }
+        }
+        try await working.value
+        opened.viewer.close()
+    }
+
+    /// What `HostSession` and `RemoteSession` don't know themselves they give to the files, and close when those don't know it either.
+    @Test func anOpenComputerKnowsNoneOfTheseMessages() async throws {
+        let opened = try await open(devices, host())
+        for (isHost, channel) in [(true, opened.host), (false, opened.viewer)] {
+            let files = FileTransfers(channel: channel, isHost: isHost, inbox: keyFolder()) { _ in }
+            for type in [MessageType.wallpaperRequest, .wallpaper, .wallpaperData, .wallpaperAck] { #expect(try !files.receive(type, Data("{}".utf8))) }
+            files.close()
+        }
+        try await opened.viewer.send(.wallpaperRequest, json: request(opened.viewer))
+        #expect(try await opened.host.receive().type == .wallpaperRequest, "It reaches the session, and nobody answers it")
+        opened.viewer.close()
+    }
+
+    /// All through the relay, so from one address.
+    @Test func visitsDoNotPushOutSomebodyWhoIsTypingThePIN() async throws {
+        let door = Door(), (near, far) = try await connectedPair()
+        @Sendable func welcome(_ stream: any ByteStream) async -> (any Error)? {
+            await door.add(stream)
+            let host = HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(20), visits: visits,
+                                         visitMayGoOn: { await door.remove(stream); return true }, isTypingPIN: { await door.isKnown(stream) }) { _ in nil }
+            do { _ = try await host.authenticate(stream); return nil } catch { return error }
+        }
+        async let typing = welcome(far)
+        let (channel, _) = try await call(near)
+        try await channel.send(.pinRequest, json: PINRequest(key: viewerKey.publicKey, signature: deviceKey.sign(Proof.pinRequest(channel, host: hostKey.publicKey), reason: "")))
+        #expect(try await channel.receive().type == .pinChallenge)
+        try await Task.sleep(for: .milliseconds(100))
+        let others = (1...3).map { _ in SoftwareKey() }
+        for key in others { _ = try devices.trust(key: key.publicKey, name: "Other", deviceKey: key.publicKey) }
+        for _ in 1...3 {
+            await withTaskGroup(of: Void.self) { group in
+                for key in others {
+                    group.addTask {
+                        guard let (one, two) = try? await connectedPair() else { return }
+                        async let ended = welcome(two)
+                        _ = try? await WallpaperVisitor(viewerKey: key.publicKey, deviceKey: key).visit(one, host: me, have: nil)
+                        _ = await ended
+                    }
+                }
+            }
+        }
+        try channel.send(.pinProof, json: PINProof(proof: try #require(pin.record).proof("246810", for: Proof.pin(channel, host: hostKey.publicKey))))
+        #expect(try await channel.receive().type == .accepted)
+        let error = await typing
+        #expect(error == nil)
+        near.close()
+    }
+
     @Test func aVisitCanBeEndedAtOnce() async throws {
         let (near, far) = try await connectedPair()
         let task = Task { try await WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey).visit(near, host: me, have: nil) }
@@ -365,4 +458,11 @@ private final class Clock: @unchecked Sendable {
     private var time = ContinuousClock.now
     var now: ContinuousClock.Instant { lock.withLock { time } }
     func add(_ more: Duration) { lock.withLock { time += more } }
+}
+
+private actor Door {
+    private var strangers = Strangers()
+    func add(_ stream: any ByteStream) { strangers.add(stream, from: "relay") }
+    func remove(_ stream: any ByteStream) { strangers.remove(stream) }
+    func isKnown(_ stream: any ByteStream) { strangers.isKnown(stream) }
 }

@@ -13,7 +13,8 @@ enum WallpaperPieces {
 /// On the computer whose wallpaper it is: the file to show, and who is fetching it right now.
 /// The app puts the file here beforehand. A visit only reads it, so nobody can make this computer do anything.
 public final class WallpaperVisits: @unchecked Sendable {
-    static let most = 2, longest = Duration.seconds(60), mostPictures = 10
+    static let most = 2, mostPictures = 10
+    let longest: Duration
 
     private let lock = NSLock()
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -23,8 +24,8 @@ public final class WallpaperVisits: @unchecked Sendable {
     /// When each device got a picture, for the last hour.
     private var given: [Data: [ContinuousClock.Instant]] = [:]
 
-    public init() { now = { .now } }
-    init(now: @escaping @Sendable () -> ContinuousClock.Instant) { self.now = now }
+    public convenience init() { self.init(longest: .seconds(60)) }
+    init(longest: Duration = .seconds(60), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) { self.longest = longest; self.now = now }
 
     /// Nil when there is none, or when the owner doesn't want it shown. Until the first call visits aren't answered.
     public func show(_ file: WallpaperFile?) { lock.withLock { self.file = .some(file) } }

@@ -29,6 +29,39 @@ import Testing
         }
     }
 
+    private final class Caller: ByteStream, @unchecked Sendable {
+        var isClosed = false
+        func send(_ data: Data) {}
+        func receive(exactly count: Int) async throws -> Data { throw StreamError.closed }
+        func close() { isClosed = true }
+    }
+
+    @Test func theOldestGivesWayAndSomebodyTypingThePINLast() {
+        var door = Strangers()
+        let some = (0..<5).map { _ in Caller() }
+        for caller in some[..<3] { door.add(caller, from: "a") }
+        door.isKnown(some[0])
+        door.add(some[3], from: "a")
+        #expect(some.map(\.isClosed) == [false, true, false, false, false])
+        for caller in [some[2], some[3]] { door.isKnown(caller) }
+        door.add(some[4], from: "a")
+        #expect(some.map(\.isClosed) == [true, true, false, false, false], "When all are known, the oldest")
+        door.remove(some[2])
+        door.add(Caller(), from: "a")
+        #expect(!some[3].isClosed)
+    }
+
+    @Test func aCrowdFromOneNetworkGivesWayFirst() {
+        #expect(Strangers.crowd(["10.0.0.1", "2001:db8::1", "2001:db8::2", "10.0.0.2"]) == [1, 2])
+        #expect(Strangers.crowd([]) == [])
+        var door = Strangers()
+        let alone = Caller(), crowd = (0..<15).map { _ in Caller() }
+        door.add(alone, from: "10.0.0.1")
+        for (index, caller) in crowd.enumerated() { door.add(caller, from: "2001:db8::\(index + 1)") }
+        door.add(Caller(), from: "10.0.0.2")
+        #expect(!alone.isClosed && crowd.map(\.isClosed) == [true] + Array(repeating: false, count: 14))
+    }
+
     @Test func onlyALittleWaitsUntilTheOtherEndIsKnown() async throws {
         let (near, far) = try await relay(), piece = Data(repeating: 7, count: 64 * 1024)
         for _ in 0..<2 { try await send(piece, on: far) }
