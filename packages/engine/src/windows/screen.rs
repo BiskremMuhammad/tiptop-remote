@@ -7,6 +7,7 @@ use std::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, Ordering::Relaxed},
     },
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -17,13 +18,17 @@ use windows::{
             Dxgi::{Common::*, *},
         },
     },
-    core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, Result},
+    core::{Error, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, Result},
 };
 
 use super::{
     decode::{Decoded, Decoder},
     gpu::Gpu,
 };
+use crate::HEVC;
+
+/// How long the other computer has to send another kind of video, once it was asked.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// `ISwapChainPanelNative` in WinUI 3's `microsoft.ui.xaml.media.dxinterop.h`. The older UWP one has another id.
 const PANEL: GUID = GUID::from_u128(0x63aad0b8_7c24_40ff_85a8_640d944cc325);
@@ -195,22 +200,45 @@ pub struct Coming {
     pub data: Vec<u8>,
 }
 
-/// Shows pictures until `next` says there are no more. `restart` asks for a fresh start after the decoder failed.
-/// Returns an error when this PC can't show them at all.
+/// Shows pictures until `next` says there are no more. `restart` asks for a fresh start after the decoder failed, and
+/// `only_h264` for another kind of video when it can't cope with HEVC. Returns an error when this PC can't show them at all.
 pub fn play(
     glass: &Glass,
     mut next: impl FnMut() -> Option<Coming>,
     restart: impl Fn(),
+    only_h264: impl Fn(),
     first: impl Fn((u32, u32)),
 ) -> Result<()> {
     let mut decoder: Option<Decoder> = None;
     let (mut size, mut announced, mut failures) = ((0, 0), (0, 0), 0);
+    let mut is_hevc = false;
+    // Since when, and why, HEVC is not wanted any more.
+    let mut gave_up: Option<(Instant, Error)> = None;
     while let Some(Coming { format, data }) = next() {
         if let Some((codec, width, height)) = format {
             // The old one first: a graphics card has room for few.
             drop(decoder.take());
-            decoder = Some(Decoder::new(&glass.gpu, &codec, (width, height))?);
+            is_hevc = codec == HEVC;
             size = (width, height);
+            if !is_hevc || gave_up.is_none() {
+                match Decoder::new(&glass.gpu, &codec, size) {
+                    Ok(new) => decoder = Some(new),
+                    Err(error) if is_hevc => {
+                        gave_up = Some((Instant::now(), error));
+                        only_h264();
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        if let Some((since, error)) = &gave_up
+            && is_hevc
+        {
+            // Still the old kind: the other computer doesn't know another.
+            if since.elapsed() > PATIENCE {
+                return Err(error.clone());
+            }
+            continue;
         }
         let Some(own) = &mut decoder else { continue };
         match own.decode(&glass.gpu, &data) {
@@ -225,11 +253,15 @@ pub fn play(
             Ok(None) => {}
             Err(error) => {
                 failures += 1;
-                if failures > 5 {
+                decoder = None;
+                if failures <= 5 {
+                    restart();
+                } else if is_hevc {
+                    (gave_up, failures) = (Some((Instant::now(), error)), 0);
+                    only_h264();
+                } else {
                     return Err(error);
                 }
-                decoder = None;
-                restart();
             }
         }
     }
@@ -254,13 +286,18 @@ pub fn place(picture: (u32, u32), room: (u32, u32)) -> [f32; 4] {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
+    use std::cell::Cell;
+
     use super::*;
-    use crate::video::Encoder;
     use crate::windows::{
         capture::{Capture, copy, main_screen},
         decode::can_show,
         encode::{ScreenEncoder, can_make},
         start_media,
+    };
+    use crate::{
+        H264,
+        video::{EncodedPicture, Encoder},
     };
 
     #[test]
@@ -279,6 +316,82 @@ mod tests {
         })
         .unwrap();
         colour
+    }
+
+    /// As the viewer's half of the engine hands it over: start codes instead of lengths.
+    fn sent(picture: &EncodedPicture) -> Vec<u8> {
+        let mut data = if picture.is_keyframe {
+            picture.config.annex_b()
+        } else {
+            Vec::new()
+        };
+        let mut rest = &picture.data[..];
+        while let Some((length, after)) = rest.split_first_chunk::<4>() {
+            let (unit, after) = after.split_at(u32::from_be_bytes(*length) as usize);
+            data.extend_from_slice(&[0, 0, 0, 1]);
+            data.extend_from_slice(unit);
+            rest = after;
+        }
+        data
+    }
+
+    /// GitHub's machine has no HEVC at all, which is what a graphics card that promised too much looks like.
+    #[test]
+    fn where_hevc_fails_h264_takes_over_on_both_sides() {
+        start_media().unwrap();
+        if can_make(HEVC) || can_show(HEVC) {
+            return;
+        }
+        let gpu = Arc::new(Gpu::new(None).unwrap());
+        let size = (1280, 720);
+        let screen = gpu
+            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)
+            .unwrap();
+        let picture = copy(&gpu, &screen, &Arc::default()).unwrap();
+        let mut encoder = ScreenEncoder::new(gpu.clone(), HEVC);
+        let made = encoder.encode(&picture, false).expect("H.264 instead");
+        assert_eq!((&*made.config.codec, made.is_keyframe), (H264, true));
+        assert!(!encoder.use_codec(HEVC) && encoder.use_codec(H264));
+
+        let hevc = || Coming {
+            format: Some((HEVC.into(), size.0, size.1)),
+            data: vec![0; 64],
+        };
+        let h264 = Coming {
+            format: Some((H264.into(), size.0, size.1)),
+            data: sent(&made),
+        };
+        let glass = Glass::new(Shape {
+            width: 640,
+            height: 360,
+            scale: 1.0,
+        })
+        .unwrap();
+        let (asked, shown) = (Cell::new(0), Cell::new(None));
+        let mut coming = [hevc(), hevc(), h264].into_iter();
+        play(
+            &glass,
+            || coming.next(),
+            || panic!("starting again doesn't help"),
+            || asked.set(asked.get() + 1),
+            |size| shown.set(Some(size)),
+        )
+        .unwrap();
+        assert_eq!((asked.get(), shown.get()), (1, Some(size)));
+
+        // A computer that never learns another kind of video.
+        let start = Instant::now();
+        let end = play(
+            &glass,
+            || {
+                std::thread::sleep(Duration::from_millis(100));
+                (start.elapsed() < PATIENCE * 2).then(hevc)
+            },
+            || {},
+            || {},
+            |_| {},
+        );
+        assert!(end.is_err() && start.elapsed() > PATIENCE);
     }
 
     /// Screen to encoder to decoder to screen, with whatever this machine has.
@@ -312,19 +425,7 @@ mod tests {
                 .encode(&copy(&gpu, &screen, &pool).unwrap(), i == 0)
                 .expect("the encoder must answer each picture at once");
             assert_eq!(picture.is_keyframe, i == 0);
-            // As the viewer's half of the engine hands it over: start codes instead of lengths.
-            let mut data = if i == 0 {
-                picture.config.annex_b()
-            } else {
-                Vec::new()
-            };
-            let mut rest = &picture.data[..];
-            while let Some((length, after)) = rest.split_first_chunk::<4>() {
-                let (unit, after) = after.split_at(u32::from_be_bytes(*length) as usize);
-                data.extend_from_slice(&[0, 0, 0, 1]);
-                data.extend_from_slice(unit);
-                rest = after;
-            }
+            let data = sent(&picture);
             let decoder = decoder.get_or_insert_with(|| {
                 Decoder::new(
                     &gpu,

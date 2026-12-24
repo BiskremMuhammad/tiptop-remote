@@ -30,6 +30,8 @@ const BITS_PER_SECOND: u32 = 40_000_000;
 const PICTURES_PER_KEYFRAME: u32 = 100_000;
 /// An encoder that takes longer gave up on the picture.
 const PATIENCE: Duration = Duration::from_millis(500);
+/// An encoder that fails this often in a row never works on this PC.
+const TRIES: u32 = 3;
 
 /// A copy of the screen. Dropping it gives the texture back to the pool.
 pub struct Screenshot {
@@ -63,11 +65,15 @@ pub fn can_make(codec: &str) -> bool {
     list(MFT_ENUM_FLAG_HARDWARE) || (codec == "h264" && list(MFT_ENUM_FLAG_SYNCMFT))
 }
 
-/// Encodes screens of any size, and starts over when the size changes.
+/// Encodes screens of any size, and starts over when the size changes. What a graphics card says it can do isn't always true:
+/// when it keeps failing, this goes from HEVC to H.264, and then to Windows' own encoder, which every PC has.
 pub struct ScreenEncoder {
     gpu: Arc<Gpu>,
     codec: &'static str,
     running: Option<Running>,
+    misses: u32,
+    hevc_works: bool,
+    card_works: bool,
 }
 
 // Only the thread it is moved to uses it.
@@ -79,6 +85,30 @@ impl ScreenEncoder {
             gpu,
             codec,
             running: None,
+            misses: 0,
+            hevc_works: true,
+            card_works: true,
+        }
+    }
+
+    fn attempt(&mut self, picture: &Screenshot, keyframe: bool) -> Result<Option<EncodedPicture>> {
+        if (self.running.as_ref()).is_none_or(|running| running.source != picture.size) {
+            self.running = None;
+            let running = Running::new(&self.gpu, self.codec, picture.size, self.card_works)?;
+            self.running = Some(running);
+        }
+        let running = self.running.as_mut().expect("made above");
+        running.encode(&self.gpu, picture, keyframe)
+    }
+
+    /// `false` when there is nothing left to try.
+    fn step_down(&mut self) -> bool {
+        (self.misses, self.running) = (0, None);
+        if self.codec == HEVC {
+            (self.codec, self.hevc_works) = (H264, false);
+            true
+        } else {
+            std::mem::replace(&mut self.card_works, false)
         }
     }
 }
@@ -91,29 +121,31 @@ impl Encoder for ScreenEncoder {
             return false;
         };
         if codec != self.codec {
-            if !can_make(codec) {
+            if !can_make(codec) || codec == HEVC && !self.hevc_works {
                 return false;
             }
-            (self.codec, self.running) = (codec, None);
+            (self.codec, self.running, self.misses) = (codec, None, 0);
         }
         true
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        if self
-            .running
-            .as_ref()
-            .is_none_or(|running| running.source != picture.size)
-        {
-            self.running = None;
-            self.running = Running::new(&self.gpu, self.codec, picture.size).ok();
+        // The same picture again, because on a still screen no other one comes.
+        loop {
+            match self.attempt(picture, keyframe) {
+                Ok(Some(made)) => {
+                    self.misses = 0;
+                    return Some(made);
+                }
+                Ok(None) => {}
+                // A new one starts with a keyframe.
+                Err(_) => self.running = None,
+            }
+            self.misses += 1;
+            if self.misses >= TRIES && !self.step_down() {
+                return None;
+            }
         }
-        let result = self.running.as_mut()?.encode(&self.gpu, picture, keyframe);
-        if result.is_err() {
-            // The next picture starts a new one, with a keyframe.
-            self.running = None;
-        }
-        result.ok().flatten()
     }
 }
 
@@ -193,12 +225,17 @@ impl Planes {
 }
 
 impl Running {
-    fn new(gpu: &Gpu, codec: &'static str, source: (u32, u32)) -> Result<Self> {
+    fn new(gpu: &Gpu, codec: &'static str, source: (u32, u32), card_works: bool) -> Result<Self> {
         let missing = || Error::from(MF_E_TOPO_CODEC_NOT_FOUND);
         let format = format(codec).ok_or_else(missing)?;
         let mut last = missing();
         for hardware in [true, false] {
-            if hardware && gpu.manager.is_none() || !hardware && codec != "h264" {
+            let is_possible = if hardware {
+                card_works && gpu.manager.is_some()
+            } else {
+                codec == H264
+            };
+            if !is_possible {
                 continue;
             }
             let kind = if hardware {

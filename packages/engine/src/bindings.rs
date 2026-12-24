@@ -420,6 +420,11 @@ impl Session {
         self.inner.restart_video();
     }
 
+    /// This device can't show HEVC after all. If the other computer knows H.264, that comes next, with its `format`.
+    pub fn show_only_h264(&self) {
+        self.inner.show_only_h264();
+    }
+
     /// Moves the pointer. Positions are fractions of the picture, from the top left.
     pub fn pointer(&self, x: f64, y: f64) {
         self.inner.pointer(x, y);

@@ -26,7 +26,7 @@ static partial class Demo
         long ago(double hours) => DateTimeOffset.Now.AddHours(-hours).ToUnixTimeMilliseconds();
         AccountDevice[] devices =
         [
-            new("1", "This PC", DevicePlatform.Windows, "tower-classic", true, true, true, ago(0)),
+            new("1", "Studio PC", DevicePlatform.Windows, "tower-classic", true, true, true, ago(0)),
             new("2", "MacBook Air", DevicePlatform.Mac, "laptop-slim", false, true, true, ago(0)),
             new("3", "iPhone", DevicePlatform.Ios, null, false, false, false, ago(3)),
         ];

@@ -97,6 +97,12 @@ impl ViewerSession {
         self.pictures.next().await
     }
 
+    /// The decoder can't cope with HEVC after all. Computers too old to know this keep sending it.
+    pub fn show_only_h264(&self) {
+        let codecs = vec![H264.into()];
+        let _ = (self.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs });
+    }
+
     /// For a decoder that lost its state. Skips everything until a keyframe, which comes with its `config` again.
     pub fn restart_video(&self) {
         self.pictures.restart();
