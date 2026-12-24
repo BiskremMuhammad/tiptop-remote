@@ -116,7 +116,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | | Who | |
 |---|---|---|
 | `POST /challenge` | anyone | returns `nonce` (32 bytes), good once, for 10 minutes |
-| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token` |
+| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token`. `403 noNewAccounts` when the person has no account here and the server takes no new ones: trying again doesn't help. Never for someone who has one |
 | `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
 | `GET /entries?after=n` | active | `entries` with `sequence` above `n`, from the first without `after`. They come in pages of about 64 KiB: ask again until one is empty |
 | `GET /head` | anyone signed in | `sequence` of the next entry and `previous`, the hash of the last. Enough to sign `recover` without reading the list |

@@ -30,6 +30,7 @@ api.example.com {
 |---|---|
 | `TIPTOP_HOST` | Required. The name apps use, such as `api.example.com`, without a port. Signatures must name it. More than one: separate with commas |
 | `TIPTOP_GOOGLE_CLIENT_IDS`, `TIPTOP_APPLE_CLIENT_IDS` | Whose ID tokens to accept, separated with commas. For an Apple app that is its bundle id. Google gives one id to each kind of app: "iOS" for Mac and iPhone, "Web application" for Android, "Desktop app" for Windows, all in the same Google project. At least one of the two |
+| `TIPTOP_NO_NEW_ACCOUNTS` | Set to `1` to refuse people who have no account here yet. Everyone else goes on as before: they sign in again, add devices and use their recovery code. Whoever deletes their account counts as new |
 | `TIPTOP_BEHIND_PROXY` | Set to `1` behind a proxy, so that rate limits count callers and not the proxy. Never without one: callers could then invent their address |
 | `TIPTOP_RELAY_GB_PER_DAY` | The most the relay passes on in a day, for everyone together. No limit unless set |
 | `TIPTOP_LISTEN` | `127.0.0.1:8080` unless set |

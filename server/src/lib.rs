@@ -90,6 +90,9 @@ pub async fn serve(
             "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit, and one stranger can use it up."
         );
     }
+    if !config.new_accounts {
+        tracing::info!("no new accounts, because of TIPTOP_NO_NEW_ACCOUNTS");
+    }
     let store = Store::open(&config.database).map_err(|error| {
         format!(
             "Can't open the database {}: {error}",

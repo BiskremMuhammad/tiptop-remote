@@ -800,6 +800,79 @@ async fn deleting_an_account_needs_a_person_and_leaves_nothing() {
     assert_ne!(phone.log.account(), account);
 }
 
+/// Whoever has an account notices nothing.
+#[tokio::test]
+async fn a_server_can_refuse_new_accounts_and_only_those() {
+    let server = Server::start().await;
+    let (mut mac, mut phone) = (
+        App::new("Mac", Platform::Mac),
+        App::new("Phone", Platform::Ios),
+    );
+    let code = mac.start(&server, "sam").await;
+    // Signed in, but the answer to its first entry never came.
+    let mut early = App::new("Early", Platform::Linux);
+    early.sign_in(&server, "alex").await;
+    let database = server.stop().await;
+    let server = Server::start_with(|config| {
+        config.database = database;
+        config.new_accounts = false;
+    })
+    .await;
+
+    let refused = (403, error("noNewAccounts"));
+    for _ in 0..2 {
+        let nonce = server.challenge().await;
+        let request = App::new("Mac", Platform::Mac).sign_in_request(HOST, "kim", &nonce);
+        let answer = server.send("POST", "signin", "", Some(request)).await;
+        assert_eq!(answer, refused);
+    }
+    let kept: (i64, i64) = rusqlite::Connection::open(&server.database)
+        .unwrap()
+        .query_row(
+            "SELECT (SELECT count(*) FROM accounts), (SELECT count(*) FROM devices)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (2, 2),
+        "nothing is kept about someone who was refused"
+    );
+
+    early.start(&server, "alex").await;
+    // A new token, signing in again, a new device, and the recovery code.
+    assert_eq!(mac.ask_token(&server).await.1["state"], "active");
+    let log = mac.log.clone();
+    mac.sign_in(&server, "sam").await;
+    assert_eq!(mac.state, "active");
+    mac.log = log;
+    mac.add(&server, &mut phone, "sam").await;
+    let mut last = App::new("Last", Platform::Android);
+    last.sign_in(&server, "sam").await;
+    let (_, head) = last.get(&server, "head").await;
+    let body = write_recover(
+        mac.log.account(),
+        head["sequence"].as_u64().unwrap(),
+        &bytes(&head["previous"]),
+        &last.record,
+        &RecoveryCode::new(&random()).key().public(),
+        0,
+    );
+    let entry = json!(Entry {
+        signature: code.key().sign(&entry_message(&body)),
+        signer: code.key().public(),
+        body
+    });
+    assert_eq!(last.post(&server, "entries", entry).await, (OK, json!({})));
+
+    // Whoever deletes the account has none, like anyone else.
+    last.delete_account(&server).await;
+    let request = last.sign_in_request(HOST, "sam", &server.challenge().await);
+    let answer = server.send("POST", "signin", "", Some(request)).await;
+    assert_eq!(answer, refused);
+}
+
 #[tokio::test]
 async fn a_long_list_comes_in_pages() {
     let server = Server::start().await;

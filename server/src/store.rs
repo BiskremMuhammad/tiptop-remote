@@ -270,6 +270,7 @@ pub struct SignedIn {
     pub forgotten: Vec<Id>,
 }
 
+/// `new_account`: the id for someone who has no account yet. Without it they are refused.
 pub fn sign_in(
     db: &Transaction,
     provider: &str,
@@ -277,17 +278,20 @@ pub fn sign_in(
     id: Id,
     key: &Key,
     platform: &str,
-    new_account: Id,
+    new_account: Option<Id>,
 ) -> Result<SignedIn> {
-    db.execute(
-        "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-        params![new_account.0, provider, subject],
-    )?;
+    if let Some(new) = new_account {
+        db.execute(
+            "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            params![new.0, provider, subject],
+        )?;
+    }
     let account = db.query_row(
         "SELECT id FROM accounts WHERE provider = ?1 AND subject = ?2",
         params![provider, subject],
         |row| Ok(Id(row.get(0)?)),
-    )?;
+    );
+    let account = account.optional()?.ok_or(Fail::NO_NEW_ACCOUNTS)?;
     let home = device(db, id)?.map(|(home, _)| home);
     let left = home.filter(|old| *old != account);
     if left.is_some() {

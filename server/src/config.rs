@@ -11,6 +11,8 @@ pub struct Config {
     pub test_provider: bool,
     /// Fifty times the usual rate limits. Only together with the test provider.
     pub loose_limits: bool,
+    /// Whether someone who has no account here yet can start one.
+    pub new_accounts: bool,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
@@ -68,6 +70,7 @@ impl Config {
             providers: vec![],
             test_provider: false,
             loose_limits: false,
+            new_accounts: true,
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
@@ -96,6 +99,7 @@ impl Config {
         config.test_provider = test_provider;
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
+        config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
         if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {
