@@ -14,7 +14,7 @@ use super::{CALLS, FILE, Fault, Inner, RelayStream, Saved, Server, State, server
 use crate::{
     error::{Error, PlatformError},
     keys::SigningKey,
-    peers::{PeerStore, Storage, device_name, load},
+    peers::{HostSystem, PeerStore, Storage, device_name, load},
 };
 
 // MARK: What an app sees
@@ -95,6 +95,8 @@ pub enum AccountProblem {
     Busy,
     #[error("can't reach the server")]
     Offline,
+    #[error("this server doesn't pass on what Apple says")]
+    NoAppleHere,
     #[error("the server had a problem: {code}")]
     Server { code: String },
     /// A key, the storage or a dialog on this device failed.
@@ -132,6 +134,31 @@ pub trait IdTokens: Send + Sync {
     /// Returns the ID token made for `nonce`: its `nonce` claim must be exactly this text.
     /// `Cancelled` when the person changed their mind.
     async fn ask(&self, nonce: String) -> Result<String, PlatformError>;
+}
+
+/// How the browser finds the way back to this app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum AppleWay {
+    /// An App Link.
+    Android,
+    /// The app already listens on this port of 127.0.0.1.
+    Windows {
+        port: u16,
+    },
+    Linux {
+        port: u16,
+    },
+}
+
+/// The person's own browser, for signing in with Apple where there is no button of Apple's.
+#[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
+#[async_trait::async_trait]
+pub trait AppleBrowser: Send + Sync {
+    /// Opens `page` and waits until the browser comes back with this `state`. Returns the address that led back, or its end from `/` on.
+    /// Any program can send an address, so it ignores all others, also a "no" without that `state`, and goes on waiting. See [`is_apple_answer`].
+    /// `Cancelled` when the person changed their mind.
+    async fn ask(&self, page: String, state: String) -> Result<String, PlatformError>;
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
@@ -335,23 +362,12 @@ impl AccountService {
 
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
     pub async fn sign_in(&self, provider: String, tokens: Arc<dyn IdTokens>) {
-        let inner = self.0.clone();
-        self.finish(async move {
-            let era = {
-                let mut state = inner.lock();
-                if state.phase != AccountPhase::SignedOut {
-                    return;
-                }
-                state.phase = AccountPhase::Working;
-                state.problem = None;
-                inner.publish(&state);
-                state.era
-            };
-            if let Err(fault) = inner.sign_in(era, &provider, &*tokens).await {
-                inner.fail(era, fault);
-            }
-        })
-        .await;
+        self.sign_in_with(Asking::Tokens { provider, tokens }).await;
+    }
+
+    /// Apple in the person's browser, by way of our server. `NoAppleHere` before the browser opens if the server doesn't do this.
+    pub async fn sign_in_with_apple(&self, way: AppleWay, browser: Arc<dyn AppleBrowser>) {
+        self.sign_in_with(Asking::Apple { way, browser }).await;
     }
 
     /// The person says the other device shows the same code. Without this, a dishonest server could hand us a made-up list.
@@ -543,7 +559,16 @@ impl Drop for AccountService {
 impl DevicePlatform {
     /// Phones only open other devices.
     pub fn can_be_opened(self) -> bool {
-        matches!(self, Self::Mac | Self::Windows | Self::Linux)
+        self.system().is_some()
+    }
+
+    pub(super) fn system(self) -> Option<HostSystem> {
+        match self {
+            Self::Mac => Some(HostSystem::Mac),
+            Self::Windows => Some(HostSystem::Windows),
+            Self::Linux => Some(HostSystem::Linux),
+            Self::Ios | Self::Android => None,
+        }
     }
 }
 
@@ -568,5 +593,45 @@ impl From<DevicePlatform> for Platform {
             DevicePlatform::Ios => Self::Ios,
             DevicePlatform::Android => Self::Android,
         }
+    }
+}
+
+/// Whether this address, or its end from `/` on, answers the sign-in with this `state`: with a yes or a no.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn is_apple_answer(address: String, state: String) -> bool {
+    tiptop_account::pickup_code(&address, &state).is_ok()
+}
+
+/// Whom to ask who the person is.
+pub(super) enum Asking {
+    Tokens {
+        provider: String,
+        tokens: Arc<dyn IdTokens>,
+    },
+    Apple {
+        way: AppleWay,
+        browser: Arc<dyn AppleBrowser>,
+    },
+}
+
+impl AccountService {
+    async fn sign_in_with(&self, asking: Asking) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = {
+                let mut state = inner.lock();
+                if state.phase != AccountPhase::SignedOut {
+                    return;
+                }
+                state.phase = AccountPhase::Working;
+                state.problem = None;
+                inner.publish(&state);
+                state.era
+            };
+            if let Err(fault) = inner.sign_in(era, asking).await {
+                inner.fail(era, fault);
+            }
+        })
+        .await;
     }
 }

@@ -15,6 +15,7 @@ import com.biskremer.tiptop.engine.ViewerPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -128,7 +129,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         stage = Stage.Reaching
         problem = null
         refusal = null
-        attempt = scope.launch {
+        // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
+        attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
                 session.start(opener.open(host, near, prompts, session))
@@ -163,7 +165,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
         is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
         is EngineException.Denied -> when (error.reason) {
-            DenialReason.UNKNOWN_DEVICE -> "That computer no longer trusts this device. Pair them again."
+            DenialReason.UNKNOWN_DEVICE -> "No longer paired. Pair again."
             DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
             DenialReason.DECLINED -> "The other computer said no."
             DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."

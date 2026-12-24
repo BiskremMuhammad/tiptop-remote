@@ -36,8 +36,10 @@ public final class AccountService {
     /// How the app asks Apple or Google who this is. The ID token is made for `nonce`.
     public struct Provider: Sendable {
         public let id: String
-        let ask: @Sendable (_ nonce: String) async throws -> Identity
-        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> Identity) { self.id = id; self.ask = ask }
+        let ask: @Sendable (_ server: AccountServer, _ nonce: String) async throws -> Identity
+        public init(id: String, ask: @escaping @Sendable (_ nonce: String) async throws -> Identity) { self.init(id: id) { _, nonce in try await ask(nonce) } }
+        /// For an answer that comes by way of our server.
+        init(id: String, through ask: @escaping @Sendable (_ server: AccountServer, _ nonce: String) async throws -> Identity) { self.id = id; self.ask = ask }
     }
 
     public private(set) var phase = Phase.signedOut
@@ -137,10 +139,13 @@ public final class AccountService {
         guard !lists.isUnsaved else { problem = ListError.notYet.localizedDescription; return }
         phase = .working
         problem = nil
+        isUnwanted = false
         do {
             let nonce = try await server.challenge()
-            let identity = try await provider.ask(nonce.base64EncodedString()), idToken = identity.idToken
+            if isUnwanted { throw CancellationError() }
+            let identity = try await ask(provider, nonce), idToken = identity.idToken
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
+            if isUnwanted { throw CancellationError() }
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
             account = signedIn.account
             let claims = Claims(idToken: idToken)
@@ -158,6 +163,21 @@ public final class AccountService {
             }
             try await askToJoin()
         } catch { fail(error) }
+    }
+
+    private var asking: Task<Identity, Error>?
+    /// For the whole sign-in, because it doesn't ask Apple or Google all the time.
+    private var isUnwanted = false
+    /// "Not now", also while the page of Apple or Google is open. Once our server is told who it is, the sign-in goes on to its end.
+    public func stopAsking() { isUnwanted = true; asking?.cancel() }
+
+    private func ask(_ provider: Provider, _ nonce: Data) async throws -> Identity {
+        let asking = Task { [server] in try await provider.ask(server, nonce.base64EncodedString()) }
+        self.asking = asking
+        defer { self.asking = nil }
+        let answer = await asking.result
+        if isUnwanted { throw CancellationError() }
+        return try answer.get()
     }
 
     private func startAccount(_ account: String) async throws {

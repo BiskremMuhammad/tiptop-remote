@@ -19,7 +19,7 @@ static class Words
         EngineException.PinDiffers => "Your PIN was changed on one of these computers. Open it once with Windows Hello to match them.",
         EngineException.Denied denied => denied.reason switch
         {
-            DenialReason.UnknownDevice => "That computer no longer trusts this PC. Pair them again.",
+            DenialReason.UnknownDevice => "No longer paired. Pair again.",
             DenialReason.PairingClosed => "On the other device, click Add a Device first, then try again.",
             DenialReason.Declined => "The other device declined.",
             DenialReason.PinNotSet => "That computer doesn't have your PIN yet. Open it once with Windows Hello.",
@@ -60,6 +60,7 @@ static class Words
         AccountProblem.WrongRecoveryCode => "That recovery code isn't right. Check it and try again.",
         AccountProblem.Busy => "Too many tries. Wait a minute, then try again.",
         AccountProblem.Offline => "Can't reach the Tiptop server. Check your internet connection.",
+        AccountProblem.NoAppleHere => "Signing in with Apple doesn't work here yet. Try another way.",
         AccountProblem.Device device => device.Why,
         _ => "The Tiptop server had a problem. Try again in a moment.",
     };

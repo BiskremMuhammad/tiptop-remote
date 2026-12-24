@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Tiptop;
 
-// A pretend Google and a pretend browser on this computer. No account and no internet.
+// Signing in through the browser, with a pretend Google and a pretend browser on this computer. No account and no internet.
 var google = new HttpListener();
 var free = new TcpListener(IPAddress.Loopback, 0);
 free.Start();
@@ -83,6 +83,49 @@ await Test("Google has a problem", async () =>
     refuses = true;
     try { await SignIn((back, state) => browser.GetAsync(Yes(back, state))); Same("an error", "none"); } catch (HttpRequestException) { }
 });
+
+// Apple. The engine makes the address of the page and reads the answer, so here is only the way through the browser.
+async Task<string> Apple(Func<string, Task> person, CancellationToken stop = default, TimeSpan? patience = null)
+{
+    var (acting, opened) = (Task.CompletedTask, "");
+    using var signIn = new AppleSignIn(shown =>
+    {
+        opened = shown.AbsoluteUri;
+        acting = Task.Run(() => person(Read(shown.Query[1..])["redirect_uri"]));
+    });
+    if (patience is { } time) signIn.Patience = time;
+    var page = $"https://appleid.apple.com/auth/authorize?scope=name&nonce=a%2B%2F%3D&state=windows.{signIn.Port}.ours&redirect_uri={Uri.EscapeDataString($"http://127.0.0.1:{signIn.Port}/")}";
+    Same(true, signIn.Port >= 1024);
+    try { return await signIn.Ask(page, "ours", stop); }
+    finally { if (opened != "") Same(page, opened); await acting; }
+}
+await Test("Apple: signs in", async () =>
+{
+    var page = "";
+    Same("/?code=0f1e&state=ours", await Apple(async back => page = await browser.GetStringAsync(back + "?code=0f1e&state=ours")));
+    Same(true, page.Contains("Now go back to Tiptop."));
+});
+await Test("Apple: goes on waiting after anything that isn't ours", async () => Same("/?code=0f1e&state=ours", await Apple(async back =>
+{
+    foreach (var path in new[] { "", "?code=evil", "?state=wrong", "?code=evil&state=wrong", "?state=ours&state=ours&code=evil", "apple?code=evil&state=ours" })
+        Same(HttpStatusCode.NotFound, (await browser.GetAsync(back + path)).StatusCode);
+    await browser.GetStringAsync(back + "?code=0f1e&state=ours");
+})));
+await Test("Apple: the person says no", async () =>
+{
+    var page = "";
+    Same("/?state=ours", await Apple(async back => page = await browser.GetStringAsync(back + "?state=ours")));
+    Same(true, page.Contains("You’re not signed in."));
+});
+await Test("Apple: the person goes back to the app", async () =>
+{
+    using var stop = new CancellationTokenSource();
+    var back = "";
+    await Cancelled(Apple(address => { back = address; stop.CancelAfter(100); return Task.CompletedTask; }, stop.Token));
+    try { await browser.GetAsync(back + "?code=0f1e&state=ours"); Same("closed", "still listening"); } catch (HttpRequestException) { }
+});
+await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
+await Test("Apple: it doesn't wait forever", () => Cancelled(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));

@@ -40,6 +40,10 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# For wallpapers. What is read comes from another computer, so neither may have any unsafe code. For the decoder that takes
+# `platform_independent`, and neither `simd` nor `rayon`: without the first and with one of the others it isn't free of it.
+jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
+jpeg-encoder = "0.7"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
 pbkdf2 = { version = "0.13", features = ["sha2"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
@@ -73,6 +77,7 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_Dns",
     "Win32_Security_Authorization",
@@ -81,16 +86,22 @@ windows = { version = "0.101", features = [
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 rusqlite = "0.44"
 tiptop-server = { path = "../../server" }
 tokio = { version = "1", features = ["io-std", "test-util"] }

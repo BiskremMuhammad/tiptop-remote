@@ -92,9 +92,11 @@ impl Pair {
             key: self.host_key.clone(),
             name: "Air".into(),
             look: None,
+            system: None,
             devices: self.devices.clone(),
             pin: host.clone(),
             prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+            visits: None,
             timeout: WAIT,
         };
         let viewer = ViewerAuthenticator {
@@ -286,6 +288,9 @@ fn a_try_that_cannot_be_counted_is_not_checked() {
                 self.0.save(name, bytes)
             }
         }
+        fn remove(&self, name: String) -> Result<(), PlatformError> {
+            self.0.remove(name)
+        }
     }
     let storage = Arc::new(Full(Memory::default(), false.into()));
     let (store, record) = (
@@ -435,6 +440,8 @@ async fn a_fake_computer_cannot_plant_a_pin() {
             key: fake.public(),
             signature,
             look: None,
+            wallpaper: None,
+            system: None,
         };
         channel
             .sender
@@ -481,9 +488,11 @@ async fn a_device_removed_while_it_types_stays_out() {
         key: pair.host_key.clone(),
         name: "Air".into(),
         look: None,
+        system: None,
         devices: pair.devices.clone(),
         pin: pin.clone(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        visits: None,
         timeout: WAIT,
     };
     let viewer = ViewerAuthenticator {

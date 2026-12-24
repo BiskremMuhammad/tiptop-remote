@@ -31,8 +31,17 @@
 //! account.look(request.id)                            // state().request gets a name and a code
 //! account.approve()                                   // after the person compared the codes
 //! ```
+//!
+//! The wallpapers of the owner's computers, for their pictures:
+//!
+//! ```kotlin
+//! val wallpapers = tiptop.wallpapers(events)          // events.changed(): read wallpapers.wallpaper(host.id()) again
+//! wallpapers.setNear(found)                           // after every change of what is on this network
+//! wallpapers.setInUse(true)                           // only in front, and only once the app lock was opened. Until then it never asks
+//! ```
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
@@ -45,11 +54,12 @@ use tokio::runtime::{Builder, Handle, Runtime};
 #[cfg(not(windows))]
 use crate::FileContent;
 use crate::{
-    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, HostPlatform,
-    HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Outgoing, Peer, PeerStore, Picture, PinStore,
-    RelayStream, SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts,
-    ViewerSession,
-    message::{Button, Key, Scroll},
+    AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
+    HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, OPEN_TIMEOUT, Outgoing,
+    Peer, PeerStore, Picture, PinStore, PlatformError, RelayStream, SessionEvents, SigningKey,
+    Storage, Stream, ViewerAuthenticator, ViewerPrompts, ViewerSession, WallpaperNews,
+    WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
+    message::{Button, DenialReason, Key, Scroll},
     reach, remove_leftovers,
 };
 
@@ -126,6 +136,8 @@ struct Link {
     account: Mutex<Weak<AccountService>>,
     is_hosting: AtomicBool,
     door: Mutex<Option<Arc<Door>>>,
+    /// The ones the app holds, if it shows wallpapers.
+    wallpapers: Mutex<Weak<Wallpapers>>,
 }
 
 /// Gets devices that come through the relay.
@@ -144,8 +156,47 @@ impl Link {
         }
     }
 
+    fn wallpapers(&self) -> Option<Arc<Wallpapers>> {
+        let current = self.wallpapers.lock();
+        current.unwrap_or_else(PoisonError::into_inner).upgrade()
+    }
+
     fn door(&self) -> MutexGuard<'_, Option<Arc<Door>>> {
         self.door.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Tells the wallpapers before the app.
+struct AccountNews {
+    link: Weak<Link>,
+    events: Arc<dyn AccountEvents>,
+    /// Also from before the app started: the first news may be that this device is out.
+    was_active: AtomicBool,
+}
+
+fn is_active(account: &AccountService) -> bool {
+    matches!(account.state().phase, AccountPhase::Active)
+}
+
+impl AccountEvents for AccountNews {
+    fn changed(&self) -> Result<(), PlatformError> {
+        if let Some(link) = self.link.upgrade() {
+            let account = link.account().upgrade();
+            let is_active = account.is_some_and(|account| is_active(&account));
+            let wallpapers = link.wallpapers();
+            if is_active {
+                self.was_active.store(true, Ordering::SeqCst);
+            }
+            if let Some(wallpapers) = wallpapers {
+                // Stays set until there is somebody to tell.
+                if !is_active && self.was_active.swap(false, Ordering::SeqCst) {
+                    wallpapers.rounds.signed_out();
+                }
+                // A computer may have come online.
+                wallpapers.rounds.look();
+            }
+        }
+        self.events.changed()
     }
 }
 
@@ -234,6 +285,11 @@ impl Tiptop {
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
         let link = self.link.clone();
+        let news = Arc::new(AccountNews {
+            link: Arc::downgrade(&link),
+            events,
+            was_active: AtomicBool::new(false),
+        });
         let account = Arc::new(AccountService::new(AccountSetup {
             server,
             name: self.name.clone(),
@@ -244,7 +300,7 @@ impl Tiptop {
             storage: self.storage.clone(),
             hosts: self.hosts.clone(),
             devices: self.devices.clone(),
-            events,
+            events: news.clone(),
             called: Arc::new(move |stream| {
                 let door = link.door().clone();
                 if let Some(open) = door {
@@ -252,9 +308,15 @@ impl Tiptop {
                 }
             }),
         })?);
-        let mut current = self.link.account();
-        account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
-        *current = Arc::downgrade(&account);
+        {
+            let mut current = self.link.account();
+            account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
+            *current = Arc::downgrade(&account);
+        }
+        // Only now, because news before that finds no account and would count as signed out.
+        if is_active(&account) {
+            news.was_active.store(true, Ordering::SeqCst);
+        }
         Ok(account)
     }
 
@@ -283,7 +345,34 @@ impl Tiptop {
     }
 
     pub fn forget(&self, host: Vec<u8>) -> Result<(), Error> {
-        self.hosts.remove(&host)
+        self.hosts.remove(&host)?;
+        match self.link.wallpapers() {
+            Some(wallpapers) => wallpapers.rounds.store().forget(&crate::peers::id(&host)),
+            None => Ok(()),
+        }
+    }
+
+    /// The wallpapers that the computers in `hosts` really have. Make one and keep it. It asks nobody before `set_in_use`.
+    pub fn wallpapers(&self, events: Arc<dyn WallpaperEvents>) -> Result<Arc<Wallpapers>, Error> {
+        let _runtime = runtime()?.enter();
+        let store = WallpaperStore::open(self.storage.clone(), self.hosts.clone());
+        let visitor = WallpaperVisitor {
+            viewer_key: self.key.public_key()?,
+            device_key: self.device_key.clone(),
+            hosts: self.hosts.clone(),
+            timeout: WallpaperVisitor::LONGEST,
+        };
+        let ways = Arc::new(Ways {
+            link: Arc::downgrade(&self.link),
+            hosts: self.hosts.clone(),
+            near: Mutex::default(),
+            events,
+        });
+        let rounds = WallpaperRounds::new(store.into(), self.hosts.clone(), visitor, ways.clone());
+        let wallpapers = Arc::new(Wallpapers { rounds, ways });
+        let mut current = (self.link.wallpapers.lock()).unwrap_or_else(PoisonError::into_inner);
+        *current = Arc::downgrade(&wallpapers);
+        Ok(wallpapers)
     }
 
     pub fn has_pin(&self) -> bool {
@@ -360,16 +449,161 @@ impl Tiptop {
         let codecs = codecs.unwrap_or_else(PoisonError::into_inner).clone();
         let inbox = self.inbox.lock();
         let inbox = inbox.unwrap_or_else(PoisonError::into_inner).clone();
+        let wallpapers = self.link.wallpapers();
         run(async move {
-            let opened = authenticator
-                .authenticate(way.await?, expected.as_deref())
-                .await?;
+            let busy = match &wallpapers {
+                Some(wallpapers) => Some(wallpapers.rounds.busy().await),
+                None => None,
+            };
+            let opened = authenticator.authenticate(way.await?, expected.as_deref());
+            let opened = opened.await.inspect_err(|error| {
+                const REASON: DenialReason = DenialReason::UnknownDevice;
+                if let (Error::Denied { reason: REASON }, Some(wallpapers), Some(host)) =
+                    (error, &wallpapers, &expected)
+                {
+                    wallpapers.is_unknown_at(host);
+                }
+            })?;
+            if let Some(wallpapers) = wallpapers {
+                let (id, offers) = (opened.peer.id(), opened.offers_wallpaper);
+                let note = move || wallpapers.rounds.store().opened(&id, offers);
+                let _ = tokio::task::spawn_blocking(note).await;
+            }
             Ok(Session {
+                busy: Mutex::new(busy),
                 inner: ViewerSession::showing(opened, codecs, inbox, events),
                 current: Mutex::default(),
             })
         })
         .await
+    }
+}
+
+/// Return quickly.
+#[uniffi::export(foreign)]
+pub trait WallpaperEvents: Send + Sync {
+    /// A picture came or went.
+    fn changed(&self) -> Result<(), PlatformError>;
+}
+
+/// Where a computer was found on this network. `id`: from its advertisement, the same as `Peer.id`.
+#[derive(uniffi::Record)]
+pub struct NearHost {
+    pub id: String,
+    pub address: String,
+    pub port: u16,
+}
+
+/// The wallpapers of the computers on the list. It fetches them by itself while `set_in_use` says so, and never asks anybody
+/// anything. Reading one takes a moment, so not on the thread that draws.
+#[derive(uniffi::Object)]
+pub struct Wallpapers {
+    rounds: WallpaperRounds,
+    ways: Arc<Ways>,
+}
+
+struct Ways {
+    link: Weak<Link>,
+    hosts: Arc<PeerStore>,
+    near: Mutex<HashMap<String, (String, u16)>>,
+    events: Arc<dyn WallpaperEvents>,
+}
+
+impl Ways {
+    fn near(&self) -> MutexGuard<'_, HashMap<String, (String, u16)>> {
+        self.near.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn account(&self) -> Option<Arc<AccountService>> {
+        self.link.upgrade()?.account().upgrade()
+    }
+}
+
+#[async_trait::async_trait]
+impl WallpaperWays for Ways {
+    fn reachable(&self) -> Vec<String> {
+        let account = self.account();
+        let ids = self.hosts.all().into_iter().map(|host| host.id());
+        let is_online = |id: &str| account.as_ref().is_some_and(|account| account.is_ready(id));
+        ids.filter(|id| self.near().contains_key(id) || is_online(id))
+            .collect()
+    }
+
+    async fn reach(&self, id: &str) -> Result<Box<dyn Stream>, Error> {
+        let (near, account) = (self.near().get(id).cloned(), self.account());
+        let address = near
+            .as_ref()
+            .map(|(address, port)| (address.as_str(), *port));
+        reach(address, account.as_deref().map(|account| (account, id))).await
+    }
+
+    fn changed(&self) {
+        let _ = self.events.changed();
+    }
+}
+
+impl Wallpapers {
+    /// While it was being opened, the computer said that it doesn't know this device.
+    fn is_unknown_at(&self, host: &[u8]) {
+        let (id, now) = (crate::peers::id(host), crate::wallpaper::now());
+        if self
+            .rounds
+            .store()
+            .take(WallpaperNews::UnknownHere, &id, now)
+        {
+            self.ways.changed();
+        }
+    }
+}
+
+#[uniffi::export]
+impl Wallpapers {
+    /// Say `true` only while the app is in front, and with an app lock only after that was opened. A visit ends at once on
+    /// `false`. Opening a computer ends it too.
+    pub fn set_in_use(&self, is_in_use: bool) {
+        self.rounds.set_in_use(is_in_use);
+    }
+
+    /// All computers on this network. Others are reached through the account's relay.
+    pub fn set_near(&self, computers: Vec<NearHost>) {
+        let near = computers.into_iter();
+        *self.ways.near() = near.map(|one| (one.id, (one.address, one.port))).collect();
+        self.rounds.look();
+    }
+
+    /// `None`: show a dark screen. `id`: `Peer.id`.
+    pub fn wallpaper(&self, id: String) -> Option<KeptWallpaper> {
+        self.rounds.store().wallpaper(&id)
+    }
+
+    /// Whether wallpapers are shown at all. On until the person turns it off, which also deletes them.
+    pub fn is_on(&self) -> bool {
+        self.rounds.store().is_on()
+    }
+
+    /// If it fails, it still counts until the app ends.
+    pub fn set_on(&self, on: bool) -> Result<(), Error> {
+        let result = self.rounds.store().set_on(on);
+        self.switched();
+        result
+    }
+
+    /// The same for one computer. It is shown when both are on.
+    pub fn is_on_for(&self, id: String) -> bool {
+        self.rounds.store().is_on_for(&id)
+    }
+
+    pub fn set_on_for(&self, id: String, on: bool) -> Result<(), Error> {
+        let result = self.rounds.store().set_on_for(&id, on);
+        self.switched();
+        result
+    }
+}
+
+impl Wallpapers {
+    fn switched(&self) {
+        self.rounds.look();
+        self.ways.changed();
     }
 }
 
@@ -400,6 +634,8 @@ pub struct Session {
     inner: ViewerSession,
     /// Announced by `next_picture`, not yet read.
     current: Mutex<Option<Picture>>,
+    /// No computer is asked for its wallpaper meanwhile.
+    busy: Mutex<Option<Busy>>,
 }
 
 #[uniffi::export]
@@ -504,7 +740,12 @@ impl Session {
     /// Ends it at once. `next_picture` then returns `None`, and `ended` is not called.
     pub fn leave(&self) {
         self.inner.leave();
+        self.busy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
     }
+
     /// Sends files and folders to the Downloads folder over there. `SessionEvents::files_moved` tells how it goes.
     pub fn send_paths(&self, paths: Vec<String>) {
         self.send(

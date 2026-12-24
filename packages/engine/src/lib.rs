@@ -37,13 +37,14 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+mod wallpaper;
 #[cfg(all(windows, feature = "uniffi"))]
 pub mod windows;
 
 pub use account::{
     AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
-    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
-    is_recovery_code, test_id_token,
+    AccountState, AppleBrowser, AppleWay, DevicePlatform, IdTokens, JoinRequest, RelayStream,
+    is_apple_answer, is_local_server, is_recovery_code, test_id_token,
 };
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
@@ -54,12 +55,16 @@ pub use files::{
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
 pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
-pub use peers::{Peer, PeerStore, Storage};
+pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
+pub use wallpaper::{
+    Arrived, Busy, KeptWallpaper, Pixels, PlainJpeg, WallpaperFile, WallpaperNews, WallpaperRounds,
+    WallpaperStore, WallpaperVisitor, WallpaperVisits, WallpaperWays,
+};
 
 use std::{sync::Arc, time::Duration};
 
@@ -73,6 +78,8 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Opened {
     channel: Channel,
     pub peer: Peer,
+    /// The computer said that it has a wallpaper to ask for. Only the device that opened it learns that.
+    pub offers_wallpaper: bool,
     /// Where the peer is trusted. The session ends when it is removed there.
     trusted: Arc<PeerStore>,
 }

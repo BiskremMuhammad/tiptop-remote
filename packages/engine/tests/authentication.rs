@@ -32,9 +32,11 @@ impl Meeting {
                 key: host_key.clone(),
                 name: "Air".into(),
                 look: None,
+                system: None,
                 devices: no_devices(),
                 pin: no_pin(),
                 prompts: Owner::new(PairingAnswer::Allow, Duration::ZERO),
+                visits: None,
                 timeout: WAIT,
             },
             viewer: ViewerAuthenticator {
@@ -78,6 +80,12 @@ impl Meeting {
         )
     }
 
+    /// What the viewer knows about the host.
+    fn known_system(&self) -> Option<HostSystem> {
+        let host = self.viewer.hosts.peer(&self.host_key.public());
+        host.unwrap().system
+    }
+
     async fn open(&self) -> (Result<Peer, Error>, Result<Peer, Error>) {
         self.meet(Some(self.host_key.public())).await
     }
@@ -105,6 +113,7 @@ async fn pairing_shows_the_same_code_and_remembers_both_sides() {
     );
     (meeting.host.prompts, meeting.viewer.prompts) = (owner.clone(), person.clone());
     meeting.host.look = Some("laptop-pro".into());
+    meeting.host.system = Some(HostSystem::Linux);
     let (host, viewer) = meeting.meet(None).await;
     assert_eq!(host.unwrap().name, "Pro");
     assert_eq!(viewer.unwrap().name, "Air");
@@ -136,10 +145,57 @@ async fn pairing_shows_the_same_code_and_remembers_both_sides() {
             .as_deref(),
         Some("laptop-pro")
     );
+    assert_eq!(meeting.known_system(), Some(HostSystem::Linux));
     // From now on it opens without pairing.
     meeting.host.prompts = Owner::new(PairingAnswer::Closed, Duration::ZERO);
     let (host, viewer) = meeting.open().await;
     assert!(host.is_ok() && viewer.is_ok());
+}
+
+#[tokio::test]
+async fn every_open_notes_the_system_and_nothing_depends_on_it() {
+    let mut meeting = Meeting::paired();
+    for system in [Some(HostSystem::Windows), Some(HostSystem::Mac), None] {
+        meeting.host.system = system;
+        let (host, viewer) = meeting.open().await;
+        assert!(host.is_ok());
+        assert_eq!(viewer.unwrap().system, system);
+        assert_eq!(meeting.known_system(), system);
+    }
+    // Another computer in its place changes nothing.
+    let known = meeting.host_key.public();
+    meeting.host.system = Some(HostSystem::Mac);
+    meeting.host.key = SoftwareKey::new();
+    let (_, viewer) = meeting.meet(Some(known)).await;
+    assert_eq!(viewer, Err(Error::HostChanged));
+    assert_eq!(meeting.known_system(), None);
+    assert_eq!(meeting.viewer.hosts.all().len(), 1);
+}
+
+/// Whatever it says there, the rest of the message counts.
+#[test]
+fn any_other_system_counts_as_missing() {
+    let read = |system: &str| {
+        let text = format!(r#"{{"name":"Air","key":"AQ==","signature":"AQ=="{system}}}"#);
+        serde_json::from_str::<HostAuth>(&text).unwrap().system
+    };
+    assert_eq!(read(r#","system":"mac""#), Some(HostSystem::Mac));
+    assert_eq!(read(r#","system":"windows""#), Some(HostSystem::Windows));
+    assert_eq!(read(r#","system":"linux""#), Some(HostSystem::Linux));
+    assert_eq!(read(""), None);
+    for other in [
+        "\"Mac\"",
+        "\"mac \"",
+        "\"beos\"",
+        "\"\"",
+        "null",
+        "1",
+        "true",
+        "[\"mac\"]",
+        "{\"mac\":null}",
+    ] {
+        assert_eq!(read(&format!(",\"system\":{other}")), None, "{other}");
+    }
 }
 
 #[tokio::test]

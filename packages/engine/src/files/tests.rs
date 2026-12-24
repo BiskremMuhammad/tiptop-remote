@@ -24,6 +24,9 @@ const PLENTY: Limits = Limits {
     free_space: |_| u64::MAX,
 };
 
+/// So long nothing may happen in a test.
+const QUIET: Duration = Duration::from_secs(60);
+
 impl End {
     fn new(channel: Channel, is_host: bool, limits: Limits) -> Self {
         let Channel {
@@ -102,7 +105,7 @@ impl End {
     }
 
     async fn finished(&self) -> FileProgress {
-        until(|| {
+        until("the files are done or stopped", self, || {
             self.last()
                 .is_some_and(|last| last.state != FileState::Moving)
         })
@@ -156,14 +159,19 @@ fn temporary() -> Temporary {
     Temporary(folder)
 }
 
-async fn until(what: impl Fn() -> bool) {
-    for _ in 0..3000 {
-        if what() {
-            return;
+/// A slow machine may take its time: it only gives up when `end` has heard nothing new for a minute.
+async fn until(what: &str, end: &End, check: impl Fn() -> bool) {
+    let heard = || end.news.lock().unwrap().len();
+    let (mut last, mut moved) = (heard(), Instant::now());
+    while !check() {
+        let now = heard();
+        if now != last {
+            (last, moved) = (now, Instant::now());
         }
+        let is_quiet = moved.elapsed() > QUIET;
+        assert!(!is_quiet, "never happened: {what}. {:?}", end.last());
         sleep(Duration::from_millis(5)).await;
     }
-    panic!("never happened");
 }
 
 fn noise(count: usize) -> Vec<u8> {
@@ -218,12 +226,15 @@ async fn a_folder_arrives_whole_and_nothing_is_overwritten() {
     #[cfg(unix)]
     assert!(got.left_out == 1 && sent.left_out == 1);
     // Nothing hidden stays behind.
-    until(|| host.all().len() == 2).await;
+    until("the hidden folder is gone", &host, || host.all().len() == 2).await;
 
     fs::write(&note, "newer").unwrap();
     viewer.files.send(path(&note));
     // The name is there a moment before the file is.
-    until(|| fs::read(host.inbox.join("note 2.txt")).is_ok_and(|bytes| bytes == b"newer")).await;
+    until("the second note is there", &host, || {
+        fs::read(host.inbox.join("note 2.txt")).is_ok_and(|bytes| bytes == b"newer")
+    })
+    .await;
     assert_eq!(fs::read(host.inbox.join("note.txt")).unwrap(), b"hi");
 }
 
@@ -234,7 +245,10 @@ async fn what_was_copied_on_the_host_can_be_fetched_again_and_again() {
     let file = from.join("a.bin");
     fs::write(&file, noise(200_000)).unwrap();
     host.files.copied(vec![file]);
-    until(|| viewer.copied() == Some(1)).await;
+    until("the viewer hears of one file", &viewer, || {
+        viewer.copied() == Some(1)
+    })
+    .await;
     assert!(viewer.saved().is_empty(), "only when asked");
     viewer.fetch();
     let place = viewer.inbox.join("a.bin").to_string_lossy().into_owned();
@@ -244,9 +258,15 @@ async fn what_was_copied_on_the_host_can_be_fetched_again_and_again() {
     assert_eq!(viewer.finished().await.state, done);
     sleep(Duration::from_millis(50)).await;
     viewer.fetch();
-    until(|| viewer.saved() == ["a 2.bin", "a.bin"]).await;
+    until("the second copy is there", &viewer, || {
+        viewer.saved() == ["a 2.bin", "a.bin"]
+    })
+    .await;
     host.files.copied(vec![]);
-    until(|| viewer.copied() == Some(0)).await;
+    until("the viewer hears that there is none", &viewer, || {
+        viewer.copied() == Some(0)
+    })
+    .await;
     viewer.fetch();
     sleep(Duration::from_millis(100)).await;
     assert_eq!(viewer.saved().len(), 2);
@@ -302,7 +322,10 @@ async fn picked_files_arrive_and_are_closed() {
     assert_eq!(host.finished().await.count, 2);
     assert_eq!(host.saved(), ["photo 2.jpg", "photo.jpg"]);
     assert_eq!(fs::read(host.inbox.join("photo.jpg")).unwrap(), photo.bytes);
-    until(|| [&photo, &empty].map(|file| file.is_closed.load(Ordering::SeqCst)) == [true; 2]).await;
+    until("both files are closed", &viewer, || {
+        [&photo, &empty].map(|file| file.is_closed.load(Ordering::SeqCst)) == [true; 2]
+    })
+    .await;
 
     // Shorter or longer than promised.
     for size in [299_999, 300_001] {
@@ -310,7 +333,10 @@ async fn picked_files_arrive_and_are_closed() {
         viewer.news.lock().unwrap().clear();
         viewer.files.send(vec![lent("other.jpg", size, &photo)]);
         assert_eq!(viewer.stopped().await, FileProblem::Changed);
-        until(|| photo.is_closed.load(Ordering::SeqCst) && host.all().len() == 2).await;
+        until("the file is closed and nothing of it stays", &host, || {
+            photo.is_closed.load(Ordering::SeqCst) && host.all().len() == 2
+        })
+        .await;
     }
 }
 
@@ -330,16 +356,19 @@ async fn stopping_deletes_what_was_half_there() {
         let file = from.join("big.bin");
         fs::write(&file, noise(60_000_000)).unwrap();
         viewer.files.send(path(file));
-        until(|| host.last().is_some_and(|last| last.bytes > 200_000)).await;
+        until("the first bytes arrive", &host, || {
+            host.last().is_some_and(|last| last.bytes > 200_000)
+        })
+        .await;
         if stops_here { &viewer } else { &host }.files.cancel(1);
         assert_eq!(viewer.stopped().await, FileProblem::Cancelled);
         assert_eq!(host.stopped().await, FileProblem::Cancelled);
-        until(|| host.all().is_empty()).await;
+        until("nothing of it stays", &host, || host.all().is_empty()).await;
         // And the next one works.
         viewer
             .files
             .send(vec![lent("b", 2, &Memory::new(vec![1, 2]))]);
-        until(|| host.saved() == ["b"]).await;
+        until("the next file arrives", &host, || host.saved() == ["b"]).await;
     }
 }
 
@@ -353,7 +382,10 @@ async fn a_lost_connection_leaves_nothing_behind() {
     viewer
         .files
         .send(vec![lent("a", 60_000_000, &Memory::new(noise(60_000_000)))]);
-    until(|| host.last().is_some_and(|last| last.bytes > 0)).await;
+    until("the first bytes arrive", &host, || {
+        host.last().is_some_and(|last| last.bytes > 0)
+    })
+    .await;
     viewer.sender.close();
     assert_eq!(viewer.stopped().await, FileProblem::Disconnected);
     assert_eq!(host.stopped().await, FileProblem::Disconnected);
@@ -418,12 +450,17 @@ async fn a_file_that_changes_is_not_sent() {
     let from = temporary();
     let file = from.join("a.bin");
     fs::write(&file, noise(20_000_000)).unwrap();
+    // Made before, or a fast machine is done before the file changes.
+    let other = noise(20_000_000);
     viewer.files.send(path(&file));
-    until(|| host.last().is_some_and(|last| last.bytes > 0)).await;
-    fs::write(&file, noise(20_000_000)).unwrap();
+    until("the first bytes arrive", &host, || {
+        host.last().is_some_and(|last| last.bytes > 0)
+    })
+    .await;
+    fs::write(&file, other).unwrap();
     assert_eq!(viewer.stopped().await, FileProblem::Changed);
     assert_eq!(host.stopped().await, FileProblem::Changed);
-    until(|| host.all().is_empty()).await;
+    until("nothing of it stays", &host, || host.all().is_empty()).await;
 
     viewer.news.lock().unwrap().clear();
     viewer.files.send(path(file.with_file_name("gone")));
@@ -462,7 +499,10 @@ async fn if_one_cannot_be_placed_none_are() {
     let files = ["a", "b"].map(|name| lent(name, 1, &Memory::new(vec![1])));
     viewer.files.send(files.into());
     assert_eq!(viewer.stopped().await, FileProblem::Failed);
-    until(|| host.all().len() == 1000).await;
+    until("only the older files stay", &host, || {
+        host.all().len() == 1000
+    })
+    .await;
 }
 
 fn numbered_b(number: u32) -> String {
@@ -538,7 +578,7 @@ async fn bad_messages_close_the_connection() {
     let data = [0, 0, 0, 1, 5, 5];
     viewer.sender.send(MessageType::FileData, &data).unwrap();
     while viewer.receiver.receive().await.is_ok() {}
-    until(|| host.all().is_empty()).await;
+    until("nothing of it stays", &host, || host.all().is_empty()).await;
 
     let (viewer, mut host) = channels(1 << 20).await;
     let viewer = End::new(viewer, false, PLENTY);
@@ -567,7 +607,10 @@ async fn only_what_the_person_agreed_to_is_saved() {
         name: "photo.jpg".into(),
     };
     (host.sender.send_json(MessageType::FilesCopied, &copied)).unwrap();
-    until(|| viewer.copied() == Some(1)).await;
+    until("the viewer hears of one file", &viewer, || {
+        viewer.copied() == Some(1)
+    })
+    .await;
     viewer.fetch();
     assert_eq!(
         host.receiver.receive().await.unwrap().0,
@@ -599,7 +642,10 @@ async fn what_was_not_shown_is_not_fetched() {
         let copied = FilesCopied { id, count: 1, name };
         (host.sender.send_json(MessageType::FilesCopied, &copied)).unwrap();
     }
-    until(|| viewer.news.lock().unwrap().len() == 2).await;
+    until("the viewer hears of both", &viewer, || {
+        viewer.news.lock().unwrap().len() == 2
+    })
+    .await;
     viewer.files.fetch(2);
     let asked = tokio::time::timeout(Duration::from_millis(200), host.receiver.receive()).await;
     assert!(asked.is_err(), "nobody agreed to that one");
@@ -622,16 +668,24 @@ async fn picked_files_are_always_given_back() {
     sleep(Duration::from_millis(50)).await;
     assert!(!is_back(0) && !is_back(1));
     viewer.files.close();
-    until(|| is_back(0) && is_back(1)).await;
+    until("both files are given back", &viewer, || {
+        is_back(0) && is_back(1)
+    })
+    .await;
     viewer.files.send(vec![lent("three", 1000, &picked[2])]);
-    until(|| is_back(2)).await;
+    until("the late file is given back", &viewer, || is_back(2)).await;
     drop(host);
 
     // An offer that can't be made.
     let gone = Outgoing::Path(temporary().join("gone"));
     let viewer = End::new(channels(1 << 20).await.0, false, PLENTY);
     (viewer.files).send(vec![gone, lent("four", 1000, &picked[3])]);
-    until(|| is_back(3)).await;
+    until(
+        "the file of the failed offer is given back",
+        &viewer,
+        || is_back(3),
+    )
+    .await;
 }
 
 /// Each path is short enough and there are few of them, but together they would fill the memory of a phone.

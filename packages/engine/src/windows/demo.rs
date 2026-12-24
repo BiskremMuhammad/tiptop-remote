@@ -14,8 +14,8 @@ use super::{
     AskingKey, Told, capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media,
 };
 use crate::{
-    Error, FileTransfers, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened,
-    PairingAnswer, PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
+    Error, FileTransfers, HostAuthenticator, HostPrompts, HostSession, HostSystem, OPEN_TIMEOUT,
+    Opened, PairingAnswer, PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
     bindings::{Tiptop, runtime},
     message::{Button, Key, Pointer, Scroll, modifier},
     peers::Storage,
@@ -52,23 +52,26 @@ impl Demo {
 
         let runtime = runtime()?;
         let mut nearby = Vec::new();
-        for (name, look, is_paired) in [
-            ("MacBook Air", "laptop-slim", true),
-            ("Studio Mac", "desktop-studio", true),
-            ("Tower PC", "tower-classic", false),
+        for (name, look, system, is_paired) in [
+            ("MacBook Air", "laptop-slim", HostSystem::Mac, true),
+            ("Studio Mac", "desktop-studio", HostSystem::Mac, true),
+            ("Tower PC", "tower-classic", HostSystem::Windows, false),
         ] {
             let key = SoftKey::new(true)?;
             let public = key.public_key()?;
             if is_paired {
                 known.trust(&public, name.into(), None, Some(look.into()))?;
+                known.note_system(&public, Some(system));
             }
             let authenticator = Arc::new(HostAuthenticator {
                 key,
                 name: name.into(),
                 look: Some(look.into()),
+                system: Some(system),
                 devices: trusted.clone(),
                 pin: Arc::new(PinStore::open(same_pin.clone())?),
                 prompts: Arc::new(AlwaysYes),
+                visits: None,
                 timeout: OPEN_TIMEOUT,
             });
             let listener = runtime
@@ -343,6 +346,13 @@ impl Storage for Memory {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         files.retain(|file| file.0 != name);
         files.push((name, bytes));
+        Ok(())
+    }
+
+    fn remove(&self, name: String) -> Result<(), PlatformError> {
+        let files = self.0.lock();
+        let mut files = files.unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.retain(|file| file.0 != name);
         Ok(())
     }
 }

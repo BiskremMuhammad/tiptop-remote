@@ -38,7 +38,7 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 
 | Type | From | Payload |
 |---|---|---|
-| 1 hostAuth | host | `name`, `key`, optional `look`, optional `wallpaper` (true when this host answers visits, see [Wallpaper](#wallpaper)), `signature` over `"tiptop host v1"` `\|` transcript |
+| 1 hostAuth | host | `name`, `key`, optional `look`, optional `wallpaper` (true when this host answers visits, see [Wallpaper](#wallpaper)), optional `system` (`mac`, `windows` or `linux`), `signature` over `"tiptop host v1"` `\|` transcript |
 | 2 pairRequest | viewer | `name`, `key` |
 | 3 pairConfirm | viewer | optional `deviceKey`, `pin`; `signature` over `"tiptop pair v1"` `\|` transcript `\|` host key |
 | 4 unlock | viewer | `key`, optional `deviceKey`, `pin`; `signature` over `"tiptop unlock v1"` `\|` transcript `\|` host key |
@@ -50,6 +50,8 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 10 pinWrong | host | `left`, tries left, never 0: the last wrong try gets `denied`. The viewer may send another `pinProof`, or `unlock` |
 
 Names from the other side lose control and format characters and are cut to 48 characters before anyone sees them.
+
+`system` is exactly `mac`, `windows` or `linux`, and any other value counts as missing; once the signature and the key are checked, the viewer notes what the host says, or that it says nothing, at every opening and every visit, but for a device of the account the `platform` in the account's list wins. It only decides how the computer is drawn, never anything about trust or rights, and without it the drawn screen stays dark and has no bar.
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
 2. Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
@@ -161,7 +163,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 
 **The visit**
 
-1. Same port or relay, same handshake, and the host sends `hostAuth`, as always. The viewer checks the signature, and that the key is the one it stored for this computer. If `wallpaper` isn't true, it closes. A visit never pairs and never changes what is stored about the host.
+1. Same port or relay, same handshake, and the host sends `hostAuth`, as always. The viewer checks the signature, and that the key is the one it stored for this computer. If `wallpaper` isn't true, it closes. A visit never pairs, and of what is stored about the host it changes only `system`.
 2. The viewer's first message is `wallpaperRequest`. No biometric, no PIN, no question on either side.
 3. The host looks up `key` on its list, takes the **device key it stored** for it, and checks the signature. If the device isn't on the list: `denied` with `unknownDevice`. If it has no device key for it, or the signature is wrong: `denied` with `badSignature`. Then it closes.
 4. The host answers with `wallpaper`, sends the pieces if there are any, and closes after the last confirmation.
@@ -180,12 +182,15 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The host allows two visits at a time and one per device; the next one is closed. A visit ends after 60 seconds. A device gets at most ten whole pictures in an hour.
 - Until the signature is checked, a visit counts like any other caller. After that it gives its place back, so that visits can't push out somebody who is typing a PIN.
 - The host makes the picture file by itself, when it starts and when the wallpaper changes. A visit only reads what is ready, so nobody can make the computer work or look at anything.
+- `wallpaper` in `hostAuth` is true in every version that knows visits, also while the picture isn't ready or sharing is off; then the answer says that there is none. If the picture isn't ready when the signature was checked, the host waits up to 10 of the 60 seconds for it and then closes without an answer: a failed visit. The viewer doesn't give up before that: it allows 60 seconds for its whole visit, counted from the start of the connection, and has no shorter limit for the answer.
 
 **When a device asks**
 
 - Only while its app is in front, and on a phone only when the app is unlocked. Never in the background.
-- When a computer is new on the list or has no picture here yet: as soon as it can be reached, again at most every 15 minutes.
+- When a computer is new on the list or has no picture here yet: as soon as it can be reached, again at most every 15 minutes. If it never answered and never sent a picture: after 1 minute, then 5, then every 15.
 - Otherwise once in 24 hours for each computer, when it can be reached.
+- Once more after it was open here. The device writes that down as soon as the computer is open, so that it also counts if the app ends meanwhile, and asks when the session is over, without waiting for the 24 hours. So a new wallpaper, or one that isn't shared any more, arrives soon. One that is the same costs one short answer. All other limits stay: only in front, at most every 15 minutes, and the host gives a device ten pictures an hour. Any answer settles it until the next session.
+- After a picture that was refused here, or that the app crashed on, always 24 hours. A session changes nothing about that.
 - One computer after the other. Never while this device is opening a computer or has one open. If a person taps to open one, the visit ends first.
 - Directly on the same network if possible, otherwise through the relay. If the relay has no room, it tries again later.
 - Not at all when wallpapers are turned off here, for this computer or for all.
@@ -207,7 +212,7 @@ A picture that arrives whole but fails the checks below doesn't close the connec
 The viewer trusts nothing in the picture. In this order, and away from the thread that reads the network:
 
 1. The fingerprint fits the file, and what follows the file is zeros.
-2. Our own small reader walks through the segments: only those named above, one SOF0, one SOS, both sides 1 to 1280, nothing after EOI. Anything else is refused before the system's decoder sees it.
+2. Our own small reader walks through the segments: only those named above, one SOF0, one SOS, both sides 1 to 1280, nothing after EOI. Anything else is refused before the decoder sees it.
    - No filling between segments. Every length fits the file and what the segment says about itself.
    - APP0 is optional: only directly after SOI, only `JFIF`, without a small picture inside.
    - DQT: 8-bit tables, numbers 0 to 3. DHT: numbers 0 and 1, codes that fit their lengths, and values a baseline picture can have. Tables come before SOS.
@@ -215,9 +220,9 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
    - SOS: all components in the order of SOF0, whose tables were all there before, and 0, 63, 0 at the end.
    - After SOS: at least one byte. An FF is followed by 00, by the restart marker that is next if DRI gave a distance, or by the D9 of EOI, and those are the last two bytes.
 3. It writes down the fingerprint as "being tried". If the app crashes, it finds this at its next start and refuses that picture for good.
-4. The system's decoder gets it as JPEG only. The size that comes out must be the one that was read in step 2.
+4. A decoder gets it as JPEG only: the system's, or one that is built without any unsafe code. It may use only as much memory as a picture of 1280 by 1280 needs. The size that comes out must be the one that was read in step 2. If it fails in any way, the picture is refused.
 5. The pixels are drawn into a new picture, and only that one is stored. The file that arrived is never written to the disk.
 
-**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once and keeps the dark screen. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
+**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once, keeps the dark screen and asks again after 24 hours. When it opens that computer and `hostAuth` now says `wallpaper: true`, those 24 hours are over. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
 
 `vectors/wallpaper-v1.json` has a signed request, files that step 2 must take, and files it must refuse, with and without a Start sign. Every platform is tested against it.

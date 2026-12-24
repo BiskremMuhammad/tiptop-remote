@@ -93,6 +93,7 @@ impl ViewerAuthenticator {
         if expected.is_some_and(|expected| expected != host.key) {
             return Err(Error::HostChanged);
         }
+        self.hosts.note_system(&host.key, host.system);
 
         let host_name = device_name(&host.name);
         let peer = if let Some(known) = self.hosts.peer(&host.key) {
@@ -107,6 +108,7 @@ impl ViewerAuthenticator {
         Ok(Opened {
             channel,
             peer,
+            offers_wallpaper: host.wallpaper == Some(true),
             trusted: self.hosts.clone(),
         })
     }
@@ -161,7 +163,9 @@ impl ViewerAuthenticator {
             .look
             .as_ref()
             .map(|look| look.chars().take(24).collect());
-        self.hosts.trust(&host.key, host_name, None, look)
+        self.hosts.trust(&host.key, host_name, None, look)?;
+        self.hosts.note_system(&host.key, host.system);
+        self.hosts.peer(&host.key).ok_or(Error::HostChanged)
     }
 
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.

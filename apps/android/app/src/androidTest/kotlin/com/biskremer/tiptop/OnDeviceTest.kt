@@ -24,6 +24,7 @@ import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.DeviceKey
 import com.biskremer.tiptop.security.SealedStorage
 import com.biskremer.tiptop.security.ViewerKey
+import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.SignReason
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -74,6 +75,11 @@ class OnDeviceTest {
         assertArrayEquals("a secret".toByteArray(), SealedStorage(folder).load("pin"))
         assertNull(SealedStorage(folder).load("other"))
         assertFalse(folder.walk().filter { it.isFile }.any { "a secret" in it.readBytes().decodeToString() })
+        SealedStorage(folder).run { remove("pin"); remove("never there") }
+        assertNull(SealedStorage(folder).load("pin"))
+        // A folder with something in it can't be deleted like a file.
+        folder.resolve("stuck/inside").mkdirs()
+        assertThrows(PlatformException::class.java) { SealedStorage(folder).remove("stuck") }
         folder.deleteRecursively()
     }
 
