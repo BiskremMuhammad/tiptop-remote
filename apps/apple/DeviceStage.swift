@@ -89,7 +89,7 @@ private struct RingOfLight: View {
             let light = Color(hex: 0xFFDEC2)
             Circle().fill(RadialGradient(stops: [.init(color: light.opacity(0), location: 0.55), .init(color: light, location: 0.88), .init(color: light.opacity(0), location: 1)],
                                          center: .center, startRadius: 0, endRadius: size / 2))
-                .frame(width: size, height: size).scaleEffect(0.2 + 0.8 * spread).opacity(0.45 * (1 - spread) * (1 - spread))
+                .frame(width: size, height: size).scaleEffect(0.2 + 0.8 * spread).opacity(0.55 * (1 - spread))
         }
     }
 }
@@ -109,7 +109,7 @@ struct DeviceShape: Shape {
     }
 
     private init(_ image: CGImage?) {
-        let width = 100, height = 80
+        let width = 300, height = 240
         var alpha = [UInt8](repeating: 0, count: width * height)
         alpha.withUnsafeMutableBytes {
             guard let image, let small = CGContext(data: $0.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,

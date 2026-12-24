@@ -32,6 +32,38 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
+    /// A tap on the computer itself opens it, and asks as the button does. The air around it, a swipe and a name being typed don't.
+    func testOpeningOnThePicture() {
+        start(["TIPTOP_DEMO": "pin"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(2)
+        let open = app.buttons["Open"], asks = app.staticTexts["Enter your PIN"], air = place(0.93, 0.2), laptop = place(0.45, 0.4)
+        air.tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Beside it")
+        laptop.press(forDuration: 0.05, thenDragTo: place(0.05, 0.4))
+        XCTAssert(app.buttons["Studio Mac"].waitForExistence(timeout: 5))
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Swiped")
+        XCTAssert(open.exists)
+        laptop.press(forDuration: 0.05, thenDragTo: place(0.9, 0.4))
+        press("MacBook Air")
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssert(app.textFields.firstMatch.isHittable)
+        picture("renaming")
+        place(0.45, 0.3).tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "While renaming")
+        app.textFields.firstMatch.typeText("\n")
+        XCTAssert(open.waitForExistence(timeout: 5))
+        sleep(1)
+        laptop.tap()
+        XCTAssert(asks.waitForExistence(timeout: 30))
+        sleep(1)
+        picture("pin")
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+    private func place(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+
     func testPIN() {
         start(["TIPTOP_DEMO": "pin"])
         press("Open")
@@ -81,6 +113,8 @@ final class TiptopUITests: XCTestCase {
         start(["TIPTOP_DEMO": "gone"])
         XCTAssert(app.buttons["Old Mac"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["Open"].isEnabled)
+        place(0.45, 0.4).tap()
+        XCTAssertFalse(app.buttons["Cancel"].waitForExistence(timeout: 2), "It is away, so its picture does nothing")
         picture("gone")
         press("Remove")
         XCTAssert(app.staticTexts["To open it again, pair with it again."].waitForExistence(timeout: 10))
