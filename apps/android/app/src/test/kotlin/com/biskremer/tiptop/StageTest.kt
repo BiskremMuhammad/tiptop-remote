@@ -8,6 +8,7 @@ import com.biskremer.tiptop.ui.LETTERS
 import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
+import com.biskremer.tiptop.ui.besideKeyboard
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -65,6 +66,10 @@ class StageTest {
     @Test fun `it stays above the name that is being typed`() = every { what, phone, all ->
         val plan = phone.plan(free = phone.high - 336f)
         assertEquals(what, phone.whileTyping, plan.begin(plan.spot(all, 0f).floor) - foot(plan, all), 0.1f)
+    }
+
+    @Test fun `the button goes and comes with the keyboard`() {
+        assertEquals(listOf(1f, 0.5f, 0f, 0f), listOf(0f, 60f, 120f, 336f).map(::besideKeyboard))
     }
 
     @Test fun `it stays above the PIN`() = every { what, phone, all ->

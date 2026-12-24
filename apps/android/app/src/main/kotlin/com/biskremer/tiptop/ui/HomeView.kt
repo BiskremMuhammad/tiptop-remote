@@ -240,7 +240,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val isPhone = maxWidth < 500.dp && (maxHeight >= 500.dp || maxWidth <= maxHeight)
         val insets = (if (isPhone) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing).asPaddingValues()
         val typing by animateFloatAsState(if (renaming && isPhone) 1f else 0f, Theme.settle(), label = "typing")
-        val free = maxHeight.value - if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
+        val keyboard = if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
+        val free = maxHeight.value - keyboard
         val direction = LocalLayoutDirection.current
         val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) LOOKS else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val plan = Plan(
@@ -273,7 +274,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // MARK: Tapping the computer itself
         val outline by rememberUpdatedState(device?.look?.let { art.small(it) }?.asAndroidBitmap())
-        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && !renaming })
+        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && keyboard == 0f })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
@@ -380,7 +381,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(LOOKS.dp) else Modifier, Alignment.Center) { LookPicker(device, art, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     else -> if (device != null && main != null) {
                         Box(words()) {
-                            Info(viewer, account, device, main, plan, typing, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {
+                            Info(viewer, account, device, main, plan, keyboard, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {
                                 if (!plan.isPhone) Dots(devices.size, index, Modifier.padding(top = 26.dp))
                             }
                         }
@@ -402,7 +403,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
 @Composable
 private fun Info(
-    viewer: ViewerService, account: Account?, device: ViewerService.Device, main: MainAction, plan: Plan, typing: Float, step: (Int) -> Unit, renaming: (Boolean) -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit, dots: @Composable () -> Unit,
+    viewer: ViewerService, account: Account?, device: ViewerService.Device, main: MainAction, plan: Plan, keyboard: Float, step: (Int) -> Unit, renaming: (Boolean) -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit, dots: @Composable () -> Unit,
 ) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     val isPhone = plan.isPhone
     // On a phone it comes last, so that it moves nothing.
@@ -423,7 +424,7 @@ private fun Info(
             Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft,
         )
     }
-    MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(1 - typing), enabled = main.isOn && typing == 0f, action = main.run)
+    MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
     if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
     // For one that is gone.
     if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
@@ -440,6 +441,9 @@ private fun Problem(viewer: ViewerService, modifier: Modifier) {
 private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alpha(if (count > 1) 1f else 0f), Arrangement.spacedBy(8.dp)) {
     repeat(count) { Box(Modifier.size(7.dp).background(Theme.colors.text.copy(alpha = if (it == index) 0.55f else 0.16f), CircleShape)) }
 }
+
+/** How much of the button shows. It goes and comes with the keyboard, which is `high` now, whoever puts it away. */
+internal fun besideKeyboard(high: Float) = 1 - (high / 120).coerceIn(0f, 1f)
 
 /** Whether the computer itself is there, and not the air around it. `at` in fractions of the picture's width. */
 private fun Bitmap.has(at: Offset): Boolean {

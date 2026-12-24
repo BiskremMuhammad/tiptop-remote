@@ -85,7 +85,8 @@ private fun Field(name: String, size: TextUnit, isBig: Boolean, placeholder: Str
         close()
     }
     val last by rememberUpdatedState(::finish)
-    BackHandler { over[0] = true; close() }
+    // The first Back only puts the keyboard away. This is the next one, and it keeps the name too.
+    BackHandler { finish() }
     val shape = RoundedCornerShape(if (isBig) 12.dp else 8.dp)
     BasicTextField(
         typed, { typed = if (it.text.length <= 100) it else typed },
