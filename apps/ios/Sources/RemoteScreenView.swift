@@ -317,13 +317,14 @@ final class RemoteScreenView: UIView {
         let special = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", "\u{8}"]
         return ("abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./".map(String.init) + special).flatMap { input in
             ([.command, [.command, .shift], [.command, .alternate], [.command, .control], [.command, .alternate, .shift]] as [UIKeyModifierFlags]).map { flags in
-                let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(shortcut))
+                // ⌘V as the system's own paste, so iOS knows the person asked for the clipboard.
+                let isPaste = input == "v" && flags == .command
+                let command = UIKeyCommand(input: input, modifierFlags: flags, action: isPaste ? #selector(paste(_:)) : #selector(shortcut))
                 command.wantsPriorityOverSystemBehavior = true
                 command.repeatBehavior = .repeatable
                 return command
             }
         }
-        .filter { $0.input != "v" || $0.modifierFlags != .command }
     }()
     @objc private func shortcut(_ command: UIKeyCommand) {
         guard let input = command.input else { return }
@@ -333,7 +334,6 @@ final class RemoteScreenView: UIView {
         keys.tap(usage)
     }
 
-    // ⌘V goes through the system's own paste, so iOS knows the person asked for it and doesn't ask "Allow paste?".
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         action == #selector(UIResponderStandardEditActions.paste) || super.canPerformAction(action, withSender: sender)
     }

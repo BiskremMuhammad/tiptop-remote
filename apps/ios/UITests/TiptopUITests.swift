@@ -99,7 +99,7 @@ final class TiptopUITests: XCTestCase {
         press("Leave")
     }
 
-    /// Copy in another app here, paste there. iOS must not ask "Allow paste?".
+    /// Copy in another app here, paste there. In the simulator only the paste button hands over the text: iOS gives ⌘V nothing.
     func testPaste() throws {
         UIPasteboard.general.string = "from another app"
         try openTestComputer()
