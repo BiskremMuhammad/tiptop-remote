@@ -28,7 +28,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 ```
 
 - First time: copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team, certificate and provisioning profile. `make mac` and everything built on it need the profile, because the app's place in the keychain does. `make test`, `make demo` and `make ios` don't. Keep the same team: macOS ties the keys, and the screen and control permissions, to the signature.
-- Debug copies are a device of their own: their keys are files in `~/Library/Application Support/Tiptop Debug` and never touch the real app's keys.
+- Debug copies are a device of their own: their keys are software keys (`SoftwareChip`) in files in `~/Library/Application Support/Tiptop Debug` and never touch the real app's keys.
 - The `.xcodeproj` is generated from `apps/mac/project.yml`. Edit the yml, never the project.
 - Build products go to `~/Library/Caches/Tiptop`, not here: this folder is under Desktop, and iCloud sync breaks code signing.
 - `make mac` may print "failed with exit code 0 but produced no further output". It is Xcode noise; trust make's exit status.

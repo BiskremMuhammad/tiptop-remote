@@ -31,7 +31,12 @@ final class AppModel {
         try folder.setResourceValues(values)
 
         // No other app can read this folder. In the keychain the keys would even outlive the app when it is deleted.
-        let keys = KeyFolder(folder), chip = try SecureEnclaveChip()
+        let keys = KeyFolder(folder)
+        #if DEBUG && targetEnvironment(simulator)
+        let chip = SoftwareChip()
+        #else
+        let chip = try SecureEnclaveChip()
+        #endif
         #if DEBUG
         let deviceKey: any SigningKey = try SoftCopy.key("device.key") ?? EnclaveKey("device.key", in: keys, protection: .deviceOnly, chip: chip)
         let viewerKey: any SigningKey = try SoftCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
