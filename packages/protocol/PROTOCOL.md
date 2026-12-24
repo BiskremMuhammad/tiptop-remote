@@ -85,6 +85,7 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 18 videoAck | viewer | `sequence`. The host keeps at most 3 unconfirmed |
 | 19 keyframeRequest | viewer | empty. The host answers even if its screen is still |
 | 20 videoRequest | viewer | `codecs`: what the viewer can show, best first. See below |
+| 21 noPicture | host | `reason`: `notAllowed` (the system there doesn't let Tiptop see the screen) or `failed`. An unknown one counts as `failed`. The host then closes the connection, and the viewer says why |
 | 32 pointer | viewer | `x`, `y` from 0 to 1, top left origin |
 | 33 button | viewer | `x`, `y`, `button` (0 left, 1 right, 2 middle), `down`, `clicks`, `modifiers` |
 | 34 scroll | viewer | `dx`, `dy`, `precise` (pixels, else lines), `modifiers` |

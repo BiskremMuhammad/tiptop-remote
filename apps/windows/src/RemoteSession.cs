@@ -59,7 +59,7 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     public void Measured(double milliseconds) => roundTrip = milliseconds;
     public void Received(string text) => clipboard.Receive(text);
-    public void Lost() => End(session.Problem() is EngineException.NeedsUpdate problem ? Words.For(problem) : "The connection to that computer ended.");
+    public void Lost() => End(session.Problem() is (EngineException.NeedsUpdate or EngineException.NoPicture) and var problem ? Words.For(problem) : "The connection to that computer ended.");
     public void Leave() => End(null);
 
     void End(string? reason)

@@ -20,6 +20,7 @@ final class HostService {
     private(set) var request: Request?
     private(set) var canCapture = CGPreflightScreenCaptureAccess()
     private(set) var canControl = AXIsProcessTrusted()
+    private(set) var askedForCapture = false
 
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let name: String
@@ -69,7 +70,12 @@ final class HostService {
         canControl = AXIsProcessTrusted()
     }
 
-    func askForCapture() { if !CGRequestScreenCaptureAccess() { openSettings("Privacy_ScreenCapture") } }
+    /// Recent macOS versions often leave Tiptop off the list in System Settings after this. The row then says how to add it.
+    func askForCapture() {
+        guard !CGRequestScreenCaptureAccess() else { return refreshPermissions() }
+        askedForCapture = true
+        openSettings("Privacy_ScreenCapture")
+    }
     func askForControl() {
         if !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) { openSettings("Privacy_Accessibility") }
     }

@@ -513,6 +513,23 @@ async fn a_viewer_without_hevc_only_gets_h264() {
     assert!(soon(session.next_picture()).await.is_none());
 }
 
+/// Such as a Mac whose owner hasn't allowed screen recording yet.
+#[tokio::test]
+async fn a_host_that_cant_show_its_screen_says_why() {
+    for (reason, allowed) in [("notAllowed", false), ("failed", true), ("later", true)] {
+        let (viewer, host) = opened(1 << 20).await;
+        let host = host.into_channel();
+        let session = ViewerSession::showing(viewer, vec![H264.into()], None, Events::new().0);
+        let reason = reason.into();
+        host.sender
+            .send_json(MessageType::NoPicture, &NoPicture { reason })
+            .unwrap();
+        host.sender.close();
+        assert!(soon(session.next_picture()).await.is_none());
+        assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+    }
+}
+
 /// It skips the question, like every message it doesn't know.
 #[tokio::test(start_paused = true)]
 async fn a_host_that_only_sends_hevc_needs_an_update() {

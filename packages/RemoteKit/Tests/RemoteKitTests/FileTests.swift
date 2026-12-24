@@ -51,8 +51,14 @@ private final class End: @unchecked Sendable {
     }
 }
 
+/// Everything these tests write. It goes when they end: thousands of files a run add up, and slow the disk down.
+private let everything: URL = {
+    atexit { try? FileManager.default.removeItem(at: everything) }
+    return FileManager.default.temporaryDirectory.appending(path: "tiptop-files-\(UUID().uuidString)", directoryHint: .isDirectory)
+}()
+
 private func temporaryFolder() throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "tiptop-files-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = everything.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder
 }
@@ -429,9 +435,19 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         #expect(try await h.receive().type == .fileOffer)
         for bytes in stride(from: 0, to: size - 65_536, by: 65_536) { try h.send(.fileAck, json: FileAck(id: 1, bytes: bytes)) }
         let end = try await viewer.finished()
-        // At most 32 MiB wait here. The system keeps some more, up to about as much again when the Mac is busy.
-        #expect(end.state == .stopped(.disconnected) && end.bytes < 150_000_000, "\(end.bytes)")
+        // How far it got says nothing about memory: after the cut nothing more is kept, but a busy Mac takes a moment to notice.
+        #expect(end.state == .stopped(.disconnected))
         h.close()
+    }
+
+    @Test func onlySoMuchWaitsToLeave() {
+        let backlog = Backlog(), piece = 1 << 20
+        var kept = 0
+        while kept < 1000, backlog.add(piece) { kept += 1 }
+        #expect(kept == Backlog.most / piece + 1)
+        #expect(!backlog.add(1))
+        backlog.left(piece)
+        #expect(backlog.add(1))
     }
 
     @Test func whoStopsAnsweringIsGivenUpOn() async throws {
@@ -509,7 +525,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         let host = try End(h, isHost: true).listen()
         let viewer = try End(v, isHost: false)
         let file = try temporaryFolder().appending(path: "big.bin")
-        try noise(9_000_000).write(to: file)
+        try noise(20_000_000).write(to: file)
         let times = Times()
         viewer.reader = Task {
             while let (type, payload) = try? await v.receive() {
@@ -531,8 +547,10 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         waits.sort()
         print("key press while sending: median \(waits[10]), worst \(waits[19])")
         #expect(waits[10] < .milliseconds(120))
-        #expect(try await host.finished().state != .stopped(.failed))
-        #expect(host.saved == ["big.bin"])
+        // Measured. The rest of the file would only keep a busy computer waiting.
+        viewer.files.cancel(1)
+        #expect(try await host.finished().state == .stopped(.cancelled))
+        #expect(host.saved.isEmpty)
         v.close()
     }
 }

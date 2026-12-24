@@ -31,7 +31,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         defer { files.close() }
         let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false) { files.copied($0) }
         do {
-            let started = try await startCapture()
+            let started: (stream: SCStream, display: CGDirectDisplayID)
+            do { started = try await startCapture() } catch { sayNoPicture(); throw error }
             stream = started.stream
             let input = InputInjector(display: started.display)
             defer { input.releaseAll() }
@@ -64,6 +65,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     }
 
     private func decode<T: Decodable>(_ payload: Data, _ type: T.Type = T.self) throws -> T { try JSONDecoder().decode(type, from: payload) }
+
+    /// Otherwise the other device only sees that the connection ended.
+    private func sayNoPicture() { try? channel.send(.noPicture, json: NoPicture(isAllowed: CGPreflightScreenCaptureAccess())) }
 
     private func startCapture() async throws -> (stream: SCStream, display: CGDirectDisplayID) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -101,6 +105,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         log.error("Capture stopped: \(error.localizedDescription, privacy: .public)")
+        sayNoPicture()
         channel.close()
     }
 }

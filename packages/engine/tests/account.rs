@@ -1193,7 +1193,9 @@ async fn a_computer_on_the_account_opens_from_far_away() {
     assert!(on_phone.codes_match().await);
     until("the phone sees that the PC is on", || {
         let devices = on_phone.state().devices;
-        devices.iter().any(|device| device.is_hosting)
+        // Online too: that one also waits for the phone's own connection, and nothing opens without it.
+        let is_ready = |device: &AccountDevice| device.is_online && device.is_hosting;
+        devices.iter().any(is_ready)
     })
     .await;
 

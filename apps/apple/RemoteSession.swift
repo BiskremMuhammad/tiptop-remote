@@ -78,6 +78,10 @@ final class RemoteSession {
                         }
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
                         meter.countFrame()
+                    case .noPicture:
+                        let why = try JSONDecoder().decode(NoPicture.self, from: payload)
+                        await self?.end(why.isAllowed ? "That computer couldn’t show its screen. Try again." : "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings.")
+                        return
                     case .pong: meter.countPong(payload)
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
                     default: guard try transfers.receive(type, payload) else { throw ChannelError.unexpected(type) }

@@ -16,8 +16,8 @@ use crate::{
     error::{Error, PlatformError},
     files::{FileNews, FileProgress, FileTransfers},
     message::{
-        Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, Text, VideoAck,
-        VideoConfig, VideoRequest,
+        Button, Clipboard, DenialReason, Key, MessageType, NoPicture, Pointer, Scroll, Text,
+        VideoAck, VideoConfig, VideoRequest,
     },
     peers::{Peer, PeerStore},
     video::{H264, HEVC, Picture, Pictures, VideoSender},
@@ -249,6 +249,10 @@ async fn keep_reading(
             MessageType::VideoFrame => {
                 pictures.put(Picture::parse(payload)?).await;
                 Ok(())
+            }
+            MessageType::NoPicture => {
+                let allowed = decode::<NoPicture>(&payload)?.reason != NoPicture::NOT_ALLOWED;
+                return Err(Error::NoPicture { allowed });
             }
             MessageType::Pong => match payload[..].try_into().map(u64::from_be_bytes) {
                 Ok(sent) if sent <= started.elapsed().as_nanos() as u64 => events

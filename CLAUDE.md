@@ -18,7 +18,8 @@ make ios       # check that the iPhone and iPad app builds, unsigned
 make android   # build the Android app; apps/android/README.md says what it needs. Windows is built on GitHub, see apps/windows/README.md
 cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
-make package   # dist/Tiptop-mac.zip, to copy to another Mac
+make package   # dist/Tiptop-mac.zip, to copy to another Mac. Not scanned by Apple
+make release   # the same zip for people: Developer ID, scanned by Apple, opens without a warning
 make version   # stamp today's date as the version; read VERSIONING.md before any release
 cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```
