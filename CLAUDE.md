@@ -64,6 +64,7 @@ The fallback: when the prompt is dismissed, `ViewerAuthenticator` asks for the o
 
 Keep these true:
 
+- **Never give the real Secure Enclave damaged, shortened, foreign or made-up key data**, not in a test, a script or a copy started by hand: it has crashed a whole Mac, twice. Use `PretendChip`. Tests reach the real one only through `FreshKeysOnly`.
 - `HostAuthenticator.authenticate` is the only way to a `HostSession`.
 - `EnclaveKey.sign` makes a new `LAContext` every time. Reusing one would skip the prompt.
 - The real Mac app keeps its keys in the keychain (`KeychainStorage`) and never writes one to a file. When the keychain fails, the app doesn't start; it never uses files instead. Only `OldFiles.swift` reads files of older versions, and it goes before the first public release. A key that was there and is gone is an error, never a reason to make a new one: the owner's other devices would no longer know this Mac.

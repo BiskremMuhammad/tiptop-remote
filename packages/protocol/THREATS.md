@@ -81,6 +81,9 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Put an older list back, to bring back a removed device or get new tries at the PIN | The same: only the newest list fits. **Not stopped yet** on Windows |
 | Change the Mac's lists before the first start of the version that protects them | **Not stopped.** That start believes what it finds, once |
 | Put made-up files of an older version on a Mac that never ran Tiptop | **Not stopped yet.** The first start takes them for an update. The attacker then has chosen the Mac's own identity and has a copy of its device key, and chose the lists, the account and the PIN. Stopped once `OldFiles.swift` is deleted |
+| Swap an old key file or list while the update is unfinished | The first start wrote down their fingerprints in the keychain. Another file is refused, and another key never gets to the chip |
+| Crash the Mac with a damaged old key file | **Not stopped.** It can happen once per file, until the keys have moved. A note stops the same file from doing it at every start, but other software can delete the note. It can also crash the chip without Tiptop |
+| Turn on hosting without the owner | The setting is kept with the lists. Changed by anything else, hosting is off. Turning it off needs nobody |
 | Make the keychain fail, so that the Mac uses files again | It never does. Tiptop doesn't start until the keychain answers |
 | Damage or delete the Mac's lists, to keep its owner out | **Not stopped.** It opens nothing. The owner sets the lists up again |
 | Read the keys from the memory of the running Mac app | macOS lets no other program attach to it. `make` refuses to finish a copy where that isn't so |
