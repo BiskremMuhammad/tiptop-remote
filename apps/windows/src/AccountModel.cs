@@ -97,7 +97,8 @@ sealed class AccountModel : Observable, AccountEvents
         finally { if (browser == stop) browser = null; }
     }
 
-    public void LeaveBrowser() => browser?.Cancel();
+    /// A request that is on its way may still take seconds to end. The next sign-in doesn't wait for it.
+    public void LeaveBrowser() { browser?.Cancel(); browser = null; }
     /// "Not now", also in the moments when the browser isn't open yet or has just answered.
     public void LeaveSignIn()
     {
