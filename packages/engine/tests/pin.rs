@@ -458,3 +458,50 @@ async fn a_fake_computer_cannot_plant_a_pin() {
         !own.is_set() && pair.hosts.peer(&fake.public()).is_none() && pair.viewer_key.used() == 0
     );
 }
+
+/// The owner may remove it from another device while someone types.
+#[tokio::test]
+async fn a_device_removed_while_it_types_stays_out() {
+    struct Typing(Arc<PeerStore>, Vec<u8>);
+    #[async_trait::async_trait]
+    impl ViewerPrompts for Typing {
+        async fn ask_pin(&self, _: String, _: PinQuestion) -> Result<PinAnswer, PlatformError> {
+            self.0.remove(&self.1).unwrap();
+            Ok(PinAnswer::Pin {
+                digits: "246810".into(),
+            })
+        }
+        async fn confirm_code(&self, _: String, _: String) -> Result<bool, PlatformError> {
+            Ok(false)
+        }
+    }
+    let pair = Pair::new();
+    let pin = pins(quick_record("246810", 0.0));
+    let host = HostAuthenticator {
+        key: pair.host_key.clone(),
+        name: "Air".into(),
+        look: None,
+        devices: pair.devices.clone(),
+        pin: pin.clone(),
+        prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        timeout: WAIT,
+    };
+    let viewer = ViewerAuthenticator {
+        key: dismissed(&pair.viewer_key),
+        device_key: pair.device_key.clone(),
+        name: "Pro".into(),
+        hosts: pair.hosts.clone(),
+        pin,
+        prompts: Arc::new(Typing(pair.devices.clone(), pair.viewer_key.public())),
+        timeout: WAIT,
+    };
+    let (near, far) = tcp_pair().await;
+    let expected = pair.host_key.public();
+    let (host, viewer) = tokio::join!(
+        host.authenticate(far),
+        viewer.authenticate(near, Some(&expected))
+    );
+    let reason = DenialReason::UnknownDevice;
+    assert_eq!(host.err(), Some(Error::Denied { reason }));
+    assert_eq!(viewer.err(), Some(Error::Denied { reason }));
+}

@@ -18,8 +18,12 @@ pub enum EngineError {
     Closed,
     #[error("can't reach that device: {why}")]
     Unreachable { why: String },
+    /// On the account, but remote access is off there, or it isn't connected.
+    #[error("that device isn't online")]
+    Away,
     #[error("that device couldn't prove who it is")]
     HostNotGenuine,
+    /// Or it was removed while it was being opened.
     #[error("this isn't the device that was paired")]
     HostChanged,
     #[error("the codes don't match, or pairing was cancelled")]
@@ -29,6 +33,9 @@ pub enum EngineError {
     PinDiffers,
     #[error("the other device refused: {reason:?}")]
     Denied { reason: DenialReason },
+    /// It only sends video that this device can't show.
+    #[error("Tiptop on that computer needs an update")]
+    NeedsUpdate,
     #[error("took too long")]
     TimedOut,
     #[error("cancelled")]

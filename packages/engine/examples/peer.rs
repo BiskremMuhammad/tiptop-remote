@@ -170,6 +170,9 @@ async fn show(opened: Opened, count: u32) -> Vec<String> {
     struct Pretend;
     impl Encoder for Pretend {
         type Picture = u8;
+        fn use_codec(&mut self, codec: &str) -> bool {
+            codec == HEVC
+        }
         fn encode(&mut self, picture: &u8, keyframe: bool) -> Option<EncodedPicture> {
             let config = VideoConfig {
                 codec: "hevc".into(),

@@ -1,3 +1,34 @@
-# Android tablet app
+# Android app
 
-Not started (milestone 5). Opens other devices with fingerprint or face through Android Keystore. Implements `packages/protocol`; start with the test vectors.
+Opens other devices with your fingerprint, face or device PIN, on phones and tablets with Android 9 or later. It is never controlled. Kotlin and Compose on top of `packages/engine`: network and security come only from there.
+
+```bash
+make android            # from the repo root: builds the engine, its Kotlin side and the debug app
+cd apps/android
+./gradlew test lint     # no device needed
+./gradlew connectedDebugAndroidTest   # keys, storage and finding, on a device with a screen lock
+adb shell am start -S -n com.tiptopremote.android/.MainActivity --es demo 1   # every screen without another computer, see Demo.kt
+```
+
+It needs Rust with `rustup target add aarch64-linux-android x86_64-linux-android`, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
+
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in, `tiptop.build` the `versionCode`.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `ViewerService.kt` | Which computers there are, and opening one |
+| `security/` | The two Keystore keys, the system's prompt, sealed storage |
+| `screen/` | The open computer: decoder, touch, keyboard, clipboard |
+| `ui/` | What you see. No Material: the look is the Mac app's |
+| `account/` | What the account screens need, and Google sign-in |
+| `src/debug` | The demo. The release build has an empty one |
+
+## Keep these true
+
+- `ViewerKey` asks for every signature, with no time window. On Android 9 and 10 the chip can't take the device PIN for this, so there it is the fingerprint or the app's PIN.
+- `PinField` is not a text field, so nothing can pre-fill it.
+- When the app leaves the screen, the open computer closes.
+- `EngineComputer` takes a picture only when the decoder has room. Don't add a queue.
+- `FLAG_SECURE` is on while a remote picture, a code or a PIN shows.

@@ -1,0 +1,149 @@
+package com.tiptopremote.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.tiptopremote.android.Settings
+import com.tiptopremote.android.screen.Box as Area
+import com.tiptopremote.android.screen.ClipboardSync
+import com.tiptopremote.android.screen.RemoteScreenView
+import com.tiptopremote.android.screen.RemoteSession
+import com.tiptopremote.android.screen.Usages
+
+/** How high the bar above the picture is, in dp. */
+const val BAR = 52
+
+/** Inside a computer: its picture, a way out, and a keyboard. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SessionView(session: RemoteSession, settings: Settings, screen: (RemoteScreenView?) -> Unit) = key(session) {
+    var view by remember { mutableStateOf<RemoteScreenView?>(null) }
+    var full by remember { mutableStateOf(NOWHERE) }
+    var free by remember { mutableStateOf(NOWHERE) }
+    var isTyping by remember { mutableStateOf(false) }
+    fun type(on: Boolean) { isTyping = on; view?.setTyping(on) }
+
+    // The person can also put the keyboard away with the phone's own button.
+    val isUp = WindowInsets.isImeVisible
+    LaunchedEffect(isUp) { if (!isUp) isTyping = false }
+    LaunchedEffect(view, full, free) { view?.setRoom(full, Area(full.left, full.top, full.width, (minOf(full.bottom, free.bottom) - full.top).coerceAtLeast(80f))) }
+    LaunchedEffect(view, session.size) { session.size?.let { (width, height) -> view?.setPictureSize(width, height) } }
+    DisposableEffect(view) { screen(view); onDispose { screen(null) } }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        // A phone on its side has no height to spare, but black at both ends of the picture.
+        val onSide = maxHeight < 500.dp && maxWidth > maxHeight
+        val isWide = maxWidth > 600.dp
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { view = it } }, Modifier.fillMaxSize())
+        // Android's three buttons, for those who have them. The thin line may lie over the picture.
+        val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        Column(Modifier.fillMaxSize().then(buttons)) {
+            if (!onSide) Bar(session, isWide, isTyping) { type(!isTyping) }
+            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() })
+        }
+        Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
+            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
+            if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
+        }
+        if (onSide && !isUp) {
+            val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
+            RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
+            RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
+        }
+    }
+}
+
+private val NOWHERE = Area(0f, 0f, 0f, 0f)
+private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
+
+@Composable
+private fun Bar(session: RemoteSession, wide: Boolean, isTyping: Boolean, type: () -> Unit) = Box(
+    Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
+) {
+    Text(session.computer.name, Modifier.padding(horizontal = 90.dp), size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        QuietButton("Leave") { session.leave() }
+        Box(Modifier.weight(1f))
+        if (wide) Text(session.status, size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
+        Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }
+    }
+}
+
+@Composable
+private fun RoundButton(label: String, icon: Icon, modifier: Modifier, action: () -> Unit) =
+    Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action).padding(3.dp).background(Color(0x59000000), CircleShape).background(Color.White.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon, 20.dp, Color.White.copy(alpha = 0.88f)) }
+
+// MARK: The keys an on-screen keyboard doesn't have
+
+@Composable
+private fun KeyRow(session: RemoteSession, hide: (() -> Unit)?) = Box(Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)), Alignment.Center) {
+    Row(Modifier.widthIn(max = 680.dp).padding(horizontal = 5.dp), Arrangement.spacedBy(4.dp)) {
+        Tap(session, "Escape", Usages.ESCAPE) { Word("esc", it) }
+        Tap(session, "Tab", Usages.TAB) { Word("tab", it) }
+        Hold(session, "Control", Usages.CONTROL) { Word("ctrl", it) }
+        Hold(session, "Alt", Usages.ALT) { Word("alt", it) }
+        Hold(session, "Command", Usages.COMMAND) { Icon(Icon.Command, 17.dp, it) }
+        Tap(session, "Left", Usages.LEFT) { Icon(Icon.Left, 17.dp, it) }
+        Tap(session, "Down", Usages.DOWN) { Icon(Icon.Down, 17.dp, it) }
+        Tap(session, "Up", Usages.UP) { Icon(Icon.Up, 17.dp, it) }
+        Tap(session, "Right", Usages.RIGHT) { Icon(Icon.Right, 17.dp, it) }
+        if (hide != null) Cap("Hide keyboard", action = hide) { Icon(Icon.KeyboardDown, 19.dp, Theme.colors.soft) }
+    }
+}
+
+@Composable
+private fun Word(text: String, color: Color) = Text(text, size = Theme.small * 0.95f, weight = FontWeight.Medium, color = color, lines = 1, shrinks = true)
+
+@Composable
+private fun RowScope.Cap(name: String, on: Boolean = false, action: () -> Unit, label: @Composable (Color) -> Unit) = Box(
+    Modifier.weight(1f).height(48.dp).semantics { selected = on }.tap(RoundedCornerShape(10.dp), label = name, action = action).padding(vertical = 5.dp)
+        .background(if (on) Theme.colors.button else Theme.colors.fill, RoundedCornerShape(10.dp)),
+    Alignment.Center,
+) { label(if (on) Theme.colors.buttonText else Theme.colors.text) }
+
+@Composable
+private fun RowScope.Tap(session: RemoteSession, name: String, usage: Int, label: @Composable (Color) -> Unit) = Cap(name, action = { session.touch(); session.keys.tap(usage) }, label = label)
+
+/** Stays down for the next key or click. */
+@Composable
+private fun RowScope.Hold(session: RemoteSession, name: String, usage: Int, label: @Composable (Color) -> Unit) = Cap(name, usage in session.keys.held, { session.touch(); session.keys.toggle(usage) }, label)

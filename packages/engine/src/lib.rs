@@ -9,6 +9,9 @@
 //! 2. [`ViewerAuthenticator`] and [`HostAuthenticator`] settle who that is. Only they can make an [`Opened`].
 //! 3. [`ViewerSession`] and [`HostSession`] need an [`Opened`], so no screen is ever sent before that.
 //!
+//! [`AccountService`] signs in and keeps the list of the owner's devices, so that they trust each other without pairing. The rules
+//! are `packages/protocol/ACCOUNT.md`. It only decides who may ask to open a device; opening goes the same way as above.
+//!
 //! The platform supplies what Rust can't do itself: [`SigningKey`] (hardware keys and their system prompt), [`Storage`]
 //! (sealed files), and the questions in [`ViewerPrompts`] and [`HostPrompts`].
 
@@ -18,30 +21,40 @@ uniffi::setup_scaffolding!("tiptop");
 #[cfg(feature = "uniffi")]
 pub mod bindings;
 
+mod account;
 mod b64;
 mod channel;
 mod error;
 mod host;
+mod hosting;
 mod keys;
 pub mod message;
 mod peers;
 mod pin;
+mod reach;
 mod session;
 pub mod tcp;
 mod video;
 mod viewer;
 
+pub use account::{
+    AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
+    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
+    is_recovery_code, test_id_token,
+};
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
+pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
+pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
-pub use video::{EncodedPicture, Encoder, Picture, VideoSender};
+pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Where hosts listen.
 pub const PORT: u16 = 47110;
@@ -53,6 +66,8 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Opened {
     channel: Channel,
     pub peer: Peer,
+    /// Where the peer is trusted. The session ends when it is removed there.
+    trusted: Arc<PeerStore>,
 }
 
 impl Opened {

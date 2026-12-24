@@ -1,0 +1,144 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    alias(libs.plugins.android)
+    alias(libs.plugins.compose)
+}
+
+val repository: File = rootDir.resolve("../..").canonicalFile
+val cargoTarget: Provider<Directory> = layout.buildDirectory.dir("cargo")
+
+android {
+    namespace = "com.tiptopremote.android"
+    compileSdk = 37
+    ndkVersion = "27.1.12297006"
+
+    defaultConfig {
+        applicationId = "com.tiptopremote.android"
+        // 28 is the first with a system prompt that unlocks a key for a single use.
+        minSdk = 28
+        targetSdk = 37
+        // One version on every platform: VERSIONING.md. The release job sets the code.
+        versionName = Regex("""MARKETING_VERSION: "([^"]+)"""").find(repository.resolve("apps/mac/project.yml").readText())!!.groupValues[1]
+        versionCode = providers.gradleProperty("tiptop.build").orNull?.toInt() ?: 1
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // the same as in Engine.targets
+        buildConfigField("String", "SERVER", "\"${providers.gradleProperty("tiptop.server").getOrElse("")}\"")
+        buildConfigField("String", "GOOGLE_CLIENT", "\"${providers.gradleProperty("tiptop.google.client").getOrElse("")}\"")
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro")
+        }
+    }
+    buildFeatures { compose = true; buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // The Mac app's pictures of computers, straight from where they are.
+    sourceSets["main"].assets.directories += repository.resolve("apps/mac/Resources/Devices").path
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        // New versions are taken on purpose, not because one came out. And there are no fragments here.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "InvalidFragmentVersionForActivityResult")
+    }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.foundation)
+    implementation(libs.activity)
+    implementation(libs.coroutines)
+    implementation(variantOf(libs.jna) { artifactType("aar") })
+    implementation(libs.credentials)
+    implementation(libs.credentials.play)
+    implementation(libs.google.id)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.junit)
+}
+
+// MARK: The engine
+
+object Engine {
+    val targets = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+}
+
+abstract class CargoTask : DefaultTask() {
+    @get:Inject abstract val exec: ExecOperations
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val packages: DirectoryProperty
+    @get:Internal abstract val target: DirectoryProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    /** Android Studio doesn't read the shell's PATH, so look where rustup and Homebrew put cargo too. */
+    protected fun ExecSpec.cargo() {
+        val home = System.getProperty("user.home")
+        environment("PATH", listOf("$home/.cargo/bin", "/opt/homebrew/opt/rustup/bin", "/usr/local/opt/rustup/bin", System.getenv("PATH")).joinToString(File.pathSeparator))
+        environment("CARGO_TARGET_DIR", target.get().asFile.path)
+        workingDir(packages.get().asFile.resolve("engine"))
+    }
+}
+
+/** `libtiptop_engine.so` for every kind of processor. */
+abstract class BuildEngine : CargoTask() {
+    @get:Internal abstract val ndk: DirectoryProperty
+    @get:Input abstract val minSdk: Property<Int>
+    @get:Input abstract val targets: MapProperty<String, String>
+
+    @TaskAction fun build() {
+        val tools = ndk.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles()!!.first { it.isDirectory }.resolve("bin")
+        exec.exec {
+            cargo()
+            commandLine(listOf("/usr/bin/env", "cargo", "build", "--release", "--locked", "--package", "tiptop-engine", "--lib") + targets.get().values.flatMap { listOf("--target", it) })
+            environment("CARGO_PROFILE_RELEASE_STRIP", "symbols")
+            environment("CARGO_PROFILE_RELEASE_LTO", "thin")
+            for (triple in targets.get().values) {
+                val name = "CARGO_TARGET_" + triple.uppercase().replace('-', '_')
+                val clang = tools.resolve("$triple${minSdk.get()}-clang").path
+                environment("${name}_LINKER", clang)
+                // The library behind TLS is partly in C.
+                environment("CC_$triple", clang)
+                environment("AR_$triple", tools.resolve("llvm-ar").path)
+                // Newer phones use memory pages of 16 KB.
+                environment("${name}_RUSTFLAGS", "-Clink-arg=-Wl,-z,max-page-size=16384")
+            }
+        }
+        for ((abi, triple) in targets.get()) {
+            target.get().asFile.resolve("$triple/release/libtiptop_engine.so").copyTo(out.get().asFile.resolve("$abi/libtiptop_engine.so"), overwrite = true)
+        }
+    }
+}
+
+/** The Kotlin side of `packages/engine/src/bindings.rs`. */
+abstract class GenerateBindings : CargoTask() {
+    @TaskAction fun generate() {
+        out.get().asFile.deleteRecursively()
+        exec.exec { cargo(); commandLine("./generate-kotlin.sh", out.get().asFile.path) }
+    }
+}
+
+fun CargoTask.engine() {
+    packages = repository.resolve("packages")
+    target = cargoTarget
+    sources.from(fileTree(repository.resolve("packages")) { include("engine/**", "account/**"); exclude("**/tests/**", "**/examples/**") }, repository.resolve("Cargo.toml"), repository.resolve("Cargo.lock"))
+}
+
+val buildEngine = tasks.register<BuildEngine>("buildEngine") {
+    engine()
+    ndk = androidComponents.sdkComponents.ndkDirectory
+    minSdk = 28
+    targets = Engine.targets
+}
+val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
+    engine()
+    mustRunAfter(buildEngine)
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEngine, BuildEngine::out)
+    variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::out)
+}

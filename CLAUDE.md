@@ -37,7 +37,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
 | `apps/mac` | One app that opens other devices and can be opened. |
 | `apps/ios` | iPhone and iPad. Opens other devices, is never controlled. Its README says how to see it in the simulator. |
-| `apps/windows`, `apps/android` | Not started. Each README says what goes there. |
+| `apps/android` | Opens other devices from Android phones and tablets. Kotlin on top of `packages/engine`. |
 
 ## How opening a device works
 

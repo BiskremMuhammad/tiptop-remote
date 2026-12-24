@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::{
     b64,
@@ -39,6 +40,9 @@ pub struct Peer {
     /// What it says it looks like, such as `laptop-pro`. Only for drawing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// The account's device list vouches for it, instead of a pairing code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -57,6 +61,7 @@ pub struct PeerStore {
     storage: Arc<dyn Storage>,
     name: &'static str,
     peers: Mutex<Vec<Peer>>,
+    changed: watch::Sender<()>,
 }
 
 impl PeerStore {
@@ -75,6 +80,7 @@ impl PeerStore {
             peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()),
             storage,
             name,
+            changed: watch::Sender::new(()),
         })
     }
 
@@ -102,6 +108,7 @@ impl PeerStore {
             added,
             device_key,
             look,
+            from_account: false,
         };
         self.update(|peers| {
             peers.retain(|known| known.key != key);
@@ -125,6 +132,29 @@ impl PeerStore {
         })
     }
 
+    /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
+    pub(crate) fn match_account(&self, mut listed: Vec<Peer>) -> Result<(), Error> {
+        self.update(|peers| {
+            for new in &mut listed {
+                if let Some(old) = peers.iter().find(|old| old.key == new.key) {
+                    new.added = old.added;
+                }
+            }
+            peers.retain(|peer| !peer.from_account && listed.iter().all(|new| new.key != peer.key));
+            peers.append(&mut listed);
+        })
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// Resolves once this device isn't trusted any more.
+    pub(crate) async fn removal(&self, key: &[u8]) {
+        let mut changes = self.changes();
+        while self.peer(key).is_some() && changes.changed().await.is_ok() {}
+    }
+
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
         self.update(|peers| peers.retain(|peer| peer.key != key))
     }
@@ -133,9 +163,18 @@ impl PeerStore {
         let mut peers = self.lock();
         let mut next = peers.clone();
         change(&mut next);
-        save(&*self.storage, self.name, &next)?;
-        *peers = next;
-        Ok(())
+        if next == *peers {
+            return Ok(());
+        }
+        let saved = save(&*self.storage, self.name, &next);
+        match saved {
+            Ok(()) => *peers = next,
+            // The disk may be full. Whoever was removed is out for as long as the app runs, and nothing else changes.
+            Err(_) => peers.retain(|old| next.iter().any(|new| new.key == old.key)),
+        }
+        drop(peers);
+        self.changed.send_replace(());
+        saved
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Peer>> {
@@ -197,7 +236,62 @@ fn is_invisible(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+
+    #[derive(Default)]
+    struct Disk {
+        is_full: AtomicBool,
+    }
+
+    impl Storage for Disk {
+        fn load(&self, _: String) -> Result<Option<Vec<u8>>, PlatformError> {
+            Ok(None)
+        }
+        fn save(&self, _: String, _: Vec<u8>) -> Result<(), PlatformError> {
+            match self.is_full.load(Ordering::SeqCst) {
+                true => Err(PlatformError::Failed { why: "full".into() }),
+                false => Ok(()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_counts_even_when_it_cant_be_saved() {
+        let disk = Arc::new(Disk::default());
+        let store = PeerStore::devices(disk.clone()).unwrap();
+        let listed = |key: u8, name: &str| Peer {
+            key: vec![key],
+            name: name.into(),
+            added: 0,
+            device_key: None,
+            look: None,
+            from_account: true,
+        };
+        store
+            .match_account(vec![listed(1, "Stolen"), listed(2, "Mine")])
+            .unwrap();
+        store.trust(&[3], "By hand".into(), None, None).unwrap();
+        disk.is_full.store(true, Ordering::SeqCst);
+        let gone = store.removal(&[1]);
+        assert!(
+            store
+                .match_account(vec![listed(2, "Mine"), listed(4, "New")])
+                .is_err()
+        );
+        gone.await;
+        let keys = || {
+            store
+                .all()
+                .into_iter()
+                .map(|peer| peer.key[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(), [2, 3]);
+        assert!(store.remove(&[3]).is_err());
+        assert_eq!(keys(), [2]);
+    }
 
     #[test]
     fn names_from_strangers_are_cleaned_up() {
@@ -215,6 +309,7 @@ mod tests {
             added: 0,
             device_key: None,
             look: None,
+            from_account: false,
         };
         assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");
     }
