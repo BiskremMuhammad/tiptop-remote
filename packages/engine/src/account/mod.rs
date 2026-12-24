@@ -313,6 +313,14 @@ impl Inner {
         self.lock().era
     }
 
+    /// Before something that can't be taken back.
+    fn is_still(&self, era: u64) -> Result<(), Fault> {
+        match self.era() == era {
+            true => Ok(()),
+            false => Err(Fault::Outdated),
+        }
+    }
+
     /// The only way that work which waited for something touches the state again.
     fn change<T>(
         &self,

@@ -43,8 +43,8 @@ pub mod windows;
 
 pub use account::{
     AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
-    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
-    is_recovery_code, test_id_token,
+    AccountState, AppleBrowser, AppleWay, DevicePlatform, IdTokens, JoinRequest, RelayStream,
+    is_apple_answer, is_local_server, is_recovery_code, test_id_token,
 };
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};

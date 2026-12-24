@@ -37,6 +37,8 @@
   <!-- Without a server there are no accounts, and pairing still works. -->
   <ItemGroup Condition="'$(TiptopServer)' != ''">
     <AssemblyMetadata Include="TiptopServer" Value="$(TiptopServer)" />
+    <!-- YES once the server passes on what Apple says. -->
+    <AssemblyMetadata Include="TiptopAppleSignIn" Value="$(TiptopAppleSignIn)" />
     <!-- An OAuth client of the type "Desktop app". Anyone can read both in the finished app, and Google knows that. -->
     <AssemblyMetadata Include="TiptopGoogleClient" Value="$(TiptopGoogleClient)" />
     <AssemblyMetadata Include="TiptopGoogleSecret" Value="$(TiptopGoogleSecret)" />

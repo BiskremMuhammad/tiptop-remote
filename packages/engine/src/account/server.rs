@@ -133,6 +133,15 @@ impl Server {
         self.token.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the server knows this address.
+    pub async fn has(&self, path: &str) -> Result<bool, Fault> {
+        match self.send(Method::GET, path, None, None).await {
+            Ok(_) => Ok(true),
+            Err(fault) if fault.is_refusal(404) => Ok(false),
+            Err(fault) => Err(fault),
+        }
+    }
+
     /// One request. `path` is what follows `/v1/`.
     pub async fn call<T: DeserializeOwned>(
         &self,
@@ -141,6 +150,17 @@ impl Server {
         body: Option<&Value>,
         token: Option<String>,
     ) -> Result<T, Fault> {
+        let reply = self.send(method, path, body, token).await?;
+        serde_json::from_slice(&reply).map_err(|_| Fault::server("reply"))
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        token: Option<String>,
+    ) -> Result<BytesMut, Fault> {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}/v1/{path}", self.url));
@@ -176,7 +196,7 @@ impl Server {
             }
         }
         if (200..300).contains(&status) {
-            serde_json::from_slice(&bytes).map_err(|_| Fault::server("reply"))
+            Ok(bytes)
         } else {
             Err(refusal(status, &bytes))
         }

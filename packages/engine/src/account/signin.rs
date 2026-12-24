@@ -5,36 +5,50 @@ use std::sync::Arc;
 use hyper::Method;
 use serde_json::json;
 use tiptop_account::{
-    AccountLog, Change, Entry, Id, RecoveryCode, entry_message, join_code, join_commit,
-    signin_message, write_recover,
+    AccountLog, AppleSignIn, Change, Entry, Id, Nonce, RecoveryCode, entry_message, join_code,
+    join_commit, signin_message, write_recover,
 };
 use tokio::time::Instant;
 
 use super::{
-    AccountPhase, AccountProblem, Claims, Fault, Held, IdTokens, Inner, Introduction, JOIN_LIFE,
-    Joining, State, new_code, now, random, sign, text,
-    wire::{Asked, Head, Nothing, SignedIn, Standing},
+    AccountPhase, AccountProblem, AppleBrowser, AppleWay, Asking, Claims, Fault, Held, Inner,
+    Introduction, JOIN_LIFE, Joining, State, new_code, now, random, sign, text,
+    wire::{Asked, Collected, Head, Nothing, SignedIn, Standing},
 };
 use crate::{error::PlatformError, keys::SignReason};
 
+/// What our apps are called at Apple when they sign in with a browser.
+const SERVICES_ID: &str = "com.biskremer.tiptop.web";
+
+fn unanswered(error: PlatformError) -> Fault {
+    match error {
+        PlatformError::Cancelled => Fault::Cancelled,
+        PlatformError::Failed { .. } => Fault::Problem(AccountProblem::SignInFailed),
+    }
+}
+
 impl Inner {
-    pub(super) async fn sign_in(
-        self: &Arc<Self>,
-        era: u64,
-        provider: &str,
-        tokens: &dyn IdTokens,
-    ) -> Result<(), Fault> {
+    pub(super) async fn sign_in(self: &Arc<Self>, era: u64, asking: Asking) -> Result<(), Fault> {
         let nonce = self.challenge().await?;
-        let id_token = tokens.ask(text(nonce)).await.map_err(|error| match error {
-            PlatformError::Cancelled => Fault::Cancelled,
-            PlatformError::Failed { .. } => Fault::Problem(AccountProblem::SignInFailed),
-        })?;
+        // The person may have changed their mind meanwhile. Then no page opens, and further down nobody is signed in.
+        self.is_still(era)?;
+        let (provider, id_token, name) = match asking {
+            Asking::Tokens { provider, tokens } => {
+                let id_token = tokens.ask(text(nonce)).await.map_err(unanswered)?;
+                (provider, id_token, None)
+            }
+            Asking::Apple { way, browser } => {
+                let answer = self.ask_apple(era, &nonce, way, &*browser).await?;
+                ("apple".into(), answer.id_token, answer.name)
+            }
+        };
         let message = signin_message(&self.server.host, &nonce, &self.record);
         let signature = sign(&self.device_key, message, SignReason::Unattended).await?;
         let body = json!({
             "provider": provider, "idToken": id_token, "nonce": text(nonce),
             "device": text(&self.record), "signature": text(signature),
         });
+        self.is_still(era)?;
         let reply: SignedIn = (self.server)
             .call(Method::POST, "signin", Some(&body), None)
             .await?;
@@ -44,7 +58,7 @@ impl Inner {
             let claims = Claims::read(&id_token);
             state.person = claims.person();
             state.introduction = Some(Introduction {
-                name: claims.name,
+                name: name.or(claims.name),
                 picture: claims.picture,
             });
             Ok(())
@@ -54,6 +68,35 @@ impl Inner {
             Standing::Pending => self.ask_to_join(era).await,
             Standing::Active => self.take_up(era, reply.account).await,
         }
+    }
+
+    async fn ask_apple(
+        &self,
+        era: u64,
+        nonce: &Nonce,
+        way: AppleWay,
+        browser: &dyn AppleBrowser,
+    ) -> Result<Collected, Fault> {
+        // Asked first, or the person would sign in at Apple for nothing.
+        if !self.server.has("apple/app").await? {
+            return Err(Fault::Problem(AccountProblem::NoAppleHere));
+        }
+        self.is_still(era)?;
+        let ours = AppleSignIn::new(random()?, random()?);
+        let way = match way {
+            AppleWay::Android => tiptop_account::AppleWay::Android,
+            AppleWay::Windows { port } => tiptop_account::AppleWay::Windows(port),
+            AppleWay::Linux { port } => tiptop_account::AppleWay::Linux(port),
+        };
+        let page = ours.page(way, SERVICES_ID, &self.server.url, &text(nonce));
+        let answer = browser.ask(page, ours.state()).await.map_err(unanswered)?;
+        let code = (ours.code(&answer))
+            .map_err(|_| Fault::Problem(AccountProblem::SignInFailed))?
+            .ok_or(Fault::Cancelled)?;
+        let body = json!({ "code": code, "secret": text(ours.secret()) });
+        (self.server)
+            .call(Method::POST, "apple/collect", Some(&body), None)
+            .await
     }
 
     pub(super) async fn start_account(
