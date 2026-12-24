@@ -14,6 +14,8 @@ make mac       # generate the Xcode project and build the Mac app
 make run       # build and open it
 make demo      # the real app with pretend computers, to see every screen on one Mac (DEMO=pin for the PIN; it is 246810)
 make ios       # check that the iPhone and iPad app builds, unsigned
+make android   # build the Android app; apps/android/README.md says what it needs. Windows is built on GitHub, see apps/windows/README.md
+cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
 make package   # dist/Tiptop-mac.zip, to copy to another Mac
 make version   # stamp today's date as the version; read VERSIONING.md before any release
@@ -32,6 +34,9 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 |---|---|
 | `packages/protocol` | `PROTOCOL.md` and test vectors. The contract between platforms; change it first. |
 | `packages/RemoteKit` | Swift package shared by Mac and iPhone: encrypted channel, authentication, keys, video, key codes. |
+| `packages/account` | Rust: the signed list of an account's devices. The server and the engine use it; RemoteKit has the same in Swift. |
+| `packages/engine` | Rust: what RemoteKit does, for Android (Kotlin) and Windows (C#). Same protocol, same rules, same test vectors. |
+| `server` | Rust: the account server and the relay. It is not trusted: it can't add a device or read what passes. |
 | `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
 | `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
