@@ -226,7 +226,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
     LaunchedEffect(viewer.opening) {
         val opened = viewer.devices.find { it.id == viewer.opening }
-        if (opened != null) { go(Page.Home); turn.face(opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
+        if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
     LaunchedEffect(viewer.session) {
         val session = viewer.session
@@ -270,13 +270,13 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         /** How high the words are: what stands under the button differs. */
         var high by remember { mutableFloatStateOf(0f) }
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
-        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(it), lift) }
-        LaunchedEffect(device?.look, lit, busy) {
-            val look = device?.look ?: return@LaunchedEffect
+        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift) }
+        LaunchedEffect(device?.id, device?.look, lit, busy) {
+            val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect
             if (busy || still) return@LaunchedEffect
             // Not while somebody is swiping.
             delay(1000)
-            turn.prepare(look, lit)
+            turn.prepare(id, look, lit)
         }
         val target = Offset(front.center.x + (screen.center.x - 0.5f) * front.box.width, front.center.y + (screen.center.y - 0.5f) * front.box.height)
         val zoom = max(plan.picture.width / (screen.width * front.box.width), plan.picture.height / (screen.height * front.box.height))
@@ -353,8 +353,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             devices.forEachIndexed { i, item ->
                 if (abs(i - index) > 2) return@forEachIndexed
                 val resting = stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id)
-                val turning = turn.image(item.look)
-                val spot = plan.spot(art.edges(item.look), turn.turned(item.look), lift)
+                val turning = turn.image(item.id, item.look)
+                val spot = plan.spot(art.edges(item.look), turn.turned(item.id, item.look), lift)
                 DevicePicture(turning ?: resting.now, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))

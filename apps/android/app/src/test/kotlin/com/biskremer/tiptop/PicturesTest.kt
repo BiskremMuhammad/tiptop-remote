@@ -105,7 +105,7 @@ class PicturesTest {
     @Test fun `the turn loads two steps at a time`() = runBlocking {
         var now = 0; var most = 0
         val turn = TurnPlayer(this) { _, _, _ -> most = maxOf(most, ++now); delay(5); now--; picture() }
-        turn.face(look, still = false); turn.finished()
+        turn.face("a", look, still = false); turn.finished()
         assertEquals(2, most)
         coroutineContext.cancelChildren()
     }
@@ -118,13 +118,21 @@ class PicturesTest {
         assertThrows(CancellationException::class.java) { litOrDark<String, String>("wallpaper") { throw CancellationException("gone") } }
     }
 
+    @Test fun `another computer with the same look stays as it is`() = runBlocking {
+        val turn = TurnPlayer(this) { _, _, _ -> picture() }
+        turn.face("a", look, before, still = false); turn.finished()
+        assertTrue(turn.image("a", look) != null && turn.turned("a", look) == 1f)
+        assertTrue(turn.image("b", look) == null && turn.turned("b", look) == 0f)
+        coroutineContext.cancelChildren()
+    }
+
     @Test fun `the first steps are loaded again for another wallpaper`() = runBlocking {
         val loaded = mutableListOf<Lit?>()
         val turn = TurnPlayer(this) { _, lit, _ -> loaded += lit; picture() }
-        turn.prepare(look, before); turn.finished()
-        turn.prepare(look, before); turn.finished()
+        turn.prepare("a", look, before); turn.finished()
+        turn.prepare("a", look, before); turn.finished()
         assertEquals(List(3) { before }, loaded)
-        turn.prepare(look, after); turn.finished()
+        turn.prepare("a", look, after); turn.finished()
         assertEquals(List(3) { before } + List(3) { after }, loaded)
         coroutineContext.cancelChildren()
     }
@@ -132,22 +140,22 @@ class PicturesTest {
     @Test fun `the turn begins before all of it is loaded`() = runBlocking {
         val first = picture()
         val turn = TurnPlayer(this) { _, _, step -> if (step == 1) first else CompletableDeferred<ImageBitmap?>().await() }
-        turn.face(look, still = false)
+        turn.face("a", look, still = false)
         delay(100)
-        assertSame(first, turn.image(look))
+        assertSame(first, turn.image("a", look))
         coroutineContext.cancelChildren()
     }
 
     @Test fun `it gets to the end when a step is missing, and back`() = runBlocking {
         val all = List(16) { picture() }
         val turn = TurnPlayer(this) { _, _, step -> if (step == 7) null else all[step] }
-        turn.face(look, still = false)
+        turn.face("a", look, still = false)
         withTimeout(5000) { turn.finished() }
-        assertSame(all[15], turn.image(look))
-        assertEquals(1f, turn.turned(look))
+        assertSame(all[15], turn.image("a", look))
+        assertEquals(1f, turn.turned("a", look))
         turn.goBack()
         withTimeout(5000) { turn.finished() }
-        assertNull(turn.image(look))
+        assertNull(turn.image("a", look))
     }
 
     @Test fun `whatever is asked in between, the turn ends where it should`() = runBlocking {
@@ -159,18 +167,18 @@ class PicturesTest {
             val turn = TurnPlayer(this) { look, _, step -> delay(random.nextLong(0, 12)); if (step in missing) null else all.getValue(look)[step] }
             repeat(25) {
                 val one = looks.random(random)
-                when (random.nextInt(3)) { 0 -> turn.prepare(one); 1 -> turn.face(one, still = random.nextInt(6) == 0); else -> turn.goBack() }
+                when (random.nextInt(3)) { 0 -> turn.prepare("a", one); 1 -> turn.face("a", one, still = random.nextInt(6) == 0); else -> turn.goBack() }
                 delay(random.nextLong(0, 150))
-                for (look in looks) turn.image(look)?.let { assertTrue("A picture of another computer", it in all.getValue(look)) }
+                for (look in looks) turn.image("a", look)?.let { assertTrue("A picture of another computer", it in all.getValue(look)) }
             }
             val last = looks.random(random)
-            turn.face(last, still = false)
+            turn.face("a", last, still = false)
             withTimeout(8000) { turn.finished() }
-            assertSame(all.getValue(last)[15], turn.image(last))
-            assertEquals(1f, turn.turned(last))
+            assertSame(all.getValue(last)[15], turn.image("a", last))
+            assertEquals(1f, turn.turned("a", last))
             turn.goBack()
             withTimeout(8000) { turn.finished() }
-            for (look in looks) { assertNull(turn.image(look)); assertEquals(0f, turn.turned(look)) }
+            for (look in looks) { assertNull(turn.image("a", look)); assertEquals(0f, turn.turned("a", look)) }
         }
         coroutineContext.cancelChildren()
     }
@@ -178,13 +186,13 @@ class PicturesTest {
     @Test fun `the first steps are kept, and no others`() = runBlocking {
         val loaded = mutableListOf<Int>()
         val turn = TurnPlayer(this) { _, _, step -> loaded += step; picture() }
-        turn.prepare(look); turn.finished()
+        turn.prepare("a", look); turn.finished()
         assertEquals(listOf(1, 2, 3), loaded.sorted())
-        turn.face(look, still = false); turn.finished()
+        turn.face("a", look, still = false); turn.finished()
         assertEquals((1..15).toList(), loaded.sorted())
         turn.goBack(); turn.finished()
         loaded.clear()
-        turn.face(look, still = false); turn.finished()
+        turn.face("a", look, still = false); turn.finished()
         assertEquals((4..15).toList(), loaded.sorted())
         coroutineContext.cancelChildren()
     }
@@ -192,9 +200,9 @@ class PicturesTest {
     @Test fun `it ends too when nothing of the turn can be loaded`() = runBlocking {
         val turn = TurnPlayer(this) { _, _, _ -> null }
         for (still in listOf(true, false)) {
-            turn.face(look, still = still)
+            turn.face("a", look, still = still)
             withTimeout(3000) { turn.finished() }
-            assertNull(turn.image(look))
+            assertNull(turn.image("a", look))
             turn.goBack(); turn.finished()
         }
         coroutineContext.cancelChildren()

@@ -257,26 +257,28 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, small: () -> T?) {
 @Stable
 class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (DeviceLook, Lit?, Int) -> ImageBitmap?) {
     private val frames = mutableStateMapOf<Int, ImageBitmap>()
+    /** Of the computer. Another one with the same look stays as it is. */
+    private var id by mutableStateOf("")
     private var look by mutableStateOf<DeviceLook?>(null)
     private var lit: Lit? = null
     private var frame by mutableIntStateOf(0)
     private var playing: Job? = null
 
     /** Null while the still picture is the right one. */
-    fun image(look: DeviceLook): ImageBitmap? = if (look == this.look && frame > 0) frames[frame] else null
+    fun image(id: String, look: DeviceLook): ImageBitmap? = if (id == this.id && look == this.look && frame > 0) frames[frame] else null
     /** From 0, at rest, to 1, facing you. */
-    fun turned(look: DeviceLook): Float = if (look == this.look) frame / LAST.toFloat() else 0f
+    fun turned(id: String, look: DeviceLook): Float = if (id == this.id && look == this.look) frame / LAST.toFloat() else 0f
 
     /** Has the first steps at hand, so that the turn begins at once. The rest is too large to keep. */
-    fun prepare(look: DeviceLook, lit: Lit? = null) {
+    fun prepare(id: String, look: DeviceLook, lit: Lit? = null) {
         if (playing?.isActive == true || frame > 0) return
-        take(look, lit)
+        take(id, look, lit)
         playing = scope.launch { fetch(1..FIRST) }
     }
 
-    fun face(look: DeviceLook, lit: Lit? = null, still: Boolean) {
+    fun face(id: String, look: DeviceLook, lit: Lit? = null, still: Boolean) {
         playing?.cancel()
-        take(look, lit)
+        take(id, look, lit)
         playing = scope.launch {
             if (still) { fetch(LAST..LAST); if (LAST in frames) frame = LAST; return@launch }
             val there = List(LAST + 1) { CompletableDeferred<Unit>() }
@@ -293,7 +295,11 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
         }
     }
 
-    private fun take(look: DeviceLook, lit: Lit?) { if (look != this.look || lit != this.lit) { frames.clear(); frame = 0; this.look = look; this.lit = lit } }
+    private fun take(id: String, look: DeviceLook, lit: Lit?) {
+        if (id == this.id && look == this.look && lit == this.lit) return
+        frames.clear(); frame = 0
+        this.id = id; this.look = look; this.lit = lit
+    }
 
     /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
     private suspend fun fetch(steps: IntRange, done: (Int) -> Unit = {}) = coroutineScope {
