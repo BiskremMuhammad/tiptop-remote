@@ -88,6 +88,7 @@ jobs:
           health | grep "$BUILD"
           curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8790/v1/challenge
           [ "$(docker inspect -f '{{.Config.User}}{{range .Mounts}} {{.Destination}}{{end}}' tiptop-server)" = '65532:65532 /data' ]
+          docker logs tiptop-server 2>&1 | grep 'no new accounts' # From server.env, through the environment.
           database=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)/tiptop.db
           # With an entry, because an account without any is cleaned away.
           sudo sqlite3 "$database" "INSERT INTO accounts VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x'')"
@@ -119,7 +120,7 @@ jobs:
           printf 'FROM tiptop-server:%s\nENV TIPTOP_BUILD=newest\n' "$BUILD" | docker build -t newest -
           if sudo ./tiptop-update newest; then echo 'It runs without its database.'; exit 1; fi
           sudo test -f backups/before-update-as-is/tiptop.db
-          sudo ./tiptop-restore before-update tiptop-server:previous && sleep 2
+          sudo ./tiptop-restore before-update newer
           health | grep newer
           [ "$(accounts "$database")" = first ]
       - run: docker save "tiptop-server:${{ steps.build.outputs.build }}" | zstd -o server.tar.zst

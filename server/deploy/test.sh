@@ -10,7 +10,7 @@ trap 'rm -rf "$all"' EXIT
 chmod 755 "$all"
 wrong=0
 images=ghcr.io/biskremmuhammad/tiptop-server
-A=sha256:$(printf 'a%.0s' {1..64}) B=sha256:$(printf 'b%.0s' {1..64})
+A=sha256:$(printf 'a%.0s' {1..64}) B=sha256:$(printf 'b%.0s' {1..64}) C=sha256:$(printf 'c%.0s' {1..64})
 
 is() { # is <what should be true> <command that says so>
     if "${@:2}"; then echo "  ok     $1"; else echo "  WRONG  $1"; wrong=1; fi
@@ -190,7 +190,8 @@ is 'and runs' runs "$B"
 is 'the files are kept as they were' [ "$(ls "$M/backups/before-update-as-is")" = $'tiptop.db\ntiptop.db-wal' ]
 is 'taken while the server was stopped' asked '^stop tiptop-server$'
 run tiptop-restore before-update-as-is
-is 'and they can be put back' holds "$WORLD/data/tiptop.db" 'from the server'
+is 'and they can be put back' works
+is 'with what they held' holds "$WORLD/data/tiptop.db" 'from the server'
 
 machine 'When nothing at all can be kept'
 makes 'exit 1'
@@ -205,6 +206,8 @@ rm -f "$WORLD/log"
 run tiptop-restore before-update tiptop-server:previous
 is 'works' works
 is 'nothing newer is next to it' [ "$(ls "$WORLD/data")" = tiptop.db ]
+isnt 'nor is an update kept away' [ -e "$M/restoring" ]
+is 'nothing else is left' no_leftovers
 is 'the copy is in place' holds "$WORLD/data/tiptop.db" 'a copy'
 is 'and belongs to the server' [ "$(stat -c '%u:%g %a' "$WORLD/data/tiptop.db")" = '65532:65532 600' ]
 is 'with the version from then' runs "$A"
@@ -217,6 +220,89 @@ for name in nonsense link; do
     isnt "a copy that is not there is refused, or is only a link: $name" works
     isnt 'before anything is stopped' asked ^stop
 done
+
+machine 'Going back after an update that failed'
+echo "$C" > "$WORLD/tags/first" && echo "$A" > "$WORLD/tags/second"
+run tiptop-update first && run tiptop-update second
+is 'the one before is known' [ "$(cat "$WORLD/tags/tiptop-server:previous")" = "$C" ]
+echo "$B" > "$WORLD/broken"
+run tiptop-update
+isnt 'the third fails' works
+is 'and changes nothing about that' [ "$(cat "$WORLD/tags/tiptop-server:previous")" = "$C" ]
+echo "$B" > "$WORLD/tags/third"
+run tiptop-update third
+is 'asked for by hand, it says that it was refused' said "tried before and didn't work"
+is 'and the second goes on' runs "$A"
+run tiptop-update second
+is 'asked for the one that runs, it says so' said 'second already runs'
+run tiptop-update tiptop-server:previous
+is 'going back works' works
+is 'and the first runs' runs "$C"
+
+machine 'A disk that is full'
+echo "$C" > "$WORLD/tags/tiptop-server:previous"
+makes 'exit 1'
+stand_in cp 'exit 1'
+run tiptop-update
+isnt 'stops the update' works
+is 'the old one goes on' runs "$A"
+is 'and the one before is still known' [ "$(cat "$WORLD/tags/tiptop-server:previous")" = "$C" ]
+sqlite3 "$M/backups/good.db" 'CREATE TABLE accounts (name TEXT)'
+run tiptop-restore good
+isnt 'stops a restore' works
+is 'the old one goes on after that too' runs "$A"
+is 'with its database' holds "$WORLD/data/tiptop.db" 'from the server'
+isnt 'and updates are not kept away' [ -e "$M/restoring" ]
+
+for what in 'echo rubbish >' ': >' 'mkdir' 'f() { sqlite3 "$1" "CREATE TABLE other (name TEXT)"; }; f'; do
+    machine "Put back something that is not our database: $what"
+    eval "$what \"$M/backups/bad.db\""
+    run tiptop-restore bad
+    isnt 'fails for all to see' works
+    is 'and says why' said 'damaged or not our database'
+    isnt 'before anything is stopped' asked ^stop
+    is 'the database is as it was' holds "$WORLD/data/tiptop.db" 'from the server'
+    is 'nothing is left' no_leftovers
+done
+
+machine 'Two restores right after each other'
+for name in one two; do sqlite3 "$M/backups/$name.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('$name')"; done
+run tiptop-restore one && run tiptop-restore two
+is 'each keeps what was there' [ "$(for set in "$M"/backups/set-aside-*; do sqlite3 "$set/tiptop.db" 'SELECT name FROM accounts'; done)" = $'from the server\none' ]
+
+machine 'A copy the server does not work with'
+sqlite3 "$M/backups/newer.db" 'CREATE TABLE accounts (name TEXT)'
+echo "$A" > "$WORLD/broken"
+run tiptop-restore newer
+isnt 'fails for all to see' works
+is 'and names what was there' said "tiptop-restore $(cd "$M/backups" && ls -d set-aside-*)\$"
+rm "$WORLD/broken"
+run tiptop-restore "$(cd "$M/backups" && ls -d set-aside-*)"
+is 'which can be put back' holds "$WORLD/data/tiptop.db" 'from the server'
+
+machine 'A restore that is cut off when the old database is gone'
+sqlite3 "$M/backups/good.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('good')"
+stand_in mv 'kill -9 $PPID'
+run tiptop-restore good
+isnt 'has no database' [ -e "$WORLD/data/tiptop.db" ]
+rm "$M/bin/mv" "$WORLD/log"
+for image in '' tiptop-server:current; do
+    run tiptop-update $image
+    isnt 'no update goes on from there' works
+    is 'it says why' said 'cut off while it put backups/good.db in place'
+    isnt 'and nothing is started' asked '^compose\|^start'
+done
+stand_in cp 'exit 1'
+run tiptop-restore good
+isnt 'when the next try fails too' works
+is 'the server stays off' [ -e "$WORLD/stopped" ]
+is 'and updates still know' [ -e "$M/restoring" ]
+rm "$M/bin/cp"
+run tiptop-restore good
+is 'run again, it works' works
+is 'and the copy is in place' holds "$WORLD/data/tiptop.db" good
+run tiptop-update
+is 'then updates go on' runs "$B"
 
 [ $wrong = 0 ] && echo 'All as it should be.'
 exit $wrong

@@ -18,6 +18,10 @@ works() {
     return 1
 }
 
+if [ -e restoring ]; then
+    echo "tiptop-restore was cut off while it put $(cat restoring) in place. Run it again first. Until then nothing is started here."
+    exit 1
+fi
 if [ $# -gt 0 ]; then
     newest=$1 main='' # An image that is already here, to install one by hand.
 else
@@ -37,11 +41,15 @@ installed() { settled; [ -z "$main" ] || echo "$run" > run; }
 
 new=$(docker image inspect -f '{{.Id}}' "$newest")
 now=$(docker inspect -f '{{.Image}}' tiptop-server 2> /dev/null || true)
-if [ "$new" = "$now" ]; then installed; exit 0; fi
-if [ "$new" = "$(cat refused 2> /dev/null || true)" ]; then settled; exit 0; fi
+if [ "$new" = "$now" ]; then echo "$newest already runs."; installed; exit 0; fi
+if [ "$new" = "$(cat refused 2> /dev/null || true)" ]; then
+    echo "$newest was tried before and didn't work. The version that runs stays. To try it again, delete $PWD/refused first."
+    settled
+    exit 0
+fi
 
 if [ -n "$now" ]; then
-    docker tag "$now" tiptop-server:previous
+    docker tag "$now" tiptop-server:fallback # So that nobody who cleans up images here takes it away meanwhile.
     # The new version may be the cure for whatever is wrong here, so no trouble with a copy may keep it away. Then the files are kept as they are.
     if ! ./tiptop-backup before-update; then
         echo "No checked copy could be made. Keeping the files as they are instead."
@@ -59,6 +67,8 @@ fi
 docker tag "$new" tiptop-server:current
 if start tiptop-server:current && works; then
     echo "Now running $new"
+    # Only now, so that it always is the one before the one that works.
+    [ -z "$now" ] || docker tag "$now" tiptop-server:previous
     installed
     docker image prune -f --filter label=org.opencontainers.image.title=tiptop-server > /dev/null
     exit 0
@@ -71,5 +81,5 @@ echo "$new doesn't work. Going back to $now"
 docker tag "$now" tiptop-server:current
 # Recreated even if Compose thinks nothing changed. The database stays: apps may have written to it since.
 IMAGE=tiptop-server:current docker compose up -d --force-recreate --pull never
-works || echo "The old one doesn't work either. If the new one changed the database, see \"When an update changed the database\" in README.md."
+works || echo "The old one doesn't work either. If the new one changed the database: tiptop-restore before-update. See \"When an update changed the database\" in README.md."
 exit 1
