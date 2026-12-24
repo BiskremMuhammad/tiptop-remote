@@ -253,6 +253,19 @@ class LockKeeperTest {
         assertFalse(own.isOpen)
     }
 
+    @Test fun `files that were picked go nowhere when the unlock is cancelled`() {
+        val sent = mutableListOf<Boolean>()
+        start()
+        scope.launch { sent += keeper.isUnlockedNow() }
+        assertTrue(sent.isEmpty())
+        phone.answer(Answer.Cancelled)
+        assertEquals(listOf(false), sent)
+        keeper.unlock()
+        scope.launch { sent += keeper.isUnlockedNow() }
+        phone.answer(Answer.Yes)
+        assertEquals(listOf(false, true), sent)
+    }
+
     @Test fun `questions count until the last one is over`() {
         val questions = OwnQuestions()
         var ended = 0

@@ -46,11 +46,11 @@ class MainActivity : ComponentActivity() {
     private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); app.model?.cameBack(this) }
-    /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. */
+    /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. Who cancels the unlock doesn't send them. */
     private val pickFiles = registerForActivityResult(OpenFiles()) { files ->
         val model = app.model ?: return@registerForActivityResult
         val picked = files.map { Picked(applicationContext, it) }
-        model.scope.launch { app.lock.untilUnlocked(); model.viewer.send(picked) }
+        model.scope.launch { model.viewer.send(if (app.lock.isUnlockedNow()) picked else emptyList()) }
     }
     /** Only up to Android 10. Since then an app may put files in Downloads, and touch only its own there. */
     private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); if (it) toSave?.let { what -> app.model?.viewer?.session?.files?.save(what) }; toSave = null }
