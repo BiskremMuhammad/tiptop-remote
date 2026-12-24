@@ -23,6 +23,7 @@ use crate::{
     peers::{Peer, PeerStore},
     pin::PinStore,
     tcp,
+    wallpaper::{WallpaperFile, WallpaperVisits},
 };
 
 /// Connections that haven't proved anything yet, from one address and in all.
@@ -73,6 +74,8 @@ struct Inner {
     setup: HostSetup,
     runtime: Handle,
     state: Mutex<State>,
+    /// Devices that fetch this computer's wallpaper without opening it.
+    visits: Arc<WallpaperVisits>,
 }
 
 #[derive(Default)]
@@ -83,6 +86,8 @@ struct State {
     asked: Option<Asked>,
     /// Oldest first.
     strangers: Vec<Stranger>,
+    /// Known devices that fetch the wallpaper. They keep nobody out.
+    visitors: Vec<(u64, AbortHandle)>,
     viewer: Option<Viewer>,
     count: u64,
 }
@@ -103,10 +108,12 @@ struct Stranger {
     id: u64,
     address: String,
     task: AbortHandle,
+    /// Its device key was right, and now its owner types the PIN. It gives way last.
+    device: Option<Vec<u8>>,
 }
 
-/// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
-fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Option<usize> {
+/// The places of whoever has the most. One machine can have any number of IPv6 addresses, but they start the same.
+fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let network = |address: &str| match address.parse::<Ipv6Addr>() {
         Ok(ip) if ip.to_ipv4_mapped().is_none() => {
             format!("{:x?}", &ip.segments()[..4])
@@ -115,8 +122,13 @@ fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Option<usize> {
     };
     let networks: Vec<String> = addresses.map(network).collect();
     let count = |one: &String| networks.iter().filter(|other| *other == one).count();
-    let most = networks.iter().map(count).max()?;
-    networks.iter().position(|one| count(one) == most)
+    let most = networks.iter().map(count).max();
+    let Some(first) = networks.iter().find(|one| Some(count(one)) == most) else {
+        return vec![];
+    };
+    (0..networks.len())
+        .filter(|place| networks[*place] == *first)
+        .collect()
 }
 
 struct Viewer {
@@ -138,6 +150,40 @@ impl State {
         self.pairing_ends.is_some_and(|ends| ends > Instant::now())
     }
 
+    /// Bounds what someone on the network can tie up without proving anything.
+    /// The oldest gives way, so idle connections can't lock the owner out.
+    fn make_room(&mut self, address: &str) {
+        let strangers = &self.strangers;
+        let same: Vec<usize> = (0..strangers.len())
+            .filter(|place| strangers[*place].address == address)
+            .collect();
+        let places = if same.len() >= STRANGERS.0 {
+            same
+        } else if strangers.len() >= STRANGERS.1 {
+            crowd(strangers.iter().map(|one| one.address.as_str()))
+        } else {
+            return;
+        };
+        let idle = (places.iter()).find(|place| strangers[**place].device.is_none());
+        if let Some(place) = idle.or(places.first()) {
+            self.strangers.remove(*place).task.abort();
+        }
+    }
+
+    /// One such place for each device, or a stolen one could keep everybody else out. Its older one is closed.
+    fn is_typing_pin(&mut self, id: u64, device: &[u8]) {
+        self.strangers.retain(|one| {
+            let is_older = one.id != id && one.device.as_deref() == Some(device);
+            if is_older {
+                one.task.abort();
+            }
+            !is_older
+        });
+        if let Some(one) = self.strangers.iter_mut().find(|one| one.id == id) {
+            one.device = Some(device.to_vec());
+        }
+    }
+
     fn next(&mut self) -> u64 {
         self.count += 1;
         self.count
@@ -151,7 +197,14 @@ impl Hosting {
             setup,
             runtime: Handle::current(),
             state: Mutex::default(),
+            visits: Arc::default(),
         }))
+    }
+
+    /// What the owner's other devices get to see as this computer's wallpaper. `None`: there is none, or the owner doesn't want
+    /// it shown. Until the first call nobody is told that there is such a thing.
+    pub fn show_wallpaper(&self, file: Option<WallpaperFile>) {
+        self.0.visits.show(file);
     }
 
     pub fn state(&self) -> HostingState {
@@ -193,6 +246,9 @@ impl Hosting {
             state.asked = None;
             for stranger in state.strangers.drain(..) {
                 stranger.task.abort();
+            }
+            for (_, visit) in state.visitors.drain(..) {
+                visit.abort();
             }
             state.listening.take().is_some()
         };
@@ -346,19 +402,7 @@ impl Inner {
         if state.listening.is_none() {
             return;
         }
-        // Bounds what someone on the network can tie up without proving anything.
-        // The oldest gives way, so idle connections can't lock the owner out.
-        let same = |stranger: &Stranger| stranger.address == address;
-        let too_many = if state.strangers.iter().filter(|one| same(one)).count() >= STRANGERS.0 {
-            state.strangers.iter().position(same)
-        } else if state.strangers.len() >= STRANGERS.1 {
-            crowd(state.strangers.iter().map(|one| one.address.as_str()))
-        } else {
-            None
-        };
-        if let Some(oldest) = too_many {
-            state.strangers.remove(oldest).task.abort();
-        }
+        state.make_room(&address);
         let (id, own) = (state.next(), self.clone());
         // It can't be done before it is on the list, because that needs the lock.
         let task = self.runtime.spawn(async move {
@@ -369,13 +413,15 @@ impl Inner {
                 look: setup.look.clone(),
                 devices: setup.devices.clone(),
                 pin: setup.pin.clone(),
-                prompts: own.clone(),
+                prompts: Arc::new(AtDoor(own.clone(), id)),
+                visits: Some(own.visits.clone()),
                 timeout: OPEN_TIMEOUT,
             };
             let result = authenticator.authenticate(stream).await;
             // If it isn't there any more, it was sent away at the last moment.
             let is_welcome = {
                 let mut state = own.lock();
+                state.visitors.retain(|(visit, _)| *visit != id);
                 let place = state.strangers.iter().position(|one| one.id == id);
                 place.map(|place| state.strangers.remove(place)).is_some()
             };
@@ -387,6 +433,7 @@ impl Inner {
             id,
             address,
             task: task.abort_handle(),
+            device: None,
         });
     }
 
@@ -419,8 +466,33 @@ impl Inner {
     }
 }
 
+/// One of the strangers, by its number.
+struct AtDoor(Arc<Inner>, u64);
+
 #[async_trait::async_trait]
-impl HostPrompts for Inner {
+impl HostPrompts for AtDoor {
+    async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError> {
+        self.0.approve(device, code).await
+    }
+
+    fn is_typing_pin(&self, device: &[u8]) {
+        self.0.lock().is_typing_pin(self.1, device);
+    }
+
+    /// It gives its place back: visits must not push out somebody who is typing a PIN.
+    fn visit_may_go_on(&self) -> bool {
+        let mut state = self.0.lock();
+        let place = state.strangers.iter().position(|one| one.id == self.1);
+        let Some(place) = place else {
+            return false;
+        };
+        let visit = state.strangers.remove(place);
+        state.visitors.push((visit.id, visit.task));
+        true
+    }
+}
+
+impl Inner {
     async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError> {
         let (id, answer) = {
             let mut state = self.lock();

@@ -40,6 +40,9 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# For wallpapers. With these features neither has any unsafe code: what is read comes from another computer.
+jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
+jpeg-encoder = "0.7"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
 pbkdf2 = { version = "0.13", features = ["sha2"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }

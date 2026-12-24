@@ -22,6 +22,9 @@ pub trait Storage: Send + Sync {
 
     /// Replaces the whole file, and returns only once it is on disk: wrong PIN tries are counted this way.
     fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError>;
+
+    /// Deletes the file. Fine if there is none.
+    fn remove(&self, name: String) -> Result<(), PlatformError>;
 }
 
 /// A device this one trusts.
@@ -276,6 +279,9 @@ mod tests {
                 true => Err(PlatformError::Failed { why: "full".into() }),
                 false => Ok(()),
             }
+        }
+        fn remove(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
         }
     }
 

@@ -37,6 +37,7 @@ async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<
         devices: devices.clone(),
         pin: no_pin(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        visits: None,
         timeout: OPEN_TIMEOUT,
     };
     let viewer = ViewerAuthenticator {

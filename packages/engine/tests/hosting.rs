@@ -11,7 +11,10 @@ use std::{
 };
 
 use support::*;
-use tiptop_engine::{message::DenialReason, *};
+use tiptop_engine::{
+    message::{DenialReason, HostAuth, MessageType, PinRequest, WallpaperRequest},
+    *,
+};
 use tokio::{
     io::{AsyncReadExt, DuplexStream, duplex},
     net::TcpStream,
@@ -50,13 +53,17 @@ struct Computer {
 
 impl Computer {
     fn new() -> Self {
+        Self::with_pin(no_pin())
+    }
+
+    fn with_pin(pin: Arc<PinStore>) -> Self {
         let (platform, devices) = (Arc::new(Pretend::default()), no_devices());
         let hosting = Hosting::new(HostSetup {
             key: SoftwareKey::new(),
             name: "Office".into(),
             look: Some("tower-classic".into()),
             devices: devices.clone(),
-            pin: no_pin(),
+            pin,
             platform: platform.clone(),
         });
         hosting.start(0);
@@ -226,6 +233,126 @@ async fn strangers_cant_lock_the_owner_out() {
     let (mut near, far) = duplex(4096);
     office.hosting.welcome(far, "relay".into());
     assert!(is_sent_away(&mut near).await);
+}
+
+/// A device that asked for the PIN, and whose owner is typing now.
+async fn typing(office: &Computer, key: &SoftwareKey, address: &str) -> Channel {
+    let (near, far) = duplex(1 << 16);
+    office.hosting.welcome(far, address.into());
+    let mut channel = Channel::connect(near).await.unwrap();
+    let (_, payload) = channel.receiver.receive().await.unwrap();
+    let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+    let request = PinRequest {
+        key: key.public(),
+        signature: key.signature(&proof::pin_request(&channel, &host.key)),
+    };
+    channel
+        .sender
+        .send_json(MessageType::PinRequest, &request)
+        .unwrap();
+    let (kind, _) = channel.receiver.receive().await.unwrap();
+    assert_eq!(kind, MessageType::PinChallenge);
+    channel
+}
+
+/// Whether the computer hung up on it. It may say why first.
+async fn is_gone(channel: &mut Channel) -> bool {
+    let end = async { while channel.receiver.receive().await.is_ok() {} };
+    timeout(Duration::from_millis(1500), end).await.is_ok()
+}
+
+fn known(office: &Computer) -> Arc<SoftwareKey> {
+    let key = SoftwareKey::new();
+    let device_key = Some(key.public());
+    let peer = office
+        .devices
+        .trust(&key.public(), "Phone".into(), device_key, None);
+    peer.unwrap();
+    key
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_typing_the_pin_gives_way_last() {
+    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
+    let (phone, tablet) = (known(&office), known(&office));
+    let mut first = typing(&office, &phone, "relay").await;
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..5 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[4]).await);
+    assert!(!is_gone(&mut first).await);
+
+    // A stolen device that asks again and again has one place, and the others come in.
+    let mut second = typing(&office, &phone, "relay").await;
+    assert!(is_gone(&mut first).await);
+    let mut third = typing(&office, &phone, "relay").await;
+    let mut owner = typing(&office, &tablet, "relay").await;
+    assert!(is_gone(&mut second).await);
+    assert!(!is_gone(&mut third).await && !is_gone(&mut owner).await);
+
+    // Removed while it waits: closed at once, and only that one.
+    office.devices.remove(&phone.public()).unwrap();
+    assert!(is_gone(&mut third).await && !is_gone(&mut owner).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
+    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
+    let phone = known(&office);
+    let noise = (0..300_000u32).map(|number| (number.wrapping_mul(2_654_435_761) >> 24) as u8);
+    let picture = Pixels::new(400, 250, noise.collect()).unwrap();
+    let file = WallpaperFile::new(&PlainJpeg::from_pixels(picture).unwrap());
+    office.hosting.show_wallpaper(Some(file));
+    // All through the relay, so from one address.
+    let mut owner = typing(&office, &phone, "relay").await;
+    /// Has the first piece, and stays.
+    async fn visit(office: &Computer, key: &SoftwareKey) -> Option<Channel> {
+        let (near, far) = duplex(1 << 16);
+        office.hosting.welcome(far, "relay".into());
+        let mut channel = Channel::connect(near).await.ok()?;
+        let (_, payload) = channel.receiver.receive().await.ok()?;
+        let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(host.wallpaper, Some(true));
+        let request = WallpaperRequest {
+            key: key.public(),
+            signature: key.signature(&proof::wallpaper(&channel, &host.key)),
+            have: None,
+        };
+        let sent = channel
+            .sender
+            .send_json(MessageType::WallpaperRequest, &request);
+        sent.unwrap();
+        for expected in [MessageType::Wallpaper, MessageType::WallpaperData] {
+            assert_eq!(channel.receiver.receive().await.ok()?.0, expected);
+        }
+        Some(channel)
+    }
+    let (one, two) = (known(&office), known(&office));
+    let mut visits = [
+        visit(&office, &one).await.unwrap(),
+        visit(&office, &two).await.unwrap(),
+    ];
+    // Together with the visits these would be too many.
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..2 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    assert!(visit(&office, &known(&office)).await.is_none(), "a third");
+    assert!(office.platform.shown.lock().unwrap().is_empty());
+    assert!(office.hosting.state().viewer.is_none());
+
+    // It gave its place back, and still ends with everybody else.
+    office.hosting.stop();
+    for visit in &mut visits {
+        assert!(is_gone(visit).await);
+    }
+    assert!(is_gone(&mut owner).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

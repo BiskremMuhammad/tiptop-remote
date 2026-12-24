@@ -660,6 +660,15 @@ impl Storage for SealedFiles {
             .map_err(|_| failed_because("Tiptop can't encrypt its files"))?;
         write(&self.file(&name), &[&nonce[..], &text].concat())
     }
+
+    fn remove(&self, name: String) -> Result<()> {
+        match fs::remove_file(self.file(&name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(failed_because(
+                &format!("Tiptop can't delete its files: {error}"),
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 fn read(file: &Path) -> Result<Option<Vec<u8>>> {
@@ -725,6 +734,9 @@ mod tests {
 
         fs::copy(files.file("pin"), files.file("hosts")).unwrap();
         assert!(files.load("hosts".into()).is_err());
+        files.remove("hosts".into()).unwrap();
+        files.remove("hosts".into()).unwrap();
+        assert_eq!(files.load("hosts".into()).unwrap(), None);
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -750,6 +762,9 @@ mod tests {
             }
             fn save(&self, _: String, _: Vec<u8>) -> Result<()> {
                 panic!("nothing may be saved")
+            }
+            fn remove(&self, _: String) -> Result<()> {
+                Ok(())
             }
         }
         assert!(user().unwrap().starts_with("S-1-5-"));

@@ -67,6 +67,10 @@ pub mod proof {
     pub fn pin(channel: &Channel, host: &[u8]) -> Vec<u8> {
         message(b"tiptop pin v1", channel, host)
     }
+    /// For a visit, by the device key. Useless for anything else.
+    pub fn wallpaper(channel: &Channel, host: &[u8]) -> Vec<u8> {
+        message(b"tiptop wallpaper v1", channel, host)
+    }
 
     fn message(label: &[u8], channel: &Channel, host: &[u8]) -> Vec<u8> {
         [label, channel.transcript(), host].concat()

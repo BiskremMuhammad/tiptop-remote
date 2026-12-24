@@ -35,9 +35,11 @@ message_types! {
     Text = 38,
     Ping = 48, Pong = 49,
     FilesCopied = 64, FileRequest = 65, FileOffer = 66, FileAck = 67, FileData = 68, FileStop = 69,
+    // Only on a visit, see "Wallpaper" in PROTOCOL.md. Never in an opened connection.
+    WallpaperRequest = 80, Wallpaper = 81, WallpaperData = 82, WallpaperAck = 83,
 }
 
-/// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
+/// `look` says what kind of computer it is, so the viewer can draw it. Only a hint. `wallpaper`: it answers visits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostAuth {
     pub name: String,
@@ -47,6 +49,8 @@ pub struct HostAuth {
     pub signature: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,6 +132,37 @@ pub struct PinProof {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PinWrong {
     pub left: u32,
+}
+
+/// `key` is the viewer key, but the device key signs. `have`: fingerprint of the wallpaper it has from this computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallpaperRequest {
+    #[serde(with = "b64")]
+    pub key: Vec<u8>,
+    #[serde(with = "b64")]
+    pub signature: Vec<u8>,
+    #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
+    pub have: Option<Vec<u8>>,
+}
+
+/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `light_bar` only come from
+/// a Windows PC.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperAnswer {
+    #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_bar: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WallpaperAck {
+    pub pieces: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -69,6 +69,7 @@ impl Demo {
                 devices: trusted.clone(),
                 pin: Arc::new(PinStore::open(same_pin.clone())?),
                 prompts: Arc::new(AlwaysYes),
+                visits: None,
                 timeout: OPEN_TIMEOUT,
             });
             let listener = runtime
@@ -343,6 +344,13 @@ impl Storage for Memory {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         files.retain(|file| file.0 != name);
         files.push((name, bytes));
+        Ok(())
+    }
+
+    fn remove(&self, name: String) -> Result<(), PlatformError> {
+        let files = self.0.lock();
+        let mut files = files.unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.retain(|file| file.0 != name);
         Ok(())
     }
 }

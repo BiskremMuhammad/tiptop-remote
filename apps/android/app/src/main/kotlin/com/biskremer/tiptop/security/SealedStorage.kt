@@ -48,5 +48,8 @@ class SealedStorage(private val folder: File) : Storage {
         } catch (error: Exception) { throw PlatformException.Failed("$name can’t be saved: ${error.message}") }
     }
 
+    /** Fine if there is none. */
+    override fun remove(name: String) = file(name).delete()
+
     private companion object { const val NAME = "storage"; const val NONCE = 12 }
 }

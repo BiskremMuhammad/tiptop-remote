@@ -384,6 +384,7 @@ fn host(machine: &Machine) -> HostAuthenticator {
         devices: machine.trusted.clone(),
         pin: no_pin(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        visits: None,
         timeout: Duration::from_secs(60),
     }
 }

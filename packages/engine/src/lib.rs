@@ -37,6 +37,7 @@ mod session;
 pub mod tcp;
 mod video;
 mod viewer;
+mod wallpaper;
 #[cfg(all(windows, feature = "uniffi"))]
 pub mod windows;
 
@@ -60,6 +61,7 @@ pub use reach::{Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
+pub use wallpaper::{Pixels, PlainJpeg, WallpaperFile, WallpaperVisits};
 
 use std::{sync::Arc, time::Duration};
 

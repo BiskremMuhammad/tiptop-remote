@@ -46,6 +46,7 @@ async fn host(owner: Arc<Owner>) -> (u16, tokio::task::JoinHandle<Result<Opened,
         devices: no_devices(),
         pin: no_pin(),
         prompts: owner,
+        visits: None,
         timeout: Duration::from_secs(10),
     };
     (

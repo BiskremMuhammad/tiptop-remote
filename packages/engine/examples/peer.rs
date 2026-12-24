@@ -154,6 +154,7 @@ async fn main() {
             devices: peers.clone(),
             pin: pin.clone(),
             prompts: owner.clone(),
+            visits: None,
             timeout,
         };
         host.authenticate(stream).await

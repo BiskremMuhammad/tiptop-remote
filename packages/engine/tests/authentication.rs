@@ -35,6 +35,7 @@ impl Meeting {
                 devices: no_devices(),
                 pin: no_pin(),
                 prompts: Owner::new(PairingAnswer::Allow, Duration::ZERO),
+                visits: None,
                 timeout: WAIT,
             },
             viewer: ViewerAuthenticator {
