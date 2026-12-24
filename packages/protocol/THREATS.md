@@ -1,0 +1,83 @@
+# Threat model
+
+What Tiptop Remote protects, from whom, and what it does not. Every row says what stops the attack today. A row without protection says so. Written before any outside review: a reviewer should start here.
+
+**The one promise:** nobody gets into your computer without your fingerprint, your face or your PIN, each time, on a device you already trust.
+
+## What is worth attacking
+
+1. Control of a computer: its screen, keyboard, mouse, clipboard and files
+2. The list of devices that may open it
+3. The recovery code and the PIN
+4. What the server learns: which devices you have and when they are online
+
+## The doors
+
+| Door | Opens with |
+|---|---|
+| 1. Your own device | A device on the list **and** its owner's biometric for this one connection. Or the PIN, which also needs that device's own key |
+| 2. A new device on the account | Signing in **and** approval on a device already on the list, with the biometric, after comparing six digits on both screens. Or signing in **and** the recovery code |
+| 2b. A new device without an account | Pairing opened by hand on the computer, six digits compared on both screens, and the biometric on both sides |
+| 3. Helping someone | Not built. Off until it has its own design and review |
+
+## Who might try
+
+### Someone on the same network
+| Attack | What stops it |
+|---|---|
+| Listen, or change what is sent | A fresh key for each connection, and ChaCha20-Poly1305 on every message |
+| Pretend to be your computer | The host proves its key before you are asked for anything. A new one needs the six digits |
+| Sit in the middle while pairing | Both sides commit before they reveal, so an attacker has one guess in a million, and you compare the digits |
+| Replay an old connection | Every signature covers this connection's own transcript |
+| Keep the computer busy | Small messages only until the caller is known, at most 64 unknown ones, a time limit, and a limit on what is kept |
+
+### Someone who has your Google or Apple account
+| Attack | What stops it |
+|---|---|
+| Add their own device | A device of yours must approve it. They can make the question appear on your screen, so **never approve one you didn't start** |
+| Use up the limits so that you can't remove a device | Limits count per device, never per account |
+| Delete the account | Needs the biometric on a device on the list |
+
+### The server, or whoever breaks into it
+| Attack | What stops it |
+|---|---|
+| Add a device, or change the list | Every change is signed by a device on the list, and every app checks the whole chain itself |
+| Read or change what passes through the relay | It is the same encrypted connection as on your own network. The server only sees its size and times |
+| Swap the new device while it is being added | The six digits differ |
+| Hide that a device was removed | **Not stopped.** The app shows when the list was last checked. The removed device still needs your biometric to open anything |
+| Refuse to work | **Not stopped.** Devices on the same network still open each other |
+| Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept. It never gets the PIN, the recovery code, or anything they could be guessed from |
+
+### Someone holding a device of yours
+| Attack | What stops it |
+|---|---|
+| Open a computer with a locked phone | The phone's lock |
+| Open a computer with an unlocked phone | The biometric or the PIN, every time |
+| Guess the PIN | Five tries, counted on disk before each check. Then it is off until the biometric is used |
+| Know the phone's own passcode | **Not stopped.** The system accepts it in place of the biometric, as you decided. Remove a lost device from another one |
+| Turn on hosting, add a device or change the PIN on an unlocked computer | Each asks for the owner |
+
+### A device on your list that was taken over
+| Attack | What stops it |
+|---|---|
+| Open your other computers without you | Its own secure chip asks for the owner each time |
+| Freeze the account with an entry that some apps read and others don't | One strict form, checked the same way everywhere |
+| Remove your other devices | Needs the biometric there. If it happens, the recovery code brings the account back |
+| Stay in after it was removed | Open sessions end at once, from either side |
+| Record what you do while you are inside it | **Not stopped.** A computer that is taken over sees everything typed on it |
+
+### Other software on the same computer
+| Attack | What stops it |
+|---|---|
+| Use the key that opens your computers | It is in the secure chip, and the system asks for the owner |
+| Use the device key, and guess the PIN from the stored record | **Not stopped yet.** Moving the keys into the system keychain closes it, and has to happen before release |
+| Read the shared clipboard | **Not stopped.** Any app can read the clipboard. What password managers mark as secret is never shared |
+
+## Before the public can use it
+
+- [ ] An outside expert reviews the handshake and the account rules, or a proven one (Noise, TLS 1.3) replaces ours
+- [ ] Keys move into the system keychain
+- [ ] Real Google and Apple sign-in is tested, including a token meant for another app
+- [ ] The relay has a limit on traffic, and its server runs behind TLS
+- [ ] A decision: what happens to an account when every device and the recovery code are lost. Today it stays locked for good
+- [ ] Helping someone gets its own design, with a clear warning about support scams
