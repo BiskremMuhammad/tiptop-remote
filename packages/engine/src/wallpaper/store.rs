@@ -150,8 +150,11 @@ impl WallpaperStore {
     }
 
     pub fn wallpaper(&self, id: &str) -> Option<KeptWallpaper> {
-        let state = self.lock();
-        let fingerprint = self.note(&state, id)?.fingerprint?;
+        self.kept(&self.lock(), id)
+    }
+
+    fn kept(&self, state: &State, id: &str) -> Option<KeptWallpaper> {
+        let fingerprint = self.note(state, id)?.fingerprint?;
         let pictures: Pictures = load(&*self.storage, &pictures_of(id)).ok()??;
         (pictures.fingerprint == fingerprint).then_some(pictures.ours)
     }
@@ -255,9 +258,10 @@ impl WallpaperStore {
     /// This device just opened that computer, so it is due again. That waits until nothing is open any more, and is written
     /// down already now, in case the app ends before. `offers`: whether it said that it has a wallpaper to ask for.
     pub fn opened(&self, id: &str, offers: bool) {
-        // Without a picture here it is asked soon anyway, or it was refused and has to wait a day.
-        let has_picture = self.wallpaper(id).is_some();
         let mut state = self.lock();
+        // Without a picture here it is asked soon anyway, or it was refused and has to wait a day. Under the same lock, because
+        // a visit that just ended may still be refusing one.
+        let has_picture = self.kept(&state, id).is_some();
         let Some(note) = self.note(&state, id) else {
             return;
         };
@@ -898,6 +902,47 @@ mod tests {
         store.opened(id, true);
         store.take(good(), id, START);
         assert!(!is_due(&store, DAILY - 1));
+    }
+
+    /// A visit that just ended refuses its picture at the same moment.
+    #[test]
+    fn a_picture_refused_while_the_computer_is_opened_waits_a_day() {
+        /// Stops for a moment whenever somebody has just read the pictures.
+        struct Slow(Arc<Disk>, AtomicBool, std::sync::mpsc::SyncSender<()>);
+        impl Storage for Slow {
+            fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
+                let is_first = name.ends_with("-pictures") && self.1.swap(false, Ordering::SeqCst);
+                let bytes = self.0.load(name);
+                if is_first {
+                    self.2.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                bytes
+            }
+            fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
+                self.0.save(name, bytes)
+            }
+            fn remove(&self, name: String) -> Result<(), PlatformError> {
+                self.0.remove(name)
+            }
+        }
+        let phone = Phone::new();
+        let id = &phone.studio;
+        phone.store().take(good(), id, START);
+        let (send, reading) = std::sync::mpsc::sync_channel(1);
+        let slow = Arc::new(Slow(phone.disk.clone(), AtomicBool::new(false), send));
+        let store = WallpaperStore::with(slow.clone(), phone.hosts.clone(), Box::new(|_| None));
+        slow.1.store(true, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            scope.spawn(|| store.opened(id, true));
+            reading.recv().unwrap();
+            store.take(good(), id, START);
+        });
+        assert!(store.wallpaper(id).is_none());
+        assert_eq!(
+            store.next(std::slice::from_ref(id), START + DAILY - 1),
+            None
+        );
     }
 
     /// Notes of the version before don't say whether it is due.

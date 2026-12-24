@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, mpsc},
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use windows::{
@@ -77,7 +77,7 @@ impl Sharing {
                 loop {
                     // While it is locked, the last one stays.
                     if !is_locked()
-                        && let Some(file) = keeper.look(look(), Look::make)
+                        && let Some(file) = keeper.look(look(), Instant::now(), Look::make)
                     {
                         show(file);
                     }
