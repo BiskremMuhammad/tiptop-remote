@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.MotionEvent.PointerCoords
 import android.view.MotionEvent.PointerProperties
 import android.view.Surface
+import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tiptopremote.android.screen.Box
@@ -115,5 +116,15 @@ class GesturesTest {
         assertFalse(view.key(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
         assertFalse(view.key(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
         assertEquals(listOf("key 14 down", "key 14 up"), heard)
+    }
+
+    /** On-screen keyboards keep changing the word being typed, and give text instead of keys. */
+    @Test fun theKeyboardTypesInEveryLanguage() = onScreen {
+        val keyboard = view.onCreateInputConnection(EditorInfo())
+        keyboard.setComposingText("سل", 1)
+        keyboard.commitText("سلام 🙂", 1)
+        keyboard.setComposingText("e", 1)
+        keyboard.commitText("é", 1)
+        assertEquals(listOf("text سل", "text ام", "key 2c down", "key 2c up", "text 🙂", "text e", "key 2a down", "key 2a up", "text é"), heard)
     }
 }
