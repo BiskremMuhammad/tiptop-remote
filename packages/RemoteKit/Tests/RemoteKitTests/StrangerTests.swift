@@ -20,9 +20,10 @@ import Testing
         let near = RelayStream(URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(listener.port!.rawValue)")!))
         return (near, await incoming.first { _ in true }!)
     }
+    private var binary: NWConnection.ContentContext { .init(identifier: "b", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)]) }
     private func send(_ data: Data, on far: NWConnection) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            far.send(content: data, contentContext: .init(identifier: "b", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)]), completion: .contentProcessed { error in
+            far.send(content: data, contentContext: binary, completion: .contentProcessed { error in
                 if let error { done.resume(throwing: error) } else { done.resume() }
             })
         }
@@ -32,7 +33,8 @@ import Testing
         let (near, far) = try await relay(), piece = Data(repeating: 7, count: 64 * 1024)
         for _ in 0..<2 { try await send(piece, on: far) }
         #expect(try await near.receive(exactly: 100_000).count == 100_000)
-        for _ in 0..<8 { try? await send(piece, on: far) }
+        // Not waited for: once the connection is ended, the system sometimes never says what became of them.
+        for _ in 0..<8 { far.send(content: piece, contentContext: binary, completion: .idempotent) }
         try await Task.sleep(for: .milliseconds(500))
         var count = 0
         while (try? await near.receive(exactly: 1024)) != nil { count += 1024 }
