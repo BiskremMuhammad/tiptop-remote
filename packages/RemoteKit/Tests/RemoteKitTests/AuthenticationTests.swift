@@ -145,19 +145,19 @@ import Testing
 
     /// The point of the whole app: the chip itself refuses to sign when nobody can be asked.
     @Test(.enabled(if: SecureEnclave.isAvailable)) func theChipWillNotSignWithoutAPerson() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).key")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let key = try EnclaveKey(file: file, protection: .userPresence)
+        let keys = keyFolder()
+        defer { try? FileManager.default.removeItem(at: keys) }
+        let key = try EnclaveKey("viewer.key", in: KeyFolder(keys), protection: .userPresence)
         let nobody = LAContext()
         nobody.interactionNotAllowed = true
         #expect(throws: (any Error).self) { try key.sign(Data("open".utf8), context: nobody) }
-        #expect(try EnclaveKey(file: file, protection: .userPresence).publicKey == key.publicKey)
+        #expect(try EnclaveKey("viewer.key", in: KeyFolder(keys), protection: .userPresence).publicKey == key.publicKey)
     }
 
     @Test(.enabled(if: SecureEnclave.isAvailable)) func theHostKeySignsUnattended() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).key")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let key = try EnclaveKey(file: file, protection: .deviceOnly)
+        let keys = keyFolder()
+        defer { try? FileManager.default.removeItem(at: keys) }
+        let key = try EnclaveKey("host.key", in: KeyFolder(keys), protection: .deviceOnly)
         #expect(isValid(try await key.sign(Data("me".utf8), reason: ""), of: Data("me".utf8), by: key.publicKey))
     }
 

@@ -9,13 +9,22 @@ public protocol SigningKey: Sendable {
     func sign(_ message: Data, reason: String) async throws -> Data
 }
 
-public enum IdentityError: LocalizedError {
+public enum IdentityError: LocalizedError, Equatable {
     case noSecureEnclave, cancelled
+    /// The system keychain refused.
+    case keychain(OSStatus)
+    /// This Mac had keys, and they are gone.
+    case keysLost
+    /// A key that must ask for its owner signs without. Tiptop never makes one like that.
+    case unguarded
 
     public var errorDescription: String? {
         switch self {
         case .noSecureEnclave: "This device has no Secure Enclave, so Tiptop can't protect its key."
         case .cancelled: "Not unlocked, so nothing was opened."
+        case .keychain(let status): "macOS didn't let Tiptop use its keys (\(status)). Install the newest Tiptop Remote or restart this Mac, then open Tiptop again."
+        case .keysLost: "The keys of this Mac are gone. That happens on a new Mac, or one restored from a backup. To start over, move the folder “Tiptop” from “Application Support” in your Library to the Trash. Then open Tiptop and add this Mac like a new one."
+        case .unguarded: "The key that opens your other devices doesn't ask for you, so Tiptop won't use it. Other software may have put it there."
         }
     }
 }
@@ -34,7 +43,7 @@ public enum Biometric {
     }
 }
 
-/// A key that never leaves this device's Secure Enclave. The file only holds a blob this one chip can use.
+/// A key that never leaves this device's Secure Enclave. What is stored is only a blob this one chip can use.
 public struct EnclaveKey: SigningKey {
     public enum Protection: Sendable {
         /// Face ID / Touch ID, falling back to the device passcode or password, for every signature. Enforced by the chip, not by our code.
@@ -47,16 +56,26 @@ public struct EnclaveKey: SigningKey {
     private let blob: Data
     private let protection: Protection
 
-    public init(file: URL, protection: Protection) throws {
+    public init(_ name: String, in storage: any KeyStorage, protection: Protection) throws {
         guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
         self.protection = protection
-        if FileManager.default.fileExists(atPath: file.path) {
-            blob = try Data(contentsOf: file)
-        } else {
-            blob = try SecureEnclave.P256.Signing.PrivateKey(accessControl: Self.accessControl(protection)).dataRepresentation
-            try blob.writePrivately(to: file)
+        blob = try storage.blob(name, works: { try Self.works($0, protection) }) {
+            try SecureEnclave.P256.Signing.PrivateKey(accessControl: Self.accessControl(protection)).dataRepresentation
         }
         publicKey = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob).publicKey.x963Representation
+    }
+
+    /// Whether this chip can use the key. Never prompts, and gets no signature from a key that needs a person:
+    /// the chip then only says that it needs one, which it doesn't say about a key it can't use.
+    private static func works(_ blob: Data, _ protection: Protection) throws -> Bool {
+        let nobody = LAContext()
+        nobody.interactionNotAllowed = true
+        defer { nobody.invalidate() }
+        do {
+            _ = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: nobody).signature(for: Data("tiptop key check v1".utf8))
+        } catch { return protection == .userPresence && (error as? LAError)?.code == .notInteractive }
+        if protection == .userPresence { throw IdentityError.unguarded }
+        return true
     }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {

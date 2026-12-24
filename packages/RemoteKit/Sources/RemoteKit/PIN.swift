@@ -115,19 +115,19 @@ public final class PINStore: @unchecked Sendable {
 
 public enum EnclaveSealer {
     /// A secret only this chip can work out, so a copied file is useless elsewhere.
-    public static func key(file: URL) throws -> SymmetricKey {
+    public static func key(_ name: String, in storage: any KeyStorage) throws -> SymmetricKey {
         guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
-        let key: SecureEnclave.P256.KeyAgreement.PrivateKey
-        if FileManager.default.fileExists(atPath: file.path) {
-            key = try .init(dataRepresentation: Data(contentsOf: file))
-        } else {
+        return try secret(of: storage.blob(name, works: { (try? secret(of: $0)) != nil }) {
             var error: Unmanaged<CFError>?
             guard let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, &error) else {
                 throw error!.takeRetainedValue()
             }
-            key = try .init(accessControl: control)
-            try key.dataRepresentation.writePrivately(to: file)
-        }
+            return try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: control).dataRepresentation
+        })
+    }
+
+    private static func secret(of blob: Data) throws -> SymmetricKey {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob)
         return try key.sharedSecretFromKeyAgreement(with: key.publicKey)
             .hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("tiptop storage v1".utf8), outputByteCount: 32)
     }
