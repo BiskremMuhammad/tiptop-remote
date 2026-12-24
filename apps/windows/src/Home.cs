@@ -1,6 +1,4 @@
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -38,8 +36,7 @@ sealed partial class Home : Grid
 {
     readonly AppModel model;
     readonly MainWindow window;
-    /// Clear, not empty, so that it notices the pointer between the neighbours.
-    readonly Canvas stage = new() { Background = Theme.Clear };
+    readonly Canvas stage = new();
     readonly CompositeTransform camera = new();
     readonly Slot info = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24, 0, 24, 40) };
     readonly Slot picker = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24, 0, 24, 20) };
@@ -51,8 +48,6 @@ sealed partial class Home : Grid
     /// The camera has gone into the screen.
     bool inside;
     Task turn = Task.CompletedTask;
-    /// The computer in front while the pointer holds it down, and where.
-    (string Id, Point At)? held;
 
     public Home(AppModel model, MainWindow window)
     {
@@ -65,29 +60,6 @@ sealed partial class Home : Grid
         SizeChanged += (_, _) => Arrange(still: true);
         // The arrow keys move along the row.
         KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
-        stage.PointerPressed += (_, e) =>
-        {
-            Release();
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || Under(e) is not { } front) return;
-            held = (front.Id, e.GetCurrentPoint(this).Position);
-            props[front.Id].Give(true);
-        };
-        stage.PointerMoved += (_, e) =>
-        {
-            var at = e.GetCurrentPoint(this).Position;
-            // Dragging isn't clicking.
-            if (held is { } start && Math.Abs(at.X - start.At.X) + Math.Abs(at.Y - start.At.Y) > 10) Release();
-            ShowHand(Under(e) != null);
-        };
-        stage.PointerReleased += (_, e) =>
-        {
-            var pressed = held?.Id;
-            Release();
-            if (Under(e) is { } front && front.Id == pressed) MainAction(front)?.Invoke();
-            ShowHand(Under(e) != null);
-        };
-        stage.PointerExited += (_, _) => { Release(); ShowHand(false); };
-        stage.PointerCanceled += (_, _) => Release();
         model.Viewer.Changed += Update;
         model.Host.Changed += Update;
         if (model.Account != null) model.Account.Changed += Update;
@@ -187,27 +159,6 @@ sealed partial class Home : Grid
         if (session == own) Motion.Fade(view, true, (0, 0, 0.58, 1, 350));
     }
 
-    // MARK: Clicking the computer itself
-
-    /// What the main button does now. Null when it can't be pressed.
-    Action? MainAction(Device device) => !device.IsPaired && model.Account is { IsActive: false } ? window.SignIn : device.IsReachable ? () => Open(device) : null;
-    void Open(Device device) { chosen = device.Id; Viewer.Open(device); }
-
-    /// The computer in front, if the pointer is on it and a click would do something.
-    Device? Under(PointerRoutedEventArgs e) =>
-        !IsBusy && window.Page == Page.Home && !NameField.IsOpen && Device is { } front && MainAction(front) != null && props[front.Id] is var prop && prop.Has(e.GetCurrentPoint(prop).Position) ? front : null;
-
-    void Release()
-    {
-        if (held is { } old && props.TryGetValue(old.Id, out var prop)) prop.Give(false);
-        held = null;
-    }
-
-    void ShowHand(bool hand)
-    {
-        if (hand != (ProtectedCursor != null)) ProtectedCursor = hand ? InputSystemCursor.Create(InputSystemCursorShape.Hand) : null;
-    }
-
     // MARK: The stage
 
     void Arrange(bool still)
@@ -230,8 +181,6 @@ sealed partial class Home : Grid
             else prop.Move(place * box.Width * 0.6, box.Height * 0.1, 0.36, next ? 0.62 : 0, still);
             Canvas.SetZIndex(prop, front ? 1 : 0);
             (prop.IsHitTestVisible, prop.IsTabStop) = (next, next);
-            // The button below says and does the same as the one in front.
-            AutomationProperties.SetAccessibilityView(prop, next ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         }
 
         var screen = DeviceArt.Screen(Device?.Look ?? DeviceLook.Fallback);
@@ -262,8 +211,8 @@ sealed partial class Home : Grid
     UIElement Label(Device device)
     {
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
-        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => MainAction(device)?.Invoke()).On(VirtualKey.Enter);
-        open.IsEnabled = MainAction(device) != null;
+        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
+        open.IsEnabled = device.IsReachable;
         named = device.Id;
         FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { chosen = device.Id; Viewer.Rename(device, typed); }, Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
@@ -271,7 +220,7 @@ sealed partial class Home : Grid
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!device.IsPaired && model.Account is { IsActive: false })
             return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
-                Ui.Primary("Sign in", () => MainAction(device)?.Invoke()).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
+                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => { chosen = device.Id; Viewer.Open(device); }));
         var remove = device is { IsPaired: true, IsOwnPair: true, IsReachable: false }
             ? Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device))) : null;
         return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);
@@ -361,21 +310,6 @@ sealed partial class Prop : Button
         Motion.To(place, "ScaleX", scale, Motion.Settle, still);
         Motion.To(place, "ScaleY", scale, Motion.Settle, still);
         Motion.To(this, "Opacity", opacity, Motion.Settle, still);
-    }
-
-    /// It gives a little under the press.
-    public void Give(bool down)
-    {
-        if (moved is not { } now || down && Theme.IsStill) return;
-        foreach (var path in (string[])["ScaleX", "ScaleY"]) Motion.To(place, path, now.Item3 * (down ? 0.99 : 1), (0, 0, 0.58, 1, 150));
-    }
-
-    /// Whether the computer itself is there, and not the air around it.
-    public bool Has(Point at)
-    {
-        if (image.Source is not WriteableBitmap picture || at.X < 0 || at.Y < 0 || at.X >= Width || at.Y >= Height) return false;
-        var (x, y) = ((int)(at.X / Width * picture.PixelWidth), (int)(at.Y / Height * picture.PixelHeight));
-        return picture.PixelBuffer.GetByte((uint)((y * picture.PixelWidth + x) * 4 + 3)) > 127;
     }
 
     public async void Show(DeviceLook now)
