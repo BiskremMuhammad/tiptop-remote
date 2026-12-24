@@ -27,6 +27,7 @@ See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
 See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wallpaper wait:700 shot:wallpaper-off press:Done wait:700 press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 shot:wallpapers-off press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look'
+See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
 See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'

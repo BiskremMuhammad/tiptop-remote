@@ -406,7 +406,8 @@ sealed partial class LookPicker : UserControl
             (button.Width, button.Height, button.Background) = (36, 26, isOn ? Theme.Fill : Theme.Clear);
             kinds.Children.Add(button);
         }
-        var top = new Grid { Children = { Ui.Line($"Look for {device.Name}", 15, null, FontWeights.SemiBold), kinds.With(across: HorizontalAlignment.Center), Ui.Link("Done", done).On(VirtualKey.Enter).With(across: HorizontalAlignment.Right) } };
+        // "Done" has room around it for the mouse. Its text ends where the line and the switch below do.
+        var top = new Grid { Children = { Ui.Line($"Look for {device.Name}", 15, null, FontWeights.SemiBold), kinds.With(across: HorizontalAlignment.Center), Ui.Link("Done", done).On(VirtualKey.Enter).With(new Thickness(0, 0, -11, 0), HorizontalAlignment.Right) } };
 
         // Six in a row, as in the designer's drawing. Their names are under the mouse.
         const int across = 6;

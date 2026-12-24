@@ -13,6 +13,8 @@ static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
         ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0xA4583A)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+    /// Of a switch that is off.
+    public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     static readonly UISettings system = new();
 
@@ -31,6 +33,7 @@ static class Theme
         Set(Soft, Hex(0x756A62), Hex(0xAB9D92));
         Set(Line, Hex(0x3C281C, 0.1), Hex(0xFFEBDC, 0.09));
         Set(Fill, Hex(0x463022, 0.07), Hex(0xFFEBDC, 0.08));
+        Set(Track, Hex(0xD9D6D2), Hex(0x4A423D));
         Set(Button, Hex(0x2A211C), Hex(0xF3E9DF));
         Set(ButtonText, Hex(0xFBF7F2), Hex(0x231A15));
         Set(Panel, Hex(0xFBF9F6), Hex(0x2A211D));
