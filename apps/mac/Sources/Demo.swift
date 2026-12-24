@@ -1,0 +1,97 @@
+#if DEBUG
+import AppKit
+import CryptoKit
+import RemoteKit
+
+/// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
+/// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
+/// and with =gone the only one can't be found.
+@MainActor
+struct Demo {
+    let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
+
+    private static weak var viewer: ViewerService?
+    private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
+    /// Where the demo saves files.
+    nonisolated static let folder: URL? = ProcessInfo.processInfo.environment["TIPTOP_DEMO"].map { _ in .temporaryDirectory.appending(path: "tiptop-demo-files") }
+    static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
+
+    private init() throws {
+        let folder = URL.temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)")
+        let secret = SymmetricKey(size: .bits256)
+        let me = SoftKey(), mine = SoftKey(), usesPIN = Self.mode == "pin"
+        pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: secret)
+        try pin.set("246810")
+        try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
+        let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
+        let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
+        if Self.mode != "forgotten" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
+        host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin)
+
+        account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
+
+        let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
+        viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
+        let viewer = viewer
+        Self.viewer = viewer
+        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
+    }
+
+    private static func screen(in view: NSView?) -> RemoteScreenView? {
+        view as? RemoteScreenView ?? view?.subviews.lazy.compactMap { screen(in: $0) }.first
+    }
+
+    /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
+    static func act() async {
+        guard let steps = ProcessInfo.processInfo.environment["TIPTOP_STEPS"] else { return }
+        try? await Task.sleep(for: .seconds(1))
+        for step in steps.split(separator: " ") {
+            let part = step.split(separator: ":", maxSplits: 1).map(String.init)
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.height > 300 }) else { print("no window"); continue }
+            switch part[0] {
+            case "size":
+                let n = part[1].split(separator: ",").compactMap { Double($0) }
+                window.setContentSize(NSSize(width: n[0], height: n[1]))
+            case "click":
+                let n = part[1].split(separator: ",").compactMap { Double($0) }, at = NSPoint(x: n[0], y: window.frame.height - n[1])
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+            case "type":
+                for digit in part[1] {
+                    NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: String(digit), charactersIgnoringModifiers: String(digit), isARepeat: false, keyCode: 18)!)
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            // Files dropped on the picture.
+            case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
+            case "hold": screen(in: window.contentView)?.files?.isDropping = part[1] == "1"
+            // As if another device took the first computer off the account.
+            case "remove": viewer.map { viewer in viewer.devices.first.map(viewer.remove) }
+            case "wait": try? await Task.sleep(for: .milliseconds(Int(part[1]) ?? 0))
+            case "shot":
+                print("shot \(part[1]) \(window.windowNumber)"); fflush(stdout)
+                try? await Task.sleep(for: .milliseconds(350))
+            default: break
+            }
+        }
+        NSApp.terminate(nil)
+    }
+}
+
+/// TIPTOP_COPY=<name> runs a separate copy with its own folder, port and software keys, so accounts can be tested with two "Macs" on one.
+/// TIPTOP_FOLDER holds its files. With TIPTOP_HOSTING=1 it can be opened from the start. TIPTOP_STEPS works as in the demo.
+struct SecondCopy {
+    let name: String, folder: URL
+    private static let environment = ProcessInfo.processInfo.environment
+    static let ifAsked: SecondCopy? = environment["TIPTOP_COPY"].map {
+        SecondCopy(name: $0.replacingOccurrences(of: "_", with: " "), folder: environment["TIPTOP_FOLDER"].map { URL(filePath: $0) } ?? .temporaryDirectory.appending(path: "tiptop-copy-\(UUID().uuidString)"))
+    }
+    static func key(_ file: String) throws -> (any SigningKey)? {
+        guard let copy = ifAsked else { return nil }
+        return try SoftKey(file: copy.folder.appending(path: file))
+    }
+    static var hosts: Bool { ifAsked != nil && environment["TIPTOP_HOSTING"] == "1" }
+    @MainActor static func play() { if ifAsked != nil { Task { await Demo.act() } } }
+}
+#endif

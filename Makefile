@@ -1,21 +1,65 @@
 # Build products stay out of this folder: Desktop may sync to iCloud, which breaks code signing.
-CACHE := $(HOME)/Library/Caches/RemoteDesk
-APP := $(CACHE)/mac/Build/Products/Release/RemoteDesk.app
+CACHE := $(HOME)/Library/Caches/Tiptop
+APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 
-.PHONY: test mac run install package
+.PHONY: demo test trial mac ios android run install package version server test-accounts
+# Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
+version:
+	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
+	v="$$major.$$(date +%y).$$(date +%-m%d)"; \
+	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
+	echo "Version $$v"
+
 test:
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
 
+# A development server for this network. Anyone on it can sign in as anyone, so never use it for real devices.
+LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
+server:
+	mkdir -p $(CACHE)
+	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 TIPTOP_DATABASE=$(CACHE)/dev-server.db CARGO_TARGET_DIR=$(CACHE)/cargo cargo run -p tiptop-server -- --test-provider
+
+# The app's account code against a real server, on this Mac only.
+test-accounts:
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
+	@rm -f $(CACHE)/test-server.db*; \
+	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter AccountServerTests
+
 mac:
 	cd apps/mac && xcodegen generate --quiet
-	xcodebuild -project apps/mac/RemoteDesk.xcodeproj -scheme RemoteDesk -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
+
+# Checks that the iPhone and iPad app builds, unsigned. To run it, open apps/ios/Tiptop.xcodeproj.
+ios:
+	cd apps/ios && xcodegen generate --quiet
+	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-release CODE_SIGNING_ALLOWED=NO -quiet build
+
+# The Android app with the engine inside. See apps/android/README.md for what it needs.
+android:
+	cd apps/android && ./gradlew :app:assembleDebug
+
+# The real app with pretend computers: see every screen on one Mac. The PIN is 246810; DEMO=pin skips to it.
+DEMO ?= 1
+demo:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Debug -destination "platform=macOS" -derivedDataPath $(CACHE)/mac-debug -quiet build
+	TIPTOP_DEMO=$(DEMO) "$(CACHE)/mac-debug/Build/Products/Debug/Tiptop Remote.app/Contents/MacOS/Tiptop Remote"
 
 run: mac
-	open $(APP)
+	open "$(APP)"
 
 package: mac
-	mkdir -p dist && rm -f dist/RemoteDesk-mac.zip
-	ditto -c -k --keepParent $(APP) dist/RemoteDesk-mac.zip
+	mkdir -p dist && rm -f dist/Tiptop-mac.zip
+	ditto -c -k --keepParent "$(APP)" dist/Tiptop-mac.zip
+
+# A copy for trying accounts on your own Macs before Google and Apple sign-in are set up. Keep "make server" running on this Mac meanwhile.
+trial:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
+		'TIPTOP_SERVER=http:/$$()/$(LAN):8080' TIPTOP_TEST_SIGN_IN=YES -quiet build
+	mkdir -p dist
+	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
 install: mac
-	mkdir -p $(HOME)/Applications && rm -rf $(HOME)/Applications/RemoteDesk.app && ditto $(APP) $(HOME)/Applications/RemoteDesk.app
+	mkdir -p $(HOME)/Applications && rm -rf "$(HOME)/Applications/Tiptop Remote.app" && ditto "$(APP)" "$(HOME)/Applications/Tiptop Remote.app"

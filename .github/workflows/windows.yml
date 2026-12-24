@@ -1,0 +1,93 @@
+name: Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main, windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-engine-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-engine-
+      - name: Media Foundation, which every normal Windows has
+        run: Install-WindowsFeature Server-Media-Foundation | Out-String
+      - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
+      - run: cargo clippy --locked -p tiptop-engine --lib --features demo --target x86_64-pc-windows-msvc -- -D warnings
+
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nuget/packages
+            target
+          key: windows-app-${{ hashFiles('Cargo.lock', 'apps/windows/*.csproj') }}
+          restore-keys: windows-app-
+      - name: Media Foundation, which every normal Windows has, while the rest builds
+        run: |
+          $install = Start-Process powershell '-Command Install-WindowsFeature Server-Media-Foundation' -WindowStyle Hidden -PassThru
+          "MEDIA=$($install.Id)" >> $env:GITHUB_ENV
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: The app with pretend computers
+        run: apps\windows\build.ps1 -Demo -Out dist\demo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: engine-for-csharp
+          path: apps/windows/obj/engine/*.cs
+          retention-days: 3
+      - name: Wait for Media Foundation
+        run: (Get-Process -Id $env:MEDIA -ErrorAction SilentlyContinue)?.WaitForExit(); (Get-WindowsFeature Server-Media-Foundation).InstallState
+      - name: Open every screen and take pictures
+        run: apps\windows\look.ps1 -App "dist\demo\Tiptop Remote.exe" -Pictures pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7
+      - name: The app
+        run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - name: Nothing is missing on a new PC, which has no C++ runtime
+        run: |
+          $latin = [Text.Encoding]::Latin1
+          $need = Get-ChildItem dist\app -Recurse -Include *.dll, *.exe | Where-Object { $latin.GetString([IO.File]::ReadAllBytes($_)) -match '(?i)\b(vcruntime|msvcp)140\w*\.dll' }
+          "$([int]((Get-ChildItem dist\app -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          if ($need) { throw "These need the C++ runtime: $($need.Name -join ', ')" }
+      - name: Without a security chip it says so, and makes no weaker key
+        run: |
+          $app = Start-Process "dist\app\Tiptop Remote\Tiptop Remote.exe" -PassThru
+          for ($i = 0; $i -lt 40 -and -not $app.HasExited -and $app.MainWindowTitle -notlike "Tiptop can*start"; $i++) { Start-Sleep 1; $app.Refresh() }
+          $title = $app.MainWindowTitle
+          $kept = @(Get-ChildItem "$env:LOCALAPPDATA\Tiptop Remote" -ErrorAction SilentlyContinue | ForEach-Object Name)
+          "Window: $title. Files: $kept"
+          if ($app.HasExited) { throw "It ended with $($app.ExitCode)" }
+          $app.Kill()
+          if ($title -notlike "Tiptop can*start" -or $kept) { throw "It should have refused" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tiptop Remote for Windows
+          path: dist/app
+          retention-days: 14

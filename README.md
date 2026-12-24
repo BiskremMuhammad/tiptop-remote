@@ -4,7 +4,7 @@ Tap a device, touch the sensor, you're in.
 
 A small, open source remote desktop that does one job well: use your own devices from any of your other devices, with **a biometric check every single time you open one**.
 
-> **Early development.** Today there is a working Mac-to-Mac version for the same network. The security design has not had an outside review yet, so don't expose it to the internet. The code still uses its old working name, RemoteDesk.
+> **Early development.** Nothing is released yet, and there is no public server. The security has not had an outside review yet, so don't expose it to the internet.
 
 ## What it will do
 
@@ -19,13 +19,14 @@ And nothing else. No chat, no meetings, no dashboards.
 
 | | Milestone | Status |
 |---|---|---|
-| 0 | Foundations | in progress |
-| 1 | Mac to Mac | working prototype |
-| 2 | Accounts, internet connections, helping others | planned |
-| 3 | iPhone (opens other devices, is never controlled) | planned |
-| 4 | Windows | planned |
-| 5 | Android | planned |
-| 6 | Linux | planned |
+| 1 | Mac to Mac | works, in use |
+| 2 | Accounts and internet connections | works in tests, waits for a public server |
+| 3 | iPhone and iPad (open other devices, are never controlled) | works in the simulator |
+| 4 | Windows | builds and passes its tests, not tried on a real PC yet |
+| 5 | Android (opens other devices, is never controlled) | works in the emulator |
+| 6 | Files | between Macs, iPhone and iPad |
+| 7 | Helping someone with a one-time password | planned |
+| 8 | Linux | planned |
 
 ## Try it on a Mac
 
@@ -33,6 +34,8 @@ Needs macOS 14 or later, Xcode and [XcodeGen](https://github.com/yonaskolb/Xcode
 
 1. Copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team ID.
 2. `make run`
+
+The other apps say in their own README how to build them: [`apps/ios`](apps/ios/README.md), [`apps/android`](apps/android/README.md), [`apps/windows`](apps/windows/README.md).
 
 `make test` runs the tests. The wire format is in [`packages/protocol/PROTOCOL.md`](packages/protocol/PROTOCOL.md).
 

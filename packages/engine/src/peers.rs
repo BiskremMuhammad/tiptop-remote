@@ -1,0 +1,320 @@
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::{
+    b64,
+    channel::sha256,
+    error::{Error, PlatformError},
+};
+
+/// Small files the platform keeps. What is in them is Rust's business.
+///
+/// Encrypt them with a key bound to this device's hardware: the one named `pin` can be used to guess the PIN.
+#[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
+pub trait Storage: Send + Sync {
+    /// `None` if it was never saved. Fail if it exists but can't be read, so that nothing is quietly forgotten.
+    fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError>;
+
+    /// Replaces the whole file, and returns only once it is on disk: wrong PIN tries are counted this way.
+    fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError>;
+}
+
+/// A device this one trusts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct Peer {
+    #[serde(with = "b64")]
+    pub key: Vec<u8>,
+    pub name: String,
+    /// Milliseconds since 1970.
+    pub added: i64,
+    /// Signs this device's PIN requests. Learned when it paired or last opened with the biometric.
+    #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
+    pub device_key: Option<Vec<u8>>,
+    /// What it says it looks like, such as `laptop-pro`. Only for drawing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
+    /// The account's device list vouches for it, instead of a pairing code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_account: bool,
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Peer {
+    /// Short public name for its key, advertised on the local network. Never proof of anything.
+    pub fn id(&self) -> String {
+        id(&self.key)
+    }
+}
+
+pub(crate) fn id(key: &[u8]) -> String {
+    sha256(&[key])[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The devices this one trusts, by public key.
+pub struct PeerStore {
+    storage: Arc<dyn Storage>,
+    name: &'static str,
+    peers: Mutex<Vec<Peer>>,
+    changed: watch::Sender<()>,
+}
+
+impl PeerStore {
+    /// The computers this device may open.
+    pub fn hosts(storage: Arc<dyn Storage>) -> Result<Self, Error> {
+        Self::open(storage, "hosts")
+    }
+
+    /// The devices that may open this computer.
+    pub fn devices(storage: Arc<dyn Storage>) -> Result<Self, Error> {
+        Self::open(storage, "devices")
+    }
+
+    fn open(storage: Arc<dyn Storage>, name: &'static str) -> Result<Self, Error> {
+        Ok(Self {
+            peers: Mutex::new(load(&*storage, name)?.unwrap_or_default()),
+            storage,
+            name,
+            changed: watch::Sender::new(()),
+        })
+    }
+
+    pub fn all(&self) -> Vec<Peer> {
+        self.lock().clone()
+    }
+
+    pub fn peer(&self, key: &[u8]) -> Option<Peer> {
+        self.lock().iter().find(|peer| peer.key == key).cloned()
+    }
+
+    pub fn trust(
+        &self,
+        key: &[u8],
+        name: String,
+        device_key: Option<Vec<u8>>,
+        look: Option<String>,
+    ) -> Result<Peer, Error> {
+        let added = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis() as i64);
+        let peer = Peer {
+            key: key.to_vec(),
+            name,
+            added,
+            device_key,
+            look,
+            from_account: false,
+        };
+        self.update(|peers| {
+            peers.retain(|known| known.key != key);
+            peers.push(peer.clone());
+        })?;
+        Ok(peer)
+    }
+
+    pub(crate) fn learn(&self, device_key: Option<Vec<u8>>, key: &[u8]) -> Result<(), Error> {
+        if device_key.is_none()
+            || self
+                .peer(key)
+                .is_none_or(|known| known.device_key == device_key)
+        {
+            return Ok(());
+        }
+        self.update(|peers| {
+            for peer in peers.iter_mut().filter(|peer| peer.key == key) {
+                peer.device_key.clone_from(&device_key);
+            }
+        })
+    }
+
+    /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
+    pub(crate) fn match_account(&self, mut listed: Vec<Peer>) -> Result<(), Error> {
+        self.update(|peers| {
+            for new in &mut listed {
+                if let Some(old) = peers.iter().find(|old| old.key == new.key) {
+                    new.added = old.added;
+                }
+            }
+            peers.retain(|peer| !peer.from_account && listed.iter().all(|new| new.key != peer.key));
+            peers.append(&mut listed);
+        })
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// Resolves once this device isn't trusted any more.
+    pub(crate) async fn removal(&self, key: &[u8]) {
+        let mut changes = self.changes();
+        while self.peer(key).is_some() && changes.changed().await.is_ok() {}
+    }
+
+    pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
+        self.update(|peers| peers.retain(|peer| peer.key != key))
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Vec<Peer>)) -> Result<(), Error> {
+        let mut peers = self.lock();
+        let mut next = peers.clone();
+        change(&mut next);
+        if next == *peers {
+            return Ok(());
+        }
+        let saved = save(&*self.storage, self.name, &next);
+        match saved {
+            Ok(()) => *peers = next,
+            // The disk may be full. Whoever was removed is out for as long as the app runs, and nothing else changes.
+            Err(_) => peers.retain(|old| next.iter().any(|new| new.key == old.key)),
+        }
+        drop(peers);
+        self.changed.send_replace(());
+        saved
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Peer>> {
+        self.peers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(crate) fn load<T: serde::de::DeserializeOwned>(
+    storage: &dyn Storage,
+    name: &str,
+) -> Result<Option<T>, Error> {
+    let Some(bytes) = storage.load(name.into())? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| Error::Platform {
+            why: format!("{name} can't be read: {error}"),
+        })
+}
+
+pub(crate) fn save(storage: &dyn Storage, name: &str, value: &impl Serialize) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(value).map_err(|error| Error::Platform {
+        why: error.to_string(),
+    })?;
+    Ok(storage.save(name.into(), bytes)?)
+}
+
+/// Names come from the other side: keep them short and free of control characters. Same rule as `asDeviceName` in Swift.
+pub(crate) fn device_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| !is_invisible(*c))
+        .take(48)
+        .collect();
+    let clean = clean.trim_matches(|c| {
+        matches!(
+            c,
+            ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        )
+    });
+    if clean.is_empty() {
+        "Unnamed device".into()
+    } else {
+        clean.into()
+    }
+}
+
+/// Unicode's control and format characters (Cc and Cf), which include everything that changes text direction.
+fn is_invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{AD}' | '\u{600}'..='\u{605}' | '\u{61C}' | '\u{6DD}' | '\u{70F}' | '\u{890}'..='\u{891}' | '\u{8E2}'
+            | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}' | '\u{13430}'..='\u{1343F}' | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}' | '\u{E0001}' | '\u{E0020}'..='\u{E007F}')
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Disk {
+        is_full: AtomicBool,
+    }
+
+    impl Storage for Disk {
+        fn load(&self, _: String) -> Result<Option<Vec<u8>>, PlatformError> {
+            Ok(None)
+        }
+        fn save(&self, _: String, _: Vec<u8>) -> Result<(), PlatformError> {
+            match self.is_full.load(Ordering::SeqCst) {
+                true => Err(PlatformError::Failed { why: "full".into() }),
+                false => Ok(()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_counts_even_when_it_cant_be_saved() {
+        let disk = Arc::new(Disk::default());
+        let store = PeerStore::devices(disk.clone()).unwrap();
+        let listed = |key: u8, name: &str| Peer {
+            key: vec![key],
+            name: name.into(),
+            added: 0,
+            device_key: None,
+            look: None,
+            from_account: true,
+        };
+        store
+            .match_account(vec![listed(1, "Stolen"), listed(2, "Mine")])
+            .unwrap();
+        store.trust(&[3], "By hand".into(), None, None).unwrap();
+        disk.is_full.store(true, Ordering::SeqCst);
+        let gone = store.removal(&[1]);
+        assert!(
+            store
+                .match_account(vec![listed(2, "Mine"), listed(4, "New")])
+                .is_err()
+        );
+        gone.await;
+        let keys = || {
+            store
+                .all()
+                .into_iter()
+                .map(|peer| peer.key[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(), [2, 3]);
+        assert!(store.remove(&[3]).is_err());
+        assert_eq!(keys(), [2]);
+    }
+
+    #[test]
+    fn names_from_strangers_are_cleaned_up() {
+        assert_eq!(device_name(" Studio\u{202E} Mac\n "), "Studio Mac");
+        assert_eq!(device_name("\u{200B}\t "), "Unnamed device");
+        assert_eq!(device_name(&"é".repeat(100)), "é".repeat(48));
+    }
+
+    #[test]
+    fn ids_match_what_hosts_advertise() {
+        // `printf abc | shasum -a 256`, first 16 bytes.
+        let peer = Peer {
+            key: b"abc".to_vec(),
+            name: String::new(),
+            added: 0,
+            device_key: None,
+            look: None,
+            from_account: false,
+        };
+        assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");
+    }
+}

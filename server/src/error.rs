@@ -1,0 +1,53 @@
+use axum::{
+    http::{StatusCode, header::CONTENT_TYPE},
+    response::{IntoResponse, Response},
+};
+
+/// What a request gets instead of an answer: `{"error": "<code>"}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fail(pub StatusCode, pub &'static str);
+
+pub type Result<T, E = Fail> = std::result::Result<T, E>;
+
+impl Fail {
+    /// The token is missing, unknown or expired.
+    pub const TOKEN: Fail = Fail(StatusCode::UNAUTHORIZED, "token");
+    /// Signing in or asking for a token failed. It doesn't say why, so it can't be used to look up devices.
+    pub const SIGN_IN: Fail = Fail(StatusCode::UNAUTHORIZED, "signIn");
+    /// A challenge that is expired, used, or from before a restart. Never 401, which would sign the device out.
+    pub const NONCE: Fail = Fail(StatusCode::BAD_REQUEST, "nonce");
+    pub const MALFORMED: Fail = Fail(StatusCode::BAD_REQUEST, "malformed");
+    pub const NOT_ON_LIST: Fail = Fail(StatusCode::FORBIDDEN, "notOnList");
+    pub const STALE: Fail = Fail(StatusCode::CONFLICT, "stale");
+    pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
+    pub const FULL: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "full");
+    pub const BROKEN: Fail = Fail(StatusCode::INTERNAL_SERVER_ERROR, "server");
+
+    pub const fn bad(code: &'static str) -> Fail {
+        Fail(StatusCode::BAD_REQUEST, code)
+    }
+    pub const fn missing(code: &'static str) -> Fail {
+        Fail(StatusCode::NOT_FOUND, code)
+    }
+    pub const fn conflict(code: &'static str) -> Fail {
+        Fail(StatusCode::CONFLICT, code)
+    }
+}
+
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        (
+            self.0,
+            [(CONTENT_TYPE, "application/json")],
+            format!(r#"{{"error":"{}"}}"#, self.1),
+        )
+            .into_response()
+    }
+}
+
+impl From<rusqlite::Error> for Fail {
+    fn from(error: rusqlite::Error) -> Fail {
+        tracing::error!(%error, "database");
+        Fail::BROKEN
+    }
+}

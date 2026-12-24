@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>RemoteDesk</string>
+	<string>Tiptop Remote</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -17,16 +17,29 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_remotedesk._tcp</string>
+		<string>_tiptop._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>RemoteDesk finds and connects to your other devices on this network.</string>
+	<string>Tiptop Remote finds and connects to your other devices on this network.</string>
+	<key>TiptopAppleSignIn</key>
+	<string>$(TIPTOP_APPLE_SIGN_IN)</string>
+	<key>TiptopGoogleClient</key>
+	<string>$(TIPTOP_GOOGLE_CLIENT)</string>
+	<key>TiptopServer</key>
+	<string>$(TIPTOP_SERVER)</string>
+	<key>TiptopTestSignIn</key>
+	<string>$(TIPTOP_TEST_SIGN_IN)</string>
 </dict>
 </plist>

@@ -1,0 +1,95 @@
+[package]
+name = "tiptop-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = ["uniffi"]
+# The Kotlin and C# bindings in src/bindings.rs.
+uniffi = ["dep:uniffi"]
+# Only for generate-kotlin.sh.
+bindgen = ["uniffi", "uniffi/cli"]
+# Pretend computers for the Windows app, to look at its screens. Never in a release.
+demo = []
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[[example]]
+name = "member"
+required-features = ["uniffi"]
+
+[dependencies]
+async-trait = "0.1"
+# Does the TLS for rustls. It needs a C compiler; with this feature Windows doesn't need NASM as well.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64 = "0.23"
+bytes = "1"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["bytes", "zeroize"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+hkdf = "0.13"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
+pbkdf2 = { version = "0.13", features = ["sha2"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+# Without float_roundtrip the date in a PIN record would come back slightly different from the one Swift sent.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+socket2 = "0.6"
+thiserror = "2"
+tiptop-account = { path = "../account" }
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tower-service = "0.3"
+# Exactly this one: the C# generator works with no other. See generate-csharp.sh.
+uniffi = { version = "=0.32.2", optional = true }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = "1.9"
+
+# Only what C# does badly: keys, video, the screen, the keyboard. See src/windows.
+[target.'cfg(windows)'.dependencies]
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+image-webp = "0.2"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_NetworkManagement_Dns",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+rusqlite = "0.44"
+tiptop-server = { path = "../../server" }
+tokio = { version = "1", features = ["io-std", "test-util"] }
+
+[lints]
+workspace = true

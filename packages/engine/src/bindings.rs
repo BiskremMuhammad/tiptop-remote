@@ -1,0 +1,485 @@
+//! The small interface apps in other languages see, through UniFFI. Everything it does lives in the rest of the crate.
+//!
+//! The simple types and the traits the app implements (`SigningKey`, `Storage`, `ViewerPrompts`, `SessionEvents`) are
+//! exported where they are defined. A C interface would be a second module like this one.
+//!
+//! `generate-kotlin.sh` writes the Kotlin side. In short:
+//!
+//! ```kotlin
+//! val tiptop = Tiptop("Pixel", viewerKey, deviceKey, storage)
+//! val session = tiptop.openHost(host.key, address, PORT, prompts, events) // suspends; cancelling it cancels the opening
+//!
+//! // On the decoder's own thread:
+//! while (true) {
+//!     val picture = session.nextPicture() ?: break
+//!     picture.format?.let { decoder.configure(it) }        // csd-0, width, height
+//!     val index = codec.dequeueInputBuffer(-1)
+//!     codec.getInputBuffer(index)!!.put(session.readPicture()!!)
+//!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
+//! }
+//! ```
+//!
+//! The owner's account, so that devices find each other without pairing:
+//!
+//! ```kotlin
+//! val account = tiptop.account("https://api.example.com", DevicePlatform.ANDROID, null, events) // events.changed(): read account.state()
+//! account.start()                                     // pause() and resume() with the app
+//! account.signIn("google", tokens)                    // tokens.ask(nonce) gets an ID token from Google
+//! // state().phase is now Active on the first device. On any other it is Waiting: show its code next to the other device's, then
+//! account.codesMatch()  // suspends, and asks for the biometric
+//! // On a device that is on the account, state().request appears. Then
+//! account.look(request.id)                            // state().request gets a name and a code
+//! account.approve()                                   // after the person compared the codes
+//! ```
+
+use std::sync::{
+    Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+
+use tokio::runtime::{Builder, Handle, Runtime};
+
+use crate::{
+    AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, HostPlatform,
+    HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, RelayStream,
+    SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    message::{Button, Key, Scroll},
+    reach,
+};
+
+/// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
+static RUNTIME: LazyLock<Result<Runtime, String>> = LazyLock::new(|| {
+    Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("tiptop")
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+});
+
+pub(crate) fn runtime() -> Result<&'static Handle, Error> {
+    RUNTIME
+        .as_ref()
+        .map(Runtime::handle)
+        .map_err(|why| Error::Platform { why: why.clone() })
+}
+
+/// Runs work on the runtime from whichever thread the app waits on. If the app stops waiting, the work is cancelled.
+async fn run<T: Send + 'static>(
+    work: impl Future<Output = Result<T, Error>> + Send + 'static,
+) -> Result<T, Error> {
+    struct CancelOnDrop(tokio::task::AbortHandle);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = runtime()?.spawn(work);
+    let _cancel = CancelOnDrop(task.abort_handle());
+    task.await.unwrap_or_else(|error| {
+        Err(Error::Platform {
+            why: error.to_string(),
+        })
+    })
+}
+
+/// Work that waits for the person or the disk, away from the threads the network needs.
+#[cfg(windows)]
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    run(async move {
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|error| Error::Platform {
+                why: error.to_string(),
+            })?
+    })
+    .await
+}
+
+/// This device. Make one and keep it.
+#[derive(uniffi::Object)]
+pub struct Tiptop {
+    pub(crate) name: String,
+    key: Arc<dyn SigningKey>,
+    pub(crate) device_key: Arc<dyn SigningKey>,
+    storage: Arc<dyn Storage>,
+    hosts: Arc<PeerStore>,
+    devices: Arc<PeerStore>,
+    pin: Arc<PinStore>,
+    codecs: Mutex<Vec<String>>,
+    link: Arc<Link>,
+}
+
+/// Between the account and whatever lets others open this device. Either may come first.
+#[derive(Default)]
+struct Link {
+    /// The one the app holds.
+    account: Mutex<Weak<AccountService>>,
+    is_hosting: AtomicBool,
+    door: Mutex<Option<Arc<Door>>>,
+}
+
+/// Gets devices that come through the relay.
+type Door = dyn Fn(RelayStream) + Send + Sync;
+
+impl Link {
+    fn account(&self) -> MutexGuard<'_, Weak<AccountService>> {
+        self.account.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_hosting(&self, on: bool) {
+        let account = self.account();
+        self.is_hosting.store(on, Ordering::SeqCst);
+        if let Some(account) = account.upgrade() {
+            account.set_hosting(on);
+        }
+    }
+
+    fn door(&self) -> MutexGuard<'_, Option<Arc<Door>>> {
+        self.door.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Tells the account before the system.
+struct Linked(Arc<Link>, Arc<dyn HostPlatform>);
+
+#[async_trait::async_trait]
+impl HostPlatform for Linked {
+    fn changed(&self) {
+        self.1.changed();
+    }
+    fn listening(&self, port: Option<u16>) {
+        self.0.set_hosting(port.is_some());
+        self.1.listening(port);
+    }
+    async fn show(&self, session: HostSession) {
+        self.1.show(session).await;
+    }
+}
+
+/// For the part that lets others open this device. It is in Rust too, because every system does it in its own way.
+impl Tiptop {
+    /// Everything about it except [`HostPlatform`]. The account knows when it is on, and calls through the relay arrive there.
+    pub fn hosting(
+        &self,
+        look: Option<String>,
+        platform: Arc<dyn HostPlatform>,
+    ) -> Result<Hosting, Error> {
+        let _runtime = runtime()?.enter();
+        let hosting = Hosting::new(HostSetup {
+            key: self.device_key.clone(),
+            name: self.name.clone(),
+            look,
+            devices: self.devices.clone(),
+            pin: self.pin.clone(),
+            platform: Arc::new(Linked(self.link.clone(), platform)),
+        });
+        self.on_call(hosting.door("relay"));
+        Ok(hosting)
+    }
+
+    /// Without `hosting`: another of the owner's devices is at the door, through the relay. The last call counts.
+    pub fn on_call(&self, door: impl Fn(RelayStream) + Send + Sync + 'static) {
+        *self.link.door() = Some(Arc::new(door));
+    }
+
+    /// Without `hosting`: tells the account whether this device can be opened, also an account that comes later.
+    pub fn set_hosting(&self, on: bool) {
+        self.link.set_hosting(on);
+    }
+}
+
+#[uniffi::export]
+impl Tiptop {
+    /// `key` must need a person for every signature. `device_key` signs unattended. Reads the storage, and fails if that fails.
+    #[uniffi::constructor]
+    pub fn new(
+        name: String,
+        key: Arc<dyn SigningKey>,
+        device_key: Arc<dyn SigningKey>,
+        storage: Arc<dyn Storage>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            name,
+            key,
+            device_key,
+            hosts: Arc::new(PeerStore::hosts(storage.clone())?),
+            devices: Arc::new(PeerStore::devices(storage.clone())?),
+            pin: Arc::new(PinStore::open(storage.clone())?),
+            codecs: Mutex::new(vec![HEVC.into(), H264.into()]),
+            link: Arc::default(),
+            storage,
+        })
+    }
+
+    /// The owner's account. Make one, keep it, and call `start` when the app is ready. `server`: such as
+    /// `https://api.example.com`; plain HTTP only works on this network. `look`: such as `laptop-pro`, to draw this device.
+    /// The owner's other computers then show up in `hosts` by themselves.
+    pub fn account(
+        &self,
+        server: String,
+        platform: DevicePlatform,
+        look: Option<String>,
+        events: Arc<dyn AccountEvents>,
+    ) -> Result<Arc<AccountService>, Error> {
+        let _runtime = runtime()?.enter();
+        let link = self.link.clone();
+        let account = Arc::new(AccountService::new(AccountSetup {
+            server,
+            name: self.name.clone(),
+            platform,
+            look,
+            key: self.key.clone(),
+            device_key: self.device_key.clone(),
+            storage: self.storage.clone(),
+            hosts: self.hosts.clone(),
+            devices: self.devices.clone(),
+            events,
+            called: Arc::new(move |stream| {
+                let door = link.door().clone();
+                if let Some(open) = door {
+                    open(stream);
+                }
+            }),
+        })?);
+        let mut current = self.link.account();
+        account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
+        *current = Arc::downgrade(&account);
+        Ok(account)
+    }
+
+    /// What this device can show, best first: `hevc`, `h264` or both, which is what it starts with. Every computer can make
+    /// `h264`, so it always belongs on the list. Counts for sessions opened afterwards.
+    pub fn set_codecs(&self, codecs: Vec<String>) {
+        *self.codecs.lock().unwrap_or_else(PoisonError::into_inner) = codecs;
+    }
+
+    /// The computers this device may open: paired by hand, or on the account.
+    pub fn hosts(&self) -> Vec<Peer> {
+        self.hosts.all()
+    }
+
+    pub fn forget(&self, host: Vec<u8>) -> Result<(), Error> {
+        self.hosts.remove(&host)
+    }
+
+    pub fn has_pin(&self) -> bool {
+        self.pin.is_set()
+    }
+
+    /// Sets the owner's one PIN. It reaches each computer the next time that one is opened with the biometric.
+    /// Ask for the biometric before calling this.
+    pub async fn set_pin(&self, pin: String) -> Result<(), Error> {
+        let store = self.pin.clone();
+        run(async move {
+            tokio::task::spawn_blocking(move || store.set(&pin))
+                .await
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })?
+        })
+        .await
+    }
+
+    /// Opens one of `hosts`. `address`: where it was found on this network, if it was: its advertisement carries `Peer.id`.
+    /// Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
+    pub async fn open_host(
+        &self,
+        host: Vec<u8>,
+        address: Option<String>,
+        port: u16,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let peer = self.hosts.peer(&host).ok_or(Error::HostChanged)?;
+        let account = self.link.account().upgrade();
+        let way = async move {
+            let id = peer.id();
+            let relay = account.as_deref().map(|account| (account, id.as_str()));
+            reach(address.as_deref().map(|address| (address, port)), relay).await
+        };
+        self.start(way, Some(host), prompts, events).await
+    }
+
+    /// Opens a computer by its address, or pairs with a new one. `expected`: the stored key whenever the person picked a
+    /// computer they already paired, so that nothing else can answer in its place.
+    pub async fn open(
+        &self,
+        address: String,
+        port: u16,
+        expected: Option<Vec<u8>>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let way = async move { reach(Some((&address, port)), None).await };
+        self.start(way, expected, prompts, events).await
+    }
+}
+
+impl Tiptop {
+    async fn start(
+        &self,
+        way: impl Future<Output = Result<Box<dyn Stream>, Error>> + Send + 'static,
+        expected: Option<Vec<u8>>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Session, Error> {
+        let authenticator = ViewerAuthenticator {
+            key: self.key.clone(),
+            device_key: self.device_key.clone(),
+            name: self.name.clone(),
+            hosts: self.hosts.clone(),
+            pin: self.pin.clone(),
+            prompts,
+            timeout: OPEN_TIMEOUT,
+        };
+        let codecs = self.codecs.lock();
+        let codecs = codecs.unwrap_or_else(PoisonError::into_inner).clone();
+        run(async move {
+            let opened = authenticator
+                .authenticate(way.await?, expected.as_deref())
+                .await?;
+            Ok(Session {
+                inner: ViewerSession::showing(opened, codecs, events),
+                current: Mutex::default(),
+            })
+        })
+        .await
+    }
+}
+
+/// What a decoder needs to know before the picture itself.
+#[derive(uniffi::Record)]
+pub struct PictureInfo {
+    /// Bytes `read_picture` will return.
+    pub size: u32,
+    pub is_keyframe: bool,
+    /// Set when the decoder must be set up: on the first picture, when the size changes, and after `restart_video`.
+    pub format: Option<PictureFormat>,
+}
+
+/// With start codes (Annex B).
+#[derive(uniffi::Record)]
+pub struct PictureFormat {
+    /// `hevc` or `h264`.
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    /// VPS, SPS and PPS for `hevc`, which is Android's `csd-0`. SPS and PPS for `h264`, which Android also takes in one piece.
+    pub parameter_sets: Vec<u8>,
+}
+
+/// One open computer. Letting go of it closes the connection; opening again asks again.
+#[derive(uniffi::Object)]
+pub struct Session {
+    inner: ViewerSession,
+    /// Announced by `next_picture`, not yet read.
+    current: Mutex<Option<Picture>>,
+}
+
+#[uniffi::export]
+impl Session {
+    pub fn host(&self) -> Peer {
+        self.inner.host.clone()
+    }
+
+    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`.
+    pub fn problem(&self) -> Option<Error> {
+        self.inner.problem()
+    }
+
+    /// Waits for the next picture and blocks the thread meanwhile, so call it on the decoder's own thread, once the decoder
+    /// has room. Skipping `read_picture` skips that picture. `None`: the session is over.
+    pub fn next_picture(&self) -> Option<PictureInfo> {
+        let picture = runtime().ok()?.block_on(self.inner.next_picture())?;
+        let info = PictureInfo {
+            size: picture.data.len() as u32,
+            is_keyframe: picture.is_keyframe,
+            format: picture.config.as_ref().map(|config| PictureFormat {
+                codec: config.codec.clone(),
+                width: config.width,
+                height: config.height,
+                parameter_sets: config.annex_b(),
+            }),
+        };
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(picture);
+        Some(info)
+    }
+
+    /// The picture `next_picture` announced, with start codes. `None` if it was read already. If it can't be decoded, call
+    /// `restart_video`, because the ones after it can't be either.
+    pub fn read_picture(&self) -> Option<Vec<u8>> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        current.take().map(|picture| picture.data.into())
+    }
+
+    /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.
+    pub fn restart_video(&self) {
+        self.inner.restart_video();
+    }
+
+    /// This device can't show HEVC after all. If the other computer knows H.264, that comes next, with its `format`.
+    pub fn show_only_h264(&self) {
+        self.inner.show_only_h264();
+    }
+
+    /// Moves the pointer. Positions are fractions of the picture, from the top left.
+    pub fn pointer(&self, x: f64, y: f64) {
+        self.inner.pointer(x, y);
+    }
+
+    /// `button`: 0 left, 1 right, 2 middle. `clicks`: 2 for a double click.
+    /// `modifiers`: the sum of 1 shift, 2 control, 4 alt, 8 command or Windows, 16 caps lock, 32 fn.
+    pub fn button(&self, x: f64, y: f64, button: u8, down: bool, clicks: u32, modifiers: u8) {
+        self.inner.button(Button {
+            x,
+            y,
+            button,
+            down,
+            clicks,
+            modifiers,
+        });
+    }
+
+    /// `precise`: in pixels, as from a finger. Otherwise in lines, as from a wheel.
+    pub fn scroll(&self, dx: f64, dy: f64, precise: bool, modifiers: u8) {
+        self.inner.scroll(Scroll {
+            dx,
+            dy,
+            precise,
+            modifiers,
+        });
+    }
+
+    /// `usage`: USB HID keyboard page.
+    pub fn key(&self, usage: u16, down: bool, is_repeat: bool, modifiers: u8) {
+        self.inner.key(Key {
+            usage,
+            down,
+            is_repeat,
+            modifiers,
+        });
+    }
+
+    /// What an on-screen keyboard typed, in any language. Return, Tab, the space bar and shortcuts go through `key`.
+    pub fn type_text(&self, text: String) {
+        self.inner.type_text(&text);
+    }
+
+    /// Lets go of every key and button. Call it when the app loses focus.
+    pub fn release_all(&self) {
+        self.inner.release_all();
+    }
+
+    /// Never call it for text marked as sensitive. `false` if it is empty or too long to send.
+    pub fn send_clipboard(&self, text: String) -> bool {
+        self.inner.send_clipboard(text)
+    }
+
+    /// Ends it at once. `next_picture` then returns `None`, and `ended` is not called.
+    pub fn leave(&self) {
+        self.inner.leave();
+    }
+}

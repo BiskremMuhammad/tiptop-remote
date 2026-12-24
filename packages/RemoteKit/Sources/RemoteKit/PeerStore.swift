@@ -5,6 +5,16 @@ public struct Peer: Codable, Sendable, Identifiable, Equatable {
     public var key: Data
     public var name: String
     public var added: Date
+    /// Signs this device's PIN requests. Learned when it paired or last opened with the biometric.
+    public var deviceKey: Data?
+    /// What it says it looks like, such as "laptop-pro". Only for drawing it.
+    public var look: String?
+    /// Set when the account's device list vouches for it, instead of a pairing code.
+    public var fromAccount: Bool?
+    public init(key: Data, name: String, added: Date = .now, deviceKey: Data? = nil, look: String? = nil) {
+        self.key = key; self.name = name; self.added = added; self.deviceKey = deviceKey; self.look = look
+    }
+
     /// Short public name for a key, advertised on the local network. Never proof of anything.
     public var id: String { Peer.id(of: key) }
 
@@ -27,20 +37,41 @@ public final class PeerStore: @unchecked Sendable {
     public var all: [Peer] { lock.withLock { peers } }
     public func peer(withKey key: Data) -> Peer? { all.first { $0.key == key } }
 
-    public func trust(key: Data, name: String) throws -> Peer {
-        let peer = Peer(key: key, name: name, added: .now)
+    public func trust(key: Data, name: String, deviceKey: Data? = nil, look: String? = nil) throws -> Peer {
+        let peer = Peer(key: key, name: name, added: .now, deviceKey: deviceKey, look: look)
         try update { $0.removeAll { $0.key == key }; $0.append(peer) }
         return peer
+    }
+
+    func learn(deviceKey: Data?, for key: Data) throws {
+        guard let deviceKey, peer(withKey: key)?.deviceKey != deviceKey else { return }
+        try update { peers in for i in peers.indices where peers[i].key == key { peers[i].deviceKey = deviceKey } }
+    }
+
+    /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
+    public func matchAccount(_ peers: [Peer]) throws {
+        let keys = Set(peers.map(\.key))
+        let next = all.filter { $0.fromAccount != true && !keys.contains($0.key) } + peers.map { new in
+            var peer = new
+            peer.fromAccount = true
+            if let old = self.peer(withKey: new.key) { peer.added = old.added }
+            return peer
+        }
+        if next != all { try update { $0 = next } }
     }
 
     public func remove(key: Data) throws { try update { $0.removeAll { $0.key == key } } }
 
     private func update(_ change: (inout [Peer]) -> Void) throws {
         try lock.withLock {
-            var next = peers
-            change(&next)
-            try JSONEncoder().encode(next).writePrivately(to: file)
-            peers = next
+            let before = peers
+            change(&peers)
+            do { try JSONEncoder().encode(peers).writePrivately(to: file) } catch {
+                // The disk may be full. What was removed stays removed for as long as the app runs; nothing else changes.
+                let kept = Set(peers.map(\.key))
+                peers = before.filter { kept.contains($0.key) }
+                throw error
+            }
         }
     }
 }

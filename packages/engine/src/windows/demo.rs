@@ -1,0 +1,325 @@
+//! Three computers that don't exist, for looking at every screen of the app on one PC, and for its tests.
+
+use std::{
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+
+use p256::ecdsa::{Signature, SigningKey as Secret, signature::Signer};
+use tokio::net::TcpListener;
+use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
+
+use super::{
+    AskingKey, Told, capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media,
+};
+use crate::{
+    Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer,
+    PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
+    bindings::{Tiptop, runtime},
+    message::{Button, Key, Pointer, Scroll, modifier},
+    peers::Storage,
+    session::HostInput,
+};
+
+pub struct Demo(Vec<Nearby>);
+
+/// Whom the pretend computers trust, and this PC's key there.
+static TRUSTED: OnceLock<(Arc<PeerStore>, Vec<u8>)> = OnceLock::new();
+
+impl Demo {
+    pub fn nearby(&self) -> Vec<Nearby> {
+        self.0.clone()
+    }
+
+    pub fn start(uses_pin: bool, told: Told) -> Result<(Arc<Tiptop>, Self), Error> {
+        let (me, mine) = (SoftKey::new(!uses_pin)?, SoftKey::new(true)?);
+        let storage = Arc::new(Memory::default());
+        PinStore::open(storage.clone())?.set("246810")?;
+        let same_pin = Arc::new(Memory::default());
+        if let Some(record) = storage.load("pin".into())? {
+            same_pin.save("pin".into(), record)?;
+        }
+        let trusted = Arc::new(PeerStore::devices(Arc::new(Memory::default()))?);
+        trusted.trust(
+            &me.public_key()?,
+            "This PC".into(),
+            Some(mine.public_key()?),
+            None,
+        )?;
+        let _ = TRUSTED.set((trusted.clone(), me.public_key()?));
+        let known = PeerStore::hosts(storage.clone())?;
+
+        let runtime = runtime()?;
+        let mut nearby = Vec::new();
+        for (name, look, is_paired) in [
+            ("MacBook Air", "laptop-slim", true),
+            ("Studio Mac", "desktop-studio", true),
+            ("Tower PC", "tower-classic", false),
+        ] {
+            let key = SoftKey::new(true)?;
+            let public = key.public_key()?;
+            if is_paired {
+                known.trust(&public, name.into(), None, Some(look.into()))?;
+            }
+            let authenticator = Arc::new(HostAuthenticator {
+                key,
+                name: name.into(),
+                look: Some(look.into()),
+                devices: trusted.clone(),
+                pin: Arc::new(PinStore::open(same_pin.clone())?),
+                prompts: Arc::new(AlwaysYes),
+                timeout: OPEN_TIMEOUT,
+            });
+            let listener = runtime
+                .block_on(TcpListener::bind(("127.0.0.1", 0)))
+                .map_err(|error| super::failed("The demo can't listen", error))?;
+            nearby.push(Nearby {
+                id: crate::peers::id(&public),
+                name: name.into(),
+                look: Some(look.into()),
+                address: "127.0.0.1".into(),
+                port: listener.local_addr().map_or(0, |address| address.port()),
+            });
+            runtime.spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let authenticator = authenticator.clone();
+                    tokio::spawn(async move {
+                        if let Ok(opened) = authenticator.authenticate(stream).await {
+                            let _ = show_bands(opened).await;
+                        }
+                    });
+                }
+            });
+        }
+        let me = Arc::new(AskingKey { key: me, told });
+        let tiptop = Tiptop::new("This PC".into(), me, mine, storage)?;
+        Ok((Arc::new(tiptop), Self(nearby)))
+    }
+}
+
+/// Slow warm bands, enough to see that the picture is alive.
+async fn show_bands(opened: Opened) -> windows::core::Result<()> {
+    const SIZE: (u32, u32) = (1600, 1000);
+    start_media()?;
+    let session = HostSession::new(opened);
+    let gpu = Arc::new(Gpu::new(None)?);
+    let encoder = ScreenEncoder::new(gpu.clone(), "h264");
+    let Ok(video) = VideoSender::start(encoder, session.sender()) else {
+        return Ok(());
+    };
+    let video = Arc::new(video);
+    let weak = Arc::downgrade(&video);
+    let painter = std::thread::spawn(move || -> windows::core::Result<()> {
+        let pool = Arc::default();
+        let screen = gpu.texture(SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+        let mut time = 0.0f32;
+        while let Some(video) = weak.upgrade() {
+            let pixels: Vec<u32> = (0..SIZE.1)
+                .flat_map(|y| {
+                    let wave = 0.5 + 0.5 * (y as f32 / 160.0 + time).sin();
+                    let part = |base: f32, more: f32| (base + more * wave) as u32;
+                    let colour = part(40.0, 130.0) << 16 | part(24.0, 70.0) << 8 | part(18.0, 40.0);
+                    std::iter::repeat_n(colour | 0xFF00_0000, SIZE.0 as usize)
+                })
+                .collect();
+            unsafe {
+                gpu.context.UpdateSubresource(
+                    &screen,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    SIZE.0 * 4,
+                    0,
+                )
+            };
+            video.submit(copy(&gpu, &screen, &pool)?);
+            time += 0.04;
+            std::thread::sleep(Duration::from_millis(33));
+        }
+        Ok(())
+    });
+    session.run(&video, &mut Listening).await;
+    drop(video);
+    let _ = tokio::task::spawn_blocking(move || painter.join()).await;
+    Ok(())
+}
+
+/// What the pretend computers were told to do.
+static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn heard() -> std::sync::MutexGuard<'static, Vec<String>> {
+    HEARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Listening;
+
+impl HostInput for Listening {
+    fn pointer(&mut self, _: Pointer) {}
+    fn button(&mut self, button: Button) {
+        let (number, way, clicks) = (button.button, way(button.down), button.clicks);
+        heard().push(format!(
+            "button {number} {way} x{clicks} held {}",
+            button.modifiers
+        ));
+    }
+    fn scroll(&mut self, scroll: Scroll) {
+        heard().push(format!(
+            "scroll {} {} held {}",
+            scroll.dx, scroll.dy, scroll.modifiers
+        ));
+    }
+    fn key(&mut self, key: Key) {
+        heard().push(format!(
+            "key {:02X} {} held {}",
+            key.usage,
+            way(key.down),
+            key.modifiers
+        ));
+    }
+    fn text(&mut self, text: String) {
+        heard().push(format!("text {text}"));
+    }
+    fn release_all(&mut self) {}
+    fn clipboard(&mut self, _: String) {}
+}
+
+fn way(down: bool) -> &'static str {
+    if down { "down" } else { "up" }
+}
+
+/// What the open pretend computer heard since the last call, except where the mouse went.
+#[uniffi::export]
+pub fn demo_heard() -> Vec<String> {
+    std::mem::take(&mut heard())
+}
+
+/// The pretend computers no longer know this PC, as if someone removed it there.
+#[uniffi::export]
+pub fn demo_forget() -> Result<(), Error> {
+    TRUSTED
+        .get()
+        .map_or(Ok(()), |(trusted, me)| trusted.remove(me))
+}
+
+/// Really presses keys on this PC, as if someone sat here: Alt+Tab, the Windows key, a Control-click at this place on the screen
+/// and one notch of the wheel. Blocks for half a second.
+#[uniffi::export]
+pub fn demo_press(x: f64, y: f64) {
+    let mut hands = super::input::Injector::new(|_| {});
+    let key = |usage, down, modifiers| Key {
+        usage,
+        down,
+        is_repeat: false,
+        modifiers,
+    };
+    let click = |down| Button {
+        x,
+        y,
+        button: 0,
+        down,
+        clicks: 1,
+        modifiers: modifier::CONTROL,
+    };
+    let mut act = |act: &dyn Fn(&mut super::input::Injector)| {
+        act(&mut hands);
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    act(&|hands| hands.key(key(0xE2, true, modifier::OPTION)));
+    act(&|hands| hands.key(key(0x2B, true, modifier::OPTION)));
+    act(&|hands| hands.key(key(0x2B, false, modifier::OPTION)));
+    act(&|hands| hands.key(key(0xE2, false, 0)));
+    act(&|hands| hands.key(key(0xE3, true, modifier::COMMAND)));
+    act(&|hands| hands.key(key(0xE3, false, 0)));
+    act(&|hands| hands.pointer(Pointer { x, y }));
+    act(&|hands| hands.key(key(0xE0, true, modifier::CONTROL)));
+    act(&|hands| hands.button(click(true)));
+    act(&|hands| hands.button(click(false)));
+    act(&|hands| hands.key(key(0xE0, false, 0)));
+    act(&|hands| {
+        hands.scroll(Scroll {
+            dx: 0.0,
+            dy: -3.0,
+            precise: false,
+            modifiers: 0,
+        })
+    });
+}
+
+struct AlwaysYes;
+
+#[async_trait::async_trait]
+impl HostPrompts for AlwaysYes {
+    async fn approve(&self, _: String, _: String) -> Result<PairingAnswer, PlatformError> {
+        Ok(PairingAnswer::Allow)
+    }
+}
+
+pub struct SoftKey {
+    key: Secret,
+    says_yes: bool,
+}
+
+impl SoftKey {
+    pub fn new(says_yes: bool) -> Result<Arc<Self>, Error> {
+        loop {
+            let mut bytes = [0; 32];
+            getrandom::fill(&mut bytes)
+                .map_err(|error| super::failed("No random numbers", error))?;
+            if let Ok(key) = Secret::from_slice(&bytes) {
+                return Ok(Arc::new(Self { key, says_yes }));
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl SigningKey for SoftKey {
+    fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
+        Ok(self
+            .key
+            .verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .to_vec())
+    }
+
+    async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
+        // Long enough to see the Windows Hello step.
+        if reason != SignReason::Unattended {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if !self.says_yes {
+            return Err(PlatformError::Cancelled);
+        }
+        let signature: Signature = self.key.sign(&message);
+        Ok(signature.to_bytes().to_vec())
+    }
+}
+
+#[derive(Default)]
+pub struct Memory(Mutex<Vec<(String, Vec<u8>)>>);
+
+impl Storage for Memory {
+    fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
+        let files = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(files
+            .iter()
+            .find(|file| file.0 == name)
+            .map(|file| file.1.clone()))
+    }
+
+    fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
+        let mut files = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.retain(|file| file.0 != name);
+        files.push((name, bytes));
+        Ok(())
+    }
+}

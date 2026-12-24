@@ -1,0 +1,1315 @@
+//! The account client against the real server. The same scenarios as `AccountServerTests.swift`, and the ways a network fails.
+
+mod support;
+
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use support::*;
+use tiptop_account::{AccountLog, Change, Entry, Id, Platform, Record, entry_message};
+use tiptop_engine::{message::MessageType, *};
+use tiptop_server::{Config, serve};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::{oneshot, watch},
+};
+
+// MARK: A server, and what can go wrong on the way to it
+
+struct Server {
+    /// What the apps use. It leads to the real server through [`pass`].
+    url: String,
+    database: PathBuf,
+    network: Arc<Network>,
+    stop: Option<oneshot::Sender<()>>,
+}
+
+#[derive(Default)]
+struct Network {
+    /// Every connection breaks, and new ones fail.
+    is_down: watch::Sender<bool>,
+    /// Something else answers in the server's place.
+    is_misdirected: AtomicBool,
+    /// This many replies to new entries get lost after the server acted on them.
+    lose_replies: AtomicU32,
+}
+
+impl Server {
+    async fn start() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("tiptop-engine-{}-{count}.db", std::process::id());
+        let database = std::env::temp_dir().join(name);
+        let mut config = Config::new(vec!["127.0.0.1".into()], database.clone());
+        config.test_provider = true;
+        config.loose_limits = true;
+        let real = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = real.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        tokio::spawn(serve(real, config, async { drop(stopped.await) }));
+
+        let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", front.local_addr().unwrap());
+        let network = Arc::new(Network::default());
+        let own = network.clone();
+        tokio::spawn(async move {
+            while let Ok((app, _)) = front.accept().await {
+                tokio::spawn(pass(app, address, own.clone()));
+            }
+        });
+        Server {
+            url,
+            database,
+            network,
+            stop: Some(stop),
+        }
+    }
+
+    /// Changes the database behind the server's back, as a dishonest server would.
+    fn sql(&self, sql: &str) {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        database.execute_batch(sql).unwrap();
+    }
+
+    /// From now on this is the account's list.
+    fn shows(&self, log: &AccountLog) {
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        let account = log.account();
+        let mut sql = format!("BEGIN; DELETE FROM entries WHERE account = X'{account}';");
+        for (number, entry) in log.entries().iter().enumerate() {
+            sql += &format!(
+                "INSERT INTO entries VALUES (X'{account}', {number}, X'{}', X'{}', X'{}');",
+                hex(&entry.body),
+                hex(&entry.signer),
+                hex(&entry.signature),
+            );
+        }
+        self.sql(&(sql + "COMMIT;"));
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.database.display()));
+        }
+    }
+}
+
+async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
+    let mut down = network.is_down.subscribe();
+    if *down.borrow_and_update() {
+        return;
+    }
+    if network.is_misdirected.load(Ordering::SeqCst) {
+        let _ = app.read(&mut [0; 4096]).await;
+        let page = "HTTP/1.1 404 Not Found\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
+        let _ = app.write_all(page.as_bytes()).await;
+        return;
+    }
+    let mut server = TcpStream::connect(server).await.unwrap();
+    let (mut from_app, mut from_server) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    let mut is_lost = false;
+    loop {
+        tokio::select! {
+            count = app.read(&mut from_app) => {
+                let Ok(count @ 1..) = count else { return };
+                if from_app[..count].starts_with(b"POST /v1/entries") {
+                    let lose = network.lose_replies.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+                    is_lost = lose.is_ok();
+                }
+                if server.write_all(&from_app[..count]).await.is_err() { return }
+            }
+            count = server.read(&mut from_server) => {
+                let Ok(count @ 1..) = count else { return };
+                if is_lost || app.write_all(&from_server[..count]).await.is_err() { return }
+            }
+            _ = down.changed() => return,
+        }
+    }
+}
+
+// MARK: Devices
+
+/// One pretend device with everything an app has.
+struct Machine {
+    name: String,
+    platform: DevicePlatform,
+    viewer_key: Arc<SoftwareKey>,
+    device_key: Arc<SoftwareKey>,
+    storage: Arc<Memory>,
+    hosts: Arc<PeerStore>,
+    trusted: Arc<PeerStore>,
+    calls: Arc<Mutex<Vec<RelayStream>>>,
+    news: Arc<News>,
+    account: AccountService,
+}
+
+#[derive(Default)]
+struct News(AtomicUsize);
+
+impl AccountEvents for News {
+    fn changed(&self) -> Result<(), PlatformError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl Machine {
+    fn new(server: &Server, name: &str, platform: DevicePlatform) -> Self {
+        let keys = (SoftwareKey::new(), SoftwareKey::new());
+        Self::with(server, name, platform, keys, Arc::default())
+    }
+
+    fn with(
+        server: &Server,
+        name: &str,
+        platform: DevicePlatform,
+        (viewer_key, device_key): (Arc<SoftwareKey>, Arc<SoftwareKey>),
+        storage: Arc<Memory>,
+    ) -> Self {
+        let hosts = Arc::new(PeerStore::hosts(storage.clone()).unwrap());
+        let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
+        let (calls, news) = (Arc::new(Mutex::new(vec![])), Arc::new(News::default()));
+        let account = AccountService::new(AccountSetup {
+            server: server.url.clone(),
+            name: name.into(),
+            platform,
+            look: Some("laptop-pro".into()),
+            key: viewer_key.clone(),
+            device_key: device_key.clone(),
+            storage: storage.clone(),
+            hosts: hosts.clone(),
+            devices: trusted.clone(),
+            events: news.clone(),
+            called: {
+                let calls = calls.clone();
+                Arc::new(move |stream| calls.lock().unwrap().push(stream))
+            },
+        })
+        .unwrap();
+        Self {
+            name: name.into(),
+            platform,
+            viewer_key,
+            device_key,
+            storage,
+            hosts,
+            trusted,
+            calls,
+            news,
+            account,
+        }
+    }
+
+    /// The list it has verified and kept.
+    fn list(&self) -> AccountLog {
+        let saved = self.storage.0.lock().unwrap()["account"].clone();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        let account = saved["account"].as_str().unwrap().parse().unwrap();
+        let entries: Vec<Entry> = serde_json::from_value(saved["entries"].clone()).unwrap();
+        AccountLog::read(account, entries).unwrap()
+    }
+
+    fn record(&self) -> Vec<u8> {
+        let id = Id::of(&public(&self.device_key));
+        self.list().device(id).unwrap().bytes.clone()
+    }
+
+    /// Everything but its keys is gone.
+    fn wiped(self, server: &Server) -> Self {
+        let keys = (self.viewer_key.clone(), self.device_key.clone());
+        Self::with(server, &self.name, self.platform, keys, Arc::default())
+    }
+
+    /// As if the app was quit and opened again.
+    fn restarted(self, server: &Server) -> Self {
+        let keys = (self.viewer_key.clone(), self.device_key.clone());
+        let (name, platform, storage) = (self.name.clone(), self.platform, self.storage.clone());
+        drop(self);
+        Self::with(server, &name, platform, keys, storage)
+    }
+
+    fn id(&self) -> String {
+        self.peer().id()
+    }
+    /// How this machine looks in another one's `hosts`.
+    fn peer(&self) -> Peer {
+        Peer {
+            key: self.device_key.public(),
+            name: self.name.clone(),
+            added: 0,
+            device_key: None,
+            look: None,
+            from_account: true,
+        }
+    }
+    fn state(&self) -> AccountState {
+        self.account.state()
+    }
+    fn phase(&self) -> AccountPhase {
+        self.state().phase
+    }
+    fn is_out(&self) -> bool {
+        self.phase() == AccountPhase::SignedOut
+    }
+    fn sees(&self, other: &Machine) -> Option<AccountDevice> {
+        let mut devices = self.state().devices.into_iter();
+        devices.find(|device| device.id == other.id())
+    }
+    fn names(&self) -> Vec<String> {
+        let devices = self.state().devices.into_iter();
+        devices.map(|device| device.name).collect()
+    }
+    async fn sign_in(&self, person: &str) {
+        self.account
+            .sign_in("test".into(), Arc::new(Test(person.into())))
+            .await;
+    }
+}
+
+/// Signs in as anyone.
+struct Test(String);
+
+#[async_trait::async_trait]
+impl IdTokens for Test {
+    async fn ask(&self, nonce: String) -> Result<String, PlatformError> {
+        Ok(test_id_token(self.0.clone(), nonce))
+    }
+}
+
+struct Refuses(PlatformError);
+
+#[async_trait::async_trait]
+impl IdTokens for Refuses {
+    async fn ask(&self, _: String) -> Result<String, PlatformError> {
+        Err(self.0.clone())
+    }
+}
+
+/// Generous, because other builds may keep this computer busy.
+async fn until(what: &str, check: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !check() {
+        assert!(Instant::now() < end, "never happened: {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+const WAITING: AccountPhase = AccountPhase::Waiting { code: None };
+
+async fn first(server: &Server, name: &str) -> (Machine, String) {
+    let machine = Machine::new(server, name, DevicePlatform::Mac);
+    machine.sign_in("me").await;
+    let state = machine.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    let code = state.recovery_code.unwrap().join("-");
+    machine.account.recovery_code_saved();
+    until("the first device connects", || machine.state().is_connected).await;
+    (machine, code)
+}
+
+fn public(key: &SoftwareKey) -> [u8; 65] {
+    key.public().try_into().unwrap()
+}
+
+fn append(log: &mut AccountLog, change: &Change, by: &SoftwareKey) {
+    let body = log.write(change, 0);
+    let entry = Entry {
+        signer: public(by),
+        signature: by.signature(&entry_message(&body)).try_into().unwrap(),
+        body,
+    };
+    log.append(entry).unwrap();
+}
+
+/// Everything the person does on both sides, up to the two codes.
+async fn compare(new: &Machine, old: &Machine) {
+    new.sign_in("me").await;
+    assert_eq!((new.phase(), new.state().problem), (WAITING, None));
+    until("the request arrives", || old.state().request.is_some()).await;
+    let request = old.state().request.unwrap();
+    assert!(
+        request.name.is_none() && request.code.is_none(),
+        "nothing is shown before the person chose to look"
+    );
+    old.account.look(request.id).await;
+    until("the old device shows a code", || {
+        old.state().request.is_some_and(|new| new.code.is_some())
+    })
+    .await;
+    until("the new device shows a code", || new.phase() != WAITING).await;
+}
+
+async fn add(new: &Machine, old: &Machine) {
+    compare(new, old).await;
+    let request = old.state().request.unwrap();
+    assert_eq!(new.phase(), AccountPhase::Waiting { code: request.code });
+    assert_eq!(request.name.as_ref(), Some(&new.name));
+    old.account.approve().await;
+    assert_eq!((old.state().request, old.state().problem), (None, None));
+    // Approved there, but the person here hasn't said the codes match, so this device believes nothing yet.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(new.phase() != AccountPhase::Active && new.hosts.all().is_empty());
+    // Whoever says so has to be the owner of this device: everyone on that account will be able to open it.
+    let asked = new.viewer_key.used();
+    new.viewer_key.is_dismissed.store(true, Ordering::SeqCst);
+    assert!(!new.account.codes_match().await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(new.phase() != AccountPhase::Active && new.trusted.all().is_empty());
+    assert_eq!(new.state().problem, None);
+    new.viewer_key.is_dismissed.store(false, Ordering::SeqCst);
+    assert!(new.account.codes_match().await);
+    assert_eq!(new.viewer_key.used(), asked + 2);
+    until("the new device is on the account", || {
+        new.phase() == AccountPhase::Active
+    })
+    .await;
+}
+
+fn host(machine: &Machine) -> HostAuthenticator {
+    HostAuthenticator {
+        key: machine.device_key.clone(),
+        name: machine.name.clone(),
+        look: None,
+        devices: machine.trusted.clone(),
+        pin: no_pin(),
+        prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        timeout: Duration::from_secs(60),
+    }
+}
+
+fn viewer(machine: &Machine, key: Arc<SoftwareKey>) -> ViewerAuthenticator {
+    ViewerAuthenticator {
+        key,
+        device_key: machine.device_key.clone(),
+        name: machine.name.clone(),
+        hosts: machine.hosts.clone(),
+        pin: no_pin(),
+        prompts: Person::new(Some(false), []),
+        timeout: Duration::from_secs(60),
+    }
+}
+
+// MARK: What must work
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_find_each_other_and_open_through_the_relay() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    let asked = mac.viewer_key.used();
+    add(&phone, &mac).await;
+    assert_eq!(
+        mac.viewer_key.used(),
+        asked + 1,
+        "approving takes one biometric"
+    );
+    let known = mac.trusted.peer(&phone.viewer_key.public()).unwrap();
+    assert_eq!(known.device_key, Some(phone.device_key.public()));
+    let found = phone.hosts.peer(&mac.device_key.public()).unwrap();
+    assert_eq!(
+        (found.name.as_str(), found.from_account),
+        ("Studio", true),
+        "it shows up by itself"
+    );
+    assert_eq!(found.look.as_deref(), Some("laptop-pro"));
+    assert!(mac.hosts.all().is_empty(), "a phone can't be opened");
+
+    until("the phone connects", || phone.state().is_connected).await;
+    assert!(!phone.sees(&mac).unwrap().is_hosting && !phone.account.is_ready(&mac.id()));
+    assert_eq!(
+        phone.account.relay(&mac.id()).await.err(),
+        Some(Error::Away),
+        "remote access is off"
+    );
+    mac.account.set_hosting(true);
+    until("the phone sees that remote access is on", || {
+        phone.account.is_ready(&mac.id())
+    })
+    .await;
+
+    for attempt in 1..=2 {
+        let before = phone.viewer_key.used();
+        let near = phone.account.relay(&mac.id()).await.unwrap();
+        let (viewer, key) = (
+            viewer(&phone, phone.viewer_key.clone()),
+            mac.device_key.public(),
+        );
+        let opening = tokio::spawn(async move { viewer.authenticate(near, Some(&key)).await });
+        until("the Mac is called", || {
+            !mac.calls.lock().unwrap().is_empty()
+        })
+        .await;
+        let call = mac.calls.lock().unwrap().remove(0);
+        let opened = host(&mac).authenticate(call).await.unwrap();
+        assert_eq!(opened.peer.name, "Phone");
+        assert_eq!(
+            phone.viewer_key.used(),
+            before + 1,
+            "open {attempt} asks again"
+        );
+        let mut far = opened.into_channel();
+        let mut near = opening.await.unwrap().unwrap().into_channel();
+        // Bigger than one relay message, both ways, in order.
+        let mut picture = vec![0; 300_000];
+        getrandom::fill(&mut picture).unwrap();
+        for _ in 0..5 {
+            far.sender.send(MessageType::VideoFrame, &picture).unwrap();
+        }
+        for _ in 0..5 {
+            assert_eq!(near.receiver.receive().await.unwrap().1, picture);
+        }
+        near.sender.send(MessageType::Ping, b"tap").unwrap();
+        assert_eq!(far.receiver.receive().await.unwrap().1, b"tap"[..]);
+        near.sender.close();
+        assert!(far.receiver.receive().await.is_err());
+    }
+    assert!(phone.news.0.load(Ordering::SeqCst) > 0);
+}
+
+/// The person may take a while to say that the codes match, and by then the server has nothing new to tell.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_sees_at_once_who_is_online() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    mac.account.set_hosting(true);
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    compare(&phone, &mac).await;
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(phone.account.codes_match().await);
+    until("it is added", || phone.phase() == AccountPhase::Active).await;
+    let added = Instant::now();
+    until("it sees that the Mac is on", || {
+        phone.sees(&mac).is_some_and(|mac| mac.is_hosting)
+    })
+    .await;
+    // Without asking, the next look would be a minute after the last one.
+    assert!(added.elapsed() < Duration::from_secs(20));
+}
+
+/// It says so when it connects, which is before anyone approved it, and again on every new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_on_is_seen_as_soon_as_it_is_added_and_after_every_break() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let pc = Machine::new(&server, "Office", DevicePlatform::Windows);
+    pc.account.set_hosting(true);
+    compare(&pc, &mac).await;
+    until("the PC is connected", || pc.state().is_connected).await;
+    assert_eq!(mac.sees(&pc), None);
+    let sees_it_on = || {
+        mac.sees(&pc)
+            .is_some_and(|pc| pc.is_online && pc.is_hosting)
+    };
+    mac.account.approve().await;
+    let added = Instant::now();
+    until("the Mac sees that it is on", sees_it_on).await;
+    assert!(added.elapsed() < Duration::from_secs(20));
+    assert!(pc.account.codes_match().await);
+    until("it is added", || pc.phase() == AccountPhase::Active).await;
+
+    for _ in 0..2 {
+        server.network.is_down.send_replace(true);
+        until("both notice", || {
+            !mac.state().is_connected && !pc.state().is_connected && !sees_it_on()
+        })
+        .await;
+        server.network.is_down.send_replace(false);
+        // What the Mac shows may still be from before. The server only relays to a computer that said so on this connection.
+        let back = Instant::now();
+        while mac.account.relay(&pc.id()).await.is_err() {
+            assert!(back.elapsed() < Duration::from_secs(20), "it never said so");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        until("the Mac sees it again", sees_it_on).await;
+    }
+}
+
+/// What an app does: this network first, else the relay.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_nearest_way_is_taken() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &mac).await;
+    let id = mac.id();
+    let relay = || Some((&phone.account, id.as_str()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (near, closed) = {
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        (
+            listener.local_addr().unwrap().port(),
+            other.local_addr().unwrap().port(),
+        )
+    };
+    assert_eq!(reach(None, relay()).await.err(), Some(Error::Away));
+    let refused = reach(Some(("127.0.0.1", closed)), relay()).await.err();
+    assert!(matches!(refused, Some(Error::Unreachable { .. })));
+
+    mac.account.set_hosting(true);
+    until("the phone sees that remote access is on", || {
+        phone.account.is_ready(&id)
+    })
+    .await;
+    let calls = || mac.calls.lock().unwrap().len();
+    let _direct = reach(Some(("127.0.0.1", near)), relay()).await.unwrap();
+    let _accepted = listener.accept().await.unwrap();
+    assert_eq!(calls(), 0);
+    for address in [None, Some(("127.0.0.1", closed))] {
+        let before = calls();
+        let _far = reach(address, relay()).await.unwrap();
+        until("the Mac is called", || calls() == before + 1).await;
+    }
+    // A device this one doesn't know isn't looked for.
+    let stranger = "0".repeat(32);
+    let nobody = reach(None, Some((&phone.account, &stranger))).await;
+    assert_eq!(nobody.err(), Some(Error::Away));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_on_the_relay_gets_nowhere() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &mac).await;
+    mac.account.set_hosting(true);
+    until("the phone sees that remote access is on", || {
+        phone.account.is_ready(&mac.id())
+    })
+    .await;
+    let near = phone.account.relay(&mac.id()).await.unwrap();
+    let (thief, key) = (viewer(&phone, SoftwareKey::new()), mac.device_key.public());
+    let opening = tokio::spawn(async move { thief.authenticate(near, Some(&key)).await });
+    until("the Mac is called", || {
+        !mac.calls.lock().unwrap().is_empty()
+    })
+    .await;
+    let call = mac.calls.lock().unwrap().remove(0);
+    assert!(host(&mac).authenticate(call).await.is_err());
+    let refused = Error::Denied {
+        reason: tiptop_engine::message::DenialReason::UnknownDevice,
+    };
+    assert_eq!(
+        opening.await.unwrap().err(),
+        Some(refused),
+        "and hears why, through the relay"
+    );
+
+    // Someone else's account can't even call.
+    let other = Machine::new(&server, "Other", DevicePlatform::Mac);
+    other.sign_in("someone else").await;
+    assert_eq!(
+        other.account.relay(&mac.id()).await.err(),
+        Some(Error::Away)
+    );
+    assert!(mac.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_is_out_at_once_and_can_come_back() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    // Paired by hand, and none of the account's business.
+    mac.trusted
+        .trust(&[9; 65], "Old phone".into(), None, None)
+        .unwrap();
+    let by_hand = |peers: &PeerStore| {
+        let peers = peers.all().into_iter();
+        peers
+            .filter(|peer| !peer.from_account)
+            .map(|peer| peer.name)
+            .collect::<Vec<_>>()
+    };
+    add(&laptop, &mac).await;
+    assert_eq!(mac.trusted.all().len(), 2);
+    mac.account.remove(laptop.id()).await;
+    assert_eq!(mac.state().problem, None);
+    assert!(mac.hosts.all().is_empty() && mac.trusted.all().len() == 1);
+    assert_eq!(by_hand(&mac.trusted), ["Old phone"]);
+    until("the laptop notices", || laptop.is_out()).await;
+    assert_eq!(laptop.state().problem, Some(AccountProblem::NotOnAccount));
+    assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
+    assert_eq!(laptop.storage.0.lock().unwrap()["account"], b"null");
+
+    add(&laptop, &mac).await;
+    assert_eq!(laptop.names(), ["Studio", "Laptop"]);
+    laptop.account.sign_out().await;
+    assert_eq!(
+        (laptop.phase(), laptop.state().problem),
+        (AccountPhase::SignedOut, None)
+    );
+    until("the Mac notices", || mac.trusted.all().len() == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_recovery_code_works_once_and_removes_everything_else() {
+    let server = Server::start().await;
+    let (lost, code) = first(&server, "Lost Mac").await;
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    for wrong in ["00000-00000-00000-00000-00000", "not a code"] {
+        new.account.recover(wrong.into()).await;
+        assert_eq!(
+            (new.phase(), new.state().problem),
+            (WAITING, Some(AccountProblem::WrongRecoveryCode))
+        );
+    }
+    new.account.recover(code.to_lowercase()).await;
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_ne!(state.recovery_code.unwrap().join("-"), code);
+    assert_eq!(new.names(), ["New Mac"]);
+    until("the lost Mac is out", || lost.is_out()).await;
+
+    let thief = Machine::new(&server, "Thief", DevicePlatform::Mac);
+    thief.sign_in("me").await;
+    thief.account.recover(code).await;
+    assert_eq!(
+        thief.state().problem,
+        Some(AccountProblem::WrongRecoveryCode)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_recovery_code_replaces_the_old_one() {
+    let server = Server::start().await;
+    let (mac, old) = first(&server, "Studio").await;
+    mac.account.new_recovery_code().await;
+    let new = mac.state().recovery_code.unwrap().join("");
+    assert!(new != old.replace('-', "") && is_recovery_code(new.clone()));
+    let next = Machine::new(&server, "Next", DevicePlatform::Linux);
+    next.sign_in("me").await;
+    next.account.recover(old).await;
+    assert_eq!(
+        next.state().problem,
+        Some(AccountProblem::WrongRecoveryCode)
+    );
+    next.account.recover(new).await;
+    assert_eq!(next.phase(), AccountPhase::Active);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saying_no_stops_the_new_device() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let stranger = Machine::new(&server, "Stranger", DevicePlatform::Mac);
+    stranger.sign_in("me").await;
+    until("the request arrives", || mac.state().request.is_some()).await;
+    mac.account.decline();
+    assert_eq!(mac.state().request, None);
+    until("the stranger is told", || stranger.is_out()).await;
+    assert_eq!(stranger.state().problem, Some(AccountProblem::Declined));
+    assert!(mac.trusted.all().is_empty());
+
+    // The other way round: the new device gives up, and the request goes away.
+    stranger.sign_in("me").await;
+    until("the request arrives", || mac.state().request.is_some()).await;
+    stranger.account.cancel_joining();
+    assert_eq!(
+        (stranger.phase(), stranger.state().problem),
+        (AccountPhase::SignedOut, None)
+    );
+    until("the request goes away", || mac.state().request.is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_keeps_the_account_and_deleting_forgets_it() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let mac = mac.restarted(&server);
+    assert_eq!(mac.phase(), AccountPhase::Active);
+    assert_eq!(
+        (mac.names(), mac.hosts.all().len()),
+        (vec!["Studio".into(), "Laptop".into()], 1),
+        "known before the server is reached"
+    );
+    assert_eq!(mac.state().person.as_deref(), Some("me"));
+    assert!(!mac.state().is_connected);
+    mac.account.start();
+    until("it connects again", || mac.state().is_connected).await;
+    mac.account.delete_account().await;
+    assert!(mac.is_out() && mac.hosts.all().is_empty());
+    until("the laptop notices", || laptop.is_out()).await;
+    // The same person can start again from nothing.
+    mac.sign_in("me").await;
+    assert_eq!((mac.phase(), mac.names().len()), (AccountPhase::Active, 1));
+    // The last device can't just leave: nothing could open the account again.
+    mac.account.sign_out().await;
+    assert!(mac.is_out());
+    laptop.sign_in("me").await;
+    assert_eq!(laptop.phase(), AccountPhase::Active, "it was deleted");
+}
+
+// MARK: What must not go wrong
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_from_before_a_sign_out_has_no_say_after_it() {
+    struct Slow(Mutex<Option<oneshot::Receiver<()>>>);
+    #[async_trait::async_trait]
+    impl IdTokens for Slow {
+        async fn ask(&self, nonce: String) -> Result<String, PlatformError> {
+            let wait = self.0.lock().unwrap().take().unwrap();
+            let _ = wait.await;
+            Ok(test_id_token("me".into(), nonce))
+        }
+    }
+    let server = Server::start().await;
+    let machine = Arc::new(Machine::new(&server, "Studio", DevicePlatform::Mac));
+    let (go, wait) = oneshot::channel();
+    let own = machine.clone();
+    let signing_in = tokio::spawn(async move {
+        let tokens = Arc::new(Slow(Mutex::new(Some(wait))));
+        own.account.sign_in("test".into(), tokens).await;
+    });
+    until("it begins", || machine.phase() == AccountPhase::Working).await;
+    machine.account.cancel_joining();
+    assert!(machine.is_out());
+    go.send(()).unwrap();
+    signing_in.await.unwrap();
+    let state = machine.state();
+    assert_eq!(state, AccountState::default());
+    assert_eq!(
+        machine.viewer_key.used(),
+        0,
+        "and nobody is asked for a biometric"
+    );
+
+    for (error, problem) in [
+        (PlatformError::Cancelled, None),
+        (
+            PlatformError::Failed { why: "no".into() },
+            Some(AccountProblem::SignInFailed),
+        ),
+    ] {
+        let tokens = Arc::new(Refuses(error));
+        machine.account.sign_in("test".into(), tokens).await;
+        assert_eq!(
+            (machine.phase(), machine.state().problem),
+            (AccountPhase::SignedOut, problem)
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_offline_throws_nothing_away() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    laptop.sign_in("me").await;
+    until("the request arrives", || mac.state().request.is_some()).await;
+
+    server.network.is_down.send_replace(true);
+    until("both notice", || {
+        !mac.state().is_connected && !laptop.state().is_connected
+    })
+    .await;
+    mac.account.look(mac.state().request.unwrap().id).await;
+    assert_eq!(mac.state().problem, Some(AccountProblem::Offline));
+    mac.account.sign_out().await;
+    assert_eq!(
+        mac.phase(),
+        AccountPhase::Active,
+        "only the server can do it"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!((laptop.phase(), laptop.state().problem), (WAITING, None));
+
+    server.network.is_down.send_replace(false);
+    until("both are back", || {
+        mac.state().is_connected && laptop.state().is_connected
+    })
+    .await;
+    // The same request is still there, and goes on.
+    mac.account.look(mac.state().request.unwrap().id).await;
+    until("both show the code", || {
+        laptop.phase() != WAITING && mac.state().request.is_some_and(|new| new.code.is_some())
+    })
+    .await;
+    mac.account.approve().await;
+    assert!(laptop.account.codes_match().await);
+    until("it is added", || laptop.phase() == AccountPhase::Active).await;
+}
+
+/// The server acted, but this device never heard. Doing nothing would lock the owner out of a new account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_reply_is_found_out() {
+    let server = Server::start().await;
+    let lose = |count| server.network.lose_replies.store(count, Ordering::SeqCst);
+    lose(1);
+    let (mac, code) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    compare(&laptop, &mac).await;
+    lose(1);
+    mac.account.approve().await;
+    assert_eq!((mac.state().problem, mac.state().request), (None, None));
+    assert!(laptop.account.codes_match().await);
+    until("it is added", || laptop.phase() == AccountPhase::Active).await;
+    lose(1);
+    laptop.account.sign_out().await;
+    assert_eq!(
+        (laptop.phase(), laptop.state().problem),
+        (AccountPhase::SignedOut, None)
+    );
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    lose(1);
+    new.account.recover(code).await;
+    assert_eq!(
+        (new.phase(), new.state().problem),
+        (AccountPhase::Active, None)
+    );
+    assert!(new.state().recovery_code.is_some());
+}
+
+/// The server saves everything, but not one answer comes back. No code may be lost over that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_code_outlives_a_bad_connection() {
+    let server = Server::start().await;
+    let lose = |count| server.network.lose_replies.store(count, Ordering::SeqCst);
+    let mac = Machine::new(&server, "Studio", DevicePlatform::Mac);
+    lose(u32::MAX);
+    mac.sign_in("me").await;
+    assert!(mac.is_out() && mac.state().recovery_code.is_none());
+    lose(0);
+    mac.sign_in("me").await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+    let first = mac.state().recovery_code.unwrap();
+
+    until("it connects", || mac.state().is_connected).await;
+    lose(u32::MAX);
+    mac.account.new_recovery_code().await;
+    until("the next one is shown", || {
+        let code = mac.state().recovery_code;
+        code.is_some_and(|code| code != first)
+    })
+    .await;
+    let second = mac.state().recovery_code.unwrap().join("-");
+
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    new.account.recover(second.clone()).await;
+    until("it has recovered the account", || {
+        new.phase() == AccountPhase::Active
+    })
+    .await;
+    let third = new.state().recovery_code.unwrap().join("-");
+    assert_ne!(second, third);
+    lose(0);
+    let last = Machine::new(&server, "Last Mac", DevicePlatform::Mac);
+    last.sign_in("me").await;
+    last.account.recover(third).await;
+    assert_eq!(last.phase(), AccountPhase::Active);
+}
+
+/// The new code counts on the server, but this device never heard so, and then the app was quit. Nobody has that code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_that_was_never_shown_is_missed_after_a_restart() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let entries = |machine: &Machine| {
+        let saved = machine.storage.0.lock().unwrap()["account"].clone();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        saved["entries"].as_array().unwrap().len()
+    };
+    let before = entries(&laptop);
+    server
+        .network
+        .lose_replies
+        .store(u32::MAX, Ordering::SeqCst);
+    let service = tokio::time::timeout(Duration::ZERO, mac.account.new_recovery_code());
+    let _ = service.await;
+    until("the server has it", || entries(&laptop) > before).await;
+    let mac = mac.restarted(&server);
+    server.network.lose_replies.store(0, Ordering::SeqCst);
+    mac.account.start();
+    until("it is missed", || mac.state().is_recovery_code_unsaved).await;
+    assert!(!laptop.state().is_recovery_code_unsaved);
+}
+
+/// Out is out, even if this device can't write it down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_doesnt_keep_a_removed_device() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    assert_eq!((mac.trusted.all().len(), mac.hosts.all().len()), (1, 1));
+    mac.storage.1.store(true, Ordering::SeqCst);
+    laptop.account.sign_out().await;
+    until("the Mac lets go of it", || {
+        mac.trusted.all().is_empty() && mac.hosts.all().is_empty()
+    })
+    .await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+}
+
+/// The server sends about 64 KiB of entries at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_is_read_to_the_end() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let mut log = mac.list();
+    for _ in 1..=300 {
+        let recovery_key = &public(&SoftwareKey::new());
+        append(
+            &mut log,
+            &Change::Recovery { recovery_key },
+            &mac.viewer_key,
+        );
+    }
+    let size: usize = log.entries().iter().map(|entry| entry.body.len()).sum();
+    assert!(size > 64 * 1024, "{size} bytes are only one page");
+    server.shows(&log);
+
+    // One device goes on from what it has, and the other starts from nothing.
+    let mac = mac.restarted(&server);
+    mac.account.start();
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    assert_eq!(laptop.names(), ["Studio", "Laptop"]);
+}
+
+/// A wrong proxy setting must not take every device of every owner off their account.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_server_itself_can_say_that_a_device_is_out() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    server.network.is_misdirected.store(true, Ordering::SeqCst);
+    let mac = mac.restarted(&server);
+    mac.account.start();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+    server.network.is_misdirected.store(false, Ordering::SeqCst);
+    until("it connects again", || mac.state().is_connected).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_files_dont_lock_the_owner_out() {
+    let server = Server::start().await;
+    let (mac, old_code) = first(&server, "Studio").await;
+    // The only device: taking up its own list again trusts nobody else.
+    let mac = mac.wiped(&server);
+    assert!(mac.is_out());
+    let asked = mac.viewer_key.used();
+    mac.sign_in("me").await;
+    assert_eq!(
+        (mac.phase(), mac.state().problem),
+        (AccountPhase::Active, None)
+    );
+    // Nobody knows who has the old code, so there is a new one, which takes the owner.
+    let code = mac.state().recovery_code.unwrap().join("-");
+    assert_ne!(code, old_code);
+    assert_eq!(mac.viewer_key.used(), asked + 1);
+    assert!(!mac.state().is_recovery_code_unsaved, "it is being shown");
+    let mac = mac.restarted(&server);
+    assert!(mac.state().is_recovery_code_unsaved, "nobody said so");
+    mac.account.recovery_code_saved();
+    assert!(!mac.state().is_recovery_code_unsaved);
+    let mac = mac.restarted(&server);
+    assert!(!mac.state().is_recovery_code_unsaved);
+    mac.account.start();
+
+    // One of two: the server's word isn't enough to trust the other one, so this one starts over.
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    until("the first device connects", || mac.state().is_connected).await;
+    add(&laptop, &mac).await;
+    let laptop = laptop.wiped(&server);
+    laptop.sign_in("me").await;
+    assert_eq!((laptop.phase(), laptop.state().problem), (WAITING, None));
+    assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
+    until("it is off the list", || mac.names() == ["Studio"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_first_devices_at_once_become_one_and_a_request() {
+    let server = Server::start().await;
+    let (a, b) = (
+        Machine::new(&server, "A", DevicePlatform::Mac),
+        Machine::new(&server, "B", DevicePlatform::Mac),
+    );
+    tokio::join!(a.sign_in("me"), b.sign_in("me"));
+    let mut phases = [a.phase(), b.phase()];
+    phases.sort_by_key(|phase| *phase == WAITING);
+    assert_eq!(phases, [AccountPhase::Active, WAITING]);
+}
+
+/// Two taps, or two devices of the owner's at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_at_the_same_time_all_arrive() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    compare(&laptop, &mac).await;
+    tokio::join!(mac.account.approve(), mac.account.approve());
+    assert_eq!((mac.state().problem, mac.names().len()), (None, 2));
+    assert!(laptop.account.codes_match().await);
+    until("it is added", || laptop.phase() == AccountPhase::Active).await;
+    tokio::join!(
+        mac.account.new_recovery_code(),
+        laptop.account.new_recovery_code()
+    );
+    assert_eq!((mac.state().problem, laptop.state().problem), (None, None));
+    // Only the last one works, so only that one may stay on a screen.
+    until("one code is left", || {
+        mac.state().recovery_code.is_some() != laptop.state().recovery_code.is_some()
+    })
+    .await;
+}
+
+/// The server hands the new device something else than the other one sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dishonest_server_is_caught() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    // It answers in the Mac's place.
+    laptop.sign_in("me").await;
+    until("the request arrives", || mac.state().request.is_some()).await;
+    server.sql("UPDATE joins SET answer_nonce = zeroblob(32), answer_head = zeroblob(32)");
+    until("the laptop shows a code", || laptop.phase() != WAITING).await;
+    until("the Mac leaves it to whoever answered", || {
+        mac.state().request.is_none()
+    })
+    .await;
+    laptop.account.cancel_joining();
+
+    // It passes on the Mac's answer, but claims another list.
+    laptop.sign_in("me").await;
+    laptop.account.pause();
+    until("the request arrives", || mac.state().request.is_some()).await;
+    mac.account.look(mac.state().request.unwrap().id).await;
+    server.sql("UPDATE joins SET answer_head = zeroblob(32)");
+    laptop.account.resume();
+    until("both show a code", || {
+        laptop.phase() != WAITING && mac.state().request.is_some_and(|new| new.code.is_some())
+    })
+    .await;
+    let code = mac.state().request.unwrap().code;
+    assert_ne!(laptop.phase(), AccountPhase::Waiting { code });
+    // Even if the person doesn't compare anything, the list must go on from what the other device showed.
+    mac.account.approve().await;
+    assert!(laptop.account.codes_match().await);
+    until("the laptop refuses", || laptop.is_out()).await;
+    assert_eq!(laptop.state().problem, Some(AccountProblem::UntrustedList));
+    assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_list_that_was_changed_is_not_used() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let saved = String::from_utf8(mac.storage.0.lock().unwrap()["account"].clone()).unwrap();
+    // One other character in the last signature.
+    let at = saved.rfind("\"signature\":\"").unwrap() + 20;
+    let mut broken = saved.into_bytes();
+    broken[at] = if broken[at] == b'A' { b'B' } else { b'A' };
+    let broken = mac
+        .storage
+        .0
+        .lock()
+        .unwrap()
+        .insert("account".into(), broken);
+    assert!(broken.is_some());
+    let mac = mac.restarted(&server);
+    assert!(mac.is_out());
+    assert!(
+        mac.hosts.all().is_empty() && mac.trusted.all().is_empty(),
+        "and nobody from it is trusted any more"
+    );
+}
+
+/// The whole of it, through the interface the apps use: turning remote access on is all it takes.
+#[cfg(feature = "uniffi")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_on_the_account_opens_from_far_away() {
+    use tiptop_engine::bindings::Tiptop;
+
+    #[derive(Default)]
+    struct App(Mutex<Option<u16>>);
+    #[async_trait::async_trait]
+    impl HostPlatform for App {
+        fn changed(&self) {}
+        fn listening(&self, port: Option<u16>) {
+            *self.0.lock().unwrap() = port;
+        }
+        async fn show(&self, session: HostSession) {
+            show_numbers(session).await;
+        }
+    }
+    let server = Server::start().await;
+    let device = |name: &str, platform| {
+        let (key, device_key) = (SoftwareKey::new(), SoftwareKey::new());
+        let storage = Arc::new(Memory::default());
+        let device = Tiptop::new(name.into(), key, device_key, storage).unwrap();
+        let account = device
+            .account(
+                server.url.clone(),
+                platform,
+                None,
+                Arc::new(News::default()),
+            )
+            .unwrap();
+        (Arc::new(device), account)
+    };
+    let (pc, at_pc) = device("Office", DevicePlatform::Windows);
+    let (phone, on_phone) = device("Phone", DevicePlatform::Android);
+    let app = Arc::new(App::default());
+    let hosting = pc
+        .hosting(Some("tower-classic".into()), app.clone())
+        .unwrap();
+    // Before there is an account, so the account has to find out by itself.
+    hosting.start(0);
+    assert_eq!(*app.0.lock().unwrap(), hosting.port());
+
+    let me = || Arc::new(Test("me".into()));
+    at_pc.sign_in("test".into(), me()).await;
+    on_phone.sign_in("test".into(), me()).await;
+    until("the phone asks", || at_pc.state().request.is_some()).await;
+    at_pc.look(at_pc.state().request.unwrap().id).await;
+    until("both show the code", || {
+        let code = at_pc.state().request.and_then(|request| request.code);
+        code.is_some() && on_phone.state().phase == AccountPhase::Waiting { code }
+    })
+    .await;
+    at_pc.approve().await;
+    assert!(on_phone.codes_match().await);
+    until("the phone sees that the PC is on", || {
+        let devices = on_phone.state().devices;
+        devices.iter().any(|device| device.is_hosting)
+    })
+    .await;
+
+    let key = phone.hosts()[0].key.clone();
+    let open = || {
+        let (phone, key) = (phone.clone(), key.clone());
+        async move {
+            let person = Person::typing(&[]);
+            let far = phone.open_host(key, None, PORT, person, Arc::new(Quiet));
+            far.await
+        }
+    };
+    let watch = |session: Arc<tiptop_engine::bindings::Session>| {
+        tokio::task::spawn_blocking(move || session.next_picture())
+    };
+    let session = Arc::new(open().await.unwrap());
+    assert_eq!(session.host().name, "Office");
+    let picture = watch(session.clone()).await.unwrap().unwrap();
+    assert_eq!(picture.format.unwrap().codec, HEVC);
+    assert_eq!(hosting.state().viewer.as_deref(), Some("Phone"));
+
+    // Taken off the account while it is looking: that is the end of it.
+    let mut devices = at_pc.state().devices.into_iter();
+    let other = devices.find(|device| !device.is_this).unwrap();
+    at_pc.remove(other.id).await;
+    while watch(session.clone()).await.unwrap().is_some() {}
+    assert!(open().await.is_err());
+
+    hosting.stop();
+    assert_eq!(*app.0.lock().unwrap(), None);
+}
+
+/// It knows everything about a device from its sign-in, except its keys. So it can make up a list with only that device left on
+/// it, and keep the recovery code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dishonest_server_cant_add_its_own_device() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let record = mac.record();
+    let invented = || {
+        let keys = (SoftwareKey::new(), SoftwareKey::new());
+        let record = Record {
+            viewer_key: public(&keys.0),
+            device_key: public(&keys.1),
+            name: "Studio 2".into(),
+            platform: Platform::Mac,
+            look: None,
+        };
+        (keys, record.write().unwrap())
+    };
+    let ((bait, bait_record), (thief, thief_record)) = (invented(), invented());
+    let recovery = SoftwareKey::new();
+    let mut log = AccountLog::new(mac.list().account());
+    let start = Change::Start {
+        record: &bait_record,
+        recovery_key: &public(&recovery),
+    };
+    append(&mut log, &start, &bait.0);
+    append(&mut log, &Change::Add { record: &record }, &bait.0);
+    let device = Id::of(&public(&bait.1));
+    append(&mut log, &Change::Remove { device }, &bait.0);
+    server.shows(&log);
+
+    // The owner signs in again, and the server hands out that list.
+    let mac = mac.wiped(&server);
+    mac.sign_in("me").await;
+    assert_eq!(mac.phase(), AccountPhase::Active);
+    assert_eq!(mac.names(), ["Studio"]);
+
+    // Now it uses the code it kept, on top of whatever the Mac did, and puts the Mac back beside its own device.
+    let mut both = AccountLog::new(log.account());
+    for entry in log.entries() {
+        both.append(entry.clone()).unwrap();
+    }
+    let recover = Change::Recover {
+        record: &thief_record,
+        recovery_key: &public(&SoftwareKey::new()),
+    };
+    append(&mut both, &recover, &recovery);
+    append(&mut both, &Change::Add { record: &record }, &thief.0);
+    let kept = mac.list();
+    assert_ne!(kept.recovery_key(), log.recovery_key());
+    let body = kept.write(&recover, 0);
+    let on_top = Entry {
+        signer: public(&recovery),
+        signature: recovery
+            .signature(&entry_message(&body))
+            .try_into()
+            .unwrap(),
+        body,
+    };
+    assert!(kept.clone().append(on_top).is_err());
+    server.shows(&both);
+    let mac = mac.restarted(&server);
+    mac.account.start();
+    until("it notices", || {
+        mac.state().problem == Some(AccountProblem::UntrustedList)
+    })
+    .await;
+    assert_eq!(mac.names(), ["Studio"]);
+    assert!(mac.trusted.all().is_empty() && mac.hosts.all().is_empty());
+}
+
+/// Being taken off ends the account here, whatever comes after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_comes_back_only_when_its_own_person_asks() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    let laptop = laptop.restarted(&server);
+    let (mut log, record) = (laptop.list(), laptop.record());
+    let device = Id::of(&public(&laptop.device_key));
+    append(&mut log, &Change::Remove { device }, &mac.viewer_key);
+    append(&mut log, &Change::Add { record: &record }, &mac.viewer_key);
+    server.shows(&log);
+    laptop.account.start();
+    until("it is out", || laptop.is_out()).await;
+}

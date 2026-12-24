@@ -2,12 +2,12 @@ import CryptoKit
 import Foundation
 
 public enum ChannelError: LocalizedError {
-    case notRemoteDesk, wrongVersion, commitmentMismatch, frameTooLarge, malformed, unexpected(MessageType)
+    case notTiptop, wrongVersion, commitmentMismatch, frameTooLarge, malformed, unexpected(MessageType)
 
     public var errorDescription: String? {
         switch self {
-        case .notRemoteDesk: "That address isn't running RemoteDesk."
-        case .wrongVersion: "The two devices run different versions of RemoteDesk. Update both."
+        case .notTiptop: "That address isn't running Tiptop."
+        case .wrongVersion: "The two devices run different versions of Tiptop. Update both."
         case .commitmentMismatch, .frameTooLarge, .malformed, .unexpected: "The connection was tampered with or broken, so it was closed."
         }
     }
@@ -28,17 +28,20 @@ public final class SecureChannel: @unchecked Sendable {
     private var sendCounter: UInt64 = 0
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
+    static let largestFrame = 32 * 1024 * 1024
+    /// Unknown messages in a row, from someone who hasn't proved who they are.
+    static let mostSkipped = 64
 
     private init(stream: ByteStream, transcript: Data, secret: SharedSecret, isHost: Bool) {
         func derive(_ label: String, _ count: Int = 32) -> SymmetricKey {
             secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: transcript, sharedInfo: Data(label.utf8), outputByteCount: count)
         }
-        let toHost = derive("remotedesk viewer-to-host v1"), toViewer = derive("remotedesk host-to-viewer v1")
+        let toHost = derive("tiptop viewer-to-host v1"), toViewer = derive("tiptop host-to-viewer v1")
         self.stream = stream
         self.transcript = transcript
         sendKey = isHost ? toViewer : toHost
         receiveKey = isHost ? toHost : toViewer
-        let digits = derive("remotedesk code v1", 8).withUnsafeBytes { $0.reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
+        let digits = derive("tiptop code v1", 8).withUnsafeBytes { $0.reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
         code = String(format: "%06d", Int(digits % 1_000_000))
     }
 
@@ -50,13 +53,13 @@ public final class SecureChannel: @unchecked Sendable {
         var reveal: Data { key.publicKey.rawRepresentation + nonce }
     }
 
-    private static let header = Data("RDSK".utf8) + [1]
-    private static func commitment(to reveal: Data) -> Data { Data(SHA256.hash(data: Data("remotedesk commit v1".utf8) + reveal)) }
+    private static let header = Data("TTOP".utf8) + [1]
+    private static func commitment(to reveal: Data) -> Data { Data(SHA256.hash(data: Data("tiptop commit v1".utf8) + reveal)) }
     private static func transcript(_ parts: Data...) -> Data {
-        Data(SHA256.hash(data: parts.reduce(Data("remotedesk handshake v1".utf8), +)))
+        Data(SHA256.hash(data: parts.reduce(Data("tiptop handshake v1".utf8), +)))
     }
     private static func body(of message: Data) throws -> Data {
-        guard message.prefix(4) == header.prefix(4) else { throw ChannelError.notRemoteDesk }
+        guard message.prefix(4) == header.prefix(4) else { throw ChannelError.notTiptop }
         guard message.prefix(5) == header else { throw ChannelError.wrongVersion }
         return Data(message.dropFirst(5))
     }
@@ -95,7 +98,10 @@ public final class SecureChannel: @unchecked Sendable {
     // MARK: Messages
 
     /// Strangers only get small frames. Call once the other side has proved who it is.
-    public func allowLargeFrames() { lock.withLock { limit = 32 * 1024 * 1024 } }
+    public func allowLargeFrames() {
+        lock.withLock { limit = Self.largestFrame }
+        stream.allowLargeFrames()
+    }
 
     public func send(_ type: MessageType, _ payload: Data = Data()) throws {
         // Sealing and queueing happen under one lock so counters reach the wire in order.
@@ -116,6 +122,7 @@ public final class SecureChannel: @unchecked Sendable {
     }
 
     private func receiveNext() async throws -> (type: MessageType, payload: Data) {
+        var skipped = 0
         while true {
             let length = try await stream.receive(exactly: 4)
             let count = Int(length.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
@@ -126,6 +133,9 @@ public final class SecureChannel: @unchecked Sendable {
             let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(counter), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
             let plain = try ChaChaPoly.open(box, using: receiveKey, authenticating: length)
             if let type = MessageType(rawValue: plain[plain.startIndex]) { return (type, Data(plain.dropFirst())) }
+            // A stranger could keep us busy with these.
+            skipped += 1
+            guard skipped <= Self.mostSkipped || lock.withLock({ limit == Self.largestFrame }) else { throw ChannelError.malformed }
         }
     }
 

@@ -2,24 +2,31 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Monorepo for Tiptop Remote (code still uses the old working name, RemoteDesk). In the owner's workspace, `../CLAUDE.md` holds the owner's rules and wins over everything here, and `../TIPTOP_PLAN.md` holds the plan.
+Monorepo for Tiptop Remote. In the owner's workspace, `../CLAUDE.md` holds the owner's rules and wins over everything here, and `../TIPTOP_PLAN.md` holds the plan.
 
 ## Commands
 
 ```bash
 make test      # RemoteKit tests: security, video round trip, protocol vectors. No permissions needed.
+make server    # a development account server for this network; make test-accounts tests the apps' account code against one
+make trial     # dist/Tiptop-mac-trial.zip: a copy that signs in to this Mac's make server, for trying accounts at home
 make mac       # generate the Xcode project and build the Mac app
 make run       # build and open it
+make demo      # the real app with pretend computers, to see every screen on one Mac (DEMO=pin for the PIN; it is 246810)
+make ios       # check that the iPhone and iPad app builds, unsigned
+make android   # build the Android app; apps/android/README.md says what it needs. Windows is built on GitHub, see apps/windows/README.md
+cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
-make package   # dist/RemoteDesk-mac.zip, to copy to another Mac
-cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/RemoteDesk/swiftpm --filter AuthenticationTests
+make package   # dist/Tiptop-mac.zip, to copy to another Mac
+make version   # stamp today's date as the version; read VERSIONING.md before any release
+cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```
 
 - First time: copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team. Keep the same team: macOS ties the screen and control permissions to the signature.
 - The `.xcodeproj` is generated from `apps/mac/project.yml`. Edit the yml, never the project.
-- Build products go to `~/Library/Caches/RemoteDesk`, not here: this folder is under Desktop, and iCloud sync breaks code signing.
+- Build products go to `~/Library/Caches/Tiptop`, not here: this folder is under Desktop, and iCloud sync breaks code signing.
 - `make mac` may print "failed with exit code 0 but produced no further output". It is Xcode noise; trust make's exit status.
-- Logs: `log stream --predicate 'subsystem == "app.remotedesk.mac"'`
+- Logs: `log stream --predicate 'subsystem == "com.tiptopremote.mac"'`
 
 ## Layout
 
@@ -27,8 +34,16 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/RemoteDesk/s
 |---|---|
 | `packages/protocol` | `PROTOCOL.md` and test vectors. The contract between platforms; change it first. |
 | `packages/RemoteKit` | Swift package shared by Mac and iPhone: encrypted channel, authentication, keys, video, key codes. |
+| `packages/account` | Rust: the signed list of an account's devices. The server and the engine use it; RemoteKit has the same in Swift. |
+| `packages/engine` | Rust: what RemoteKit does, for Android (Kotlin) and Windows (C#). Same protocol, same rules, same test vectors. |
+| `server` | Rust: the account server and the relay. It is not trusted: it can't add a device or read what passes. |
+| `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
+| `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
+| `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
 | `apps/mac` | One app that opens other devices and can be opened. |
-| `apps/windows`, `apps/ios`, `apps/android` | Not started. Each README says what goes there. |
+| `apps/ios` | iPhone and iPad. Opens other devices, is never controlled. Its README says how to see it in the simulator. |
+| `apps/android` | Opens other devices from Android phones and tablets. Kotlin on top of `packages/engine`. |
+| `apps/windows` | The Windows app: C# and WinUI 3. Its Rust part is `packages/engine/src/windows`. |
 
 ## How opening a device works
 
@@ -39,10 +54,14 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/RemoteDesk/s
 3. The viewer signs this connection's transcript with an `EnclaveKey(.userPresence)`. The Secure Enclave shows the prompt.
 4. Only when the host verifies that does `HostAuthenticator.authenticate` return, and only then does `HostSession` start capturing.
 
+The fallback: when the prompt is dismissed, `ViewerAuthenticator` asks for the owner's PIN (`PINStore`, `PINRecord`). `PINField` is not a text field, so nothing can pre-fill it. Read "The PIN" in `PROTOCOL.md` before touching this.
+
 Keep these true:
 
 - `HostAuthenticator.authenticate` is the only way to a `HostSession`.
 - `EnclaveKey.sign` makes a new `LAContext` every time. Reusing one would skip the prompt.
+- The biometric prompt always comes first. The PIN is asked every time, needs the trusted device's key too, and turns off after 5 wrong tries.
+- A PIN record is only sent or accepted next to a biometric signature.
 - Every signature has its own purpose label (`Proof`) and covers the transcript.
 - Everything received is hostile until step 4, and still bounded after it.
 

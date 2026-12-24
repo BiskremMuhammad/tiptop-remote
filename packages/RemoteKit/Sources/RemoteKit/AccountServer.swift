@@ -1,0 +1,157 @@
+import Foundation
+
+/// The account server's API. Nothing it says is believed without a signature: see packages/protocol/ACCOUNT.md.
+final class AccountServer: @unchecked Sendable {
+    enum Standing: String, Decodable { case new, pending, active }
+    struct SignedIn: Decodable { var account: String; var deviceId: String; var state: Standing; var token: String }
+    struct Token: Decodable { var state: Standing; var token: String }
+    struct Presence: Decodable, Equatable { var id: String; var online: Bool; var hosting: Bool; var lastSeen: Int64? }
+    struct Join: Decodable {
+        struct Answer: Codable { var nonce: Data; var head: Data; var by: String? }
+        struct Reveal: Codable { var nonce: Data; var device: Data }
+        var id: String, commit: Data, platform: String?, answer: Answer?, reveal: Reveal?, declined: Bool?
+    }
+    struct Hint: Decodable { var changed: String?; var call: String? }
+
+    let url: URL
+    private let session: URLSession
+    private let lock = NSLock()
+    private var token: String?
+    private var tokenDate = Date.distantPast
+    /// Tokens last an hour.
+    var tokenIsFresh: Bool { lock.withLock { token != nil && tokenDate.timeIntervalSinceNow > -45 * 60 } }
+
+    /// Plain HTTP only reaches a server on this Mac or this network, for development.
+    init?(url: URL) {
+        guard let host = url.host(), url.scheme == "https" || url.scheme == "http" && Self.isLocal(host) else { return nil }
+        self.url = url
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration)
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".").compactMap { UInt8($0) }
+        guard parts.count == 4, host.split(separator: ".").count == 4 else { return false }
+        return parts[0] == 127 || parts[0] == 10 || parts[0] == 192 && parts[1] == 168 || parts[0] == 172 && (16...31).contains(parts[1])
+    }
+
+    /// Signed messages name the server, so a signature given to one is useless at another.
+    func message(_ label: String, _ parts: Data...) -> Data { parts.reduce(Data(label.utf8) + Data(url.host()!.utf8) + [0], +) }
+
+    func use(_ token: String?) { lock.withLock { self.token = token; tokenDate = .now } }
+
+    // MARK: Calls
+
+    func challenge() async throws -> Data {
+        struct Reply: Decodable { var nonce: Data }
+        return try await call("POST", "challenge", as: Reply.self).nonce
+    }
+    func signIn(provider: String, idToken: String, nonce: Data, device: Data, signature: Data) async throws -> SignedIn {
+        struct Body: Encodable { var provider, idToken: String; var nonce, device, signature: Data }
+        let reply = try await call("POST", "signin", Body(provider: provider, idToken: idToken, nonce: nonce, device: device, signature: signature), as: SignedIn.self)
+        use(reply.token)
+        return reply
+    }
+    /// Call `use` with the token if it is still wanted.
+    func renew(device: String, nonce: Data, signature: Data) async throws -> Token {
+        struct Body: Encodable { var deviceId: String; var nonce, signature: Data }
+        return try await call("POST", "token", Body(deviceId: device, nonce: nonce, signature: signature), as: Token.self)
+    }
+    /// The list comes in pages, until there is an empty one.
+    func entries(after sequence: Int) async throws -> [AccountEntry] {
+        struct Reply: Decodable { var entries: [AccountEntry] }
+        var all: [AccountEntry] = []
+        while true {
+            let page = try await call("GET", "entries?after=\(sequence + all.count)", as: Reply.self).entries
+            if page.isEmpty { return all }
+            all += page
+            guard all.count <= Self.mostEntries else { throw AccountError.server("tooLong") }
+        }
+    }
+    struct Head: Decodable { var sequence: Int; var previous: Data }
+    func head() async throws -> Head { try await call("GET", "head", as: Head.self) }
+    func post(_ entry: AccountEntry) async throws { try await call("POST", "entries", entry) }
+    func devices() async throws -> [Presence] {
+        struct Reply: Decodable { var devices: [Presence] }
+        return try await call("GET", "devices", as: Reply.self).devices
+    }
+    func ask(commit: Data) async throws -> String {
+        struct Body: Encodable { var commit: Data }
+        struct Reply: Decodable { var id: String }
+        return try await call("POST", "joins", Body(commit: commit), as: Reply.self).id
+    }
+    func joins() async throws -> [Join] {
+        struct Reply: Decodable { var joins: [Join] }
+        return try await call("GET", "joins", as: Reply.self).joins
+    }
+    func answer(_ id: String, _ answer: Join.Answer) async throws { try await call("POST", "joins/\(id)/answer", answer) }
+    func reveal(_ id: String, _ reveal: Join.Reveal) async throws { try await call("POST", "joins/\(id)/reveal", reveal) }
+    func decline(_ id: String) async throws { try await call("POST", "joins/\(id)/decline") }
+    /// For a device that forgets its token right after this. Nobody waits for the answer.
+    func declineAndGo(_ id: String) {
+        let request = request("POST", "joins/\(id)/decline")
+        Task { [session] in if let (bytes, _) = try? await session.bytes(for: request) { bytes.task.cancel() } }
+    }
+    func deleteAccount(nonce: Data, signature: Data) async throws {
+        struct Body: Encodable { var nonce, signature: Data }
+        try await call("DELETE", "account", Body(nonce: nonce, signature: signature))
+    }
+
+    /// `path` such as `live` or `relay?to=…`.
+    func socket(_ path: String) -> URLSessionWebSocketTask { session.webSocketTask(with: request("GET", path)) }
+
+    // MARK: Plumbing
+
+    struct Refusal: Error, Equatable { var status: Int; var code: String }
+    /// Nothing the server has to say is longer. A dishonest one could fill the memory otherwise.
+    private static let largestAnswer = 1 << 20
+    private static let mostEntries = 1100
+
+    /// Whether the server may have done what we asked although we never heard so.
+    static func isUnknown(_ error: Error) -> Bool {
+        if let refusal = error as? Refusal { return !(400..<500).contains(refusal.status) || refusal.status == 408 }
+        return error as? AccountError == .offline
+    }
+    private struct Nothing: Codable {}
+    private struct Failure: Decodable { var error: String }
+
+    private func request(_ method: String, _ path: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "v1/" + path, relativeTo: url.appending(path: "/"))!)
+        request.httpMethod = method
+        if let token = lock.withLock({ token }) { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    private func call(_ method: String, _ path: String, _ body: (some Encodable)? = Nothing?.none) async throws { _ = try await send(method, path, body) }
+    private func call<T: Decodable>(_ method: String, _ path: String, _ body: (some Encodable)? = Nothing?.none, as type: T.Type) async throws -> T {
+        do { return try await send(method, path, body).decoded() } catch is DecodingError { throw AccountError.server("reply") }
+    }
+
+    private func send(_ method: String, _ path: String, _ body: (some Encodable)?) async throws -> Data {
+        var request = request(method, path)
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        var data = Data()
+        let response: URLResponse
+        do {
+            let bytes: URLSession.AsyncBytes
+            (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            for try await byte in bytes {
+                data.append(byte)
+                guard data.count <= Self.largestAnswer else { throw AccountError.server("tooLong") }
+            }
+        }
+        catch let error as URLError where error.code == .cancelled { throw CancellationError() }
+        catch is URLError { throw AccountError.offline }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if (200..<300).contains(status) { return data }
+        if status == 429 { throw AccountError.busy }
+        throw Refusal(status: status, code: (try? data.decoded(as: Failure.self))?.error ?? "")
+    }
+}

@@ -4,18 +4,40 @@ import Foundation
 /// change them only together with packages/protocol/PROTOCOL.md.
 public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
-    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19
-    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36
+    case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
+    case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20
+    case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
+    case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
 }
 
-public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data }
+/// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
+public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String? }
 public struct PairRequest: Codable, Sendable { public var name: String; public var key: Data }
-public struct PairConfirm: Codable, Sendable { public var signature: Data }
-public struct Unlock: Codable, Sendable { public var key: Data; public var signature: Data }
+/// `deviceKey` signs PIN requests later. `pin` keeps the owner's one PIN the same on every device.
+public struct PairConfirm: Codable, Sendable { public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
+public struct Unlock: Codable, Sendable { public var key: Data; public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
+public struct Accepted: Codable, Sendable { public var pin: PINRecord? }
 
-public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature }
+public struct PINRequest: Codable, Sendable { public var key: Data; public var signature: Data }
+public struct PINChallenge: Codable, Sendable { public var salt: Data; public var rounds: Int }
+public struct PINProof: Codable, Sendable { public var proof: Data }
+public struct PINWrong: Codable, Sendable { public var left: Int }
+
+public struct Clipboard: Codable, Sendable {
+    public static let limit = 1_000_000
+    public var text: String
+    public init(text: String) { self.text = text }
+}
+
+public enum DenialReason: String, Codable, Sendable { case unknownDevice, pairingClosed, declined, badSignature, pinNotSet, pinLocked }
 public struct Denied: Codable, Sendable { public var reason: DenialReason }
+
+/// What the viewer can show, best first. Names this version doesn't know are skipped.
+public struct VideoRequest: Codable, Sendable {
+    public var codecs: [String]
+    public init(codecs: [String]) { self.codecs = codecs }
+}
 
 public struct VideoConfig: Codable, Sendable, Equatable {
     public var codec: String
@@ -82,6 +104,34 @@ public struct Key: Codable, Sendable {
     public var usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers
     public init(usage: UInt16, down: Bool, isRepeat: Bool, modifiers: Modifiers) {
         self.usage = usage; self.down = down; self.isRepeat = isRepeat; self.modifiers = modifiers
+    }
+}
+
+/// What an on-screen keyboard typed: characters, not keys, so the host's keyboard language doesn't matter.
+public struct Typed: Codable, Sendable, Equatable {
+    public static let limit = 4096
+    public var text: String
+    public init(text: String) { self.text = text }
+
+    /// As many messages as it takes, without cutting a character in two.
+    public static func parts(_ text: String) -> [Typed] {
+        var parts: [Typed] = [], part = "", size = 0
+        for character in text {
+            let bytes = character.utf8.count
+            guard bytes <= limit else { continue }
+            if size + bytes > limit { parts.append(Typed(text: part)); part = ""; size = 0 }
+            part.append(character)
+            size += bytes
+        }
+        return part.isEmpty ? parts : parts + [Typed(text: part)]
+    }
+
+    /// What may be typed of it: nothing that would act as a key.
+    public var characters: [Character] {
+        guard text.utf8.count <= Self.limit else { return [] }
+        var plain = String.UnicodeScalarView()
+        plain.append(contentsOf: text.unicodeScalars.filter { $0.properties.generalCategory != .control && !(0xF700...0xF8FF).contains($0.value) })
+        return Array(String(plain))
     }
 }
 

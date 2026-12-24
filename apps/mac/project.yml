@@ -1,23 +1,44 @@
-name: RemoteDesk
+name: Tiptop
 options:
-  bundleIdPrefix: app.remotedesk
+  bundleIdPrefix: com.tiptopremote
   deploymentTarget: { macOS: "14.0" }
   createIntermediateGroups: true
+settings:
+  base:
+    # MAJOR.YY.MDD, today's date: run `make version`. The rules are in VERSIONING.md.
+    MARKETING_VERSION: "0.26.1224"
+    # Always 1: App Store Connect assigns the real build number.
+    CURRENT_PROJECT_VERSION: 1
 packages:
   RemoteKit: { path: ../../packages/RemoteKit }
 targets:
-  RemoteDesk:
+  Tiptop:
     type: application
     platform: macOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - { path: ../apple, name: Shared }
+      - Resources/Assets.xcassets
+      - { path: Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]
+    settings:
+      base: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
+      # Its own name to macOS, so trying things out never touches the settings of the real app.
+      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.mac.debug } }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist
       properties:
-        CFBundleDisplayName: RemoteDesk
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleDisplayName: Tiptop Remote
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.utilities
-        NSLocalNetworkUsageDescription: RemoteDesk finds and connects to your other devices on this network.
-        NSBonjourServices: [_remotedesk._tcp]
+        NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your other devices on this network.
+        NSBonjourServices: [_tiptop._tcp]
+        # Filled in by Config/App.xcconfig. Empty means the account part of the app stays hidden.
+        TiptopServer: "$(TIPTOP_SERVER)"
+        TiptopGoogleClient: "$(TIPTOP_GOOGLE_CLIENT)"
+        TiptopAppleSignIn: "$(TIPTOP_APPLE_SIGN_IN)"
+        TiptopTestSignIn: "$(TIPTOP_TEST_SIGN_IN)"
+        # A development server on this network may use plain HTTP. Nothing else may.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }

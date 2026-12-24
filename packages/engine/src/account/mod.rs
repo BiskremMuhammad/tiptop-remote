@@ -1,0 +1,953 @@
+//! Signing in, adding devices and keeping the list of them. The same as `AccountService` in Swift.
+//!
+//! It decides which devices are the owner's. It never opens one: that still takes a biometric or the PIN, every time.
+//! The rules are `packages/protocol/ACCOUNT.md`, and the list itself is checked by `packages/account`.
+
+mod connection;
+mod relay;
+mod server;
+mod service;
+mod signin;
+mod wire;
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::{Engine, prelude::*};
+use hyper::Method;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use tiptop_account::{
+    AccountLog, Change, Entry, Hash, Id, Key, Nonce, Record, RecoveryCode, Refusal, Signature,
+    delete_message, entry_message, join_code, join_commit, token_message,
+};
+use tokio::{
+    runtime::Handle,
+    sync::{Notify, Semaphore, watch},
+    task::AbortHandle,
+    time::{Instant, sleep},
+};
+
+pub use relay::RelayStream;
+use server::Server;
+pub use service::*;
+use wire::*;
+
+use crate::{
+    error::{Error, PlatformError},
+    keys::{SignReason, SigningKey},
+    peers::{Peer, PeerStore, Storage, device_name, save},
+};
+
+/// The name in [`Storage`].
+const FILE: &str = "account";
+/// A join lasts this long on the server.
+const JOIN_LIFE: Duration = Duration::from_secs(600);
+/// A connection that stays silent for this long after a ping is dead.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+const PING_EVERY: Duration = Duration::from_secs(25);
+/// Hints can get lost, and while someone waits for a code every second counts.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+const LOOK_ANYWAY: Duration = Duration::from_secs(60);
+const SLOWEST_RETRY: Duration = Duration::from_secs(60);
+/// The server stops at 1,000, except for removing devices.
+const MOST_ENTRIES: usize = 1_100;
+/// Recovery codes in a row whose fate is unknown.
+const MOST_UNSAVED: usize = 16;
+/// Relay connections being opened for viewers at the same time.
+const CALLS: usize = 8;
+
+// MARK: Errors
+
+/// Why a piece of work stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Fault {
+    /// The person signed out since it began, so it has no say any more.
+    Outdated,
+    Cancelled,
+    /// The server said no.
+    Refused {
+        status: u16,
+        code: String,
+    },
+    /// The connection broke after the request was sent, so it may or may not have arrived.
+    Lost,
+    Problem(AccountProblem),
+}
+
+impl Fault {
+    const OFFLINE: Self = Self::Problem(AccountProblem::Offline);
+    const NOT_ON_ACCOUNT: Self = Self::Problem(AccountProblem::NotOnAccount);
+    const UNTRUSTED: Self = Self::Problem(AccountProblem::UntrustedList);
+
+    fn server(code: &str) -> Self {
+        Self::Problem(AccountProblem::Server { code: code.into() })
+    }
+
+    /// Nothing to tell when the person cancelled it.
+    fn problem(self) -> Option<AccountProblem> {
+        match self {
+            Self::Outdated | Self::Cancelled => None,
+            Self::Refused { status: 401, .. } => Some(AccountProblem::SignInFailed),
+            Self::Refused { code, .. } => Some(AccountProblem::Server { code }),
+            Self::Lost => Some(AccountProblem::Offline),
+            Self::Problem(problem) => Some(problem),
+        }
+    }
+
+    /// The server may have done it anyway.
+    fn is_unsure(&self) -> bool {
+        matches!(
+            self,
+            Self::Lost
+                | Self::Refused {
+                    status: 408 | 500..,
+                    ..
+                }
+        )
+    }
+
+    fn is_refusal(&self, wanted: u16) -> bool {
+        matches!(self, Self::Refused { status, .. } if *status == wanted)
+    }
+}
+
+impl From<PlatformError> for Fault {
+    fn from(error: PlatformError) -> Self {
+        match error {
+            PlatformError::Cancelled => Self::Cancelled,
+            PlatformError::Failed { why } => Self::Problem(AccountProblem::Device { why }),
+        }
+    }
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        Self::Problem(AccountProblem::Device {
+            why: error.to_string(),
+        })
+    }
+}
+
+impl From<Refusal> for Fault {
+    fn from(refusal: Refusal) -> Self {
+        Self::Problem(if refusal.needs_update() {
+            AccountProblem::NeedsUpdate
+        } else {
+            AccountProblem::UntrustedList
+        })
+    }
+}
+
+// MARK: State
+
+/// What stays on this device. Checked again from its first signature whenever it is read.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    server: String,
+    account: Id,
+    entries: Vec<Entry>,
+    person: Option<String>,
+    /// Public keys of recovery codes made here that nobody said they saved, oldest first.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "unsavedCodes",
+        with = "crate::b64::list"
+    )]
+    unsaved: Vec<Vec<u8>>,
+}
+
+/// This device wants to be added.
+struct Joining {
+    id: Id,
+    nonce: Nonce,
+    commit: Hash,
+    head: Option<Hash>,
+    agreed: bool,
+    started: Instant,
+}
+
+/// A new recovery code whose entry was sent. It counts, and is shown, once the list says so, even if the answer got lost.
+struct Held {
+    sequence: usize,
+    entry: Entry,
+    code: RecoveryCode,
+}
+
+/// Another device wants to be added.
+struct Request {
+    id: Id,
+    platform: String,
+    commit: Hash,
+    /// Ours. Made when the person here chooses to look.
+    answer: Option<Answer>,
+    revealed: Option<Revealed>,
+}
+
+struct Revealed {
+    record: Vec<u8>,
+    name: String,
+    code: String,
+}
+
+#[derive(Default)]
+struct State {
+    /// Goes up with every sign-out. Work that began before it has no say after it.
+    era: u64,
+    phase: AccountPhase,
+    log: Option<AccountLog>,
+    account: Option<Id>,
+    person: Option<String>,
+    presence: Vec<Presence>,
+    joining: Option<Joining>,
+    held: Vec<Held>,
+    request: Option<Request>,
+    dismissed: HashSet<Id>,
+    recovery_code: Option<RecoveryCode>,
+    unsaved: Vec<Vec<u8>>,
+    problem: Option<AccountProblem>,
+    is_connected: bool,
+    last_checked: Option<i64>,
+    /// The last look at the server didn't succeed.
+    is_behind: bool,
+    is_paused: bool,
+    /// The person is signing out, so hearing that this device is off the account is no surprise.
+    is_leaving: bool,
+    connection: Option<Connection>,
+    /// Goes up with every connection, so that an old one can't speak for the next.
+    visit: u64,
+}
+
+/// Dropping it ends the connection.
+struct Connection([AbortHandle; 2]);
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.0.iter().for_each(AbortHandle::abort);
+    }
+}
+
+struct Inner {
+    server: Arc<Server>,
+    viewer_key: Arc<dyn SigningKey>,
+    device_key: Arc<dyn SigningKey>,
+    viewer_public: Key,
+    device_public: Key,
+    record: Vec<u8>,
+    id: Id,
+    storage: Arc<dyn Storage>,
+    hosts: Arc<PeerStore>,
+    devices: Arc<PeerStore>,
+    called: Arc<dyn Fn(RelayStream) + Send + Sync>,
+    calls: Arc<Semaphore>,
+    runtime: Handle,
+    /// Also held while saving, so that what is on disk and who is trusted always go with it.
+    state: Mutex<State>,
+    /// What the app was last told. On its own, so that asking for it never waits.
+    shown: Mutex<AccountState>,
+    changed: Arc<Notify>,
+    wake: Notify,
+    hosting: watch::Sender<bool>,
+    /// One change to the list at a time, so that two taps don't add a device twice.
+    turn: tokio::sync::Mutex<()>,
+}
+
+// MARK: How it is done
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn shown(&self) -> MutexGuard<'_, AccountState> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn era(&self) -> u64 {
+        self.lock().era
+    }
+
+    /// The only way that work which waited for something touches the state again.
+    fn change<T>(
+        &self,
+        era: u64,
+        work: impl FnOnce(&mut State) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        let mut state = self.lock();
+        if state.era != era {
+            return Err(Fault::Outdated);
+        }
+        let result = work(&mut state);
+        self.publish(&state);
+        result
+    }
+
+    /// Tells the app if there is anything new to show.
+    fn publish(&self, state: &State) {
+        let new = self.show(state);
+        let mut shown = self.shown();
+        if *shown != new {
+            *shown = new;
+            self.changed.notify_one();
+        }
+    }
+
+    fn show(&self, state: &State) -> AccountState {
+        let devices = state
+            .log
+            .iter()
+            .flat_map(|log| log.devices())
+            .map(|device| {
+                let now = state.presence.iter().find(|now| now.id == device.id);
+                let is_this = device.id == self.id;
+                AccountDevice {
+                    id: device.id.to_string(),
+                    name: device_name(&device.record.name),
+                    platform: device.record.platform.into(),
+                    look: device.record.look.clone(),
+                    is_this,
+                    is_online: state.is_connected && (is_this || now.is_some_and(|now| now.online)),
+                    is_hosting: if is_this {
+                        *self.hosting.borrow()
+                    } else {
+                        now.is_some_and(|now| now.hosting)
+                    },
+                    last_seen: now.and_then(|now| now.last_seen),
+                }
+            });
+        let request = state.request.as_ref().map(|request| JoinRequest {
+            id: request.id.to_string(),
+            platform: request.platform.clone(),
+            name: request.revealed.as_ref().map(|new| new.name.clone()),
+            code: request.revealed.as_ref().map(|new| new.code.clone()),
+        });
+        AccountState {
+            phase: state.phase.clone(),
+            devices: devices.collect(),
+            request,
+            recovery_code: (state.recovery_code.as_ref())
+                .map(|code| code.groups().into_iter().map(Into::into).collect()),
+            is_recovery_code_unsaved: state.recovery_code.is_none()
+                && state.unsaved_code().is_some(),
+            person: state.person.clone(),
+            is_connected: state.is_connected,
+            last_checked: state.last_checked,
+            problem: state.problem.clone(),
+        }
+    }
+
+    /// Takes over a list that was checked.
+    fn adopt(self: &Arc<Self>, state: &mut State, log: AccountLog) -> Result<(), Fault> {
+        let is_current = |code: &RecoveryCode| Some(&code.key().public()) == log.recovery_key();
+        if let Some(at) = state.held.iter().position(|held| is_current(&held.code)) {
+            state.recovery_code = Some(state.held.swap_remove(at).code);
+        }
+        // Another of the owner's devices may have made a newer one.
+        state.recovery_code.take_if(|code| !is_current(code));
+        // Whatever hasn't arrived by now never will.
+        state
+            .held
+            .retain(|held| held.sequence >= log.entries().len());
+        state.account = Some(log.account());
+        state.log = Some(log);
+        // Codes from before the current one are of no use to anybody.
+        let older = state.unsaved_code().unwrap_or(0);
+        state.unsaved.drain(..older);
+        let saved = self.save(state);
+        if state.phase != AccountPhase::Active {
+            // The list doesn't say who is online, and the server's hint may have come before this.
+            self.wake.notify_one();
+        }
+        state.phase = AccountPhase::Active;
+        state.problem = None;
+        state.joining = None;
+        self.connect(state);
+        // Whoever was removed is out, even if the disk is full.
+        self.trust(state).and(saved)
+    }
+
+    fn save(&self, state: &State) -> Result<(), Fault> {
+        let saved = state.log.as_ref().map(|log| Saved {
+            server: self.server.url.clone(),
+            account: log.account(),
+            entries: log.entries().to_vec(),
+            person: state.person.clone(),
+            unsaved: state.unsaved.clone(),
+        });
+        Ok(save(&*self.storage, FILE, &saved)?)
+    }
+
+    /// Makes the trusted devices match the list.
+    fn trust(&self, state: &State) -> Result<(), Fault> {
+        let others = || {
+            let devices = state.log.iter().flat_map(|log| log.devices());
+            devices.filter(|device| device.id != self.id)
+        };
+        let hosts = others()
+            .filter(|device| DevicePlatform::from(device.record.platform).can_be_opened())
+            .map(|device| Peer {
+                key: device.record.device_key.into(),
+                name: device_name(&device.record.name),
+                added: now(),
+                device_key: None,
+                look: device.record.look.clone(),
+                from_account: true,
+            });
+        let devices = others().map(|device| Peer {
+            key: device.record.viewer_key.into(),
+            name: device_name(&device.record.name),
+            added: now(),
+            device_key: Some(device.record.device_key.into()),
+            look: None,
+            from_account: true,
+        });
+        // Both, even if the first can't be saved.
+        let hosts = self.hosts.match_account(hosts.collect());
+        self.devices.match_account(devices.collect())?;
+        Ok(hosts?)
+    }
+
+    fn forget(&self, state: &mut State) {
+        if let Some(joining) = &state.joining {
+            self.decline_later(joining.id);
+        }
+        self.server.use_token(None);
+        state.disconnect();
+        *state = State {
+            era: state.era + 1,
+            visit: state.visit,
+            is_paused: state.is_paused,
+            ..State::default()
+        };
+        // If this fails, the server says again next time that this device isn't on the account.
+        let _ = self.save(state);
+        if let Err(fault) = self.trust(state) {
+            state.problem = fault.problem();
+        }
+    }
+
+    /// Something that ends the work, and maybe the account on this device.
+    fn fail(&self, era: u64, fault: Fault) {
+        let _ = self.change(era, |state| {
+            let is_out = fault == Fault::NOT_ON_ACCOUNT;
+            let is_expected = is_out && state.is_leaving;
+            if is_out || state.phase != AccountPhase::Active {
+                // The account may have been made without our hearing of it. The next sign-in finds out.
+                let held = std::mem::take(&mut state.held);
+                self.forget(state);
+                state.held = held;
+            }
+            state.problem = fault.problem().filter(|_| !is_expected);
+            Ok(())
+        });
+    }
+
+    /// The end of something the person asked for. The account stays as it is, unless this device isn't on it any more.
+    fn report(&self, era: u64, result: Result<(), Fault>) {
+        match result {
+            Ok(()) => {}
+            Err(Fault::NOT_ON_ACCOUNT) => self.fail(era, Fault::NOT_ON_ACCOUNT),
+            Err(fault) => {
+                let _ = self.change(era, |state| {
+                    state.is_leaving = false;
+                    state.problem = fault.problem();
+                    Ok(())
+                });
+            }
+        }
+    }
+
+    /// Tells the server without making anyone wait. Uses the token of this moment, because it may be gone in the next.
+    fn decline_later(&self, join: Id) {
+        let (server, token) = (self.server.clone(), self.server.token());
+        self.runtime.spawn(async move {
+            let path = format!("joins/{join}/decline");
+            let _ = server
+                .call::<Nothing>(Method::POST, &path, None, token)
+                .await;
+        });
+    }
+
+    // MARK: Requests
+
+    /// One request, and once more with a new token if the server doesn't take this one.
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        era: u64,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T, Fault> {
+        let token = self.change(era, |_| Ok(self.server.token()))?;
+        let reply = (self.server)
+            .call(method.clone(), path, body.as_ref(), token)
+            .await;
+        match reply {
+            Err(fault) if fault.is_refusal(401) => {
+                self.renew(era).await?;
+                let token = self.change(era, |_| Ok(self.server.token()))?;
+                self.server.call(method, path, body.as_ref(), token).await
+            }
+            reply => reply,
+        }
+    }
+
+    async fn challenge(&self) -> Result<Nonce, Fault> {
+        let reply: Challenge = (self.server)
+            .call(Method::POST, "challenge", None, None)
+            .await?;
+        Ok(reply.nonce)
+    }
+
+    /// Gets a new token, and hears whether this device is still on the list.
+    async fn renew(&self, era: u64) -> Result<Standing, Fault> {
+        let nonce = self.challenge().await?;
+        let message = token_message(&self.server.host, &nonce);
+        let signature = sign(&self.device_key, message, SignReason::Unattended).await?;
+        let body =
+            json!({ "deviceId": self.id, "nonce": text(nonce), "signature": text(signature) });
+        let reply = self
+            .server
+            .call::<NewToken>(Method::POST, "token", Some(&body), None)
+            .await;
+        match reply {
+            Ok(NewToken { state, token }) => self.change(era, |_| {
+                self.server.use_token(Some(token));
+                Ok(state)
+            }),
+            // Only this exact answer means the server doesn't know this device. Anything else may be a broken
+            // server or something in between, and must not take every device of the owner off the account.
+            Err(Fault::Refused { status: 401, code }) if code == "signIn" => {
+                Err(Fault::NOT_ON_ACCOUNT)
+            }
+            Err(fault) => Err(fault),
+        }
+    }
+
+    /// The rest of a list, page by page. Every page is checked as it comes. What was already verified is never replaced.
+    async fn read_on(&self, era: u64, mut log: AccountLog) -> Result<AccountLog, Fault> {
+        let was_on = log.device(self.id).is_some();
+        loop {
+            let path = match log.entries().len() {
+                0 => "entries".into(),
+                count => format!("entries?after={}", count - 1),
+            };
+            let Entries { entries } = self.ask(era, Method::GET, &path, None).await?;
+            if entries.is_empty() {
+                return Ok(log);
+            }
+            for entry in entries {
+                if log.entries().len() == MOST_ENTRIES {
+                    return Err(Fault::UNTRUSTED);
+                }
+                log.append(entry)?;
+                // Even if a later one adds it again. It would know, because it has to ask for that itself.
+                if was_on && log.device(self.id).is_none() {
+                    return Err(Fault::NOT_ON_ACCOUNT);
+                }
+            }
+        }
+    }
+
+    async fn head(&self, era: u64) -> Result<Head, Fault> {
+        self.ask(era, Method::GET, "head", None).await
+    }
+
+    async fn joins(&self, era: u64) -> Result<Vec<Join>, Fault> {
+        Ok(self
+            .ask::<Joins>(era, Method::GET, "joins", None)
+            .await?
+            .joins)
+    }
+
+    /// Sends one entry. When the answer gets lost it finds out whether the entry was saved.
+    async fn post(&self, era: u64, entry: &Entry) -> Result<(), Fault> {
+        let body = serde_json::to_value(entry).map_err(|_| Fault::server("request"))?;
+        let mut lost = 0;
+        loop {
+            let answer = self
+                .ask::<Nothing>(era, Method::POST, "entries", Some(body.clone()))
+                .await;
+            match answer {
+                Ok(_) => return Ok(()),
+                Err(fault) if fault.is_unsure() && lost < 3 => {
+                    lost += 1;
+                    sleep(Duration::from_secs(1)).await;
+                }
+                Err(fault) if fault.is_refusal(409) && lost > 0 => {
+                    let is_ours = self.head(era).await?.previous == entry.hash();
+                    return if is_ours { Ok(()) } else { Err(fault) };
+                }
+                Err(fault) => return Err(fault),
+            }
+        }
+    }
+
+    /// Before sending an entry that makes a new recovery code.
+    fn hold(
+        &self,
+        era: u64,
+        sequence: usize,
+        entry: &Entry,
+        code: RecoveryCode,
+    ) -> Result<(), Fault> {
+        self.change(era, |state| {
+            // The app may be gone before the answer comes. Then the next start knows that nobody saw this code.
+            state.unsaved.push(code.key().public().into());
+            if state.unsaved.len() > MOST_UNSAVED {
+                state.unsaved.remove(0);
+            }
+            if state.log.is_some() {
+                self.save(state)?;
+            }
+            let entry = entry.clone();
+            state.held.push(Held {
+                sequence,
+                entry,
+                code,
+            });
+            Ok(())
+        })
+    }
+
+    // MARK: Another device is new
+
+    async fn look(&self, era: u64, id: &str) -> Result<(), Fault> {
+        let answer = self.change(era, |state| {
+            let (Some(log), Some(request)) = (&state.log, &mut state.request) else {
+                return Ok(None);
+            };
+            if request.id.to_string() != id || request.revealed.is_some() {
+                return Ok(None);
+            }
+            // Known here before it is sent: the other device may answer before the server's reply gets here.
+            if request.answer.is_none() {
+                request.answer = Some(Answer {
+                    nonce: random()?,
+                    head: log.head(),
+                });
+            }
+            state.problem = None;
+            Ok(request.answer.clone())
+        })?;
+        let Some(Answer { nonce, head }) = answer else {
+            return Ok(());
+        };
+        let body = json!({ "nonce": text(nonce), "head": text(head) });
+        let path = format!("joins/{id}/answer");
+        let reply = self
+            .ask::<Nothing>(era, Method::POST, &path, Some(body))
+            .await;
+        self.wake.notify_one();
+        match reply {
+            // Another device is already on it, or our own answer did arrive. The next look at the list tells.
+            Err(fault) if fault.is_refusal(409) => Ok(()),
+            reply => reply.map(|_| ()),
+        }
+    }
+
+    async fn approve(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        let request = self.change(era, |state| {
+            state.problem = None;
+            let request = state.request.as_ref();
+            Ok(request.and_then(|request| {
+                let new = request.revealed.as_ref()?;
+                Some((request.id, new.record.clone(), new.name.clone()))
+            }))
+        })?;
+        let Some((id, record, device)) = request else {
+            return Ok(());
+        };
+        let change = Change::Add { record: &record };
+        let log = self
+            .send(era, change, SignReason::AddDevice { device }, None)
+            .await?;
+        self.change(era, |state| {
+            state.dismissed.insert(id);
+            state.request.take_if(|request| request.id == id);
+            self.adopt(state, log)
+        })
+    }
+
+    async fn check_requests(&self, era: u64) -> Result<(), Fault> {
+        let joins = self.joins(era).await?;
+        self.change(era, |state| {
+            let Some(account) = state.account else {
+                return Ok(());
+            };
+            let Some(mut request) = state.request.take() else {
+                let is_open = |join: &&Join| {
+                    join.answer.is_none() && !join.declined && !state.dismissed.contains(&join.id)
+                };
+                state.request = joins.iter().find(is_open).map(|join| Request {
+                    id: join.id,
+                    platform: join.platform.chars().take(24).collect(),
+                    commit: join.commit,
+                    answer: None,
+                    revealed: None,
+                });
+                return Ok(());
+            };
+            let join = joins
+                .into_iter()
+                .find(|join| join.id == request.id && !join.declined);
+            let Some(join) = join else {
+                return Ok(());
+            };
+            let ours = request.answer.as_ref().map(|answer| answer.nonce);
+            if join.answer.is_some_and(|answer| Some(answer.nonce) != ours) {
+                // Another device of the owner's is on it.
+                return Ok(());
+            }
+            if let (Some(reveal), Some(answer), None) =
+                (join.reveal, &request.answer, &request.revealed)
+            {
+                let record = Record::read(&reveal.device);
+                let is_honest = join_commit(&reveal.nonce, &reveal.device) == request.commit;
+                let Some(record) = record.ok().filter(|_| is_honest) else {
+                    state.dismissed.insert(request.id);
+                    self.decline_later(request.id);
+                    return Ok(());
+                };
+                let code = join_code(
+                    account,
+                    &request.commit,
+                    &answer.nonce,
+                    &answer.head,
+                    &reveal.nonce,
+                    &reveal.device,
+                );
+                request.revealed = Some(Revealed {
+                    record: reveal.device,
+                    name: device_name(&record.name),
+                    code,
+                });
+            }
+            state.request = Some(request);
+            Ok(())
+        })
+    }
+
+    // MARK: Managing
+
+    async fn remove(self: &Arc<Self>, era: u64, id: Id) -> Result<(), Fault> {
+        let device = self.change(era, |state| {
+            state.problem = None;
+            let device = state.log.as_ref().and_then(|log| log.device(id));
+            Ok(device.map(|device| device_name(&device.record.name)))
+        })?;
+        let Some(device) = device else { return Ok(()) };
+        let change = Change::Remove { device: id };
+        let log = self
+            .send(era, change, SignReason::RemoveDevice { device }, None)
+            .await?;
+        self.change(era, |state| self.adopt(state, log))
+    }
+
+    async fn new_recovery_code(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        self.change(era, |state| {
+            state.problem = None;
+            Ok(())
+        })?;
+        let code = new_code()?;
+        let recovery_key = &code.key().public();
+        let change = Change::Recovery { recovery_key };
+        let log = self
+            .send(era, change, SignReason::NewRecoveryCode, Some(&code))
+            .await?;
+        self.change(era, |state| self.adopt(state, log))
+    }
+
+    async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        let devices = self.change(era, |state| {
+            state.problem = None;
+            state.is_leaving = true;
+            if state.log.is_none() {
+                self.forget(state);
+            }
+            Ok(state.log.as_ref().map_or(0, |log| log.devices().len()))
+        })?;
+        match devices {
+            0 => return Ok(()),
+            1 => return self.delete_account(era).await,
+            _ => {}
+        }
+        match self
+            .send(
+                era,
+                Change::Remove { device: self.id },
+                SignReason::Unattended,
+                None,
+            )
+            .await
+        {
+            Ok(_) | Err(Fault::Problem(AccountProblem::NotOnAccount)) => {}
+            Err(fault) => return Err(fault),
+        }
+        self.change(era, |state| {
+            self.forget(state);
+            Ok(())
+        })
+    }
+
+    async fn delete_account(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        let account = self.change(era, |state| {
+            state.problem = None;
+            state.is_leaving = true;
+            Ok(state.log.as_ref().map(AccountLog::account))
+        })?;
+        let Some(account) = account else {
+            return Ok(());
+        };
+        let nonce = self.challenge().await?;
+        let message = delete_message(&self.server.host, &nonce, account);
+        let signature = sign(&self.viewer_key, message, SignReason::DeleteAccount).await?;
+        let body = json!({ "nonce": text(nonce), "signature": text(signature) });
+        match self
+            .ask::<Nothing>(era, Method::DELETE, "account", Some(body))
+            .await
+        {
+            Ok(_) | Err(Fault::Problem(AccountProblem::NotOnAccount)) => {}
+            Err(fault) => return Err(fault),
+        }
+        self.change(era, |state| {
+            self.forget(state);
+            Ok(())
+        })
+    }
+
+    /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new
+    /// list. `code`: the recovery code this change makes the current one.
+    async fn send(
+        self: &Arc<Self>,
+        era: u64,
+        change: Change<'_>,
+        reason: SignReason,
+        code: Option<&RecoveryCode>,
+    ) -> Result<AccountLog, Fault> {
+        let mut sent: Vec<Entry> = vec![];
+        loop {
+            self.fetch_entries(era).await?;
+            let mut log = self.log(era)?;
+            // It was saved after all, and then someone else was quicker with the next one.
+            if log.entries().iter().any(|entry| sent.contains(entry)) {
+                return Ok(log);
+            }
+            let body = log.write(&change, now());
+            // Only this device's own removal is signed without a person.
+            let entry = match reason {
+                SignReason::Unattended => self.device_entry(body).await?,
+                _ => self.viewer_entry(body, reason.clone()).await?,
+            };
+            if let Some(code) = code {
+                self.hold(era, log.entries().len(), &entry, code.clone())?;
+            }
+            log.append(entry.clone())?;
+            match self.post(era, &entry).await {
+                Err(fault) if fault.is_refusal(409) && sent.len() < 2 => sent.push(entry),
+                Err(fault) if fault.is_refusal(403) => return Err(Fault::NOT_ON_ACCOUNT),
+                result => return result.map(|()| log),
+            }
+        }
+    }
+
+    fn log(&self, era: u64) -> Result<AccountLog, Fault> {
+        self.change(era, |state| state.log.clone().ok_or(Fault::NOT_ON_ACCOUNT))
+    }
+
+    async fn viewer_entry(&self, body: Vec<u8>, reason: SignReason) -> Result<Entry, Fault> {
+        let signature = sign(&self.viewer_key, entry_message(&body), reason).await?;
+        Ok(Entry {
+            body,
+            signer: self.viewer_public,
+            signature,
+        })
+    }
+
+    async fn device_entry(&self, body: Vec<u8>) -> Result<Entry, Fault> {
+        let message = entry_message(&body);
+        let signature = sign(&self.device_key, message, SignReason::Unattended).await?;
+        Ok(Entry {
+            body,
+            signer: self.device_public,
+            signature,
+        })
+    }
+}
+
+impl State {
+    /// Where the current code is among the unsaved ones.
+    fn unsaved_code(&self) -> Option<usize> {
+        let current = self.log.as_ref()?.recovery_key()?;
+        self.unsaved.iter().position(|key| key[..] == current[..])
+    }
+
+    fn disconnect(&mut self) {
+        self.visit += 1;
+        self.connection = None;
+        self.is_connected = false;
+    }
+}
+
+// MARK: Small things
+
+async fn sign(
+    key: &Arc<dyn SigningKey>,
+    message: Vec<u8>,
+    reason: SignReason,
+) -> Result<Signature, Fault> {
+    let signature = key.sign(message, reason).await?;
+    signature.try_into().map_err(|_| {
+        Fault::Problem(AccountProblem::Device {
+            why: "a signature has the wrong length".into(),
+        })
+    })
+}
+
+fn random<const N: usize>() -> Result<[u8; N], Fault> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        Fault::Problem(AccountProblem::Device {
+            why: error.to_string(),
+        })
+    })?;
+    Ok(bytes)
+}
+
+fn new_code() -> Result<RecoveryCode, Fault> {
+    Ok(RecoveryCode::new(&random()?))
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
+}
+
+/// Bytes in JSON.
+fn text(bytes: impl AsRef<[u8]>) -> String {
+    BASE64_STANDARD.encode(bytes)
+}
+
+/// The email in the ID token, to show who is signed in. For the eye only; the server decides who it is.
+fn person(id_token: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Claims {
+        email: Option<String>,
+        sub: Option<String>,
+    }
+    let short = |name: String| name.chars().take(100).collect();
+    if let Ok(claims) = serde_json::from_str::<Claims>(id_token) {
+        return claims.email.or(claims.sub).map(short);
+    }
+    let payload = id_token.split('.').nth(1)?;
+    let payload = BASE64_URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<Claims>(&payload)
+        .ok()?
+        .email
+        .map(short)
+}

@@ -1,0 +1,136 @@
+# Tiptop accounts, version 1
+
+How devices on one account find and trust each other without pairing. `PROTOCOL.md` still decides how a device is opened: a biometric or the PIN, every time. An account never opens anything by itself.
+
+**The server is not trusted.** It stores the list of devices and passes messages. It must not be able to add a device, open one, or read a screen. If a rule here seems to depend on the server being honest, that is a bug.
+
+Same conventions as `PROTOCOL.md`: `|` joins bytes, labels are UTF-8 with no terminator, integers are big endian, keys are P-256 X9.63 (65 bytes), signatures are ECDSA over SHA-256 as raw `r|s` (64 bytes), bytes in JSON are standard base64, ids are lowercase hex. `vectors/account-v1.json` pins the formats.
+
+## One strict form
+
+JSON readers differ in what they forgive. An entry that one device takes and another refuses would freeze the account for good, and a device can write one with nothing but its unattended key. So the body of an entry and a device record must have exactly this form, checked on the bytes, the same way everywhere, before any JSON reader sees them:
+
+- valid UTF-8, one object, nothing before or after it, and no spaces or line breaks outside text
+- field names are letters `A–Z a–z` only, without escapes, and each is used once
+- a value is text, a whole number of at most 18 digits (never `-0`), `true`, `false` or `null`. Never a list or an object
+- text has no raw control characters, only the escapes of JSON, and no `\u` escape from `D800` to `DFFF`
+- base64 is written the one right way: padded, with no stray bits at the end
+
+`flat.rs` and `FlatJSON.swift` do this. Refuse anything else.
+
+## A device
+
+Each device has the two keys from `PROTOCOL.md`: a **viewer key**, which needs a biometric or the device's passcode for every signature, and a **device key**, which signs unattended. A computer's device key is also its host key.
+
+A **device record** is JSON, at most 1 KiB: `viewerKey`, `deviceKey`, `name` (at most 48 Unicode scalars), `platform` (`mac`, `windows`, `linux`, `ios`, `android`), optional `look` (at most 24). It is passed around as the exact bytes its device wrote and is never re-encoded.
+
+A **device id** is the first 16 bytes of SHA-256(device key): the same id computers advertise on the local network.
+
+## The device list
+
+An append-only log. Every device keeps its own verified copy and works out the list from it.
+
+An **entry** is `body` (JSON bytes), `signer` (public key) and `signature` over `"tiptop account v1"` `|` body. An entry's **hash** is SHA-256(`"tiptop entry v1"` `|` body).
+
+| Body field | |
+|---|---|
+| `version` | 1 |
+| `account` | account id, 16 bytes in hex |
+| `sequence` | 0 for the first entry, then one more each time |
+| `previous` | hash of the entry before; 32 zero bytes for the first |
+| `time` | milliseconds since 1970. For showing only; nothing depends on it |
+| `action` | see below |
+| `device` | device record bytes, for `start`, `add`, `recover` |
+| `deviceId` | for `remove` |
+| `recoveryKey` | public key, for `start`, `recovery`, `recover` |
+
+| Action | Who must sign | Effect |
+|---|---|---|
+| `start` | the new device's own viewer key. Only as entry 0 | first device and first recovery key |
+| `add` | viewer key of a device on the list | adds a device |
+| `remove` | viewer key of a device on the list, or the removed device's own device key | removes it. It can come back only through a new `add` |
+| `recovery` | viewer key of a device on the list | replaces the recovery key |
+| `recover` | the current recovery key | the new device becomes the only one, with a new recovery key |
+
+Refuse an entry, and everything after it, when:
+
+- it isn't in the strict form, or `version`, `account`, `sequence` or `previous` is not exactly as expected, or the signature or signer is wrong
+- a new record breaks a rule from "A device", or its `platform` is unknown, or its two keys are the same, or either is already on the list in either role
+- a new `recoveryKey` is the current one
+- a body is over 4 KiB, or there would be more than 32 devices
+- a field the action needs is missing, or can't be read. Ignore unknown fields
+- the action is unknown. Never skip one: ask the user to update instead
+
+The list may become empty. Then only `recover` can follow.
+
+A device never replaces entries it has already verified. A different history for the same account is an attack or a reset, and is refused. An entry that takes this device off ends the account on it, even when a later one adds it again: to come back it has to ask.
+
+What a device does with the list: every other device's viewer key may ask to open this one, and every other computer's device key is a known host. Removing a device ends its open sessions at once, whichever side opened them, even when the change can't be saved.
+
+A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, it takes that list, because it trusts nobody, but signs a new recovery key on top of it first. Whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it removes itself with its device key and asks to be added like a new one.
+
+**Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. It still needs its owner's biometric to open anything. When the app can't reach the server, it says so, and when the list was last checked.
+
+## Adding a device
+
+Signing in with Apple or Google proves the account. It doesn't add the device: one already on the list must approve it. This is the second factor.
+
+Both devices show a six-digit code, made the same way as the pairing code, so that the server can't put itself in the middle.
+
+1. New device: `commit` = SHA-256(`"tiptop join commit v1"` `|` nonce (32) `|` SHA-256(record)).
+2. Approving device, only once its user has chosen to look at the request: `answer` = its own nonce (32) and `head`, the hash of the last entry it has verified.
+3. New device: reveals nonce and record. The approving device checks them against `commit`.
+4. Both show `code` = the first 8 bytes of SHA-256(`"tiptop join code v1"` `|` account id (16) `|` commit `|` answer nonce `|` head `|` new nonce `|` SHA-256(record)) as an integer, mod 1,000,000, as six digits.
+5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric).
+6. The new device's user says the codes match, and the new device makes sure it is its owner (biometric, a signature that stays there): every device on the account will be able to open it. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
+7. The new device accepts the log only if it holds an entry whose hash is `head`, a later one that adds exactly its own record, and nothing after that which removes it or is a `recover`.
+
+One join has one answer. A join lasts 10 minutes, and can be read until then even when it was declined or the device was added. Either side can decline.
+
+## Recovery
+
+For when every device is lost. The code is 25 characters from `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (125 bits), shown once as five groups of five. When typed, ignore case, spaces and dashes, and read `O` as `0`, `I` and `L` as `1`.
+
+The recovery key is the first valid P-256 private key from HKDF-SHA256(input = the 25 characters, no salt, info = `"tiptop recovery key v1"` `|` counter u8, 32 bytes), with the counter starting at 0.
+
+The device signs `recover` on top of `GET /head`, then reads the list, and accepts it only if it is valid and ends with its own entry.
+
+Recovering needs a sign-in **and** the code. It removes every other device and makes a new code. Neither the code nor its private key is ever stored or sent.
+
+A new code counts as soon as its entry is saved, even when the answer never comes back. So the app keeps a code in memory until the list says which one counts, shows it then, and remembers the public key of a code that nobody said they saved, to offer a new one.
+
+## Server
+
+HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means the token or the sign-in (only `401 signIn` as the answer to `POST /token` means that this device is no longer on the account; any other refusal, such as one from a proxy, must not make it forget anything), `400` a request that breaks a rule, `403` not in this `state`, `409` something else came first, `429` too many tries. `400 nonce` means an old or used challenge: get a new one. A reply with nothing to say is `{}`. `host` in the signatures below is the server's name as the app knows it, without a port, such as `api.example.com`, so that a signature made for one server is useless at another. `state` is `new` (no log yet), `pending` (not on the list, or not any more) or `active`.
+
+| | Who | |
+|---|---|---|
+| `POST /challenge` | anyone | returns `nonce` (32 bytes), good once, for 10 minutes |
+| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token` |
+| `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
+| `GET /entries?after=n` | active | `entries` with `sequence` above `n`, from the first without `after`. They come in pages of about 64 KiB: ask again until one is empty |
+| `GET /head` | anyone signed in | `sequence` of the next entry and `previous`, the hash of the last. Enough to sign `recover` without reading the list |
+| `POST /entries` | active, or anyone signed in for `start` and `recover` | one entry. The server checks it by the same rules; the error is the `reason` in the vectors. `409` when it isn't the next one. After a lost answer send the same entry again: on `409`, it was saved if `previous` of `GET /head` is its hash |
+| `GET /devices` | active | `devices`: `id`, `online`, `hosting`, and `lastSeen` (milliseconds since 1970) unless it is signed out |
+| `POST /joins` | pending | `commit`. Returns `id`. Replaces the device's last one |
+| `GET /joins` | active: all. pending: its own | `joins`: `id`, `commit`, `platform`, and once they exist `answer` (`nonce`, `head`, `by`), `reveal` (`nonce`, `device`), `declined` |
+| `POST /joins/{id}/answer` | active | `nonce`, `head`. `409` if already answered |
+| `POST /joins/{id}/reveal` | the pending device | `nonce`, `device`. `409` before there is an answer |
+| `POST /joins/{id}/decline` | either side | |
+| `DELETE /account` | active | `nonce`, `signature` by the viewer key over `"tiptop delete v1"` `\|` host `\|` 0 `\|` nonce `\|` account id. Forgets everything |
+| `GET /live` | signed in | WebSocket, below |
+| `GET /relay` | active | WebSocket, below |
+
+A token is 32 random bytes, sent as `Authorization: Bearer`, good for an hour. The server stores only its hash. Removing a device ends its tokens and connections.
+
+**Live** carries hints, never facts. The server sends `{"changed": "entries" | "joins" | "devices"}` and the device fetches again. The device sends `{"hosting": true}` after connecting and whenever that changes. Said while the device waits to be added, it counts from the moment it is. Being connected here is what "online" means. A device has one such connection: a newer one ends the older.
+
+**Relay** joins two devices that can't reach each other directly. The viewer opens `/relay?to=<device id>`. The server sends the host `{"call": "<id>"}` on its live connection, and the host opens `/relay?call=<id>`. `/relay?to=` is `404` when that device isn't online and hosting. Binary messages then pass both ways untouched, at most 64 KiB each. Close code 1000 means the other side left, 1008 that a device was removed, 1013 that the host didn't come within 20 seconds. Inside runs the whole of `PROTOCOL.md`, so the server sees only encrypted bytes.
+
+Both WebSockets are pinged, and end when nothing comes back.
+
+Limits are counted per device, and per address for sign-ins and for devices that aren't on the list. Never per account: whoever only has the owner's Google or Apple account, or a removed device, could use up what the owner needs to remove a device. At most 16 devices per account can wait to be added; the one unseen for longest makes room, and one address brings six at once, then one every two minutes. The server hangs up on someone who doesn't read its answer for 30 seconds. Apps stop reading an answer after 1 MiB.
+
+The server keeps: the provider's subject id, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. Not the email address, not the name of the person, nothing about sessions. An account holds 1,000 entries; after that only `remove` works.
+
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.

@@ -1,0 +1,199 @@
+package com.tiptopremote.android.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+
+/** A tap, without Material's ripple. A connected keyboard sees where it is. */
+fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {
+    val taps = source ?: remember { MutableInteractionSource() }
+    val focused by taps.collectIsFocusedAsState()
+    val name = if (label == null) Modifier else Modifier.semantics { contentDescription = label }
+    then(name).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).clickable(taps, null, enabled, role = Role.Button, onClick = action)
+}
+
+@Composable
+fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) {
+    val taps = remember { MutableInteractionSource() }
+    val pressed by taps.collectIsPressedAsState()
+    val size by animateFloatAsState(if (pressed) 0.97f else 1f, tween(150), label = "press")
+    Box(
+        modifier.scale(size).alpha(if (enabled) 1f else 0.35f).sizeIn(minWidth = 136.dp, minHeight = 50.dp).tap(CircleShape, enabled, source = taps, action = action)
+            .background(Theme.colors.button, CircleShape).padding(horizontal = 30.dp, vertical = 12.dp),
+        Alignment.Center,
+    ) { Text(text, weight = FontWeight.SemiBold, color = Theme.colors.buttonText, align = TextAlign.Center) }
+}
+
+@Composable
+fun LinkButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.accent, modifier, action)
+
+@Composable
+fun QuietButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.soft, modifier, action)
+
+@Composable
+private fun PlainButton(text: String, color: Color, modifier: Modifier, action: () -> Unit) {
+    val taps = remember { MutableInteractionSource() }
+    val pressed by taps.collectIsPressedAsState()
+    Box(modifier.alpha(if (pressed) 0.6f else 1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(source = taps, action = action).padding(horizontal = 12.dp), Alignment.Center) {
+        Text(text, size = Theme.small, color = color, align = TextAlign.Center)
+    }
+}
+
+/** Wide and faded, only to lift a panel a little. */
+@Composable
+fun Modifier.lifted(shape: Shape): Modifier = dropShadow(shape, Shadow(radius = 56.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 20.dp)))
+
+/** Something is on its way. */
+@Composable
+fun Busy(modifier: Modifier = Modifier) {
+    val angle by rememberInfiniteTransition("busy").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), "angle")
+    Box(modifier.size(24.dp).rotate(angle).border(2.dp, Brush.sweepGradient(listOf(Theme.colors.soft.copy(alpha = 0f), Theme.colors.soft)), CircleShape))
+}
+
+// MARK: Cards
+
+/** A question in the middle of the screen. The rest waits. */
+@Composable
+fun Card(title: String, note: String = "", content: @Composable () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        Modifier.widthIn(max = 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).heightIn(max = maxHeight).verticalScroll(rememberScrollState())
+            .semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = 30.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+    ) {
+        Text(title, size = Theme.title * 0.72f, weight = FontWeight.SemiBold, align = TextAlign.Center)
+        if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+        content()
+    }
+}
+
+/** Six digits both people compare. */
+@Composable
+fun CodeText(code: String) = Text(
+    code.take(3) + " " + code.drop(3), Modifier.padding(vertical = 6.dp).semantics { contentDescription = code.toList().joinToString(" ") },
+    size = Theme.title * 1.5f, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true,
+)
+
+@Composable
+fun Problem(text: String?) { if (text != null) Text(text, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
+
+/** "Remove MacBook?", yes or no. */
+@Composable
+fun Question(title: String, note: String, yes: String, cancel: () -> Unit, action: () -> Unit) = Card(title, note) {
+    MainButton(yes, Modifier.padding(top = 6.dp)) { cancel(); action() }
+    LinkButton("Cancel", action = cancel)
+}
+
+// MARK: What the settings page is made of
+
+@Composable
+fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.line))
+
+@Composable
+fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 10.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(title, weight = FontWeight.Medium)
+        if (note.isNotEmpty()) Text(note, size = Theme.small, color = Theme.colors.soft)
+    }
+    control()
+}
+
+@Composable
+fun SmallRow(text: String, note: String = "", button: String? = null, action: () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    Text(text, Modifier.weight(1f), size = Theme.small, color = Theme.colors.soft, lines = 1)
+    Text(note, Modifier.padding(end = if (button == null) 12.dp else 0.dp), size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
+    if (button != null) LinkButton(button, action = action)
+}
+
+@Composable
+fun Switch(label: String, on: Boolean, change: (Boolean) -> Unit) {
+    val taps = remember { MutableInteractionSource() }
+    val focused by taps.collectIsFocusedAsState()
+    val track by animateColorAsState(if (on) Theme.colors.accent else Theme.colors.line, label = "track")
+    val place by animateDpAsState(if (on) 22.dp else 3.dp, tween(250, easing = Theme.settleEasing), label = "thumb")
+    Box(
+        Modifier.semantics { contentDescription = label }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).toggleable(on, taps, null, role = Role.Switch, onValueChange = change).wrapContentHeight()
+            .size(48.dp, 29.dp).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.text else Color.Transparent, CircleShape).background(track, CircleShape),
+        Alignment.CenterStart,
+    ) { Box(Modifier.offset { IntOffset(place.roundToPx(), 0) }.size(23.dp).background(Color.White, CircleShape)) }
+}
+
+/** A few words side by side; one is chosen. */
+@Composable
+fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, choose: (T) -> Unit) = Row(
+    modifier.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 4.dp),
+) {
+    for ((value, name) in options) {
+        val on = value == chosen
+        val shape = RoundedCornerShape(11.dp)
+        Box(
+            Modifier.heightIn(min = 48.dp).semantics { selected = on; role = Role.RadioButton }.tap(shape) { choose(value) }.padding(vertical = 4.dp)
+                .background(if (on) Theme.colors.panel else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
+            Alignment.Center,
+        ) { Text(name, size = Theme.small, color = if (on) Theme.colors.text else Theme.colors.soft, lines = 1) }
+    }
+}

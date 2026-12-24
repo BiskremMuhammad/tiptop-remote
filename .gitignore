@@ -4,3 +4,4 @@ dist/
 *.xcodeproj/
 *.local.xcconfig
 xcuserdata/
+target/

@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Build with build.ps1, which makes the engine and its C# first. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <AssemblyName>Tiptop Remote</AssemblyName>
+    <RootNamespace>Tiptop</RootNamespace>
+    <Product>Tiptop Remote</Product>
+    <Company>Tiptop Remote</Company>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Tiptop.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The one version, from the Mac app. See VERSIONING.md. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../mac/project.yml')), 'MARKETING_VERSION: "([^"]+)"').Groups[1].Value)</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DefineConstants Condition="'$(Demo)' == 'True'">$(DefineConstants);DEMO</DefineConstants>
+  </PropertyGroup>
+
+  <!-- A folder that runs anywhere: no store, no certificate and nothing to install first. -->
+  <PropertyGroup>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Without a server there are no accounts, and pairing still works. -->
+  <ItemGroup Condition="'$(TiptopServer)' != ''">
+    <AssemblyMetadata Include="TiptopServer" Value="$(TiptopServer)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Only the part with the screens. The whole of it also brings 60 MB for machine learning. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <Compile Include="obj/engine/tiptop.cs" Link="Engine.cs" />
+    <Content Include="obj/engine/tiptop_engine.dll" Link="tiptop_engine.dll" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The same pictures as on the Mac. -->
+    <Content Include="../mac/Resources/Devices/*" LinkBase="Devices" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Tiptop.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

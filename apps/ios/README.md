@@ -1,3 +1,21 @@
-# iPhone app
+# iPhone and iPad app
 
-Not started (milestone 3). Opens other devices with Face ID; never controlled. SwiftUI on top of `packages/RemoteKit`, which already targets iOS 17.
+Opens your computers with Face ID or Touch ID; never controlled itself. SwiftUI on `packages/RemoteKit` and `apps/apple`, iOS 17 and later.
+
+- `project.yml` makes the Xcode project: `xcodegen generate`. The device pictures come from `apps/mac/Resources/Devices`.
+- Signing and the account server go in `Config/*.local.xcconfig`, which git ignores, as on the Mac.
+- `Sources/RemoteScreenView.swift` is the remote screen: touches, mouse and keyboard to messages. `Viewport.swift` is zoom and position.
+- Going to the background closes the open computer. Opening it again asks again.
+- The clipboard is only read when the person pastes (⌘V or the paste button), because iOS asks otherwise.
+
+## Seeing it in the simulator
+
+Debug builds take these from the environment (in `xcrun simctl launch`, put `SIMCTL_CHILD_` in front):
+
+| | |
+|---|---|
+| `TIPTOP_DEMO=1` | three pretend computers with software keys; `pin` goes straight to the PIN (246810); `empty` has none |
+| `TIPTOP_ACCOUNT=signin` | an account screen: `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `devices` |
+| `TIPTOP_COPY=name` | the real app with software keys, for accounts with a development server in `TIPTOP_SERVER` |
+
+`UITests` opens the demo, types the PIN and checks that leaving the app closes the computer.

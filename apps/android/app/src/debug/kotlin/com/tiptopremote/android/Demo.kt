@@ -1,0 +1,85 @@
+package com.tiptopremote.android
+
+import android.content.Context
+import android.content.Intent
+import com.tiptopremote.android.account.PretendAccount
+import com.tiptopremote.android.screen.Computer
+import com.tiptopremote.android.screen.DemoComputer
+import com.tiptopremote.android.screen.RemoteScreenView
+import com.tiptopremote.android.ui.DeviceArt
+import com.tiptopremote.engine.EngineException
+import com.tiptopremote.engine.DenialReason
+import com.tiptopremote.engine.PinAnswer
+import com.tiptopremote.engine.PinQuestion
+import com.tiptopremote.engine.ViewerPrompts
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+
+/**
+ * Shows every screen without another computer. Debug builds only: the release build has an empty one in its place.
+ *
+ * ```
+ * adb shell am start -S -n com.tiptopremote.android/.MainActivity --es demo 1
+ * ```
+ *
+ * | Extra | |
+ * |---|---|
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none |
+ * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
+ * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
+ * | `pictures` | `1`: screenshots work everywhere |
+ */
+object Demo {
+    fun isAsked(intent: Intent) = intent.hasExtra("demo")
+
+    fun model(context: Context, intent: Intent, scope: CoroutineScope): AppModel? {
+        val mode = intent.getStringExtra("demo") ?: return null
+        val settings = Settings(context, "demo")
+        lateinit var viewer: ViewerService
+        val opener = DemoOpener(mode) { viewer.prompting() }
+        viewer = ViewerService(opener, settings, scope)
+        val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
+        viewer.account = account
+        if (mode != "empty") viewer.found(opener.found)
+        return AppModel(settings, DeviceArt(context), viewer, account, scope, null) { delay(600); true }
+    }
+
+    fun show(model: AppModel, intent: Intent) {
+        RemoteScreenView.showsInPictures = intent.getStringExtra("pictures") != null
+        val (address, port, id, look) = intent.getStringExtra("computer")?.split(":")?.takeIf { it.size == 4 } ?: return
+        model.looksAround = false
+        model.viewer.found(listOf(Nearby(id, "Test Mac", address, port.toInt(), look)))
+    }
+}
+
+private class DemoOpener(private val mode: String, private val prompting: () -> Unit) : Opener {
+    private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look)
+    override var hosts = if (mode == "empty") emptyList() else listOf(host("a", "MacBook Air", "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
+    val found = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
+
+    override var hasPin = true; private set
+    override suspend fun setPin(pin: String) { delay(700); hasPin = true }
+    override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
+
+    override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
+        val computer = nearby!!
+        delay(300)
+        if (host != null && mode == "forgotten") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
+        if (host == null) {
+            if (!prompts.confirmCode(computer.name, "482913")) throw EngineException.CodeRejected()
+            prompting(); delay(1200)
+            hosts = hosts + host(computer.id, computer.name, computer.look!!)
+        } else if (mode == "pin") askPin(prompts, computer.name) else { prompting(); delay(2000) }
+        return DemoComputer(computer.name, listener)
+    }
+
+    private suspend fun askPin(prompts: ViewerPrompts, host: String) {
+        var question: PinQuestion = PinQuestion.First
+        var left = 5u
+        while (true) when (val answer = prompts.askPin(host, question)) {
+            is PinAnswer.Pin -> { delay(500); if (answer.digits == "246810") return; left--; if (left == 0u) throw EngineException.Denied(DenialReason.PIN_LOCKED); question = PinQuestion.Wrong(left) }
+            PinAnswer.Biometric -> { delay(1500); return }
+            PinAnswer.Cancel -> throw EngineException.Cancelled()
+        }
+    }
+}

@@ -6,14 +6,15 @@ import Testing
 
 @Suite struct AuthenticationTests {
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey()
-    let devices: PeerStore, hosts: PeerStore
-    init() throws { devices = try temporaryStore(); hosts = try temporaryStore() }
+    let deviceKey = SoftwareKey()
+    let devices: PeerStore, hosts: PeerStore, hostPIN: PINStore, viewerPIN: PINStore
+    init() throws { devices = try temporaryStore(); hosts = try temporaryStore(); hostPIN = try temporaryPINs(); viewerPIN = try temporaryPINs() }
 
     func host(key: SoftwareKey? = nil, timeout: Duration = .seconds(10), approve: @escaping @Sendable (HostAuthenticator.PairingPrompt) async -> Bool? = { _ in nil }) -> HostAuthenticator {
-        HostAuthenticator(key: key ?? hostKey, name: "Air", devices: devices, timeout: timeout, approve: approve)
+        HostAuthenticator(key: key ?? hostKey, name: "Air", devices: devices, pin: hostPIN, timeout: timeout, approve: approve)
     }
     func viewer(key: (any SigningKey)? = nil, timeout: Duration = .seconds(10), confirm: @escaping @Sendable (String, String) async -> Bool = { _, _ in true }) -> ViewerAuthenticator {
-        ViewerAuthenticator(key: key ?? viewerKey, name: "Pro", hosts: hosts, timeout: timeout, confirmCode: confirm)
+        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: viewerPIN, timeout: timeout, askPIN: { _, _ in .cancel }, confirmCode: confirm)
     }
     /// Runs both ends and returns each side's result.
     func meet(_ host: HostAuthenticator, _ viewer: ViewerAuthenticator, expected: Data? = nil) async throws -> (host: Result<Peer, Error>, viewer: Result<Peer, Error>) {
@@ -144,7 +145,7 @@ import Testing
 
     /// The point of the whole app: the chip itself refuses to sign when nobody can be asked.
     @Test(.enabled(if: SecureEnclave.isAvailable)) func theChipWillNotSignWithoutAPerson() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "remotedesk-tests/\(UUID().uuidString).key")
+        let file = FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).key")
         defer { try? FileManager.default.removeItem(at: file) }
         let key = try EnclaveKey(file: file, protection: .userPresence)
         let nobody = LAContext()
@@ -154,7 +155,7 @@ import Testing
     }
 
     @Test(.enabled(if: SecureEnclave.isAvailable)) func theHostKeySignsUnattended() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "remotedesk-tests/\(UUID().uuidString).key")
+        let file = FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).key")
         defer { try? FileManager.default.removeItem(at: file) }
         let key = try EnclaveKey(file: file, protection: .deviceOnly)
         #expect(isValid(try await key.sign(Data("me".utf8), reason: ""), of: Data("me".utf8), by: key.publicKey))

@@ -5,7 +5,7 @@ import LocalAuthentication
 public protocol SigningKey: Sendable {
     /// P-256, X9.63 (65 bytes).
     var publicKey: Data { get }
-    /// ECDSA over SHA-256, raw r|s (64 bytes). `reason` completes "RemoteDesk is trying to …" in the system prompt.
+    /// ECDSA over SHA-256, raw r|s (64 bytes). `reason` completes "Tiptop is trying to …" in the system prompt.
     func sign(_ message: Data, reason: String) async throws -> Data
 }
 
@@ -14,9 +14,23 @@ public enum IdentityError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .noSecureEnclave: "This device has no Secure Enclave, so RemoteDesk can't protect its key."
+        case .noSecureEnclave: "This device has no Secure Enclave, so Tiptop can't protect its key."
         case .cancelled: "Not unlocked, so nothing was opened."
         }
+    }
+}
+
+/// What this device calls its biometric, for sentences.
+public enum Biometric {
+    public static var name: String {
+        #if os(macOS)
+        "Touch ID"
+        #else
+        let context = LAContext()
+        // The type is only known after asking.
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
+        #endif
     }
 }
 
@@ -50,10 +64,14 @@ public struct EnclaveKey: SigningKey {
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
         defer { context.invalidate() }
+        let dismiss = Dismiss(context: context)
         if protection == .userPresence {
             do {
-                try await context.evaluateAccessControl(Self.accessControl(protection), operation: .useKeySign, localizedReason: reason)
-            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed].contains(error.code) {
+                // Cancelling the task takes the prompt off the screen, for "Use PIN instead".
+                _ = try await withTaskCancellationHandler {
+                    try await context.evaluateAccessControl(Self.accessControl(protection), operation: .useKeySign, localizedReason: reason)
+                } onCancel: { dismiss.context.invalidate() }
+            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed, .invalidContext, .userFallback].contains(error.code) {
                 throw IdentityError.cancelled
             }
         }
@@ -89,3 +107,6 @@ extension Data {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }
+
+/// `LAContext.invalidate` may be called from any thread.
+private struct Dismiss: @unchecked Sendable { let context: LAContext }

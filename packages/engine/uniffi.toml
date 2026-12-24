@@ -1,0 +1,10 @@
+[bindings.kotlin]
+package_name = "com.tiptopremote.engine"
+cdylib_name = "tiptop_engine"
+generate_immutable_records = true
+android = true
+
+[bindings.csharp]
+namespace = "Tiptop.Engine"
+cdylib_name = "tiptop_engine"
+global_methods_class_name = "EngineTools"

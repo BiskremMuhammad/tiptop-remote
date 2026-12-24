@@ -1,0 +1,38 @@
+[package]
+name = "tiptop-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws"] }
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+getrandom = "0.4"
+hmac = "0.13"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+tiptop-account = { path = "../packages/account" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# Only fetches Apple's and Google's keys.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+aws-lc-rs = "1"
+hyper = { version = "1", features = ["client"] }
+http-body-util = "0.1"
+p256 = { version = "0.14", default-features = false, features = ["std", "ecdsa"] }
+tokio-tungstenite = "0.29"

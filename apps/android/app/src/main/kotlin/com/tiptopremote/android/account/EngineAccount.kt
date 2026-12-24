@@ -1,0 +1,109 @@
+package com.tiptopremote.android.account
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.tiptopremote.engine.AccountEvents
+import com.tiptopremote.engine.AccountPhase
+import com.tiptopremote.engine.AccountProblem
+import com.tiptopremote.engine.AccountService
+import com.tiptopremote.engine.DevicePlatform
+import com.tiptopremote.engine.IdTokens
+import com.tiptopremote.engine.PlatformException
+import com.tiptopremote.engine.Tiptop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The engine's account, for the screens. `changed` is called on the main thread. */
+class EngineAccount(context: Context, tiptop: Tiptop, server: String, private val scope: CoroutineScope, private val changed: () -> Unit) : Account {
+    /** The engine may already call while this is still being made, on another thread. */
+    @Volatile private var isMade = false
+    private val service: AccountService = tiptop.account(server, DevicePlatform.ANDROID, null, object : AccountEvents {
+        override fun changed() { if (isMade) scope.launch(Dispatchers.Main.immediate) { read() } }
+    })
+    private var state by mutableStateOf(service.state())
+    init { isMade = true }
+
+    /** On the main thread. */
+    fun read() { state = service.state(); changed() }
+
+    override val phase get() = when (val phase = state.phase) {
+        AccountPhase.SignedOut -> Account.Phase.SignedOut
+        AccountPhase.Working -> Account.Phase.Working
+        is AccountPhase.Waiting -> Account.Phase.Waiting(phase.code)
+        AccountPhase.Active -> Account.Phase.Active
+    }
+    override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
+    override val request get() = state.request?.let { Account.Request(it.id, it.platform, it.name, it.code) }
+    override val recoveryCode get() = state.recoveryCode
+    override val needsNewRecoveryCode get() = state.isRecoveryCodeUnsaved && state.recoveryCode == null
+    override val person get() = state.person
+    override val isConnected get() = state.isConnected
+    override val lastChecked get() = state.lastChecked
+    override val isOnlyDevice get() = state.devices.size == 1
+    override val problem get() = state.problem?.let(::explain)
+    override fun problemSeen() = service.problemSeen()
+
+    /** The same words as on the Mac. */
+    private fun explain(problem: AccountProblem) = when (problem) {
+        AccountProblem.UntrustedList -> "The list of your devices doesn’t add up, so nothing was changed. If you didn’t expect this, remove devices you don’t know."
+        AccountProblem.NeedsUpdate -> "Another of your devices runs a newer Tiptop. Update this one."
+        AccountProblem.NotOnAccount -> "This device isn’t on your account any more. Sign in again to add it."
+        AccountProblem.SignInFailed -> "Signing in didn’t work. Try again."
+        AccountProblem.Declined -> "The request was declined, so this device was not added."
+        AccountProblem.Expired -> "That took too long. Try again."
+        AccountProblem.WrongRecoveryCode -> "That recovery code isn’t right. Check it and try again."
+        AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
+        AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
+        is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
+        is AccountProblem.Device -> problem.why
+    }
+
+    override suspend fun signIn(provider: Account.Provider) = service.signIn(provider.id, object : IdTokens {
+        override suspend fun ask(nonce: String): String = withContext(Dispatchers.Main) {
+            try { provider.ask(nonce) } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "Signing in didn’t work") }
+        }
+    })
+    override suspend fun codesMatch() = service.codesMatch()
+    override fun cancelJoining() = service.cancelJoining()
+    override fun isRecoveryCode(typed: String) = com.tiptopremote.engine.isRecoveryCode(typed)
+    override suspend fun recover(code: String) = service.recover(code)
+
+    override suspend fun look(request: Account.Request) = service.look(request.id)
+    override suspend fun approve() = service.approve()
+    override fun decline() = service.decline()
+
+    override suspend fun remove(device: Account.Device) = service.remove(device.id)
+    override suspend fun newRecoveryCode() = service.newRecoveryCode()
+    override fun recoveryCodeSaved() = service.recoveryCodeSaved()
+    override suspend fun signOut() = service.signOut()
+    override suspend fun deleteAccount() = service.deleteAccount()
+
+    // MARK: On screen
+
+    private val networks = context.getSystemService(ConnectivityManager::class.java)
+    /** From Wi-Fi to mobile data and back: the old connection is dead, but nobody tells it. */
+    private val watch = object : ConnectivityManager.NetworkCallback() {
+        private var last: Network? = null
+        override fun onAvailable(network: Network) {
+            if (last != null && last != network) { service.pause(); service.resume() }
+            last = network
+        }
+    }
+    private var isWatching = false
+
+    override fun resume() {
+        service.resume()
+        if (!isWatching) { networks.registerDefaultNetworkCallback(watch); isWatching = true }
+    }
+    override fun pause() {
+        if (isWatching) { networks.unregisterNetworkCallback(watch); isWatching = false }
+        service.pause()
+    }
+}

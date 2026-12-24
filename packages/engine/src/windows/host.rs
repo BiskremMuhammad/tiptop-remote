@@ -1,0 +1,334 @@
+//! Lets the owner's devices open this PC: what Windows does its own way. Everything else is in `hosting.rs`.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use windows::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    System::{
+        Power::*,
+        SystemServices::POWER_REQUEST_CONTEXT_VERSION,
+        Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+    },
+};
+
+use super::{
+    capture::{Capture, main_screen},
+    discovery::Announcement,
+    encode::{ScreenEncoder, Screenshot, can_make},
+    gpu::Gpu,
+    input::Injector,
+    start_media,
+};
+use crate::{
+    Error, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer, PlatformError,
+    Sender, VideoSender, bindings::Tiptop,
+};
+
+#[uniffi::export(foreign)]
+pub trait HostEvents: Send + Sync {
+    /// Something in `state` is different now.
+    fn changed(&self) -> Result<(), PlatformError>;
+    /// Text was copied on the device that is viewing this PC.
+    fn clipboard(&self, text: String) -> Result<(), PlatformError>;
+}
+
+/// Everything there is to show.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostState {
+    pub is_on: bool,
+    pub problem: Option<String>,
+    /// Who is viewing this PC.
+    pub viewer: Option<String>,
+    /// Paired by hand, or on the account.
+    pub devices: Vec<Peer>,
+    pub is_pairing: bool,
+    pub request: Option<PairingRequest>,
+}
+
+/// A device wants to be added. Allow it only after the owner proved to be there.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PairingRequest {
+    pub device: String,
+    pub code: String,
+}
+
+#[derive(uniffi::Object)]
+pub struct Host(Hosting);
+
+#[uniffi::export]
+impl Host {
+    /// `look`: such as `laptop-pro`, so that others can draw this PC.
+    #[uniffi::constructor]
+    pub fn new(
+        tiptop: Arc<Tiptop>,
+        look: String,
+        events: Arc<dyn HostEvents>,
+    ) -> Result<Self, Error> {
+        let pc = Arc::new(Pc {
+            name: tiptop.name.clone(),
+            id: crate::peers::id(&tiptop.device_key.public_key()?),
+            look: look.clone(),
+            events,
+            announcement: Mutex::default(),
+        });
+        Ok(Self(tiptop.hosting(Some(look), pc)?))
+    }
+
+    pub fn state(&self) -> HostState {
+        let state = self.0.state();
+        HostState {
+            is_on: state.is_on,
+            problem: state.problem,
+            viewer: state.viewer,
+            devices: state.devices,
+            is_pairing: state.is_pairing,
+            request: state
+                .request
+                .map(|(device, code)| PairingRequest { device, code }),
+        }
+    }
+
+    /// Ask for Windows Hello before the owner turns it on. `port`: the usual one, or 0 for any.
+    pub fn start(&self, port: u16) {
+        self.0.start(port);
+    }
+
+    /// Where it listens, once it does.
+    pub fn port(&self) -> Option<u16> {
+        self.0.port()
+    }
+
+    pub fn stop(&self) {
+        self.0.stop();
+    }
+
+    /// Sends the viewer away.
+    pub fn disconnect(&self) {
+        self.0.disconnect();
+    }
+
+    /// Lets one new device ask, for two minutes.
+    pub fn open_pairing(&self) {
+        self.0.open_pairing();
+    }
+
+    pub fn close_pairing(&self) {
+        self.0.close_pairing();
+    }
+
+    /// `code` is the one the person compared. Ask for Windows Hello before `allow`: adding a device gives it lasting access.
+    pub fn answer_request(&self, code: String, allow: bool) {
+        let answer = if allow {
+            PairingAnswer::Allow
+        } else {
+            PairingAnswer::Decline
+        };
+        self.0.answer(&code, answer);
+    }
+
+    /// If it is viewing this PC right now, that ends too.
+    pub fn remove(&self, device: Vec<u8>) -> Result<(), Error> {
+        self.0.remove(&device)
+    }
+
+    /// Never call it for text marked as sensitive.
+    pub fn send_clipboard(&self, text: String) {
+        self.0.send_clipboard(text);
+    }
+}
+
+struct Pc {
+    name: String,
+    id: String,
+    look: String,
+    events: Arc<dyn HostEvents>,
+    announcement: Mutex<Option<Announcement>>,
+}
+
+#[async_trait::async_trait]
+impl HostPlatform for Pc {
+    fn changed(&self) {
+        let _ = self.events.changed();
+    }
+
+    fn listening(&self, port: Option<u16>) {
+        let mut own = self
+            .announcement
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *own = port.and_then(|port| Announcement::start(&self.name, port, &self.id, &self.look));
+    }
+
+    async fn show(&self, session: HostSession) {
+        let sender = session.sender();
+        let started = tokio::task::spawn_blocking(move || start_screen(sender)).await;
+        let Ok(Ok((video, capture))) = started else {
+            return;
+        };
+        let _awake = Awake::new(true);
+        let events = self.events.clone();
+        let mut input = Injector::new(move |text| {
+            let _ = events.clipboard(text);
+        });
+        let _ = session.run(&video, &mut input).await;
+        // Waits for its thread.
+        let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
+    }
+}
+
+type Started = (Arc<VideoSender<Screenshot>>, Capture);
+
+fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
+    start_media()?;
+    let (adapter, output) = main_screen()?;
+    let gpu = Arc::new(Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?);
+    // Every viewer can show both, or asks for the other one.
+    let codec = if can_make(HEVC) { HEVC } else { H264 };
+    let encoder = ScreenEncoder::new(gpu.clone(), codec);
+    let video = Arc::new(VideoSender::start(encoder, sender)?);
+    let newest = video.clone();
+    let capture = Capture::start(gpu, output, move |picture| newest.submit(picture))?;
+    Ok((video, capture))
+}
+
+/// A sleeping PC can't be opened.
+pub struct Awake(HANDLE);
+
+unsafe impl Send for Awake {}
+unsafe impl Sync for Awake {}
+
+impl Awake {
+    /// `screen`: also keeps the screen on, for while someone is viewing it.
+    pub fn new(screen: bool) -> Option<Self> {
+        let mut why: Vec<u16> = "Tiptop: your devices can open this PC\0"
+            .encode_utf16()
+            .collect();
+        let context = REASON_CONTEXT {
+            Version: POWER_REQUEST_CONTEXT_VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: windows::core::PWSTR(why.as_mut_ptr()),
+            },
+        };
+        unsafe {
+            let own = Self(PowerCreateRequest(&context).ok()?);
+            PowerSetRequest(own.0, PowerRequestSystemRequired).ok()?;
+            if screen {
+                PowerSetRequest(own.0, PowerRequestDisplayRequired).ok()?;
+            }
+            Some(own)
+        }
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // Closing it takes the requests back.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[cfg(all(test, feature = "demo"))]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use super::*;
+    use crate::{
+        PinAnswer, PinQuestion, SessionEvents, ViewerPrompts,
+        bindings::{Session, runtime},
+        windows::demo::{Memory, SoftKey},
+    };
+
+    struct News(mpsc::Sender<()>);
+
+    impl HostEvents for News {
+        fn changed(&self) -> Result<(), PlatformError> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+        fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+
+    /// Someone who says yes to the code.
+    struct Person;
+
+    #[async_trait::async_trait]
+    impl ViewerPrompts for Person {
+        async fn ask_pin(&self, _: String, _: PinQuestion) -> Result<PinAnswer, PlatformError> {
+            Ok(PinAnswer::Cancel)
+        }
+        async fn confirm_code(&self, _: String, code: String) -> Result<bool, PlatformError> {
+            assert_eq!(code.len(), 6);
+            Ok(true)
+        }
+    }
+
+    impl SessionEvents for Person {
+        fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn round_trip(&self, _: f64) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn ended(&self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+
+    fn device(name: &str) -> Arc<Tiptop> {
+        let key = || SoftKey::new(true).unwrap();
+        let storage = Arc::new(Memory::default());
+        Arc::new(Tiptop::new(name.into(), key(), key(), storage).unwrap())
+    }
+
+    fn open(who: &Arc<Tiptop>, port: u16, key: Option<Vec<u8>>) -> Result<Session, Error> {
+        let (address, person) = ("127.0.0.1".into(), Arc::new(Person));
+        runtime()?.block_on(who.open(address, port, key, person.clone(), person))
+    }
+
+    /// The whole way between two of these apps: this machine's real screen, over TCP.
+    #[test]
+    fn only_a_device_the_owner_allowed_sees_this_screen() {
+        if start_media().is_err() || main_screen().is_err() {
+            return println!("No screen here");
+        }
+        let (send, news) = mpsc::channel();
+        let (pc, laptop) = (device("Office PC"), device("Laptop"));
+        let host = Host::new(pc, "tower-classic".into(), Arc::new(News(send))).unwrap();
+        host.start(0);
+        let port = host.port().expect("it listens");
+        // Nobody opened pairing.
+        assert!(open(&laptop, port, None).is_err());
+
+        host.open_pairing();
+        let session = std::thread::scope(|scope| {
+            let pairing = scope.spawn(|| open(&laptop, port, None));
+            while host.state().request.is_none() {
+                news.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            let request = host.state().request.unwrap();
+            assert_eq!(request.device, "Laptop");
+            host.answer_request(request.code, true);
+            pairing.join().unwrap().unwrap()
+        });
+        assert!(!host.state().is_pairing);
+        let picture = session.next_picture().expect("a picture of this screen");
+        assert!(picture.is_keyframe && picture.format.is_some());
+        assert!(session.read_picture().is_some_and(|data| !data.is_empty()));
+        assert_eq!(host.state().viewer.as_deref(), Some("Laptop"));
+
+        // Opened once more, now as a known device. The newest wins, so the first one ends.
+        let again = open(&laptop, port, Some(session.host().key)).unwrap();
+        while session.next_picture().is_some() {}
+        assert!(again.next_picture().is_some());
+
+        // Removed: gone at once, and it can't come back.
+        host.remove(host.state().devices[0].key.clone()).unwrap();
+        while again.next_picture().is_some() {}
+        assert!(open(&laptop, port, Some(session.host().key)).is_err());
+        host.stop();
+        assert!(open(&laptop, port, Some(session.host().key)).is_err());
+    }
+}

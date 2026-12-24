@@ -1,0 +1,34 @@
+package com.tiptopremote.android.screen
+
+import android.view.Surface
+
+/** One open computer, as the screen needs it: the engine's session, or the demo's. Letting go of it means opening it again, which asks again. */
+interface Computer {
+    val name: String
+    val listener: Listener
+
+    interface Listener {
+        /** All of these may come from any thread. */
+        fun size(width: Int, height: Int)
+        fun shown()
+        fun roundTrip(milliseconds: Double)
+        fun clipboard(text: String)
+        fun ended(why: String?)
+    }
+
+    /** Where to draw. Null takes it away, and returns once nothing draws there any more. */
+    fun draw(on: Surface?)
+
+    /** Positions are fractions of the picture, from the top left. */
+    fun pointer(at: Point)
+    /** `button`: 0 left, 1 right, 2 middle. */
+    fun button(at: Point, button: Int, down: Boolean, clicks: Int, modifiers: Int)
+    /** `precise`: in pixels, as from a finger. Otherwise in lines, as from a wheel. */
+    fun scroll(dx: Float, dy: Float, precise: Boolean, modifiers: Int)
+    fun key(usage: Int, down: Boolean, isRepeat: Boolean, modifiers: Int)
+    /** What the on-screen keyboard typed, in any language. */
+    fun text(typed: String)
+    fun releaseAll()
+    fun sendClipboard(text: String)
+    fun leave()
+}

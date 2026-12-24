@@ -1,0 +1,667 @@
+//! What happens after opening: pictures one way, input the other, and never a backlog.
+
+mod support;
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use support::*;
+use tiptop_engine::{message::*, *};
+use tokio::{io::DuplexStream, sync::mpsc, time::timeout};
+
+/// Opens for real, over a pipe that holds `size` bytes.
+async fn opened(size: usize) -> (Opened, Opened) {
+    let (viewer, host, ..) = opened_with_lists(size).await;
+    (viewer, host)
+}
+
+/// The same, with the viewer's list of computers and the host's list of devices.
+async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
+    let (host_key, viewer_key) = (SoftwareKey::new(), SoftwareKey::new());
+    let (devices, hosts) = (no_devices(), no_devices());
+    devices
+        .trust(&viewer_key.public(), "Pro".into(), None, None)
+        .unwrap();
+    hosts
+        .trust(&host_key.public(), "Air".into(), None, None)
+        .unwrap();
+    let host = HostAuthenticator {
+        key: host_key,
+        name: "Air".into(),
+        look: None,
+        devices: devices.clone(),
+        pin: no_pin(),
+        prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        timeout: OPEN_TIMEOUT,
+    };
+    let viewer = ViewerAuthenticator {
+        key: viewer_key,
+        device_key: SoftwareKey::new(),
+        name: "Pro".into(),
+        hosts: hosts.clone(),
+        pin: no_pin(),
+        prompts: Person::typing(&[]),
+        timeout: OPEN_TIMEOUT,
+    };
+    let (near, far): (DuplexStream, DuplexStream) = tokio::io::duplex(size);
+    let opening = tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far));
+    let (viewer, host) = opening.unwrap();
+    (viewer, host, hosts, devices)
+}
+
+#[derive(Debug, PartialEq)]
+enum Event {
+    Clipboard(String),
+    RoundTrip,
+    Ended,
+}
+
+struct Events(mpsc::UnboundedSender<Event>);
+
+impl Events {
+    fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<Event>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        (Arc::new(Self(sender)), receiver)
+    }
+}
+
+impl SessionEvents for Events {
+    fn clipboard(&self, text: String) -> Result<(), PlatformError> {
+        let _ = self.0.send(Event::Clipboard(text));
+        Ok(())
+    }
+    fn round_trip(&self, milliseconds: f64) -> Result<(), PlatformError> {
+        assert!((0.0..5000.0).contains(&milliseconds));
+        let _ = self.0.send(Event::RoundTrip);
+        // What an app's exception looks like. It must not end the session.
+        Err(PlatformError::Failed { why: "oops".into() })
+    }
+    fn ended(&self) -> Result<(), PlatformError> {
+        let _ = self.0.send(Event::Ended);
+        Ok(())
+    }
+}
+
+/// "Encodes" a number as one NAL unit. Remembers what it was asked to encode.
+struct FakeEncoder {
+    encoded: Arc<Mutex<Vec<(u32, bool)>>>,
+    drops_next: Arc<AtomicBool>,
+    padding: usize,
+    codec: &'static str,
+}
+
+impl Encoder for FakeEncoder {
+    type Picture = u32;
+    fn use_codec(&mut self, codec: &str) -> bool {
+        let known = [HEVC, H264].into_iter().find(|known| *known == codec);
+        self.codec = known.unwrap_or(self.codec);
+        known.is_some()
+    }
+    fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
+        self.encoded.lock().unwrap().push((*picture, keyframe));
+        if self.drops_next.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        let nal = [&picture.to_be_bytes()[..], &vec![7; self.padding]].concat();
+        let data = [&(nal.len() as u32).to_be_bytes()[..], &nal].concat();
+        Some(EncodedPicture {
+            is_keyframe: keyframe,
+            config: VideoConfig {
+                codec: self.codec.into(),
+                ..config()
+            },
+            data,
+        })
+    }
+}
+
+fn config() -> VideoConfig {
+    VideoConfig {
+        codec: "hevc".into(),
+        width: 640,
+        height: 360,
+        parameter_sets: vec![vec![1], vec![2, 2], vec![3]],
+    }
+}
+
+struct Studio {
+    video: Arc<VideoSender<u32>>,
+    encoded: Arc<Mutex<Vec<(u32, bool)>>>,
+    drops_next: Arc<AtomicBool>,
+}
+
+impl Studio {
+    fn new(sender: Sender, padding: usize) -> Self {
+        let (encoded, drops_next) = (Arc::default(), Arc::default());
+        let encoder = FakeEncoder {
+            encoded: Arc::clone(&encoded),
+            drops_next: Arc::clone(&drops_next),
+            padding,
+            codec: HEVC,
+        };
+        Self {
+            video: Arc::new(VideoSender::start(encoder, sender).unwrap()),
+            encoded,
+            drops_next,
+        }
+    }
+    fn encoded(&self) -> Vec<(u32, bool)> {
+        self.encoded.lock().unwrap().clone()
+    }
+}
+
+#[derive(Default)]
+struct Inputs(Arc<Mutex<Vec<String>>>);
+
+impl HostInput for Inputs {
+    fn pointer(&mut self, pointer: Pointer) {
+        self.0.lock().unwrap().push(format!("{pointer:?}"));
+    }
+    fn button(&mut self, button: Button) {
+        self.0.lock().unwrap().push(format!("{button:?}"));
+    }
+    fn scroll(&mut self, scroll: Scroll) {
+        self.0.lock().unwrap().push(format!("{scroll:?}"));
+    }
+    fn key(&mut self, key: Key) {
+        self.0.lock().unwrap().push(format!("{key:?}"));
+    }
+    fn text(&mut self, text: String) {
+        self.0.lock().unwrap().push(format!("typed {text}"));
+    }
+    fn release_all(&mut self) {
+        self.0.lock().unwrap().push("release all".into());
+    }
+    fn clipboard(&mut self, text: String) {
+        self.0.lock().unwrap().push(text);
+    }
+}
+
+async fn soon<T>(work: impl Future<Output = T>) -> T {
+    timeout(Duration::from_secs(20), work)
+        .await
+        .expect("took too long")
+}
+
+async fn until(mut ready: impl FnMut() -> bool) {
+    soon(async {
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await;
+}
+
+/// The number a `FakeEncoder` picture carries.
+fn number(picture: &Picture) -> u32 {
+    assert_eq!(picture.data[..4], [0, 0, 0, 1]);
+    u32::from_be_bytes(picture.data[4..8].try_into().unwrap())
+}
+
+#[tokio::test]
+async fn a_whole_session() {
+    let (viewer, host) = opened(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let viewer = ViewerSession::start(viewer, events);
+    let host = HostSession::new(host);
+    assert_eq!(
+        (viewer.host.name.as_str(), host.viewer.name.as_str()),
+        ("Air", "Pro")
+    );
+    let (studio, inputs, sender) = (
+        Studio::new(host.sender(), 0),
+        Inputs::default(),
+        host.sender(),
+    );
+    let (typed, video) = (inputs.0.clone(), studio.video.clone());
+    let running = tokio::spawn(async move { host.run(&video, &mut { inputs }).await });
+
+    studio.video.submit(1);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(picture.is_keyframe && number(&picture) == 1);
+    let format = picture.config.unwrap();
+    assert_eq!(
+        (format.width, format.height, format.annex_b()),
+        (
+            640,
+            360,
+            vec![0, 0, 0, 1, 1, 0, 0, 0, 1, 2, 2, 0, 0, 0, 1, 3]
+        )
+    );
+    for shade in 2..20 {
+        studio.video.submit(shade);
+        let picture = soon(viewer.next_picture()).await.unwrap();
+        assert!(!picture.is_keyframe && picture.config.is_none() && number(&picture) == shade);
+    }
+
+    viewer.pointer(0.25, 7.0);
+    viewer.pointer(f64::NAN, 0.0);
+    viewer.button(Button {
+        x: 1.0,
+        y: 0.5,
+        button: 1,
+        down: true,
+        clicks: 2,
+        modifiers: modifier::SHIFT,
+    });
+    viewer.scroll(Scroll {
+        dx: -1.5,
+        dy: 2.0,
+        precise: true,
+        modifiers: 0,
+    });
+    viewer.key(Key {
+        usage: 4,
+        down: true,
+        is_repeat: false,
+        modifiers: modifier::COMMAND,
+    });
+    // The last ones would act as Escape, and as an arrow key on a Mac.
+    viewer.type_text("é مرحبا 👩‍👩‍👧\u{1B}\u{F700}");
+    viewer.release_all();
+    assert!(viewer.send_clipboard("héllo".into()));
+    assert!(!viewer.send_clipboard(String::new()) && !viewer.send_clipboard("x".repeat(1_000_001)));
+    until(|| typed.lock().unwrap().len() == 7).await;
+    assert_eq!(
+        *typed.lock().unwrap(),
+        [
+            "Pointer { x: 0.25, y: 1.0 }",
+            "Button { x: 1.0, y: 0.5, button: 1, down: true, clicks: 2, modifiers: 1 }",
+            "Scroll { dx: -1.5, dy: 2.0, precise: true, modifiers: 0 }",
+            "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }",
+            "typed é مرحبا 👩‍👩‍👧",
+            "release all",
+            "héllo",
+        ]
+    );
+    assert!(sender.send_clipboard("from the host".into()));
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let event = soon(heard.recv()).await.unwrap();
+        if !seen.contains(&event) {
+            seen.push(event);
+        }
+    }
+    assert!(
+        seen.contains(&Event::RoundTrip)
+            && seen.contains(&Event::Clipboard("from the host".into()))
+    );
+
+    // The host ends it: everything held is released, and the viewer hears about it once.
+    sender.close();
+    assert_eq!(soon(running).await.unwrap(), Error::Closed);
+    assert_eq!(typed.lock().unwrap().last().unwrap(), "release all");
+    assert!(soon(viewer.next_picture()).await.is_none());
+    while soon(heard.recv()).await.unwrap() != Event::Ended {}
+    assert!(viewer.next_picture().await.is_none());
+}
+
+#[tokio::test]
+async fn leaving_is_not_reported_as_a_lost_connection() {
+    let (viewer, host) = opened(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let viewer = ViewerSession::start(viewer, events);
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    viewer.leave();
+    assert!(soon(viewer.next_picture()).await.is_none());
+    let inputs = Inputs::default();
+    let typed = inputs.0.clone();
+    assert_eq!(
+        soon(host.run(&studio.video, &mut { inputs })).await,
+        Error::Closed
+    );
+    assert_eq!(*typed.lock().unwrap(), ["release all"]);
+    // The sender of events is gone, and "ended" was never sent.
+    while let Some(event) = soon(heard.recv()).await {
+        assert_eq!(event, Event::RoundTrip);
+    }
+}
+
+/// A stalled viewer must cost frames, not delay: when it catches up it gets the newest picture.
+/// Its network is gone: nothing arrives, but nothing is closed either.
+#[tokio::test(start_paused = true)]
+async fn whoever_goes_silent_is_gone() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let (events, mut heard) = Events::new();
+    let started = tokio::time::Instant::now();
+    let session = ViewerSession::start(viewer, events);
+    // A host that answers stays, however little it sends.
+    for _ in 0..60 {
+        let (kind, payload) = host.receiver.receive().await.unwrap();
+        assert_eq!(kind, MessageType::Ping);
+        host.sender.send(MessageType::Pong, &payload).unwrap();
+    }
+    assert!(started.elapsed() >= Duration::from_secs(59));
+    let silent = tokio::time::Instant::now();
+    assert!(session.next_picture().await.is_none());
+    assert!((19..=22).contains(&silent.elapsed().as_secs()));
+    while heard.recv().await.unwrap() != Event::Ended {}
+
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = viewer.into_channel();
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let inputs = Inputs::default();
+    let released = inputs.0.clone();
+    viewer.sender.send(MessageType::Ping, b"1").unwrap();
+    let silent = tokio::time::Instant::now();
+    let why = host.run(&studio.video, &mut { inputs }).await;
+    assert_eq!(why, Error::TimedOut);
+    assert_eq!(*released.lock().unwrap(), ["release all"]);
+    assert!((19..=22).contains(&silent.elapsed().as_secs()));
+}
+
+/// For example by the owner, from a third device. It must not take a new session for that to count.
+#[tokio::test]
+async fn removing_a_device_ends_its_session() {
+    let (viewer, host, hosts, _) = opened_with_lists(1 << 20).await;
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::start(viewer, events);
+    let key = host.peer.key.clone();
+    hosts
+        .trust(&key, "Someone else".into(), None, None)
+        .unwrap();
+    for peer in hosts.all() {
+        hosts.remove(&peer.key).unwrap();
+    }
+    assert!(soon(session.next_picture()).await.is_none());
+    while soon(heard.recv()).await.unwrap() != Event::Ended {}
+
+    let (viewer, host, _, devices) = opened_with_lists(1 << 20).await;
+    let key = host.peer.key.clone();
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let running = tokio::spawn(async move {
+        let mut inputs = Inputs::default();
+        host.run(&studio.video, &mut inputs).await
+    });
+    devices.trust(&[9; 65], "Other".into(), None, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!running.is_finished(), "nobody was removed yet");
+    devices.remove(&key).unwrap();
+    let reason = DenialReason::UnknownDevice;
+    assert_eq!(soon(running).await.unwrap(), Error::Denied { reason });
+    drop(viewer);
+}
+
+#[tokio::test]
+async fn a_slow_viewer_never_builds_a_backlog() {
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let video = studio.video.clone();
+    let running = tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    for shade in 1..=60 {
+        studio.video.submit(shade);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(studio.encoded().len(), 3, "only what the window allows");
+    // Taking one makes room for exactly one, and that is the newest.
+    let mut numbers = Vec::new();
+    for _ in 0..4 {
+        numbers.push(number(&soon(viewer.next_picture()).await.unwrap()));
+    }
+    assert_eq!(numbers[3], 60);
+    assert_eq!(studio.encoded().len(), 4);
+    drop(viewer);
+    soon(running).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_decoder_that_starts_over_gets_a_keyframe_even_of_a_still_screen() {
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let video = studio.video.clone();
+    tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    studio.video.submit(1);
+    soon(viewer.next_picture()).await.unwrap();
+    // Two more are on their way when the decoder fails. Neither can be decoded any more.
+    studio.video.submit(2);
+    until(|| studio.encoded().len() == 2).await;
+    // The encoder drops the first attempt at a keyframe: it must try again.
+    studio.drops_next.store(true, Ordering::SeqCst);
+    viewer.restart_video();
+    until(|| studio.encoded().len() == 3).await;
+    studio.video.submit(3);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(picture.is_keyframe && picture.config.is_some() && number(&picture) == 3);
+    assert_eq!(
+        studio.encoded(),
+        [(1, true), (2, false), (2, true), (3, true)]
+    );
+}
+
+/// Input goes the other way, so a picture stuck in the network can't hold it up.
+#[tokio::test]
+async fn input_is_never_blocked_behind_video() {
+    let (viewer, host) = opened(1024).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 20_000_000);
+    // Nobody reads on the viewer's side, so the picture is stuck.
+    let channel = viewer.into_channel();
+    studio.video.submit(1);
+    until(|| studio.encoded().len() == 1).await;
+    let (inputs, video) = (Inputs::default(), studio.video.clone());
+    let typed = inputs.0.clone();
+    tokio::spawn(async move { host.run(&video, &mut { inputs }).await });
+    channel
+        .sender
+        .send_json(
+            MessageType::Key,
+            &Key {
+                usage: 4,
+                down: true,
+                is_repeat: false,
+                modifiers: 0,
+            },
+        )
+        .unwrap();
+    until(|| typed.lock().unwrap().len() == 1).await;
+}
+
+/// Whatever a dishonest host sends, the viewer ends the session instead of passing it on.
+/// Such as Windows without Microsoft's HEVC extension.
+#[tokio::test]
+async fn a_viewer_without_hevc_only_gets_h264() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let (video, mut inputs) = (studio.video.clone(), Inputs::default());
+    let running = tokio::spawn(async move { host.run(&video, &mut inputs).await });
+    // The host starts before it knows, as it would when the network is slow.
+    studio.video.submit(1);
+    until(|| studio.encoded().len() == 1).await;
+    let codecs = ["av9", H264].map(String::from).to_vec();
+    let session = ViewerSession::showing(viewer, codecs, Events::new().0);
+    // The screen is still, so the same picture comes again.
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!(picture.config.as_ref().unwrap().codec, H264);
+    assert_eq!((number(&picture), picture.is_keyframe), (1, true));
+    for next in 2..6 {
+        studio.video.submit(next);
+        let picture = soon(session.next_picture()).await.unwrap();
+        assert_eq!((number(&picture), picture.config), (next, None));
+    }
+    assert_eq!(session.problem(), None);
+    drop(session);
+    soon(running).await.unwrap();
+
+    // Nothing in common.
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let session = ViewerSession::showing(viewer, vec!["av9".into()], Events::new().0);
+    let mut inputs = Inputs::default();
+    let ended = soon(host.run(&studio.video, &mut inputs)).await;
+    assert_eq!(ended, Error::Closed);
+    assert!(soon(session.next_picture()).await.is_none());
+}
+
+/// It skips the question, like every message it doesn't know.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_only_sends_hevc_needs_an_update() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::showing(viewer, vec![H264.into()], events);
+    let (kind, request) = host.receiver.receive().await.unwrap();
+    assert_eq!(kind, MessageType::VideoRequest);
+    assert_eq!(&request[..], br#"{"codecs":["h264"]}"#);
+    let started = tokio::time::Instant::now();
+    let send = async {
+        let picture = [&1u32.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+        host.sender
+            .send_json(MessageType::VideoConfig, &config())
+            .unwrap();
+        host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+        let mut kinds = vec![];
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            match kind {
+                MessageType::Ping => host.sender.send(MessageType::Pong, &payload).unwrap(),
+                kind => kinds.push(kind),
+            }
+        }
+        kinds
+    };
+    let (kinds, picture) = tokio::join!(send, session.next_picture());
+    assert!(picture.is_none(), "it can't show that one");
+    assert_eq!(kinds, [MessageType::VideoAck], "but it confirms it");
+    assert!((5..=7).contains(&started.elapsed().as_secs()));
+    assert_eq!(session.problem(), Some(Error::NeedsUpdate));
+    while heard.recv().await.unwrap() != Event::Ended {}
+}
+
+/// The viewer may ask before the screen has been captured for the first time.
+#[tokio::test]
+async fn asking_before_the_first_picture_breaks_nothing() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let video = studio.video.clone();
+    let running = tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    let session = ViewerSession::start(viewer, Events::new().0);
+    session.restart_video();
+    session.pointer(0.5, 0.5);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    studio.video.submit(7);
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!((number(&picture), picture.is_keyframe), (7, true));
+    drop(session);
+    soon(running).await.unwrap();
+}
+
+#[tokio::test]
+async fn malformed_video_ends_the_session() {
+    let frame = |payload: &[u8]| (MessageType::VideoFrame, payload.to_vec());
+    let bad_config = |config: VideoConfig| {
+        (
+            MessageType::VideoConfig,
+            serde_json::to_vec(&config).unwrap(),
+        )
+    };
+    for (kind, payload) in [
+        frame(&[]),
+        frame(&[0, 0, 0, 1, 1]),
+        frame(&[0, 0, 0, 1, 1, 0, 0, 0]),
+        frame(&[0, 0, 0, 1, 1, 0, 0, 0, 0]),
+        frame(&[0, 0, 0, 1, 1, 0, 0, 0, 3, 9, 9]),
+        frame(&[0, 0, 0, 1, 1, 0xff, 0xff, 0xff, 0xff, 9, 9]),
+        bad_config(VideoConfig {
+            codec: "other".into(),
+            ..config()
+        }),
+        bad_config(VideoConfig {
+            width: 0,
+            ..config()
+        }),
+        bad_config(VideoConfig {
+            height: 1_000_000,
+            ..config()
+        }),
+        bad_config(VideoConfig {
+            parameter_sets: vec![],
+            ..config()
+        }),
+        (MessageType::Clipboard, b"not json".to_vec()),
+        (MessageType::Key, b"{}".to_vec()),
+    ] {
+        let (viewer, host) = opened(1 << 20).await;
+        let (events, mut heard) = Events::new();
+        let viewer = ViewerSession::start(viewer, events);
+        let host = host.into_channel();
+        host.sender.send(kind, &payload).unwrap();
+        assert!(
+            soon(viewer.next_picture()).await.is_none(),
+            "{kind:?} {payload:?}"
+        );
+        while soon(heard.recv()).await.unwrap() != Event::Ended {}
+    }
+}
+
+/// A host that ignores the window can't fill the viewer's memory.
+#[tokio::test]
+async fn a_flood_of_pictures_is_held_back() {
+    let (viewer, host) = opened(4096).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = host.into_channel();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    let mut picture = vec![0, 0, 0, 0, 1, 0, 0, 0x27, 0x10];
+    picture.resize(9 + 10_000, 7);
+    for sequence in 0..200_u8 {
+        picture[3] = sequence;
+        picture[4] = u8::from(sequence == 0);
+        host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // They wait on the host's side and still arrive in order once there is room.
+    for sequence in 0..200 {
+        assert_eq!(
+            soon(viewer.next_picture()).await.unwrap().sequence,
+            sequence
+        );
+    }
+}
+
+/// A fresh keyframe makes everything before it pointless.
+#[tokio::test]
+async fn a_keyframe_replaces_the_pictures_still_waiting() {
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let mut host = host.into_channel();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    for (sequence, flags) in [(1, 1), (2, 0), (3, 1)] {
+        host.sender
+            .send(
+                MessageType::VideoFrame,
+                &[0, 0, 0, sequence, flags, 0, 0, 0, 1, 9],
+            )
+            .unwrap();
+    }
+    let mut confirmed = Vec::new();
+    while confirmed.len() < 2 {
+        if let (MessageType::VideoAck, payload) = soon(host.receiver.receive()).await.unwrap() {
+            confirmed.push(
+                serde_json::from_slice::<VideoAck>(&payload)
+                    .unwrap()
+                    .sequence,
+            );
+        }
+    }
+    assert_eq!(confirmed, [1, 2]);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(picture.sequence == 3 && picture.config.is_some());
+}

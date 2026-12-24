@@ -6,8 +6,8 @@ import Foundation
 /// At most `window` frames may be unconfirmed by the viewer. While the window is full only the latest picture is kept,
 /// so a slow network costs frame rate instead of building up delay.
 public final class VideoSender: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "remotedesk.video", qos: .userInteractive)
-    private let encoder: VideoEncoder
+    private let queue = DispatchQueue(label: "tiptop.video", qos: .userInteractive)
+    private var encoder: VideoEncoder
     private let channel: SecureChannel
     private let window: Int
 
@@ -43,6 +43,22 @@ public final class VideoSender: @unchecked Sendable {
             needsKeyframe = true
             latestIsSent = false
             pump()
+        }
+    }
+
+    /// Uses the first codec the viewer asks for that this device can make. Throws if there is none.
+    public func use(_ request: VideoRequest) throws {
+        try queue.sync {
+            for codec in request.codecs.prefix(8).compactMap(VideoCodec.init) {
+                if codec == encoder.codec { return }
+                guard let other = try? VideoEncoder(width: encoder.source.width, height: encoder.source.height, codec: codec) else { continue }
+                encoder = other
+                needsKeyframe = true
+                latestIsSent = false
+                pump()
+                return
+            }
+            throw ChannelError.malformed
         }
     }
 

@@ -1,0 +1,439 @@
+import Foundation
+import Network
+import os
+import SQLite3
+import Testing
+@testable import RemoteKit
+
+/// The app's account code against the real server. Start one and name it:
+/// TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --filter AccountServerTests
+private let testServer = ProcessInfo.processInfo.environment["TIPTOP_TEST_SERVER"].flatMap(URL.init)
+/// The server's own file, for the tests in which it is dishonest: TIPTOP_TEST_DATABASE.
+private let testDatabase = ProcessInfo.processInfo.environment["TIPTOP_TEST_DATABASE"]
+
+@MainActor @Suite(.enabled(if: testServer != nil), .timeLimit(.minutes(2)))
+struct AccountServerTests {
+    /// One pretend device with everything an app has.
+    @MainActor final class Machine {
+        let viewerKey = SoftwareKey(), deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
+        private(set) var account: AccountService
+        var calls: [RelayStream] = []
+        private let server: URL
+
+        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!) throws {
+            self.name = name; self.platform = platform; self.server = server
+            hosts = try temporaryStore(); trusted = try temporaryStore()
+            file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
+            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            wire()
+        }
+        var id: String { Peer.id(of: deviceKey.publicKey) }
+
+        /// As if the app was quit and opened again.
+        func restart() throws {
+            account.pause()
+            account = try #require(try AccountService(server: server, file: file, viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            wire()
+            account.start()
+        }
+        /// Everything but its keys is gone.
+        func wipe() throws {
+            account.pause()
+            try FileManager.default.removeItem(at: file)
+            try restart()
+        }
+        /// The list it has verified and kept.
+        var list: AccountLog {
+            get throws {
+                struct Saved: Decodable { var account: String; var entries: [AccountEntry] }
+                let saved: Saved = try Data(contentsOf: file).decoded()
+                return try AccountLog(account: saved.account, entries: saved.entries)
+            }
+        }
+        /// As it stands on the list.
+        var record: Data {
+            get throws {
+                let records = try list.entries.compactMap { $0.body.readStrictly(as: AccountEntry.Body.self)?.device }
+                return try #require(records.last { (try? DeviceRecord.read($0))?.id == id })
+            }
+        }
+        private func wire() {
+            account.trust = { [hosts, trusted] records in
+                try? trusted.matchAccount(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
+                try? hosts.matchAccount(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name) })
+            }
+            account.called = { [weak self] in self?.calls.append($0) }
+        }
+    }
+
+    let person = "person-\(UUID().uuidString)"
+
+    private func until(_ what: String, seconds: Double = 15, _ check: () -> Bool) async throws {
+        let end = Date.now + seconds
+        while !check() {
+            guard Date.now < end else { Issue.record("never happened: \(what)"); throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func first(_ name: String) async throws -> (Machine, RecoveryCode) {
+        let machine = try Machine(name)
+        await machine.account.signIn(SignIn.test(name: person))
+        try #require(machine.account.phase == .active, "\(machine.account.problem ?? "")")
+        let code = try #require(machine.account.recoveryCode)
+        machine.account.recoveryCodeSaved()
+        try await until("first device connects") { machine.account.isConnected }
+        return (machine, code)
+    }
+
+    /// Everything two people-sides do: sign in, look, compare, approve, agree.
+    private func add(_ new: Machine, by old: Machine) async throws {
+        await new.account.signIn(SignIn.test(name: person))
+        try #require(new.account.phase == .waiting(code: nil), "\(new.account.problem ?? "")")
+        try await until("the request arrives") { old.account.request != nil }
+        #expect(old.account.request?.name == nil && old.account.request?.code == nil, "Nothing is shown before the person chose to look")
+        await old.account.look(at: old.account.request!.id)
+        try await until("the old device shows a code") { old.account.request?.code != nil }
+        try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
+        #expect(new.account.phase == .waiting(code: old.account.request?.code) && old.account.request?.name == new.name)
+        await old.account.approve()
+        // Approved there, but the person here hasn't said the codes match, so this device believes nothing yet.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase != .active && new.hosts.all.isEmpty)
+        // Whoever says so has to be the owner of this device: everyone on that account will be able to open it.
+        let asked = new.viewerKey.used.value
+        #expect(await new.account.codesMatch() && new.viewerKey.used.value == asked + 1)
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    @Test func devicesFindEachOtherAndOpenThroughTheRelay() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        let asked = mac.viewerKey.used.value
+        try await add(phone, by: mac)
+        #expect(mac.viewerKey.used.value == asked + 1, "Approving takes one biometric")
+        try await until("the Mac trusts the phone") { mac.trusted.peer(withKey: phone.viewerKey.publicKey) != nil }
+        #expect(phone.hosts.peer(withKey: mac.deviceKey.publicKey)?.name == "Studio", "The Mac shows up by itself")
+        #expect(mac.hosts.all.isEmpty, "A phone can't be opened")
+
+        // Remote access is off, then on.
+        #expect(phone.account.devices.first { $0.id == mac.id }?.isHosting == false)
+        mac.account.setHosting(true)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+
+        for attempt in 1...2 {
+            let before = phone.viewerKey.used.value
+            let near = try await phone.account.relay(to: mac.id)
+            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+                .authenticate(near, expected: mac.deviceKey.publicKey)
+            try await until("the Mac is called") { mac.calls.count == attempt }
+            let host = HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }
+            let (far, peer) = try await host.authenticate(mac.calls[attempt - 1])
+            let viewer = try await v.0
+            #expect(peer.name == "Phone" && phone.viewerKey.used.value == before + 1, "Every open asks again")
+            // Bigger than one relay message, both ways, in order.
+            let picture = Data.random(300_000)
+            for _ in 0..<5 { try far.send(.videoFrame, picture) }
+            for _ in 0..<5 { #expect(try await viewer.receive().payload == picture) }
+            try viewer.send(.ping, Data("tap".utf8))
+            #expect(try await far.receive().payload == Data("tap".utf8))
+            viewer.close()
+            await #expect(throws: (any Error).self) { try await far.receive() }
+        }
+    }
+
+    /// The whole point: turn it on, sign in, and it is there.
+    @Test func aComputerThatIsAlreadyOnShowsUpAsSoonAsItIsAdded() async throws {
+        let (phone, _) = try await first("Phone"), mac = try Machine("Studio")
+        mac.account.setHosting(true)
+        try await add(mac, by: phone)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+        // And after it lost its connection for a moment.
+        mac.account.pause()
+        try await until("it is gone") { phone.account.devices.first { $0.id == mac.id }?.isHosting == false }
+        mac.account.resume()
+        try await until("it is back") { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+    }
+
+    @Test func aStrangerOnTheRelayGetsNowhere() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        try await add(phone, by: mac)
+        mac.account.setHosting(true)
+        try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }?.isHosting == true }
+        let near = try await phone.account.relay(to: mac.id), thief = SoftwareKey()
+        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+            .authenticate(near, expected: mac.deviceKey.publicKey)
+        try await until("the Mac is called") { mac.calls.count == 1 }
+        await #expect(throws: (any Error).self) { try await HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }.authenticate(mac.calls[0]) }
+        do { _ = try await v; Issue.record("The thief got in") } catch {}
+
+        // Someone else's account can't even call.
+        let other = try Machine("Other")
+        await other.account.signIn(SignIn.test(name: "someone-else-\(UUID().uuidString)"))
+        let stream = try await other.account.relay(to: mac.id)
+        await #expect(throws: (any Error).self) { try await stream.receive(exactly: 1) }
+        #expect(mac.calls.count == 1)
+    }
+
+    @Test func aRemovedDeviceIsOutAtOnceAndCanComeBack() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        await mac.account.remove(try #require(mac.account.devices.first { $0.id == laptop.id }))
+        #expect(mac.trusted.all.isEmpty && mac.hosts.all.isEmpty)
+        try await until("the laptop notices") { laptop.account.phase == .signedOut }
+        #expect(laptop.hosts.all.isEmpty && laptop.trusted.all.isEmpty && !FileManager.default.fileExists(atPath: laptop.file.path))
+        try await add(laptop, by: mac)
+        #expect(laptop.hosts.all.map(\.name) == ["Studio"])
+        await laptop.account.signOut()
+        #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
+        try await until("the Mac notices") { mac.trusted.all.isEmpty }
+    }
+
+    @Test func theRecoveryCodeWorksOnceAndRemovesEverythingElse() async throws {
+        let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.recover(with: RecoveryCode())
+        #expect(new.account.phase == .waiting(code: nil) && new.account.problem == AccountError.wrongRecoveryCode.localizedDescription)
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.devices.map(\.name) == ["New Mac"])
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+        let thief = try Machine("Thief")
+        await thief.account.signIn(SignIn.test(name: person))
+        await thief.account.recover(with: code)
+        #expect(thief.account.phase != .active)
+    }
+
+    @Test func sayingNoStopsTheNewDevice() async throws {
+        let (mac, _) = try await first("Studio"), stranger = try Machine("Stranger")
+        await stranger.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { mac.account.request != nil }
+        mac.account.decline()
+        try await until("the stranger is told") { stranger.account.phase == .signedOut }
+        #expect(stranger.account.problem == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
+    }
+
+    @Test func aRestartKeepsTheAccountAndDeletingForgetsIt() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        try mac.restart()
+        #expect(mac.account.phase == .active && mac.hosts.all.map(\.name) == ["Laptop"], "Known before the server is reached")
+        try await until("it connects again") { mac.account.isConnected }
+        await mac.account.deleteAccount()
+        #expect(mac.account.phase == .signedOut && mac.hosts.all.isEmpty)
+        try await until("the laptop notices") { laptop.account.phase == .signedOut }
+        // The same person can start again from nothing.
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .active && mac.account.devices.count == 1, "\(mac.account.phase) \(mac.account.problem ?? "no problem") \(mac.account.devices.map(\.name))")
+    }
+
+    // MARK: A network that loses answers
+
+    @Test func oneLostAnswerIsNotEvenNoticed() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        network.lose(1)
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .active && mac.account.problem == nil && network.lost == 1)
+        let first = try #require(mac.account.recoveryCode)
+        mac.account.recoveryCodeSaved()
+        network.lose(1)
+        await mac.account.newRecoveryCode()
+        #expect(mac.account.problem == nil && network.lost == 2)
+        #expect(mac.account.recoveryCode != nil && mac.account.recoveryCode != first)
+    }
+
+    @Test func aFirstSignInWhoseAnswersAreAllLostCanBeRepeated() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        network.lose(4)
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .signedOut && mac.account.problem != nil && network.lost == 4)
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        #expect(mac.account.devices.map(\.name) == ["Studio"])
+        // The first code was never on screen, so this is another one.
+        let code = try #require(mac.account.recoveryCode)
+        #expect(!mac.account.needsRecoveryCode)
+        // Closing the app while the code is on screen isn't saving it.
+        try mac.restart()
+        #expect(mac.account.needsRecoveryCode)
+        let new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.recover(with: code)
+        #expect(new.account.phase == .active, "\(new.account.problem ?? "")")
+    }
+
+    @Test func aNewCodeIsShownHoweverLateItsAnswer() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        mac.account.recoveryCodeSaved()
+        #expect(!mac.account.needsRecoveryCode)
+        try await until("it connects") { mac.account.isConnected }
+        network.lose(4)
+        await mac.account.newRecoveryCode()
+        try await until("the code shows up by itself") { mac.account.recoveryCode != nil }
+        let code = mac.account.recoveryCode!
+        mac.account.recoveryCodeSaved()
+        #expect(network.lost == 4 && !mac.account.needsRecoveryCode)
+
+        // The same while recovering: the old code no longer works then, so trying again must not need it.
+        let other = try await LossyNetwork(to: testServer!), new = try Machine("New Mac", through: other.url)
+        await new.account.signIn(SignIn.test(name: person))
+        other.lose(4)
+        await new.account.recover(with: code)
+        #expect(new.account.phase != .active && new.account.problem != nil && other.lost == 4)
+        await new.account.recover(with: code)
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.recoveryCode != code, "\(new.account.problem ?? "")")
+    }
+
+    @Test func aNewDeviceSeesAtOnceWhatIsOn() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        mac.account.setHosting(true)
+        try await add(phone, by: mac)
+        try await until("the phone sees the Mac is on", seconds: 5) { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+    }
+
+    /// A server that is being moved, or one behind a broken proxy, must not make devices forget each other.
+    @Test func onlyAClearNoSignsOut() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        mac.account.recoveryCodeSaved()
+        try await add(Machine("Phone", .ios), by: mac)
+        #expect(mac.trusted.all.count == 1)
+        for status in ["404 Not Found", "401 Unauthorized", "403 Forbidden", "500 Internal Server Error", "200 OK"] {
+            network.answer(status)
+            do { _ = try await AccountServer(url: network.url)!.challenge(); Issue.record("answered") } catch let refusal as AccountServer.Refusal { #expect(status.hasPrefix("\(refusal.status)")) } catch { #expect(status == "200 OK", "\(error)") }
+            try mac.restart()
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(mac.account.phase == .active && mac.trusted.all.count == 1 && !mac.account.isConnected, "\(status)")
+        }
+        network.answer(nil)
+        try mac.restart()
+        try await until("it is back") { mac.account.isConnected }
+    }
+
+    @Test func twoFirstDevicesAtTheSameMoment() async throws {
+        let a = try Machine("One"), b = try Machine("Two")
+        async let one: Void = a.account.signIn(SignIn.test(name: person))
+        async let two: Void = b.account.signIn(SignIn.test(name: person))
+        _ = await (one, two)
+        let (first, second) = a.account.phase == .active ? (a, b) : (b, a)
+        #expect(first.account.phase == .active && second.account.phase == .waiting(code: nil), "\(a.account.problem ?? "") \(b.account.problem ?? "")")
+        #expect(second.account.recoveryCode == nil && !second.account.needsRecoveryCode)
+        try await until("the request arrives") { first.account.request != nil }
+        // Changing one's mind takes the question away on the other device too.
+        second.account.cancelJoining()
+        #expect(second.account.phase == .signedOut)
+        try await until("the question goes away") { first.account.request == nil }
+    }
+
+    /// It knows everything about a device from its sign-in, except its keys. So it can make up a list with only that device left
+    /// on it, and keep the recovery code.
+    @Test(.enabled(if: testDatabase != nil)) func aDishonestServerCantAddItsOwnDevice() async throws {
+        let (mac, _) = try await first("Studio"), record = try mac.record
+        func invented() throws -> (viewer: SoftwareKey, device: SoftwareKey, record: Data) {
+            let viewer = SoftwareKey(), device = SoftwareKey()
+            return (viewer, device, try JSONEncoder().encode(DeviceRecord(viewerKey: viewer.publicKey, deviceKey: device.publicKey, name: "Studio 2", platform: .mac)))
+        }
+        let bait = try invented(), thief = try invented(), kept = RecoveryCode()
+        var log = AccountLog(account: try mac.list.account)
+        try log.append(await log.entry(.start, device: bait.record, recoveryKey: kept.key.publicKey, signedBy: bait.viewer))
+        try log.append(await log.entry(.add, device: record, signedBy: bait.viewer))
+        try log.append(await log.entry(.remove, deviceID: Peer.id(of: bait.device.publicKey), signedBy: bait.viewer))
+        try show(log)
+
+        // The owner signs in again, and the server hands out that list.
+        try mac.wipe()
+        let asked = mac.viewerKey.used.value
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        #expect(mac.account.devices.map(\.name) == ["Studio"] && mac.account.recoveryCode != nil && mac.viewerKey.used.value == asked + 1)
+
+        // Now it uses the code it kept, and puts the Mac back beside its own device.
+        let own = try mac.list, recover = try await own.entry(.recover, device: thief.record, recoveryKey: RecoveryCode().key.publicKey, signedBy: kept.key)
+        #expect(throws: AccountError.self) { var log = own; try log.append(recover) }
+        try log.append(await log.entry(.recover, device: thief.record, recoveryKey: RecoveryCode().key.publicKey, signedBy: kept.key))
+        try log.append(await log.entry(.add, device: record, signedBy: thief.viewer))
+        try show(log)
+        try mac.restart()
+        try await until("it notices") { mac.account.problem == AccountError.untrustedList.localizedDescription }
+        #expect(mac.account.devices.map(\.name) == ["Studio"] && mac.trusted.all.isEmpty && mac.hosts.all.isEmpty)
+    }
+
+    /// Being taken off ends the account here, whatever comes after it.
+    @Test(.enabled(if: testDatabase != nil)) func aDeviceComesBackOnlyWhenItsOwnPersonAsks() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        laptop.account.pause()
+        var log = try laptop.list
+        let record = try laptop.record
+        try log.append(await log.entry(.remove, deviceID: laptop.id, signedBy: mac.viewerKey))
+        try log.append(await log.entry(.add, device: record, signedBy: mac.viewerKey))
+        try show(log)
+        laptop.account.resume()
+        try await until("it is out") { laptop.account.phase == .signedOut && laptop.trusted.all.isEmpty && laptop.hosts.all.isEmpty }
+    }
+
+    /// From now on the server has this list for the account, whatever it was before.
+    private func show(_ log: AccountLog) throws {
+        func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+        var sql = "BEGIN; DELETE FROM entries WHERE account = X'\(log.account)';"
+        for (number, entry) in log.entries.enumerated() {
+            sql += "INSERT INTO entries VALUES (X'\(log.account)', \(number), X'\(hex(entry.body))', X'\(hex(entry.signer))', X'\(hex(entry.signature))');"
+        }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open(testDatabase, &database) == SQLITE_OK)
+        sqlite3_busy_timeout(database, 5000)
+        try #require(sqlite3_exec(database, sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
+    }
+}
+
+/// Passes everything on to the server, but can lose its answers to changes of the list.
+private final class LossyNetwork: @unchecked Sendable {
+    private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
+    private var toLose = 0, hasLost = 0, status: String?
+    var lost: Int { lock.withLock { hasLost } }
+    var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
+
+    init(to url: URL) async throws {
+        server = .hostPort(host: .init(url.host()!), port: .init(rawValue: UInt16(url.port!))!)
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] in self?.join($0) }
+        listener.start(queue: queue)
+        while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    deinit { listener.cancel() }
+
+    func lose(_ count: Int) { lock.withLock { toLose = count } }
+    /// Answers everything itself, as a broken proxy does.
+    func answer(_ status: String?) { lock.withLock { self.status = status } }
+
+    private func join(_ app: NWConnection) {
+        let far = NWConnection(to: server, using: .tcp)
+        let dropsAnswer = OSAllocatedUnfairLock(initialState: false)
+        @Sendable func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
+            from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
+                if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
+                    lock.withLock { hasLost += 1 }
+                    app.forceCancel(); far.cancel()
+                    return
+                }
+                if data != nil, !isAnswer, let status = lock.withLock({ status }) {
+                    app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
+                    return
+                }
+                if let data {
+                    if !isAnswer, data.range(of: Data("POST /v1/entries".utf8)) != nil {
+                        let drops = lock.withLock { () -> Bool in if toLose > 0 { toLose -= 1; return true }; return false }
+                        dropsAnswer.withLock { $0 = drops }
+                    }
+                    to.send(content: data, completion: .idempotent)
+                }
+                if isComplete || error != nil { app.cancel(); far.cancel(); return }
+                pass(from: from, to: to, isAnswer: isAnswer)
+            }
+        }
+        app.start(queue: queue); far.start(queue: queue)
+        pass(from: app, to: far, isAnswer: false)
+        pass(from: far, to: app, isAnswer: true)
+    }
+}

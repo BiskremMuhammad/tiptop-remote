@@ -1,0 +1,138 @@
+import CryptoKit
+import Foundation
+import Network
+import os
+import Testing
+@testable import RemoteKit
+
+/// What someone who proved nothing, or a dishonest server, can make us hold or do.
+@Suite(.timeLimit(.minutes(1))) struct StrangerTests {
+    /// Our end of a relay, and the raw connection of whoever is at the other one.
+    private func relay() async throws -> (RelayStream, NWConnection) {
+        let options = NWProtocolWebSocket.Options(), parameters = NWParameters.tcp
+        options.maximumMessageSize = 1 << 20
+        parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+        let listener = try NWListener(using: parameters, on: .any)
+        let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
+        listener.newConnectionHandler = { $0.start(queue: .global()); feed.yield($0) }
+        listener.start(queue: .global())
+        while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let near = RelayStream(URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(listener.port!.rawValue)")!))
+        return (near, await incoming.first { _ in true }!)
+    }
+    private var binary: NWConnection.ContentContext { .init(identifier: "b", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)]) }
+    private func send(_ data: Data, on far: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            far.send(content: data, contentContext: binary, completion: .contentProcessed { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            })
+        }
+    }
+
+    @Test func onlyALittleWaitsUntilTheOtherEndIsKnown() async throws {
+        let (near, far) = try await relay(), piece = Data(repeating: 7, count: 64 * 1024)
+        for _ in 0..<2 { try await send(piece, on: far) }
+        #expect(try await near.receive(exactly: 100_000).count == 100_000)
+        // Not waited for: once the connection is ended, the system sometimes never says what became of them.
+        for _ in 0..<8 { far.send(content: piece, contentContext: binary, completion: .idempotent) }
+        try await Task.sleep(for: .milliseconds(500))
+        var count = 0
+        while (try? await near.receive(exactly: 1024)) != nil { count += 1024 }
+        #expect(count < 256 * 1024, "It ended the connection instead of keeping everything")
+
+        let (known, friend) = try await relay()
+        known.allowLargeFrames()
+        for _ in 0..<32 { try await send(piece, on: friend) }
+        #expect(try await known.receive(exactly: 2 << 20).count == 2 << 20)
+    }
+
+    @Test func nothingIsReadAfterClosing() async throws {
+        let (near, far) = try await relay()
+        try await send(Data(repeating: 1, count: 1000), on: far)
+        #expect(try await near.receive(exactly: 10).count == 10)
+        let waiting = Task { try await near.receive(exactly: 100_000) }
+        try await Task.sleep(for: .milliseconds(100))
+        near.close()
+        await #expect(throws: StreamError.self) { try await waiting.value }
+        await #expect(throws: StreamError.self) { try await near.receive(exactly: 1) }
+    }
+
+    @Test func whatWasSentBeforeLeavingStillArrives() async throws {
+        let (near, far) = try await relay()
+        try await send(Data("denied".utf8), on: far)
+        far.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await near.receive(exactly: 6) == Data("denied".utf8))
+        await #expect(throws: (any Error).self) { try await near.receive(exactly: 1) }
+    }
+
+    /// Messages from a newer version are skipped, but a stranger can't keep a computer busy with them.
+    @Test func unknownMessagesFromAStrangerEndTheConnection() async throws {
+        for (count, fits) in [(SecureChannel.mostSkipped, true), (SecureChannel.mostSkipped + 1, false)] {
+            let (far, near) = try await connectedPair()
+            async let accepting = SecureChannel.accept(over: near)
+            let peer = try await RawPeer(far), host = try await accepting
+            for _ in 0..<count { try peer.send(200) }
+            try peer.send(MessageType.ping.rawValue)
+            if fits { #expect(try await host.receive().type == .ping) } else { await #expect(throws: ChannelError.self) { try await host.receive() } }
+        }
+    }
+
+    /// Speaks the protocol, but sends message types that don't exist.
+    private final class RawPeer {
+        private let stream: ByteStream, key: SymmetricKey
+        private var counter: UInt64 = 0
+        init(_ stream: ByteStream) async throws {
+            self.stream = stream
+            let mine = Curve25519.KeyAgreement.PrivateKey(), reveal = mine.publicKey.rawRepresentation + Data.random(32), header = Data("TTOP".utf8) + [1]
+            let hello = header + Data(SHA256.hash(data: Data("tiptop commit v1".utf8) + reveal))
+            stream.send(hello)
+            let answer = try await stream.receive(exactly: 69)
+            stream.send(reveal)
+            let transcript = Data(SHA256.hash(data: Data("tiptop handshake v1".utf8) + hello + answer + reveal))
+            let secret = try mine.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: answer.dropFirst(5).prefix(32)))
+            key = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: transcript, sharedInfo: Data("tiptop viewer-to-host v1".utf8), outputByteCount: 32)
+        }
+        func send(_ type: UInt8) throws {
+            let length = Data([0, 0, 0, 17]), nonce = try ChaChaPoly.Nonce(data: Data(count: 4) + withUnsafeBytes(of: counter.bigEndian) { Data($0) })
+            let box = try ChaChaPoly.seal(Data([type]), using: key, nonce: nonce, authenticating: length)
+            stream.send(length + box.ciphertext + box.tag)
+            counter += 1
+        }
+    }
+
+    @Test func anAnswerWithoutEndIsCutOff() async throws {
+        let listener = try NWListener(using: .tcp, on: .any), chunk = Data(repeating: 0x20, count: 1 << 20)
+        let sent = OSAllocatedUnfairLock(initialState: 0)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                @Sendable func more() {
+                    connection.send(content: chunk, completion: .contentProcessed { error in if error == nil { sent.withLock { $0 += 1 }; more() } })
+                }
+                connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n".utf8), completion: .contentProcessed { _ in more() })
+            }
+        }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let api = try #require(AccountServer(url: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!))
+        await #expect(throws: AccountError.server("tooLong")) { try await api.joins() }
+        try await Task.sleep(for: .milliseconds(300))
+        let first = sent.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(sent.withLock { $0 } == first, "It hung up")
+        print("megabytes taken before hanging up: \(first)")
+    }
+
+    @Test func aRemovalCountsEvenWhenItCantBeSaved() throws {
+        let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), store = try PeerStore(file: folder.appending(path: "devices.json"))
+        let stolen = SoftwareKey().publicKey, mine = SoftwareKey().publicKey, new = SoftwareKey().publicKey
+        try store.matchAccount([Peer(key: stolen, name: "Stolen"), Peer(key: mine, name: "Mine")])
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        #expect(throws: (any Error).self) { try store.matchAccount([Peer(key: mine, name: "Mine"), Peer(key: new, name: "New")]) }
+        #expect(store.all.map(\.key) == [mine])
+    }
+}

@@ -1,11 +1,24 @@
 import Foundation
 import Network
+import os
+
+/// Where computers that may be opened are found on the local network.
+public enum LocalService {
+    public static let bonjourType = "_tiptop._tcp"
+    public static let port: NWEndpoint.Port = 47110
+}
 
 /// An ordered, reliable byte pipe. `send` never blocks; a dead pipe shows up as an error from `receive`.
 public protocol ByteStream: AnyObject, Sendable {
     func send(_ data: Data)
     func receive(exactly count: Int) async throws -> Data
     func close()
+    /// The other end has proved who it is, so it may send a lot at once.
+    func allowLargeFrames()
+}
+
+public extension ByteStream {
+    func allowLargeFrames() {}
 }
 
 public enum StreamError: LocalizedError {
@@ -20,10 +33,20 @@ public enum StreamError: LocalizedError {
     }
 }
 
+/// What was sent but hasn't left yet. The other end may stop reading at any moment, and that must not fill our memory.
+final class Backlog: Sendable {
+    static let most = 32 << 20
+    private let bytes = OSAllocatedUnfairLock(initialState: 0)
+    /// False when so much waits already that nobody can be reading.
+    func add(_ count: Int) -> Bool { bytes.withLock { guard $0 <= Self.most else { return false }; $0 += count; return true } }
+    func left(_ count: Int) { bytes.withLock { $0 -= count } }
+}
+
 /// `ByteStream` over TCP.
 public final class NetworkStream: ByteStream, @unchecked Sendable {
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "remotedesk.stream", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "tiptop.stream", qos: .userInteractive)
+    private let backlog = Backlog()
 
     public init(_ connection: NWConnection) { self.connection = connection }
 
@@ -51,7 +74,7 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
                     // "Waiting" also covers the local-network permission prompt, so only a refusal is final.
                     attempt.lastError = error.localizedDescription
                     if case .posix(.ECONNREFUSED) = error {
-                        attempt.finish(.failure(StreamError.unreachable("RemoteDesk isn't open for connections there.")))
+                        attempt.finish(.failure(StreamError.unreachable("Tiptop isn't open for connections there.")))
                         connection.cancel()
                     }
                 case .failed(let error):
@@ -71,7 +94,9 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
     }
 
     public func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { [connection] error in
+        guard backlog.add(data.count) else { connection.forceCancel(); return }
+        connection.send(content: data, completion: .contentProcessed { [connection, backlog] error in
+            backlog.left(data.count)
             if error != nil { connection.cancel() }
         })
     }

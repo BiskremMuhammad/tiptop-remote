@@ -5,14 +5,11 @@ import Observation
 import RemoteKit
 import os
 
-let log = Logger(subsystem: "app.remotedesk.mac", category: "app")
+let log = Logger(subsystem: "com.tiptopremote.mac", category: "app")
 
 /// Lets paired devices open this Mac. Off until the user turns it on.
 @MainActor @Observable
 final class HostService {
-    static let port: NWEndpoint.Port = 47110
-    static let bonjourType = "_remotedesk._tcp"
-
     struct Request { let deviceName: String; let code: String }
 
     private(set) var isOn = false
@@ -27,23 +24,45 @@ final class HostService {
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
+    @ObservationIgnored private let pin: PINStore
+    /// Brings the window up so a pairing request is seen.
+    @ObservationIgnored var needsWindow: (() -> Void)?
+    /// Tells the account whether this Mac can be opened.
+    @ObservationIgnored var hostingChanged: ((Bool) -> Void)?
+    @ObservationIgnored private let awake = StayAwake()
+    @ObservationIgnored private let port: NWEndpoint.Port
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var session: HostSession?
-    @ObservationIgnored private var strangers = 0
+    @ObservationIgnored private var viewerKey: Data?
+    /// Connections that haven't proved anything yet, oldest first.
+    @ObservationIgnored private var strangers: [(address: String, stream: any ByteStream)] = []
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore) {
-        self.key = key; self.name = name; store = devices
+    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, port: NWEndpoint.Port = LocalService.port) {
+        self.key = key; self.name = name; store = devices; self.pin = pin; self.port = port
         self.devices = devices.all
     }
 
-    func startIfEnabled() { if UserDefaults.standard.bool(forKey: "hostEnabled") { start() } }
+    func startIfEnabled() {
+        #if DEBUG
+        if SecondCopy.ifAsked != nil { if SecondCopy.hosts { start() }; return }
+        #endif
+        if UserDefaults.standard.bool(forKey: "hostEnabled") { start() }
+    }
 
     func setOn(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "hostEnabled")
-        on ? start() : stop()
+        guard on else { UserDefaults.standard.set(false, forKey: "hostEnabled"); stop(); return }
+        Task {
+            guard await ThisDevice.ownerIsHere("let your devices open this Mac") else { return }
+            UserDefaults.standard.set(true, forKey: "hostEnabled")
+            // Being reachable after a restart is the point. It can be turned off right below.
+            LoginItem.set(true)
+            start()
+        }
     }
+
+    func settingsChanged() { awake.update(hosting: isOn) }
 
     func refreshPermissions() {
         canCapture = CGPreflightScreenCaptureAccess()
@@ -64,10 +83,10 @@ final class HostService {
         guard listener == nil else { return }
         problem = nil
         do {
-            let listener = try NWListener(using: NetworkStream.parameters, on: Self.port)
-            listener.service = NWListener.Service(name: name, type: Self.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey)]))
+            let listener = try NWListener(using: NetworkStream.parameters, on: port)
+            listener.service = NWListener.Service(name: name, type: LocalService.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
             listener.newConnectionHandler = { [weak self] connection in
-                Task { @MainActor in await self?.welcome(connection) }
+                Task { @MainActor in await self?.answer(connection) }
             }
             listener.stateUpdateHandler = { [weak self] state in
                 Task { @MainActor in
@@ -77,6 +96,8 @@ final class HostService {
             listener.start(queue: .main)
             self.listener = listener
             isOn = true
+            hostingChanged?(true)
+            settingsChanged()
         } catch {
             problem = "Couldn't start: \(error.localizedDescription)"
         }
@@ -86,26 +107,47 @@ final class HostService {
         listener?.cancel()
         listener = nil
         isOn = false
+        hostingChanged?(false)
+        settingsChanged()
         closePairing()
         disconnectViewer()
     }
 
-    private func welcome(_ connection: NWConnection) async {
-        // Bounds what someone on the network can tie up without proving anything.
-        guard strangers < 8 else { connection.cancel(); return }
-        strangers += 1
+    private func answer(_ connection: NWConnection) async {
         let stream = NetworkStream(connection)
-        let authenticator = HostAuthenticator(key: key, name: name, devices: store) { prompt in await self.askToPair(prompt) }
+        guard (try? await stream.start()) != nil else { return }
+        let address = if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" }
+        await welcome(stream, from: address)
+    }
+
+    /// Someone is at the door, over this network or through the relay. Nobody gets further than `HostAuthenticator` without proof.
+    func welcome(_ stream: any ByteStream, from address: String) async {
+        guard isOn else { stream.close(); return }
+        // Bounds what someone on the network can tie up without proving anything.
+        // The oldest gives way, so idle connections can't lock the owner out.
+        if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
+        else if strangers.count >= 16 { strangers.remove(at: Self.crowd(strangers.map(\.address))).stream.close() }
+        strangers.append((address, stream))
+        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
         do {
-            try await stream.start()
             let (channel, peer) = try await authenticator.authenticate(stream)
-            strangers -= 1
+            strangers.removeAll { $0.stream === stream }
             devices = store.all
             await serve(peer, channel)
         } catch {
-            strangers -= 1
+            strangers.removeAll { $0.stream === stream }
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
+    static func crowd(_ addresses: [String]) -> Int {
+        let networks = addresses.map { address in
+            guard let ip = IPv6Address(address), ip.asIPv4 == nil else { return address }
+            return ip.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined()
+        }
+        let counts = networks.map { network in networks.count { $0 == network } }
+        return counts.firstIndex(of: counts.max() ?? 0) ?? 0
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
@@ -115,11 +157,19 @@ final class HostService {
         let session = HostSession(channel: channel)
         self.session = session
         viewerName = peer.name
+        viewerKey = peer.key
         await session.run()
-        if self.session === session { self.session = nil; viewerName = nil }
+        if self.session === session { self.session = nil; viewerName = nil; viewerKey = nil }
     }
 
     func disconnectViewer() { session?.end() }
+
+    /// The account's list of devices changed.
+    func trust(_ peers: [Peer]) {
+        do { try store.matchAccount(peers) } catch { problem = error.localizedDescription }
+        devices = store.all
+        if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
+    }
 
     func remove(_ device: Peer) {
         do { try store.remove(key: device.key) } catch { problem = error.localizedDescription }
@@ -148,6 +198,12 @@ final class HostService {
         if allow != nil { pairingEnds = nil }
     }
 
+    /// Adding a device gives lasting access, so "Allow" needs the owner, not just someone at the keyboard.
+    func allow() {
+        guard let code = request?.code else { return }
+        Task { if await ThisDevice.ownerIsHere("add \(request?.deviceName ?? "a device")"), request?.code == code { reply(true) } }
+    }
+
     private func askToPair(_ prompt: HostAuthenticator.PairingPrompt) async -> Bool? {
         guard isPairing, answer == nil else { return nil }
         let id = UUID()
@@ -158,6 +214,7 @@ final class HostService {
                 answer = continuation
                 request = Request(deviceName: prompt.deviceName, code: prompt.code)
                 NSApp.requestUserAttention(.criticalRequest)
+                needsWindow?()
             }
         } onCancel: {
             Task { @MainActor in if self.answerID == id { self.reply(nil) } }

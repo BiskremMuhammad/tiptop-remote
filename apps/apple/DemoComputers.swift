@@ -1,0 +1,114 @@
+#if DEBUG
+import CoreVideo
+import CryptoKit
+import Foundation
+import Network
+import RemoteKit
+import os
+
+/// Pretend computers inside the app itself, for the demo modes. The connection, security and video are the real ones, over loopback;
+/// only the keys and the picture are pretend. Debug builds only.
+@MainActor
+enum DemoComputers {
+    private static var listeners: [NWListener] = []
+
+    /// One that was paired and is gone.
+    static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio"); return [] }
+
+    /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
+    static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
+        try [("MacBook Air", "laptop-slim", true), ("Studio Mac", "desktop-studio", true), ("Tower Mac", "tower-classic", false)].map { name, look, paired in
+            let key = SoftKey()
+            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look) }
+            let listener = try NWListener(using: NetworkStream.parameters, on: .any)
+            listener.newConnectionHandler = { connection in
+                _ = Task {
+                    let stream = NetworkStream(connection)
+                    try await stream.start()
+                    let authenticator = HostAuthenticator(key: key, name: name, look: look, devices: viewers, pin: pin) { _ in true }
+                    let (channel, _) = try await authenticator.authenticate(stream)
+                    try await play(on: channel)
+                }
+            }
+            listener.start(queue: .main)
+            listeners.append(listener)
+            return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
+        }
+    }
+
+    /// Slow warm bands, enough to see that the picture is alive, and a light square wherever the pointer is.
+    nonisolated static func play(on channel: SecureChannel, heard: @escaping @Sendable (MessageType, Data) -> Void = { _, _ in }) async throws {
+        let width = 1600, height = 1000
+        let sender = VideoSender(encoder: try VideoEncoder(width: width, height: height), channel: channel)
+        let pointer = OSAllocatedUnfairLock(initialState: (x: 0.5, y: 0.5, down: false))
+        let painter = Task {
+            var pool: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pool)
+            var time = 0.0
+            while !Task.isCancelled {
+                var buffer: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool!, &buffer)
+                if let buffer {
+                    CVPixelBufferLockBaseAddress(buffer, [])
+                    let row = CVPixelBufferGetBytesPerRow(buffer) / 4, base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt32.self)
+                    for y in 0..<height {
+                        let wave = 0.5 + 0.5 * sin(Double(y) / 160 + time), color = UInt32(40 + 130 * wave) << 16 | UInt32(24 + 70 * wave) << 8 | UInt32(18 + 40 * wave) | 0xFF00_0000
+                        (base + y * row).update(repeating: color, count: width)
+                    }
+                    let at = pointer.withLock { $0 }, x = Int(at.x * Double(width - 24)), y = Int(at.y * Double(height - 24))
+                    for line in y..<y + 24 { (base + line * row + x).update(repeating: at.down ? 0xFFFF_B070 : 0xFFF5_EEE7, count: 24) }
+                    CVPixelBufferUnlockBaseAddress(buffer, [])
+                    sender.submit(buffer)
+                }
+                time += 0.02
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        defer { painter.cancel() }
+        let folder = URL.temporaryDirectory.appending(path: "tiptop-pretend-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = FileTransfers(channel: channel, isHost: true, inbox: folder) { _ in }
+        defer { files.close() }
+        // As if somebody had copied a file there.
+        if let copied = ProcessInfo.processInfo.environment["TIPTOP_COPIED"] { files.copied([URL(filePath: copied)]) }
+        @Sendable func inside(_ value: Double) -> Double { value.isFinite ? max(0, min(1, value)) : 0 }
+        while true {
+            let (type, payload) = try await channel.receive()
+            switch type {
+            case .videoAck: sender.confirm(try JSONDecoder().decode(VideoAck.self, from: payload).sequence)
+            case .keyframeRequest: sender.requestKeyframe()
+            case .videoRequest: try sender.use(try JSONDecoder().decode(VideoRequest.self, from: payload))
+            case .ping: try channel.send(.pong, payload)
+            case .pointer:
+                let to = try JSONDecoder().decode(Pointer.self, from: payload)
+                pointer.withLock { ($0.x, $0.y) = (inside(to.x), inside(to.y)) }
+            case .button:
+                let press = try JSONDecoder().decode(Button.self, from: payload)
+                pointer.withLock { $0 = (inside(press.x), inside(press.y), press.down) }
+            default: _ = try files.receive(type, payload)
+            }
+            heard(type, payload)
+        }
+    }
+}
+
+struct SoftKey: SigningKey {
+    let key: P256.Signing.PrivateKey
+    var refuses = false
+    init(_ key: P256.Signing.PrivateKey = .init(), refuses: Bool = false) { self.key = key; self.refuses = refuses }
+    /// Kept in a file, so a copy of the app stays the same device.
+    init(file: URL) throws {
+        if let saved = try? Data(contentsOf: file) { self.init(try .init(rawRepresentation: saved)); return }
+        self.init()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try key.rawRepresentation.write(to: file)
+    }
+    var publicKey: Data { key.publicKey.x963Representation }
+    func sign(_ message: Data, reason: String) async throws -> Data {
+        // Long enough to see the Touch ID step.
+        if !reason.isEmpty, !reason.hasPrefix("prove") { try? await Task.sleep(for: .seconds(2)) }
+        if refuses || Task.isCancelled { throw IdentityError.cancelled }
+        return try key.signature(for: message).rawRepresentation
+    }
+}
+#endif
