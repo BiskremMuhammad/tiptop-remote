@@ -74,6 +74,7 @@ private struct HomeView: View {
         .overlay(alignment: .topTrailing) {
             if !busy {
                 HStack(spacing: 4) {
+                    ThemeSwitch()
                     if device != nil { Button("Change look") { page = page == .look ? .home : .look } }
                     Button("Settings") { page = .settings }
                 }

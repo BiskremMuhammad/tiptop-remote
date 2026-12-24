@@ -36,6 +36,7 @@ struct HomeView: View {
 
                 if !busy {
                     HStack(spacing: 0) {
+                        ThemeSwitch()
                         if device != nil { Button("Change look") { page = page == .look ? .home : .look } }
                         Button("Settings") { page = .settings }
                     }

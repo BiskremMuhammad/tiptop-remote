@@ -6,11 +6,10 @@ struct SettingsView: View {
     let signIn: () -> Void
     let done: () -> Void
     @AppStorage(IdleClose.setting) fileprivate var idleMinutes = 15
-    @AppStorage("appearance") fileprivate var appearance = "auto"
     @AppStorage(ClipboardSync.setting) fileprivate var clipboard = true
     @AppStorage(KeySwap.setting) fileprivate var altIsCommand = false
 
-    private enum Page: Hashable { case account, thisMac, security, general }
+    private enum Page: Hashable { case account, thisMac, security, experience }
     @State private var page: Page?
     @State private var isTyping = false
     private var shown: Page { page ?? (model.account == nil ? .thisMac : .account) }
@@ -18,13 +17,13 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Choice((model.account == nil ? [] : [(Page.account, "Account")]) + [(.thisMac, "This Mac"), (.security, "Security"), (.general, "General")], Binding { shown } set: { page = $0 })
+                Choice((model.account == nil ? [] : [(Page.account, "Account")]) + [(.thisMac, "This Mac"), (.security, "Security"), (.experience, "Experience")], Binding { shown } set: { page = $0 })
                 Group {
                     switch shown {
                     case .account: if let account = model.account { AccountPage(account: account, viewer: model.viewer, signIn: signIn) }
                     case .thisMac: ThisMacPage(host: model.host, hasAccount: model.account?.phase == .active)
                     case .security: security
-                    case .general: general
+                    case .experience: experience
                     }
                 }
                 .transition(.opacity)
@@ -59,10 +58,10 @@ private extension SettingsView {
             }
         }
     }
-    var general: some View {
+    var experience: some View {
         VStack(spacing: 24) {
             Panel {
-                Row("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
+                ThemePicker()
                 Line()
                 Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
                 Line()

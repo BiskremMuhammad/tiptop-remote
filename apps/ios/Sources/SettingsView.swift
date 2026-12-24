@@ -6,7 +6,6 @@ struct SettingsView: View {
     let signIn: () -> Void
     let done: () -> Void
     @AppStorage(IdleClose.setting) private var idleMinutes = 15
-    @AppStorage("appearance") private var appearance = "auto"
     @AppStorage(ClipboardSync.setting) private var clipboard = true
     @AppStorage(KeySwap.setting) private var altIsCommand = false
 
@@ -23,8 +22,8 @@ struct SettingsView: View {
                         Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)
                     }
                 }
-                Panel("General") {
-                    wide("Appearance") { Choice([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], $appearance) }
+                Panel("Experience") {
+                    ThemePicker()
                     Line()
                     Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
                     Line()
