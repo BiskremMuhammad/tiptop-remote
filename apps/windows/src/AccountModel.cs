@@ -80,11 +80,17 @@ sealed class AccountModel : Observable, AccountEvents
         await InBrowser("Apple", answered, (show, stop) => service?.SignInWithApple(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, show, stop)));
     }
 
-    static void Open(Uri page) => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+    /// Windows would start any program for another kind of address.
+    static void Open(Uri page)
+    {
+        if (page.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("Only web pages.");
+        Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+    }
 
     async Task InBrowser(string who, Action answered, Func<Action<bool>, CancellationToken, Task?> signIn)
     {
-        if (IsInBrowser) return;
+        // Not `IsInBrowser`, which comes a moment later: a second press in between would take the first one's cancel away.
+        if (browser != null) return;
         using var stop = browser = new CancellationTokenSource();
         void Show(bool now) => Queue.TryEnqueue(() => { InBrowserWith = now ? who : null; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
         try { await Do(() => signIn(Show, stop.Token)); }
