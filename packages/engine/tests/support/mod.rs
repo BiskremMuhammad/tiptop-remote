@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -78,13 +78,20 @@ pub fn dismissed(key: &SoftwareKey) -> Arc<dyn SigningKey> {
 }
 
 #[derive(Default)]
-pub struct Memory(pub Mutex<HashMap<String, Vec<u8>>>);
+pub struct Memory(
+    pub Mutex<HashMap<String, Vec<u8>>>,
+    /// The disk is full.
+    pub AtomicBool,
+);
 
 impl Storage for Memory {
     fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
         Ok(self.0.lock().unwrap().get(&name).cloned())
     }
     fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(PlatformError::Failed { why: "full".into() });
+        }
         self.0.lock().unwrap().insert(name, bytes);
         Ok(())
     }

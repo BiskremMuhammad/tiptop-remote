@@ -83,7 +83,9 @@ impl Inner {
             // A list of only this device asks us to trust nobody, and leaving it would lock the owner out for good.
             // But its code may never have been shown: the connection may have broken while the account was being made.
             return self.change(era, |state| {
-                state.unsaved = log.recovery_key().copied();
+                state
+                    .unsaved
+                    .extend(log.recovery_key().map(|key| key.to_vec()));
                 self.adopt(state, log.clone())
             });
         }

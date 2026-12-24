@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tiptop_account::{
     AccountLog, Change, Entry, Hash, Id, Key, Nonce, Record, RecoveryCode, Refusal, Signature,
-    base64_bytes, delete_message, entry_message, join_code, join_commit, token_message,
+    delete_message, entry_message, join_code, join_commit, token_message,
 };
 use tokio::{
     runtime::Handle,
@@ -55,6 +55,8 @@ const LOOK_ANYWAY: Duration = Duration::from_secs(60);
 const SLOWEST_RETRY: Duration = Duration::from_secs(60);
 /// The server stops at 1,000, except for removing devices.
 const MOST_ENTRIES: usize = 1_100;
+/// Recovery codes in a row whose fate is unknown.
+const MOST_UNSAVED: usize = 16;
 /// Relay connections being opened for viewers at the same time.
 const CALLS: usize = 8;
 
@@ -149,13 +151,14 @@ struct Saved {
     account: Id,
     entries: Vec<Entry>,
     person: Option<String>,
-    /// The recovery key whose code the person may never have written down.
+    /// Public keys of recovery codes made here that nobody said they saved, oldest first.
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        with = "base64_bytes::option"
+        skip_serializing_if = "Vec::is_empty",
+        rename = "unsavedCodes",
+        with = "crate::b64::list"
     )]
-    unsaved: Option<Key>,
+    unsaved: Vec<Vec<u8>>,
 }
 
 /// This device wants to be added.
@@ -205,7 +208,7 @@ struct State {
     request: Option<Request>,
     dismissed: HashSet<Id>,
     recovery_code: Option<RecoveryCode>,
-    unsaved: Option<Key>,
+    unsaved: Vec<Vec<u8>>,
     problem: Option<AccountProblem>,
     is_connected: bool,
     last_checked: Option<i64>,
@@ -326,7 +329,8 @@ impl Inner {
             request,
             recovery_code: (state.recovery_code.as_ref())
                 .map(|code| code.groups().into_iter().map(Into::into).collect()),
-            is_recovery_code_unsaved: state.unsaved.is_some(),
+            is_recovery_code_unsaved: state.recovery_code.is_none()
+                && state.unsaved_code().is_some(),
             person: state.person.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
@@ -339,25 +343,29 @@ impl Inner {
         let is_current = |code: &RecoveryCode| Some(&code.key().public()) == log.recovery_key();
         if let Some(at) = state.held.iter().position(|held| is_current(&held.code)) {
             state.recovery_code = Some(state.held.swap_remove(at).code);
-            state.unsaved = log.recovery_key().copied();
         }
         // Another of the owner's devices may have made a newer one.
         state.recovery_code.take_if(|code| !is_current(code));
-        state
-            .unsaved
-            .take_if(|key| Some(&*key) != log.recovery_key());
         // Whatever hasn't arrived by now never will.
         state
             .held
             .retain(|held| held.sequence >= log.entries().len());
         state.account = Some(log.account());
         state.log = Some(log);
-        self.save(state)?;
+        // Codes from before the current one are of no use to anybody.
+        let older = state.unsaved_code().unwrap_or(0);
+        state.unsaved.drain(..older);
+        let saved = self.save(state);
+        if state.phase != AccountPhase::Active {
+            // The list doesn't say who is online, and the server's hint may have come before this.
+            self.wake.notify_one();
+        }
         state.phase = AccountPhase::Active;
         state.problem = None;
         state.joining = None;
         self.connect(state);
-        self.trust(state)
+        // Whoever was removed is out, even if the disk is full.
+        self.trust(state).and(saved)
     }
 
     fn save(&self, state: &State) -> Result<(), Fault> {
@@ -366,7 +374,7 @@ impl Inner {
             account: log.account(),
             entries: log.entries().to_vec(),
             person: state.person.clone(),
-            unsaved: state.unsaved,
+            unsaved: state.unsaved.clone(),
         });
         Ok(save(&*self.storage, FILE, &saved)?)
     }
@@ -581,6 +589,14 @@ impl Inner {
         code: RecoveryCode,
     ) -> Result<(), Fault> {
         self.change(era, |state| {
+            // The app may be gone before the answer comes. Then the next start knows that nobody saw this code.
+            state.unsaved.push(code.key().public().into());
+            if state.unsaved.len() > MOST_UNSAVED {
+                state.unsaved.remove(0);
+            }
+            if state.log.is_some() {
+                self.save(state)?;
+            }
             let entry = entry.clone();
             state.held.push(Held {
                 sequence,
@@ -857,6 +873,12 @@ impl Inner {
 }
 
 impl State {
+    /// Where the current code is among the unsaved ones.
+    fn unsaved_code(&self) -> Option<usize> {
+        let current = self.log.as_ref()?.recovery_key()?;
+        self.unsaved.iter().position(|key| key[..] == current[..])
+    }
+
     fn disconnect(&mut self) {
         self.visit += 1;
         self.connection = None;

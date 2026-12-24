@@ -29,6 +29,8 @@ public final class SecureChannel: @unchecked Sendable {
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
     static let largestFrame = 32 * 1024 * 1024
+    /// Unknown messages in a row, from someone who hasn't proved who they are.
+    static let mostSkipped = 64
 
     private init(stream: ByteStream, transcript: Data, secret: SharedSecret, isHost: Bool) {
         func derive(_ label: String, _ count: Int = 32) -> SymmetricKey {
@@ -96,7 +98,10 @@ public final class SecureChannel: @unchecked Sendable {
     // MARK: Messages
 
     /// Strangers only get small frames. Call once the other side has proved who it is.
-    public func allowLargeFrames() { lock.withLock { limit = Self.largestFrame } }
+    public func allowLargeFrames() {
+        lock.withLock { limit = Self.largestFrame }
+        stream.allowLargeFrames()
+    }
 
     public func send(_ type: MessageType, _ payload: Data = Data()) throws {
         // Sealing and queueing happen under one lock so counters reach the wire in order.
@@ -117,6 +122,7 @@ public final class SecureChannel: @unchecked Sendable {
     }
 
     private func receiveNext() async throws -> (type: MessageType, payload: Data) {
+        var skipped = 0
         while true {
             let length = try await stream.receive(exactly: 4)
             let count = Int(length.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
@@ -127,6 +133,9 @@ public final class SecureChannel: @unchecked Sendable {
             let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(counter), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
             let plain = try ChaChaPoly.open(box, using: receiveKey, authenticating: length)
             if let type = MessageType(rawValue: plain[plain.startIndex]) { return (type, Data(plain.dropFirst())) }
+            // A stranger could keep us busy with these.
+            skipped += 1
+            guard skipped <= Self.mostSkipped || lock.withLock({ limit == Self.largestFrame }) else { throw ChannelError.malformed }
         }
     }
 

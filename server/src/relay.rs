@@ -62,7 +62,7 @@ pub async fn open(
             to: Some(host),
             call: None,
         } => {
-            app.limits.check(Rule::Call, Who::Account(caller.account))?;
+            app.limits.check(Rule::Call, Who::Device(caller.device))?;
             let slot = app
                 .relay_slots
                 .clone()

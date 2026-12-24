@@ -28,7 +28,7 @@ The commitment is why six digits are enough: someone in the middle must choose k
 
 ## Frames
 
-`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit on `length` is 64 KiB before `accepted`, 32 MiB after. Unknown types are ignored. A known type at the wrong moment, or a payload that doesn't fit its type, closes the connection.
+`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit on `length` is 64 KiB before `accepted`, 32 MiB after. Unknown types are ignored, but more than 64 in a row before `accepted` close the connection. A known type at the wrong moment, or a payload that doesn't fit its type, closes the connection.
 
 Payloads are JSON unless noted. Bytes in JSON are standard base64 with padding. Optional fields are left out when empty, and unknown fields are ignored.
 
