@@ -302,7 +302,7 @@ private struct OpeningPanel: View {
         VStack(spacing: 6) {
             switch viewer.stage {
             case .pin(let question):
-                Text(title(question)).fontWeight(.semibold).padding(.bottom, 10)
+                Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
                 PINField(label: "Your PIN") { viewer.answerPIN(.pin($0)) }
                 HStack(spacing: 12) {
                     Button("Use \(Biometric.name)") { viewer.answerPIN(.biometric) }
@@ -321,12 +321,5 @@ private struct OpeningPanel: View {
         .buttonStyle(LinkButton())
         .padding(.horizontal, 24)
         .opacity(viewer.session == nil ? 1 : 0)
-    }
-
-    private func title(_ question: PINQuestion) -> String {
-        switch question {
-        case .first: "Enter your PIN"
-        case .wrong(let left): left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
-        }
     }
 }
