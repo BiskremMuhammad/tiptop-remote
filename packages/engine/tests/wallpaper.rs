@@ -1101,6 +1101,41 @@ async fn it_asks_only_in_front_and_while_nothing_is_open() {
     assert!(store.fingerprint(&phone.id).is_none());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_session_it_asks_again() {
+    let phone = Phone::new(false);
+    let (studio, store) = (&phone.ways.studio, phone.rounds.store());
+    // Its picture came a moment ago, so there would be a day until the next visit.
+    let own = WallpaperVisitor {
+        hosts: phone.hosts.clone(),
+        ..visitor(&studio.phone, &studio.phone_device)
+    };
+    let stream = phone.ways.reach(&phone.id).await.unwrap();
+    let news = own.visit(stream, &studio.key.public(), None).await;
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    assert!(store.take(news.unwrap(), &phone.id, now));
+    phone.rounds.set_in_use(true);
+    a_moment().await;
+    assert_eq!(phone.reached(), 1, "not yet");
+
+    let busy = phone.rounds.busy().await;
+    store.opened(&phone.id, true);
+    // Its owner doesn't want it shown any more.
+    studio.visits.show(None);
+    a_moment().await;
+    assert!(phone.reached() == 1 && phone.has_picture(), "it is open");
+    // The app isn't in front when the session ends.
+    phone.rounds.set_in_use(false);
+    drop(busy);
+    a_moment().await;
+    assert_eq!(phone.reached(), 1);
+    phone.rounds.set_in_use(true);
+    until("the picture is gone", || !phone.has_picture()).await;
+    phone.rounds.look();
+    a_moment().await;
+    assert_eq!(phone.reached(), 2, "once");
+}
+
 /// Every way to end a visit that is going on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_visit_ends_when_it_has_to() {

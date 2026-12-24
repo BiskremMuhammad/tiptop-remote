@@ -60,9 +60,16 @@ struct Note {
     fingerprint: Option<Vec<u8>>,
     /// That computer has an older version, which knows nothing of wallpapers.
     is_older: bool,
+    /// It was open here since the last answer, so it may show another one now.
+    #[serde(default)]
+    is_due: bool,
 }
 
 impl Note {
+    fn answer(&mut self, now: i64, is_older: bool) {
+        (self.answered, self.is_older, self.is_due) = (Some(now), is_older, false);
+    }
+
     /// From one visit to the next while there is no picture.
     fn pause(&self) -> i64 {
         let first = (self.tries.checked_sub(1)).and_then(|number| FIRST.get(number));
@@ -222,7 +229,9 @@ impl WallpaperStore {
             self.is_wanted(&state, id)
                 && is_over(asked, pause.unwrap_or(SOON))
                 && is_over(note.asked, note.pause())
-                && (note.fingerprint.is_none() && !note.is_older || is_over(note.answered, DAILY))
+                && (note.fingerprint.is_none() && !note.is_older
+                    || note.is_due
+                    || is_over(note.answered, DAILY))
         };
         reachable.iter().find(is_due).cloned()
     }
@@ -243,12 +252,21 @@ impl WallpaperStore {
         }
     }
 
-    /// This device just opened that computer. `offers`: whether it said that it has a wallpaper to ask for.
+    /// This device just opened that computer, so it is due again. That waits until nothing is open any more, and is written
+    /// down already now, in case the app ends before. `offers`: whether it said that it has a wallpaper to ask for.
     pub fn opened(&self, id: &str, offers: bool) {
+        // Without a picture here it is asked soon anyway, or it was refused and has to wait a day.
+        let has_picture = self.wallpaper(id).is_some();
         let mut state = self.lock();
-        let is_older = self.note(&state, id).is_some_and(|note| note.is_older);
-        if is_older && offers {
-            self.change(&mut state, id, |note| note.is_older = false);
+        let Some(note) = self.note(&state, id) else {
+            return;
+        };
+        let is_older = note.is_older && !offers;
+        let is_due = note.is_due || has_picture && !is_older;
+        if (is_older, is_due) != (note.is_older, note.is_due) {
+            self.change(&mut state, id, |note| {
+                (note.is_older, note.is_due) = (is_older, is_due);
+            });
         }
     }
 
@@ -261,20 +279,20 @@ impl WallpaperStore {
         let arrived = match news {
             WallpaperNews::Same => {
                 self.change(&mut self.lock(), id, |note| {
-                    (note.answered, note.is_older) = (Some(now), false);
+                    note.answer(now, false);
                 });
                 return false;
             }
             WallpaperNews::NotOffered => {
                 self.change(&mut self.lock(), id, |note| {
-                    (note.answered, note.is_older) = (Some(now), true);
+                    note.answer(now, true);
                 });
                 return false;
             }
             WallpaperNews::Nothing | WallpaperNews::UnknownHere => {
                 let mut state = self.lock();
                 let is_noted = self.change(&mut state, id, |note| {
-                    (note.answered, note.is_older) = (Some(now), false);
+                    note.answer(now, false);
                     // One that was refused stays refused.
                     if had {
                         note.fingerprint = None;
@@ -297,7 +315,7 @@ impl WallpaperStore {
             // Written down before anything looks at it. If the app crashes on the way, this is what stays: known, and without
             // a picture.
             let is_noted = self.change(&mut state, id, |note| {
-                (note.answered, note.is_older) = (Some(now), false);
+                note.answer(now, false);
                 note.fingerprint = Some(fingerprint.clone());
             });
             if !is_noted {
@@ -836,6 +854,64 @@ mod tests {
         // Nothing is written for a computer that nobody asked yet.
         store.opened(&phone.air, true);
         assert!(!phone.disk.names().contains(&note_of(&phone.air)));
+    }
+
+    #[test]
+    fn after_a_session_it_is_due_once() {
+        let phone = Phone::new();
+        let id = &phone.studio;
+        let is_due = |store: &WallpaperStore, after: i64| {
+            let next = store.next(std::slice::from_ref(id), START + after);
+            next.is_some()
+        };
+        for news in [WallpaperNews::Same, good(), WallpaperNews::NotOffered] {
+            let store = phone.store();
+            store.is_asking(id, START);
+            store.take(good(), id, START);
+            assert!(!is_due(&store, DAILY - 1));
+            store.opened(id, true);
+            // Also when the app ended meanwhile.
+            for store in [&store, &phone.store()] {
+                assert!(!is_due(store, SOON - 1) && is_due(store, SOON));
+            }
+            // It couldn't be reached: it stays due.
+            store.is_asking(id, START + SOON);
+            assert!(!is_due(&store, 2 * SOON - 1) && is_due(&store, 2 * SOON));
+            store.is_asking(id, START + 2 * SOON);
+            store.take(news, id, START + 2 * SOON);
+            assert!(!is_due(&store, 2 * SOON + DAILY - 1), "once is enough");
+        }
+        // It has an older version now, and says so.
+        let store = phone.store();
+        store.opened(id, false);
+        assert!(!is_due(&store, DAILY - 1));
+
+        // One that was refused: no session makes it sooner, or a computer that was taken over could send the next one.
+        let store = phone.store_with(|_| None);
+        store.take(good(), id, START);
+        for offers in [true, false] {
+            store.opened(id, offers);
+            assert!(!is_due(&store, DAILY - 1) && is_due(&store, DAILY));
+        }
+        // Also when it was due before that one came.
+        phone.store().take(good(), id, START);
+        store.opened(id, true);
+        store.take(good(), id, START);
+        assert!(!is_due(&store, DAILY - 1));
+    }
+
+    /// Notes of the version before don't say whether it is due.
+    #[test]
+    fn older_notes_are_still_read() {
+        let phone = Phone::new();
+        let note = format!(r#"{{"asked":{START},"answered":{START},"is_older":true}}"#);
+        let name = note_of(&phone.studio);
+        phone.disk.save(name, note.into_bytes()).unwrap();
+        let next = |after: i64| {
+            let ids = [phone.studio.clone()];
+            phone.store().next(&ids, START + after)
+        };
+        assert!(next(DAILY - 1).is_none() && next(DAILY).is_some());
     }
 
     /// Not a crash of the app, but the decoder gives up in the middle.
