@@ -1,0 +1,121 @@
+package com.biskremer.tiptop
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.Context
+import android.net.Uri
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.PersistableBundle
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.biskremer.tiptop.screen.ClipboardSync
+import com.biskremer.tiptop.screen.Picked
+import com.biskremer.tiptop.security.Asker
+import com.biskremer.tiptop.security.DeviceKey
+import com.biskremer.tiptop.security.SealedStorage
+import com.biskremer.tiptop.security.ViewerKey
+import com.biskremer.tiptop.engine.SignReason
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** What only a device can tell. The device needs a screen lock. */
+@RunWith(AndroidJUnit4::class)
+class OnDeviceTest {
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun theDeviceKeySignsUnattended() = runBlocking {
+        val key = DeviceKey()
+        assertEquals(65, key.publicKey().size)
+        assertEquals(64, key.sign("hello".toByteArray(), SignReason.Unattended).size)
+        assertArrayEquals(key.publicKey(), DeviceKey().publicKey())
+    }
+
+    @Test fun theViewerKeyNeverSignsWithoutThePerson() {
+        assumeTrue("Set a screen lock first", Asker.hasScreenLock(context))
+        val watcher = object : ViewerKey.Watcher { override fun asking() {}; override fun refused(why: String) {}; override fun lost() {}; override val other = "" }
+        assertEquals(65, ViewerKey(Asker(), watcher).publicKey().size)
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("viewer", null) as PrivateKey
+        val info = KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
+        assertTrue(info.isUserAuthenticationRequired)
+        assertTrue(info.userAuthenticationValidityDurationSeconds <= 0)
+        assertEquals(KeyProperties.ORIGIN_GENERATED, info.origin)
+        assertNull(key.encoded)
+        // Straight to the chip, around the prompt.
+        assertThrows(Exception::class.java) { Signature.getInstance("SHA256withECDSA").apply { initSign(key); update(1) }.sign() }
+    }
+
+    @Test fun storageIsSealed() {
+        val folder = context.noBackupFilesDir.resolve("test").apply { deleteRecursively() }
+        SealedStorage(folder).save("pin", "a secret".toByteArray())
+        assertArrayEquals("a secret".toByteArray(), SealedStorage(folder).load("pin"))
+        assertNull(SealedStorage(folder).load("other"))
+        assertFalse(folder.walk().filter { it.isFile }.any { "a secret" in it.readBytes().decodeToString() })
+        folder.deleteRecursively()
+    }
+
+    @Test fun aPickedFileIsReadOnceAndToItsEnd() {
+        val file = context.cacheDir.resolve("Été 🏝️.bin").apply { writeBytes(ByteArray(100_000) { it.toByte() }) }
+        val picked = Picked(context, Uri.fromFile(file)).prepare()!!
+        assertEquals("Été 🏝️.bin", picked.name)
+        assertEquals(100_000uL, picked.size)
+        val read = generateSequence { picked.content.read(65_536u).takeIf { it.isNotEmpty() } }.fold(ByteArray(0)) { all, piece -> all + piece }
+        assertArrayEquals(file.readBytes(), read)
+        picked.content.finished()
+        file.delete()
+        assertNull(Picked(context, Uri.fromFile(file)).prepare())
+    }
+
+    @Test fun secretsStayOnThisDevice() {
+        val clip = ClipData.newPlainText(null, "hunter2")
+        assertTrue(ClipboardSync.mayBeSent(clip.description))
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        assertFalse(ClipboardSync.mayBeSent(clip.description))
+        // What came from the other computer doesn't go straight back.
+        assertFalse(ClipboardSync.mayBeSent(ClipData.newPlainText("Tiptop Remote", "hello").description))
+    }
+
+    /** A pretend computer. Real devices on the same network see it too, for a second. Allow the network permission first on Android 17. */
+    @Test fun aComputerOnTheNetworkIsFound() {
+        assumeTrue(Finder.isAllowed(context))
+        val service = NsdServiceInfo().apply { serviceName = "Test Mac"; serviceType = "_tiptop._tcp"; port = 47110; setAttribute("id", ID); setAttribute("look", "laptop-pro") }
+        val manager = context.getSystemService(NsdManager::class.java)
+        val registration = object : NsdManager.RegistrationListener {
+            override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {}
+            override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
+            override fun onServiceRegistered(info: NsdServiceInfo) {}
+            override fun onServiceUnregistered(info: NsdServiceInfo) {}
+        }
+        manager.registerService(service, NsdManager.PROTOCOL_DNS_SD, registration)
+        val seen = CountDownLatch(1)
+        var found: Nearby? = null
+        val finder = Finder(context) { all -> all.find { it.id == ID }?.let { found = it; seen.countDown() } }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(finder::start)
+        try { assertTrue("Android ${Build.VERSION.SDK_INT}", seen.await(20, TimeUnit.SECONDS)) }
+        finally { InstrumentationRegistry.getInstrumentation().runOnMainSync(finder::stop); manager.unregisterService(registration) }
+        val computer = found!!
+        assertEquals("Test Mac", computer.name)
+        assertEquals("laptop-pro", computer.look)
+        assertEquals(47110, computer.port)
+        assertTrue(computer.address.isNotEmpty())
+    }
+
+    private companion object { const val ID = "0123456789abcdef0123456789abcdef" }
+}

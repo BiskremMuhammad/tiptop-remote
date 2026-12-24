@@ -10,12 +10,12 @@ val repository: File = rootDir.resolve("../..").canonicalFile
 val cargoTarget: Provider<Directory> = layout.buildDirectory.dir("cargo")
 
 android {
-    namespace = "com.tiptopremote.android"
+    namespace = "com.biskremer.tiptop"
     compileSdk = 37
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
-        applicationId = "com.tiptopremote.android"
+        applicationId = "com.biskremer.tiptop"
         // 28 is the first with a system prompt that unlocks a key for a single use.
         minSdk = 28
         targetSdk = 37

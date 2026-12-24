@@ -7,12 +7,12 @@ make android            # from the repo root: builds the engine, its Kotlin side
 cd apps/android
 ./gradlew test lint     # no device needed
 ./gradlew connectedDebugAndroidTest   # keys, storage and finding, on a device with a screen lock
-adb shell am start -S -n com.tiptopremote.android/.MainActivity --es demo 1   # every screen without another computer, see Demo.kt
+adb shell am start -S -n com.biskremer.tiptop/.MainActivity --es demo 1   # every screen without another computer, see Demo.kt
 ```
 
 It needs Rust with `rustup target add aarch64-linux-android x86_64-linux-android`, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
 
-In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in, `tiptop.build` the `versionCode`.
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.build` the `versionCode`.
 
 ## Where things are
 

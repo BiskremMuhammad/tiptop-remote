@@ -26,7 +26,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 - The `.xcodeproj` is generated from `apps/mac/project.yml`. Edit the yml, never the project.
 - Build products go to `~/Library/Caches/Tiptop`, not here: this folder is under Desktop, and iCloud sync breaks code signing.
 - `make mac` may print "failed with exit code 0 but produced no further output". It is Xcode noise; trust make's exit status.
-- Logs: `log stream --predicate 'subsystem == "com.tiptopremote.mac"'`
+- Logs: `log stream --predicate 'subsystem == "com.biskremer.tiptop"'`
 
 ## Layout
 

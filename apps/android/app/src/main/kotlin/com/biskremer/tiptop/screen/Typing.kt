@@ -1,0 +1,60 @@
+package com.biskremer.tiptop.screen
+
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import java.text.BreakIterator
+
+/**
+ * What the on-screen keyboard talks to. There is no text here: letters go straight to the other computer. Keyboards that keep changing
+ * the word being typed are followed by taking back what is different.
+ */
+class Typing(view: View, private val send: ((KeySender) -> Unit) -> Unit) : BaseInputConnection(view, false) {
+    private var composing = ""
+
+    private fun become(text: String) {
+        val old = composing
+        composing = text
+        val (erase, add) = difference(old, text)
+        send { keys -> repeat(erase) { keys.tap(Usages.BACKSPACE) }; keys.type(add) }
+    }
+
+    override fun commitText(text: CharSequence, cursor: Int): Boolean { become(text.toString()); composing = ""; return true }
+    override fun setComposingText(text: CharSequence, cursor: Int): Boolean { become(text.toString()); return true }
+    override fun finishComposingText(): Boolean { composing = ""; return true }
+
+    override fun deleteSurroundingText(before: Int, after: Int): Boolean {
+        composing = ""
+        send { keys -> repeat(before.coerceIn(0, 200)) { keys.tap(Usages.BACKSPACE) }; repeat(after.coerceIn(0, 200)) { keys.tap(0x4C) } }
+        return true
+    }
+    override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = deleteSurroundingText(before, after)
+
+    override fun sendKeyEvent(event: KeyEvent): Boolean {
+        val usage = Usages.of(event)
+        if (event.action == KeyEvent.ACTION_DOWN) send { keys ->
+            val shift = event.isShiftPressed
+            if (usage != null) { if (Usages.modifier(usage) == 0) keys.tap(usage, shift) } else if (event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString())
+        }
+        return true
+    }
+    override fun performEditorAction(action: Int): Boolean { send { it.tap(Usages.RETURN) }; return true }
+
+    // Keyboards ask what is before the cursor. There is nothing to tell them, but always something to delete.
+    override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
+    override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
+
+    companion object {
+        /** How many letters to take back, and what to type then. */
+        fun difference(old: String, new: String): Pair<Int, String> {
+            val same = old.commonPrefixWith(new).length
+            return count(old.substring(same)) to new.substring(same)
+        }
+
+        /** How often the delete key has to be pressed: an emoji made of many parts is one. */
+        private fun count(text: String): Int {
+            val borders = BreakIterator.getCharacterInstance().apply { setText(text) }
+            return generateSequence { borders.next().takeIf { it != BreakIterator.DONE } }.count()
+        }
+    }
+}

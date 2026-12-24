@@ -1,0 +1,36 @@
+package com.biskremer.tiptop
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import com.biskremer.tiptop.ui.DeviceLook
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+/** What the person chose. Nothing secret is in here. */
+class Settings(context: Context, name: String = "settings") {
+    private val saved: SharedPreferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+    var appearance by text("appearance", "auto")
+    var sharesClipboard by flag("shareClipboard", true)
+    var altIsCommand by flag("altIsCommand", false)
+    /** Zero is never. */
+    var idleMinutes by number("idleMinutes", 15)
+
+    /** The style the person chose for a computer. */
+    fun look(id: String) = DeviceLook.from(saved.getString("look.$id", null))
+    fun setLook(id: String, look: DeviceLook?) = saved.edit { if (look == null) remove("look.$id") else putString("look.$id", look.id) }
+
+    private fun text(key: String, usual: String) = Saved(saved.getString(key, usual)!!) { putString(key, it) }
+    private fun flag(key: String, usual: Boolean) = Saved(saved.getBoolean(key, usual)) { putBoolean(key, it) }
+    private fun number(key: String, usual: Int) = Saved(saved.getInt(key, usual)) { putInt(key, it) }
+
+    private inner class Saved<T>(first: T, private val write: SharedPreferences.Editor.(T) -> Unit) : ReadWriteProperty<Settings, T> {
+        private var value by mutableStateOf(first)
+        override fun getValue(thisRef: Settings, property: KProperty<*>) = value
+        override fun setValue(thisRef: Settings, property: KProperty<*>, value: T) { this.value = value; saved.edit { write(value) } }
+    }
+}
