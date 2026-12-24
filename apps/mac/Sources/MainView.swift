@@ -38,6 +38,7 @@ private struct HomeView: View {
     @State private var inside = false        // the camera has gone into the screen
     @State private var uncovered = false     // the live picture is showing
     @State private var renaming = false
+    @State private var justLeft = false      // the camera is still coming out
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
@@ -102,6 +103,9 @@ private struct HomeView: View {
         if viewer.session != nil { withAnimation(.easeOut(duration: 0.35)) { uncovered = true } }
     }
     private func comeOut() {
+        // Someone still clicking in the computer doesn't mean to open it again.
+        justLeft = true
+        Task { try? await Task.sleep(for: .milliseconds(500)); justLeft = false }
         uncovered = false
         withAnimation(still ? nil : Theme.dive) { inside = false }
         turn.goBack()
@@ -126,7 +130,7 @@ private struct HomeView: View {
                 }
                     .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home)
                     .accessibilityLabel(item.name).accessibilityHidden(front || abs(place) > 1)
-                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && !busy && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(front ? (page == .look ? 0.72 : 1) : 0.36)
                     .opacity(front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
                     .position(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? -box.height * 0.12 : 0) : box.height * 0.1))

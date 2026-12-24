@@ -14,6 +14,7 @@ struct HomeView: View {
     @State private var inside = false        // the camera has gone into the screen
     @State private var uncovered = false     // the live picture is showing
     @State private var renaming = false
+    @State private var justLeft = false      // the camera is still coming out
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -80,6 +81,9 @@ struct HomeView: View {
         if viewer.session != nil { withAnimation(.easeOut(duration: 0.35)) { uncovered = true } }
     }
     private func comeOut() {
+        // Someone still clicking in the computer doesn't mean to open it again.
+        justLeft = true
+        Task { try? await Task.sleep(for: .milliseconds(500)); justLeft = false }
         uncovered = false
         withAnimation(still ? nil : Theme.dive) { inside = false }
         turn.goBack()
@@ -189,7 +193,7 @@ struct HomeView: View {
                 let box = plan.box(item.look), scale = 0.36 + 0.64 * near
                 DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
                     .frame(width: box.width, height: box.height)
-                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
                     .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(for: item.look) : 0))
