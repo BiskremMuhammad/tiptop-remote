@@ -38,7 +38,8 @@ public struct AppLock: Sendable, Equatable {
 
     /// `ownQuestion`: the system asks because the app wanted it. The app stays visible under that, unless it is locked or shows another computer.
     public func shows(ownQuestion: Bool, computerIsOpen: Bool) -> Page {
-        if isLocked { return page }
+        // In the app switcher there is only the plain page, not even how many digits were typed.
+        if isLocked { return phase == .active ? page : .covered }
         return phase == .active || phase == .inactive && ownQuestion && !computerIsOpen ? .open : .covered
     }
 

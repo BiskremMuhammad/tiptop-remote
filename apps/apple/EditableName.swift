@@ -7,7 +7,27 @@ struct IsTypingName: PreferenceKey {
 }
 
 /// The app lock puts the keyboard away. That isn't clicking somewhere else: what was typed waits until it comes back.
-@MainActor enum TypingPause { static var isOn = false }
+@MainActor @Observable final class TypingPause {
+    static let now = TypingPause()
+    var isOn = false
+}
+
+extension View {
+    /// The field that had the keyboard when the lock put it away gets it back. iOS may move the focus while the lock's own window has the keys.
+    func typingGoesOn(_ focused: FocusState<Bool>.Binding) -> some View { modifier(TypingGoesOn(focused: focused)) }
+}
+
+private struct TypingGoesOn: ViewModifier {
+    let focused: FocusState<Bool>.Binding
+    @State private var wasInterrupted = false
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused.wrappedValue) { _, now in if !now, TypingPause.now.isOn { wasInterrupted = true } }
+            .onChange(of: TypingPause.now.isOn) { _, isOn in
+                if !isOn, wasInterrupted { wasInterrupted = false; focused.wrappedValue = true }
+            }
+    }
+}
 
 /// A name that turns into a text field when you click it.
 struct EditableName: View {
@@ -34,7 +54,8 @@ struct EditableName: View {
                     .padding(.horizontal, 10).padding(.vertical, isBig ? 2 : 4).frame(maxWidth: isBig ? 360 : 240).background(Theme.fill, in: .rect(cornerRadius: isBig ? 12 : 8))
                     .onAppear { typed = name; focused = true }
                     // Clicking somewhere else keeps what was typed.
-                    .onChange(of: focused) { _, now in if !now, !TypingPause.isOn { finish() } }
+                    .onChange(of: focused) { _, now in if !now, !TypingPause.now.isOn { finish() } }
+                    .typingGoesOn($focused)
             } else if isOn {
                 Button { editing = true } label: {
                     Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(1).minimumScaleFactor(0.6)

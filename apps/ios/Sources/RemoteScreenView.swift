@@ -351,8 +351,10 @@ final class RemoteScreenView: UIView {
 }
 
 /// Brings up the on-screen keyboard. Nothing typed is kept, corrected or suggested.
-private final class TypingView: UIView, UIKeyInput {
+private final class TypingView: UIView, UIKeyInput, ClosesKeyboard {
     weak var keys: KeySender?
+    /// The screen gets the keys back, for a connected keyboard.
+    func closeKeyboard() { superview?.becomeFirstResponder() }
 
     override var canBecomeFirstResponder: Bool { true }
     let hasText = true   // so the delete key always works

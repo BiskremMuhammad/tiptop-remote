@@ -11,7 +11,7 @@ final class LockKeeper {
     @ObservationIgnored private var window: UIWindow?
     @ObservationIgnored private var page: UIHostingController<LockPage>?
     @ObservationIgnored private weak var app: UIWindow?
-    /// What had the keyboard when it was put away.
+    /// What had the keys when it was covered.
     @ObservationIgnored private weak var typing: UIResponder?
     @ObservationIgnored private var isCovering = false
     @ObservationIgnored private var question: LAContext?
@@ -204,25 +204,47 @@ final class LockKeeper {
         window.isUserInteractionEnabled = false
         app.accessibilityElementsHidden = false
         app.makeKey()
-        typing?.becomeFirstResponder()
-        typing = nil
-        TypingPause.isOn = false
         UIAccessibility.post(notification: .screenChanged, argument: nil)
         UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) { window.alpha = 0 } completion: { [weak self] _ in
-            if self?.isCovering == false { window.isHidden = true }
+            guard let self, !isCovering, window === self.window else { return }
+            window.isHidden = true
+            // Plain already when it is needed next.
+            page?.rootView = look(.covered)
+            typing?.bringKeyboardBack()
+            typing = nil
+            TypingPause.now.isOn = false
         }
     }
 
     /// It lies in a window of its own, above this one.
     private func putKeyboardAway(_ app: UIWindow) {
-        TypingPause.isOn = true
-        typing = app.firstResponder
-        app.endEditing(true)
+        TypingPause.now.isOn = true
+        typing = app.firstResponder ?? typing
+        typing?.putKeyboardAway()
     }
 }
 
 private extension UIView {
     var firstResponder: UIResponder? { isFirstResponder ? self : subviews.lazy.compactMap(\.firstResponder).first }
+}
+
+/// Shows a keyboard without being a text field. iOS doesn't bring that one back, so it closes, and a tap on its button opens it again.
+protocol ClosesKeyboard: UIResponder { func closeKeyboard() }
+
+private extension UIResponder {
+    /// A text field gets an empty keyboard instead. Taking the keys away and giving them back would leave a cursor and no keyboard: iOS doesn't bring one
+    /// up again that went while the app was being left.
+    func putKeyboardAway() {
+        if let field = self as? UITextField { field.inputView = UIView(); field.reloadInputViews() }
+        else if let other = self as? ClosesKeyboard { other.closeKeyboard() }
+        else if self is UIKeyInput { resignFirstResponder() }
+    }
+    func bringKeyboardBack() {
+        guard let field = self as? UITextField else { return }
+        field.inputView = nil
+        field.reloadInputViews()
+        if !field.isFirstResponder { field.becomeFirstResponder() }
+    }
 }
 
 /// Tells which window a view is in, before anything is drawn.
