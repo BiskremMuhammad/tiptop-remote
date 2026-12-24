@@ -15,8 +15,11 @@ sealed class AccountModel : Observable, AccountEvents
     public bool IsOnlyDevice => State.Devices.Length <= 1;
     /// This copy was built to sign in with Google: `-p:TiptopGoogleClient=… -p:TiptopGoogleSecret=…`.
     public readonly bool HasGoogle;
-    /// The browser has the question, and this waits for its answer.
-    public bool IsInBrowser { get; private set; }
+    /// This copy was built to sign in with Apple: `-p:TiptopAppleSignIn=YES`. The server must know it too.
+    public readonly bool HasApple;
+    /// "Apple" or "Google" while the browser has the question and this waits for its answer.
+    public string? InBrowserWith { get; private set; }
+    public bool IsInBrowser => InBrowserWith != null;
     /// Only a server for development lets anyone sign in as anyone.
     public readonly bool HasTestSignIn;
     /// Something only this PC knows, such as a picture it can't read.
@@ -43,13 +46,14 @@ sealed class AccountModel : Observable, AccountEvents
     AccountModel(DispatcherQueue queue, Core core, string server) : base(queue)
     {
         HasGoogle = Built("TiptopGoogleClient") != null;
+        HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
         service = core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
         State = service.State();
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, State) = (false, true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State) = (false, true, true, scene);
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -65,15 +69,35 @@ sealed class AccountModel : Observable, AccountEvents
     /// `answered`: the browser is done, so this app can come to the front again.
     public async Task SignInWithGoogle(Action answered)
     {
-        if (IsInBrowser || Built("TiptopGoogleClient") is not { } client) return;
+        if (Built("TiptopGoogleClient") is not { } client) return;
+        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Open);
+        await InBrowser("Google", answered, (show, stop) => service?.SignIn("google", new GoogleTokens(google, show, stop)));
+    }
+
+    public async Task SignInWithApple(Action answered)
+    {
+        using var apple = new AppleSignIn(Open);
+        await InBrowser("Apple", answered, (show, stop) => service?.SignInWithApple(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, show, stop)));
+    }
+
+    static void Open(Uri page) => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+
+    async Task InBrowser(string who, Action answered, Func<Action<bool>, CancellationToken, Task?> signIn)
+    {
+        if (IsInBrowser) return;
         using var stop = browser = new CancellationTokenSource();
-        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", page => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true }));
-        void InBrowser(bool now) => Queue.TryEnqueue(() => { IsInBrowser = now; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
-        try { await Do(() => service?.SignIn("google", new GoogleTokens(google, InBrowser, stop.Token))); }
-        finally { browser = null; }
+        void Show(bool now) => Queue.TryEnqueue(() => { InBrowserWith = now ? who : null; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
+        try { await Do(() => signIn(Show, stop.Token)); }
+        finally { if (browser == stop) browser = null; }
     }
 
     public void LeaveBrowser() => browser?.Cancel();
+    /// "Not now", also in the moments when the browser isn't open yet or has just answered.
+    public void LeaveSignIn()
+    {
+        LeaveBrowser();
+        if (State.Phase is AccountPhase.Working) service?.CancelJoining();
+    }
 
     public Task SignInForTesting() => Do(() => service?.SignIn("test", new TestTokens()));
     public Task Recover(string code) => Do(() => service?.Recover(code));
@@ -123,14 +147,22 @@ sealed class AccountModel : Observable, AccountEvents
 
     sealed class GoogleTokens(GoogleSignIn google, Action<bool> inBrowser, CancellationToken stop) : IdTokens
     {
-        public async Task<string> Ask(string nonce)
-        {
-            inBrowser(true);
-            try { return await google.Ask(nonce, stop); }
-            catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
-            catch (Exception error) { throw new PlatformException.Failed(error.Message); }
-            finally { inBrowser(false); }
-        }
+        public Task<string> Ask(string nonce) => Answered(inBrowser, () => google.Ask(nonce, stop));
+    }
+
+    sealed class AppleAnswers(AppleSignIn apple, Action<bool> inBrowser, CancellationToken stop) : AppleBrowser
+    {
+        public Task<string> Ask(string page, string state) => Answered(inBrowser, () => apple.Ask(page, state, stop));
+    }
+
+    /// In the words of the engine.
+    static async Task<string> Answered(Action<bool> inBrowser, Func<Task<string>> ask)
+    {
+        inBrowser(true);
+        try { return await ask(); }
+        catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
+        catch (Exception error) { throw new PlatformException.Failed(error.Message); }
+        finally { inBrowser(false); }
     }
 
     sealed class TestTokens : IdTokens
