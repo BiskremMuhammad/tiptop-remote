@@ -1,0 +1,7 @@
+# One Rust for every app, GitHub's checks and the server, whose image in server/Dockerfile has to be of the same version: CI compares them.
+# A newer one also changes the standard library's part of the licences, so run "make licences" after it.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

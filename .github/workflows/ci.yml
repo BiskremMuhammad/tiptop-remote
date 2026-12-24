@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: brew install xcodegen
+      - run: rustup toolchain install --no-self-update
       - run: make chip-guard test-looks
       - name: Test, with a real account server
         run: |
@@ -35,8 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: "~/.cargo/registry\ntarget", key: "rust-${{ hashFiles('Cargo.lock') }}" }
-      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+        with: { path: "~/.cargo/registry\ntarget", key: "rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}" }
+      # The version in rust-toolchain.toml, which every later command takes by itself.
+      - run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked
@@ -47,8 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: "~/.cargo/registry\n~/.gradle/caches\n~/.gradle/wrapper", key: "android-${{ hashFiles('Cargo.lock', 'apps/android/**/*.kts', 'apps/android/gradle/**') }}" }
-      - run: rustup toolchain install stable --profile minimal -t aarch64-linux-android -t x86_64-linux-android && rustup default stable
+        with: { path: "~/.cargo/registry\n~/.gradle/caches\n~/.gradle/wrapper", key: "android-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/android/**/*.kts', 'apps/android/gradle/**') }}" }
+      - run: rustup toolchain install --no-self-update
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006" > /dev/null'
       - name: Test, lint and build the Android app
         run: cd apps/android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
@@ -61,6 +63,12 @@ jobs:
     outputs: { build: "${{ steps.build.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The server is made with the same Rust as everything else
+        run: |
+          image=$(sed -nE 's/^FROM (rust[^ ]+) AS build$/\1/p' server/Dockerfile)
+          wanted=$(sed -nE 's/^channel = "(.+)"$/\1/p' rust-toolchain.toml)
+          made=$(docker run --rm "$image" rustc --version)
+          case "$made" in "rustc $wanted "*) ;; *) echo "rust-toolchain.toml says $wanted, but server/Dockerfile has $made. Raise both together."; exit 1;; esac
       - name: Test our machine's scripts with everything going wrong
         run: |
           (cd server/deploy && shellcheck install.sh test.sh tiptop-update tiptop-verify tiptop-backup tiptop-restore)

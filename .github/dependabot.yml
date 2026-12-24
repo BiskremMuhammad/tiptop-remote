@@ -5,6 +5,10 @@ updates:
   - package-ecosystem: docker
     directories: [/server, /server/deploy]
     schedule: { interval: weekly }
+  # Comes with the server's image of the same version, or CI refuses it.
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

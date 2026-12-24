@@ -23,8 +23,9 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: windows-engine-${{ hashFiles('Cargo.lock') }}
+          key: windows-engine-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: windows-engine-
+      - run: rustup toolchain install --no-self-update
       - name: Media Foundation, which every normal Windows has
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
       - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
@@ -41,8 +42,9 @@ jobs:
             ~/.cargo/registry
             ~/.nuget/packages
             target
-          key: windows-app-${{ hashFiles('Cargo.lock', 'apps/windows/*.csproj') }}
+          key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/windows/*.csproj') }}
           restore-keys: windows-app-
+      - run: rustup toolchain install --no-self-update
       - name: Media Foundation, which every normal Windows has, while the rest builds
         run: |
           $install = Start-Process powershell '-Command Install-WindowsFeature Server-Media-Foundation' -WindowStyle Hidden -PassThru
