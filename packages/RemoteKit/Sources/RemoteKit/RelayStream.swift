@@ -6,6 +6,7 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
     private static let largest = 64 * 1024
     private let socket: URLSessionWebSocketTask
     private let lock = NSLock()
+    private let backlog = Backlog()
     private var inbox = Data()
     /// How much of the inbox was already handed out.
     private var used = 0
@@ -61,9 +62,13 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
     public func allowLargeFrames() { lock.withLock { limit = 2 * SecureChannel.largestFrame } }
 
     public func send(_ data: Data) {
+        guard backlog.add(data.count) else { finish(); return }
         for start in stride(from: 0, to: data.count, by: Self.largest) {
             let part = data.dropFirst(start).prefix(Self.largest)
-            socket.send(.data(Data(part))) { [weak self] error in if error != nil { self?.finish() } }
+            socket.send(.data(Data(part))) { [weak self, backlog] error in
+                backlog.left(part.count)
+                if error != nil { self?.finish() }
+            }
         }
     }
 

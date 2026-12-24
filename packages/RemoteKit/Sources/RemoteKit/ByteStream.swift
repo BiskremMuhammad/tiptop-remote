@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 /// Where computers that may be opened are found on the local network.
 public enum LocalService {
@@ -32,10 +33,20 @@ public enum StreamError: LocalizedError {
     }
 }
 
+/// What was sent but hasn't left yet. The other end may stop reading at any moment, and that must not fill our memory.
+final class Backlog: Sendable {
+    static let most = 32 << 20
+    private let bytes = OSAllocatedUnfairLock(initialState: 0)
+    /// False when so much waits already that nobody can be reading.
+    func add(_ count: Int) -> Bool { bytes.withLock { guard $0 <= Self.most else { return false }; $0 += count; return true } }
+    func left(_ count: Int) { bytes.withLock { $0 -= count } }
+}
+
 /// `ByteStream` over TCP.
 public final class NetworkStream: ByteStream, @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "tiptop.stream", qos: .userInteractive)
+    private let backlog = Backlog()
 
     public init(_ connection: NWConnection) { self.connection = connection }
 
@@ -83,7 +94,9 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
     }
 
     public func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { [connection] error in
+        guard backlog.add(data.count) else { connection.forceCancel(); return }
+        connection.send(content: data, completion: .contentProcessed { [connection, backlog] error in
+            backlog.left(data.count)
             if error != nil { connection.cancel() }
         })
     }

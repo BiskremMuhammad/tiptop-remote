@@ -28,7 +28,7 @@ The commitment is why six digits are enough: someone in the middle must choose k
 
 ## Frames
 
-`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit on `length` is 64 KiB before `accepted`, 32 MiB after. Unknown types are ignored, but more than 64 in a row before `accepted` close the connection. A known type at the wrong moment, or a payload that doesn't fit its type, closes the connection.
+`length u32 | ChaCha20-Poly1305(type u8 | payload)`. `length` counts ciphertext plus the 16-byte tag and is the associated data. The nonce is four zero bytes `|` a u64 counter starting at 0 in each direction. Any failure closes the connection. The limit on `length` is 64 KiB before `accepted`, 32 MiB after. Whoever finds that more than 32 MiB of what it sent haven't left yet closes the connection, because the other end isn't reading. Unknown types are ignored, but more than 64 in a row before `accepted` close the connection. A known type at the wrong moment, or a payload that doesn't fit its type, closes the connection.
 
 Payloads are JSON unless noted. Bytes in JSON are standard base64 with padding. Optional fields are left out when empty, and unknown fields are ignored.
 
@@ -93,10 +93,10 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | 48 ping, 49 pong | viewer, host | any bytes, echoed |
 | 64 filesCopied | host | `id`, `count`, `name` (of the first). Files were copied on the host. `count` 0: no longer |
 | 65 fileRequest | viewer | `id` from the last filesCopied. The host answers with a fileOffer of exactly those files |
-| 66 fileOffer | both | `id`, `items`: each `path` (a list of names) and `size`. A folder has no `size` and comes before what is in it |
-| 67 fileAck | both | `id`, `bytes` stored so far. The first one, with 0, says go ahead |
+| 66 fileOffer | both | `id`, `items`: each `path` (a list of names) and `size`. A folder has no `size` and comes before what is in it. `more` (true: another part follows) and `leftOut` (how many links stay behind, in the last part) are optional |
+| 67 fileAck | both | `id`, `bytes` stored so far. With 0, before any data: go ahead |
 | 68 fileData | both | binary: `id u32 \| bytes` |
-| 69 fileStop | both | `id`, `reason`: `cancelled`, `noSpace` or `failed` |
+| 69 fileStop | both | `id`, `reason`: `cancelled`, `noSpace`, `changed`, `isApp`, `tooMany` or `failed`. An unknown one counts as `failed` |
 
 `modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
 
@@ -109,10 +109,15 @@ H.264 pictures are at most 4096 x 2304. Hosts scale bigger screens down for it.
 Files go to the other side's Downloads folder. The viewer sends what its owner drops on the picture. The host never offers files by itself: it says that some were copied, and the viewer asks for them.
 
 - The side that offers picks `id`: odd from the viewer, even from the host, never used twice in a session. For filesCopied and fileRequest it is the id the offer will have. One transfer at a time in each direction.
+- A long offer is cut into parts of about 64 KiB, never more than 128 KiB, so that it doesn't hold up the keyboard. Each part but the last says `more`. The receiver answers it with a fileAck of 0, and only then comes the next one. The rules below count for all parts together.
+- The host's offer has exactly the `count` and first `name` of its filesCopied. The viewer refuses anything else, because its owner agreed to those.
 - fileData is the content of all files, one after the other in the order of the offer, at most 64 KiB in a message. The sizes say where one file ends and the next begins.
 - The sender keeps at most 4 MiB unconfirmed, and much less when confirmations start to take longer, so files never hold up the picture or the keyboard. The receiver closes the connection when more than 8 MiB wait to be stored, or when it gets more than was offered.
 - Everything is stored in a hidden folder first and moved to Downloads when it is complete. Only then does the receiver confirm the last byte, or 0 when there was nothing but folders and empty files. Then the transfer is done.
 - Either side may send fileStop at any time, and what was stored is deleted. Messages with an `id` that isn't active are ignored, because they may have crossed with a fileStop. So is a second answer.
+- What is sent is what was there when it was offered. The sender remembers which file it was, its size and when it was last written, never opens it through a link, and checks again before the last byte of each file leaves. If anything differs it stops with `changed`.
+- filesCopied, fileRequest, fileAck and fileStop are at most 4 KiB. The receiver counts everything that waits for its disk, not only fileData.
+- The sender gives up when nothing was confirmed for 60 seconds.
 - No first fileAck within 10 seconds means the other computer doesn't know about files yet and needs an update.
 
-The receiver trusts nothing in an offer: at most 10,000 items, 32 names in a path and 255 UTF-16 units in a name, no empty name, `.`, `..`, `/` or zero byte, every folder offered before its content, nothing offered twice. It checks the free space first, makes names safe for its own system, never overwrites ("Photo 2.jpg") and never follows links. Received files are marked as downloaded wherever the system has such a mark. Links and special files are not sent.
+The receiver trusts nothing in an offer: at most 10,000 items, 32 names in a path and 255 UTF-16 units in a name, no empty name, `.`, `..`, `/` or zero byte, every folder offered before its content, nothing offered twice. It checks the free space first, makes names safe for its own system, never overwrites ("Photo 2.jpg") and never follows links. Received files and folders are marked as downloaded wherever the system has such a mark. All of them end up in Downloads or none. Links and special files are not sent, and neither are Mac apps, which would arrive broken.

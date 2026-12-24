@@ -29,7 +29,7 @@ final class RemoteSession {
         screen.start(clipboard)
         idle = IdleClose { [weak self] reason in
             // A big file may take longer than the person stays. It asks again in a few seconds.
-            guard let self, reason == nil || files.moving.isEmpty else { return }
+            guard let self, reason == nil || !files.isBusy else { return }
             end(reason)
         }
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in

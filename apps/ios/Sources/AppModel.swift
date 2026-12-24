@@ -12,6 +12,8 @@ final class AppModel {
 
     init() throws {
         UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, IdleClose.setting: 15])
+        FileTransfers.removeLeftovers(in: Inbox.folder)
+        PhotoCopy.removeLeftovers()
         #if DEBUG
         if let demo = try Demo.ifAsked() {
             (viewer, pin, account) = (demo.viewer, demo.pin, demo.account)

@@ -64,6 +64,11 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Freeze the account with an entry that some apps read and others don't | One strict form, checked the same way everywhere |
 | Remove your other devices | Needs the biometric there. If it happens, the recovery code brings the account back |
 | Stay in after it was removed | Open sessions end at once, from either side |
+| Get files you didn't choose from the device you are using | It only gets what you drop or paste. Links are never followed, and a file that was swapped after you chose it isn't sent |
+| Slip you other files than the button said | Refused when the number or the first name differs. Everything is marked as downloaded, so the system checks it before it runs |
+| Fill your memory or disk, or hang your app | Limits on every message and on everything that waits, and the free space is checked first |
+| Keep a session open by sending files very slowly | **Not stopped.** A transfer that hangs doesn't count as use, one that crawls does |
+| Take any file from a computer while you have it open | **Not stopped.** Whoever controls the mouse can copy anything there |
 | Record what you do while you are inside it | **Not stopped.** A computer that is taken over sees everything typed on it |
 
 ### Other software on the same computer

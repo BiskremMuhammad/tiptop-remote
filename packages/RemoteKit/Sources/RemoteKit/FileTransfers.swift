@@ -8,18 +8,24 @@ struct FileOffer: Codable {
     struct Item: Codable { var path: [String]; var size: UInt64? }
     var id: UInt32
     var items: [Item]
+    /// Another part follows, after a fileAck with 0. A long list in one message would hold up the keyboard.
+    var more: Bool?
+    /// Links and special files that stay behind. In the last part.
+    var leftOut: Int?
 }
 struct FileAck: Codable { var id: UInt32; var bytes: UInt64 }
 struct FileStop: Codable { var id: UInt32; var reason: String }
 
 public enum FileError: LocalizedError, Equatable, Sendable {
-    case cancelled, noSpace, failed, tooMany, isApp, needsUpdate, disconnected
+    case cancelled, noSpace, failed, changed, tooMany, isApp, needsUpdate, stalled, disconnected
 
     public var errorDescription: String? {
         switch self {
         case .cancelled: "Stopped."
         case .noSpace: "There isn't enough free space."
         case .failed: "Something went wrong. Nothing was saved."
+        case .changed: "A file changed while it was on its way. Nothing was saved. Try again."
+        case .stalled: "The other computer stopped answering. Nothing was saved."
         case .tooMany: "That's more than 10,000 files. Send fewer at a time."
         case .isApp: "Apps can't be sent as they are. Compress it first, then send the zip file."
         case .needsUpdate: "Update Tiptop on the other computer to send files."
@@ -28,8 +34,12 @@ public enum FileError: LocalizedError, Equatable, Sendable {
     }
 
     /// What the other side is told.
-    fileprivate var reason: String { switch self { case .cancelled: "cancelled"; case .noSpace: "noSpace"; default: "failed" } }
-    fileprivate init(reason: String) { self = switch reason { case "cancelled": .cancelled; case "noSpace": .noSpace; default: .failed } }
+    fileprivate var reason: String {
+        switch self { case .cancelled: "cancelled"; case .noSpace: "noSpace"; case .changed: "changed"; case .tooMany: "tooMany"; case .isApp: "isApp"; default: "failed" }
+    }
+    fileprivate init(reason: String) {
+        self = switch reason { case "cancelled": .cancelled; case "noSpace": .noSpace; case "changed": .changed; case "tooMany": .tooMany; case "isApp": .isApp; default: .failed }
+    }
 }
 
 /// What the person sees about one transfer.
@@ -46,6 +56,8 @@ public struct FileProgress: Equatable, Sendable, Identifiable {
     public let name: String, count: Int
     public var bytes: UInt64 = 0
     public let total: UInt64
+    /// Links inside that weren't sent.
+    public var leftOut = 0
     public var state = State.moving
 }
 
@@ -58,26 +70,31 @@ public final class FileTransfers: @unchecked Sendable {
     private let onChange: @Sendable (FileProgress) -> Void
     private let onCopied: @Sendable (_ count: Int, _ name: String) -> Void
     private let freeSpace: @Sendable (URL) -> UInt64
-    private let answerTime: DispatchTimeInterval
+    private let answerTime: DispatchTimeInterval, stallTime: Duration
     private let queue = DispatchQueue(label: "tiptop.files", qos: .utility)
 
     static let piece = 64 * 1024, largestWindow = 4 << 20, mostWaiting = 8 << 20
     static let mostItems = 10_000
+    /// An offer is cut into parts of about this size.
+    static let part = 64 * 1024
+    private static let largestPart = 128 * 1024, largestNote = 4096
 
     // Only touched on `queue`.
     private var nextID: UInt32
-    private var waiting: [[URL]] = []
+    private var waiting: [(urls: [URL], whenOver: @Sendable () -> Void)] = []
     private var outgoing: Outgoing?
     private var incoming: Incoming?
     private var copied: (id: UInt32, urls: [URL])?
-    private var offered: UInt32?
-    private var asked: UInt32?
+    private var offered: FilesCopied?
+    private var asked: FilesCopied?
     private var isOver = false
     private var lastReport = ContinuousClock.now
 
     private let lock = NSLock()
-    /// Received but not yet stored.
+    /// Received but not yet dealt with.
     private var waitingBytes = 0
+    /// An offer whose other parts are still to come.
+    private var listing: Listing?
 
     /// `inbox`: where received files go. `onCopied`: files on the host that can be fetched; 0 when there are none any more.
     public convenience init(channel: SecureChannel, isHost: Bool, inbox: URL,
@@ -85,9 +102,9 @@ public final class FileTransfers: @unchecked Sendable {
         self.init(channel: channel, isHost: isHost, inbox: inbox, answerTime: .seconds(10), freeSpace: Self.freeSpace, onCopied: onCopied, onChange: onChange)
     }
 
-    init(channel: SecureChannel, isHost: Bool, inbox: URL, answerTime: DispatchTimeInterval, freeSpace: @escaping @Sendable (URL) -> UInt64,
+    init(channel: SecureChannel, isHost: Bool, inbox: URL, answerTime: DispatchTimeInterval, stallTime: Duration = .seconds(60), freeSpace: @escaping @Sendable (URL) -> UInt64,
          onCopied: @escaping @Sendable (Int, String) -> Void, onChange: @escaping @Sendable (FileProgress) -> Void) {
-        self.channel = channel; self.inbox = inbox; self.answerTime = answerTime; self.freeSpace = freeSpace
+        self.channel = channel; self.inbox = inbox; self.answerTime = answerTime; self.stallTime = stallTime; self.freeSpace = freeSpace
         self.onCopied = onCopied; self.onChange = onChange
         nextID = isHost ? 2 : 1
     }
@@ -95,10 +112,12 @@ public final class FileTransfers: @unchecked Sendable {
     // MARK: What the person does
 
     /// Sends files and folders to the other computer. More than one call at a time wait for each other.
-    public func send(_ urls: [URL]) {
+    /// `whenOver`: these files aren't needed any more, however it went.
+    public func send(_ urls: [URL], whenOver: @escaping @Sendable () -> Void = {}) {
         guard !urls.isEmpty else { return }
         queue.async { [self] in
-            waiting.append(urls)
+            guard !isOver else { whenOver(); return }
+            waiting.append((urls, whenOver))
             sendNext()
         }
     }
@@ -106,6 +125,8 @@ public final class FileTransfers: @unchecked Sendable {
     /// Host: these files were just copied here. An empty list takes that back. Nothing is sent before the viewer asks.
     public func copied(_ urls: [URL]) {
         queue.async { [self] in
+            // What the other side is told must match what it gets.
+            let urls = urls.filter { [S_IFREG, S_IFDIR].contains((try? Stamp($0))?.kind) }
             guard !isOver, !(urls.isEmpty && copied == nil) else { return }
             let id = newID()
             copied = urls.isEmpty ? nil : (id, urls)
@@ -116,9 +137,9 @@ public final class FileTransfers: @unchecked Sendable {
     /// Viewer: fetches what was copied on the host.
     public func fetch() {
         queue.async { [self] in
-            guard !isOver, let id = offered, asked == nil, incoming == nil else { return }
-            asked = id
-            try? channel.send(.fileRequest, json: FileRequest(id: id))
+            guard !isOver, let offered, asked == nil, incoming == nil else { return }
+            asked = offered
+            try? channel.send(.fileRequest, json: FileRequest(id: offered.id))
         }
     }
 
@@ -133,7 +154,8 @@ public final class FileTransfers: @unchecked Sendable {
     public func close() {
         queue.async { [self] in
             isOver = true
-            waiting = []; copied = nil
+            waiting.forEach { $0.whenOver() }
+            waiting = []; copied = nil; asked = nil
             stopSending(.disconnected, tell: false)
             stopReceiving(.disconnected, tell: false)
         }
@@ -142,19 +164,26 @@ public final class FileTransfers: @unchecked Sendable {
     // MARK: Messages
 
     /// Returns false if the message isn't about files. Throws, like every other bad message, when the connection should be closed.
+    /// One message at a time.
     public func receive(_ type: MessageType, _ payload: Data) throws -> Bool {
         switch type {
+        case .filesCopied, .fileRequest, .fileAck, .fileStop: guard payload.count <= Self.largestNote else { throw ChannelError.malformed }
+        case .fileOffer: guard payload.count <= Self.largestPart else { throw ChannelError.malformed }
+        case .fileData: guard payload.count > 4, payload.count <= 4 + Self.piece else { throw ChannelError.malformed }
+        default: return false
+        }
+        switch type {
         case .filesCopied:
-            let message = try payload.decoded(as: FilesCopied.self)
+            var message = try payload.decoded(as: FilesCopied.self)
             guard message.count >= 0, message.name.utf8.count <= 1024 else { throw ChannelError.malformed }
-            queue.async { [self] in
-                offered = message.count > 0 ? message.id : nil
-                asked = nil
+            message.name = Self.safe(message.name)
+            try later(payload) { [self, message] in
+                offered = message.count > 0 ? message : nil
                 onCopied(message.count, message.name)
             }
         case .fileRequest:
             let id = try payload.decoded(as: FileRequest.self).id
-            queue.async { [self] in
+            try later(payload) { [self] in
                 guard !isOver, let copied, copied.id == id, outgoing == nil else { try? channel.send(.fileStop, json: FileStop(id: id, reason: "failed")); return }
                 // Once: a second request gets a new id, because an id is never used twice.
                 self.copied = nil
@@ -163,29 +192,48 @@ public final class FileTransfers: @unchecked Sendable {
             }
         case .fileOffer:
             let offer = try payload.decoded(as: FileOffer.self)
-            try Self.check(offer)
-            queue.async { [self] in accept(offer) }
+            let whole = try lock.withLock { () -> Listing? in
+                var list = listing ?? Listing(id: offer.id)
+                listing = nil
+                try list.add(offer)
+                if offer.more == true { listing = list; return nil }
+                return list
+            }
+            try later(payload) { [self] in
+                // The viewer's own files are odd, the host's even. The host may only offer what was asked for.
+                guard !isOver else { return }
+                guard offer.id % 2 != nextID % 2, incoming == nil, nextID % 2 == 0 || offer.id == asked?.id else { channel.close(); return }
+                if let whole { accept(whole) } else { try? channel.send(.fileAck, json: FileAck(id: offer.id, bytes: 0)) }
+            }
         case .fileAck:
             let ack = try payload.decoded(as: FileAck.self)
-            queue.async { [self] in confirmed(ack) }
+            try later(payload) { [self] in confirmed(ack) }
         case .fileData:
-            guard payload.count > 4, payload.count <= 4 + Self.piece else { throw ChannelError.malformed }
-            let waits = lock.withLock { waitingBytes += payload.count; return waitingBytes }
-            guard waits <= Self.mostWaiting else { throw ChannelError.malformed }
-            queue.async { [self] in
-                lock.withLock { waitingBytes -= payload.count }
-                store(id: payload.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }, payload.dropFirst(4))
+            try later(payload) { [self] in store(id: payload.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }, payload.dropFirst(4)) }
+        default:
+            let stop = try payload.decoded(as: FileStop.self), why = FileError(reason: stop.reason)
+            lock.withLock { if listing?.id == stop.id { listing = nil } }
+            try later(payload) { [self] in
+                if outgoing?.progress.id == stop.id { stopSending(why, tell: false) }
+                if incoming?.progress.id == stop.id { stopReceiving(why, tell: false) }
+                if let asked, asked.id == stop.id {
+                    self.asked = nil
+                    onChange(FileProgress(id: asked.id, isSending: false, name: asked.name, count: asked.count, total: 0, state: .stopped(why)))
+                }
             }
-        case .fileStop:
-            let stop = try payload.decoded(as: FileStop.self)
-            queue.async { [self] in
-                if asked == stop.id { asked = nil }
-                if outgoing?.progress.id == stop.id { stopSending(FileError(reason: stop.reason), tell: false) }
-                if incoming?.progress.id == stop.id { stopReceiving(FileError(reason: stop.reason), tell: false) }
-            }
-        default: return false
         }
         return true
+    }
+
+    /// Does it on the queue. While the disk is slow, only so much may wait.
+    private func later(_ payload: Data, _ work: @escaping @Sendable () -> Void) throws {
+        let size = payload.count + 256
+        let waits = lock.withLock { waitingBytes += size; return waitingBytes }
+        guard waits <= Self.mostWaiting else { throw ChannelError.malformed }
+        queue.async { [self] in
+            lock.withLock { waitingBytes -= size }
+            work()
+        }
     }
 
     /// Dozens of updates a second are plenty.
@@ -199,16 +247,56 @@ public final class FileTransfers: @unchecked Sendable {
 
     // MARK: Sending
 
-    private final class Outgoing {
+    /// Which file this is and when it was last written. A copy is only good if that stays the same from the first byte to the last.
+    struct Stamp: Equatable {
+        let device: dev_t, number: ino_t, kind: mode_t, size: Int64, seconds: Int, nanoseconds: Int
+        init(_ url: URL) throws {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { throw FileError.failed }
+            self.init(info)
+        }
+        init(_ handle: FileHandle) throws {
+            var info = stat()
+            guard fstat(handle.fileDescriptor, &info) == 0 else { throw FileError.failed }
+            self.init(info)
+        }
+        private init(_ info: stat) {
+            device = info.st_dev; number = info.st_ino; kind = info.st_mode & S_IFMT; size = info.st_size
+            seconds = info.st_mtimespec.tv_sec; nanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
+    struct Source {
+        let url: URL, stamp: Stamp
+        var size: UInt64 { UInt64(max(0, stamp.size)) }
+
+        /// Not through a link, and only if it is still the file that was offered.
+        func open() throws -> FileHandle {
+            let file = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard file >= 0 else { throw errno == ELOOP || errno == ENOENT ? FileError.changed : .failed }
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            guard try Stamp(handle) == stamp else { throw FileError.changed }
+            return handle
+        }
+    }
+
+    /// Only touched on `queue`.
+    private final class Outgoing: @unchecked Sendable {
         var progress: FileProgress
+        let whenOver: @Sendable () -> Void
+        /// The rest of the offer, last part first.
+        var parts: [FileOffer]
         /// Still to be read, last one first.
-        var files: [(url: URL, size: UInt64)]
-        var handle: FileHandle?
+        var files: [Source]
+        var now: (source: Source, handle: FileHandle)?
         var left: UInt64 = 0
+        /// When something last came back, or was read from a slow disk.
+        var moved = ContinuousClock.now
         var sent: UInt64 = 0
         var isAnswered = false
         var pace = Pace()
-        init(progress: FileProgress, files: [(URL, UInt64)]) { self.progress = progress; self.files = files.reversed() }
+        init(progress: FileProgress, parts: [FileOffer], files: [Source], whenOver: @escaping @Sendable () -> Void) {
+            self.progress = progress; self.parts = parts.reversed(); self.files = files.reversed(); self.whenOver = whenOver
+        }
     }
 
     /// How much may be on its way. Grows while confirmations come back quickly, and shrinks as soon as they start to queue up behind
@@ -238,74 +326,113 @@ public final class FileTransfers: @unchecked Sendable {
 
     private func sendNext() {
         guard !isOver, outgoing == nil, !waiting.isEmpty else { return }
-        start(waiting.removeFirst(), id: newID())
+        let next = waiting.removeFirst()
+        start(next.urls, id: newID(), whenOver: next.whenOver)
     }
 
-    private func start(_ urls: [URL], id: UInt32) {
-        var progress = FileProgress(id: id, isSending: true, name: urls[0].lastPathComponent, count: urls.count, total: 0)
+    private func start(_ urls: [URL], id: UInt32, whenOver: @escaping @Sendable () -> Void = {}) {
+        let name = Self.safe(urls[0].lastPathComponent)
         do {
-            let (items, files) = try Self.list(urls)
+            let (items, files, leftOut) = try Self.list(urls)
             guard !items.isEmpty else { throw FileError.failed }
-            progress = FileProgress(id: id, isSending: true, name: urls[0].lastPathComponent, count: urls.count, total: files.reduce(0) { $0 + $1.size })
-            outgoing = Outgoing(progress: progress, files: files)
+            var progress = FileProgress(id: id, isSending: true, name: name, count: urls.count, total: files.reduce(0) { $0 + $1.size })
+            progress.leftOut = leftOut
+            let outgoing = Outgoing(progress: progress, parts: try Self.parts(id: id, items, leftOut: leftOut), files: files, whenOver: whenOver)
+            self.outgoing = outgoing
             onChange(progress)
-            try channel.send(.fileOffer, json: FileOffer(id: id, items: items))
-            queue.asyncAfter(deadline: .now() + answerTime) { [weak self] in
-                guard let self, let outgoing, outgoing.progress.id == id, !outgoing.isAnswered else { return }
+            try channel.send(.fileOffer, json: outgoing.parts.removeLast())
+            queue.asyncAfter(deadline: .now() + answerTime) { [weak self, weak outgoing] in
+                guard let self, let outgoing, self.outgoing === outgoing, !outgoing.isAnswered else { return }
                 stopSending(.needsUpdate, tell: true)
             }
+            watch(outgoing)
         } catch {
             outgoing = nil
-            progress.state = .stopped(error as? FileError ?? .failed)
-            onChange(progress)
+            let why = error as? FileError ?? .failed
+            onChange(FileProgress(id: id, isSending: true, name: name, count: urls.count, total: 0, state: .stopped(why)))
             // The viewer may be waiting for this offer.
-            try? channel.send(.fileStop, json: FileStop(id: id, reason: "failed"))
+            try? channel.send(.fileStop, json: FileStop(id: id, reason: why.reason))
+            whenOver()
             sendNext()
         }
     }
 
+    /// Someone who stops answering must not keep it going forever.
+    private func watch(_ outgoing: Outgoing) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(stallTime / .milliseconds(1)) / 4)) { [weak self, weak outgoing] in
+            guard let self, let outgoing, self.outgoing === outgoing else { return }
+            if ContinuousClock.now - outgoing.moved > stallTime { stopSending(.stalled, tell: true) } else { watch(outgoing) }
+        }
+    }
+
     /// Everything to send, folders before what is in them. Links and special files are left out.
-    static func list(_ urls: [URL]) throws -> (items: [FileOffer.Item], files: [(url: URL, size: UInt64)]) {
-        var items: [FileOffer.Item] = [], files: [(URL, UInt64)] = []
+    static func list(_ urls: [URL]) throws -> (items: [FileOffer.Item], files: [Source], leftOut: Int) {
+        var items: [FileOffer.Item] = [], files: [Source] = [], leftOut = 0
         var names: Set<String> = []
         func add(_ url: URL, _ path: [String]) throws {
             guard items.count < mostItems else { throw FileError.tooMany }
             guard isName(path.last!) else { throw FileError.failed }
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
-            if values.isSymbolicLink == true { return }
-            if values.isDirectory == true {
+            let stamp = try Stamp(url)
+            switch stamp.kind {
+            case S_IFDIR:
+                // It would arrive without its links and its right to run.
+                if url.pathExtension.lowercased() == "app" { throw FileError.isApp }
                 guard path.count < 32 else { throw FileError.tooMany }
                 items.append(.init(path: path, size: nil))
-                for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]) where child.lastPathComponent != ".DS_Store" {
+                for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) where child.lastPathComponent != ".DS_Store" {
                     try add(child, path + [child.lastPathComponent])
                 }
-            } else if values.isRegularFile == true {
-                let size = UInt64(values.fileSize ?? 0)
-                items.append(.init(path: path, size: size))
-                files.append((url, size))
+                // Another folder may have taken its place meanwhile.
+                let now = try Stamp(url)
+                guard now.kind == S_IFDIR, now.number == stamp.number, now.device == stamp.device else { throw FileError.changed }
+            case S_IFREG:
+                let file = Source(url: url, stamp: stamp)
+                items.append(.init(path: path, size: file.size))
+                files.append(file)
+            default: leftOut += 1
             }
         }
         for url in urls {
-            // It would arrive without its links and its right to run.
-            if url.pathExtension.lowercased() == "app" { throw FileError.isApp }
             // Two files with the same name from different folders.
             var name = url.lastPathComponent, number = 2
             while !names.insert(name.lowercased()).inserted { name = numbered(url.lastPathComponent, number); number += 1 }
             try add(url, [name])
         }
-        return (items, files)
+        return (items, files, min(leftOut, 1_000_000))
+    }
+
+    private static func parts(id: UInt32, _ items: [FileOffer.Item], leftOut: Int) throws -> [FileOffer] {
+        var parts = [FileOffer(id: id, items: [])], size = 0
+        for item in items {
+            size += try JSONEncoder().encode(item).count + 1
+            if size > part, !parts.last!.items.isEmpty {
+                parts[parts.count - 1].more = true
+                parts.append(FileOffer(id: id, items: []))
+                size = 0
+            }
+            parts[parts.count - 1].items.append(item)
+        }
+        if leftOut > 0 { parts[parts.count - 1].leftOut = leftOut }
+        return parts
     }
 
     private func confirmed(_ ack: FileAck) {
         guard let outgoing, outgoing.progress.id == ack.id else { return }
         guard ack.bytes <= outgoing.sent, ack.bytes >= outgoing.progress.bytes else { channel.close(); return }
         outgoing.isAnswered = true
+        if let part = outgoing.parts.popLast() {
+            outgoing.moved = .now
+            try? channel.send(.fileOffer, json: part)
+            return
+        }
+        if ack.bytes > outgoing.progress.bytes || outgoing.sent == 0 { outgoing.moved = .now }
         outgoing.pace.confirmed(ack.bytes, at: .now)
         outgoing.progress.bytes = ack.bytes
         if ack.bytes == outgoing.progress.total {
             outgoing.progress.state = .done([])
             self.outgoing = nil
             onChange(outgoing.progress)
+            outgoing.whenOver()
             sendNext()
         } else {
             moved(outgoing.progress)
@@ -318,29 +445,32 @@ public final class FileTransfers: @unchecked Sendable {
             while outgoing.sent < outgoing.progress.total, outgoing.sent - outgoing.progress.bytes < outgoing.pace.window {
                 while outgoing.left == 0 {
                     guard let next = outgoing.files.popLast() else { throw FileError.failed }
-                    try outgoing.handle?.close()
-                    outgoing.handle = try FileHandle(forReadingFrom: next.url)
+                    outgoing.now = (next, try next.open())
                     outgoing.left = next.size
                 }
-                // Shorter than it was a moment ago: somebody is still writing it.
-                guard let data = try outgoing.handle?.read(upToCount: Int(min(UInt64(Self.piece), outgoing.left))), !data.isEmpty else { throw FileError.failed }
+                guard let now = outgoing.now, let data = try now.handle.read(upToCount: Int(min(UInt64(Self.piece), outgoing.left))), !data.isEmpty else { throw FileError.changed }
                 outgoing.left -= UInt64(data.count)
                 outgoing.sent += UInt64(data.count)
+                outgoing.moved = .now
+                // Somebody wrote to it meanwhile: better nothing than half old and half new. Known before the last byte leaves.
+                if outgoing.left == 0, try Stamp(now.handle) != now.source.stamp { throw FileError.changed }
+                if outgoing.sent == outgoing.progress.total { for empty in outgoing.files { _ = try empty.open() } }
                 outgoing.pace.left(outgoing.sent, at: .now)
                 try channel.send(.fileData, withUnsafeBytes(of: outgoing.progress.id.bigEndian) { Data($0) } + data)
             }
         } catch {
-            stopSending(.failed, tell: true)
+            stopSending(error as? FileError ?? .failed, tell: true)
         }
     }
 
     private func stopSending(_ error: FileError, tell: Bool) {
         guard let outgoing else { return }
         self.outgoing = nil
-        try? outgoing.handle?.close()
+        outgoing.now = nil
         if tell { try? channel.send(.fileStop, json: FileStop(id: outgoing.progress.id, reason: error.reason)) }
         outgoing.progress.state = .stopped(error)
         onChange(outgoing.progress)
+        outgoing.whenOver()
         sendNext()
     }
 
@@ -349,24 +479,35 @@ public final class FileTransfers: @unchecked Sendable {
     private final class Incoming {
         var progress: FileProgress
         let folder: URL
+        /// What goes to the inbox in the end. Remembered, not read back from the disk, which may show names differently.
+        var top: [URL] = []
         /// Still to come, last one first.
         var files: [(url: URL, size: UInt64)]
         var handle: FileHandle?
         var left: UInt64 = 0
-        init(progress: FileProgress, folder: URL, files: [(URL, UInt64)]) { self.progress = progress; self.folder = folder; self.files = files.reversed() }
+        let mark: DownloadMark
+        init(progress: FileProgress, folder: URL) throws { self.progress = progress; self.folder = folder; files = []; mark = try DownloadMark(on: folder) }
     }
 
-    /// Everything about an offer that can be judged without touching the disk.
-    private static func check(_ offer: FileOffer) throws {
-        guard !offer.items.isEmpty, offer.items.count <= mostItems else { throw ChannelError.malformed }
-        var folders: Set<[String]> = [[]], seen: Set<[String]> = [], total: UInt64 = 0
-        for item in offer.items {
-            guard (1...32).contains(item.path.count), item.path.allSatisfy(isName), folders.contains(item.path.dropLast()), seen.insert(item.path).inserted else { throw ChannelError.malformed }
-            if let size = item.size {
-                let (sum, tooBig) = total.addingReportingOverflow(size)
-                guard !tooBig else { throw ChannelError.malformed }
-                total = sum
-            } else { folders.insert(item.path) }
+    /// An offer as it comes in, part by part, with everything about it that can be judged without touching the disk.
+    private struct Listing {
+        let id: UInt32
+        private(set) var items: [FileOffer.Item] = [], total: UInt64 = 0, leftOut = 0
+        private var folders: Set<[String]> = [[]], seen: Set<[String]> = []
+        init(id: UInt32) { self.id = id }
+
+        mutating func add(_ offer: FileOffer) throws {
+            guard offer.id == id, !offer.items.isEmpty, items.count + offer.items.count <= mostItems, (0...1_000_000).contains(offer.leftOut ?? 0) else { throw ChannelError.malformed }
+            for item in offer.items {
+                guard (1...32).contains(item.path.count), item.path.allSatisfy(isName), folders.contains(item.path.dropLast()), seen.insert(item.path).inserted else { throw ChannelError.malformed }
+                if let size = item.size {
+                    let (sum, tooBig) = total.addingReportingOverflow(size)
+                    guard !tooBig else { throw ChannelError.malformed }
+                    total = sum
+                } else { folders.insert(item.path) }
+            }
+            items += offer.items
+            leftOut = offer.leftOut ?? 0
         }
     }
 
@@ -374,35 +515,39 @@ public final class FileTransfers: @unchecked Sendable {
         !name.isEmpty && name != "." && name != ".." && name.utf16.count <= 255 && !name.utf8.contains { $0 == 0 || $0 == UInt8(ascii: "/") }
     }
 
-    private func accept(_ offer: FileOffer) {
-        guard !isOver else { return }
-        // The viewer's own files are odd, the host's even. The host may only offer what was asked for.
-        guard offer.id % 2 != nextID % 2, incoming == nil, nextID % 2 == 0 || offer.id == asked else { channel.close(); return }
-        asked = nil
-        let top = offer.items.filter { $0.path.count == 1 }
-        let progress = FileProgress(id: offer.id, isSending: false, name: top[0].path[0], count: top.count, total: offer.items.reduce(0) { $0 + ($1.size ?? 0) })
+    private func accept(_ offer: Listing) {
+        let asked = asked
+        self.asked = nil
+        let top = offer.items.filter { $0.path.count == 1 }.map { Self.safe($0.path[0]) }
+        var progress = FileProgress(id: offer.id, isSending: false, name: top[0], count: top.count, total: offer.total)
+        progress.leftOut = offer.leftOut
         do {
+            // Only what the button said.
+            if let asked, asked.count != top.count || asked.name != top[0] { throw FileError.changed }
             guard progress.total < freeSpace(inbox) else { throw FileError.noSpace }
-            let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: inbox, create: true)
-            let incoming = Incoming(progress: progress, folder: folder, files: [])
+            let incoming = try Incoming(progress: progress, folder: Self.makeFolder(in: inbox))
             self.incoming = incoming
             onChange(progress)
+            // Making thousands of files takes a while, and the other side waits for an answer.
+            if progress.total > 0 { try channel.send(.fileAck, json: FileAck(id: offer.id, bytes: 0)) }
             // Folders and empty files right away. The rest is made when its first byte arrives.
             for item in offer.items {
-                let url = item.path.reduce(folder) { $0.appending(path: Self.safe($1), directoryHint: .notDirectory) }
+                let url = item.path.reduce(incoming.folder) { $0.appending(path: Self.safe($1), directoryHint: .notDirectory) }
+                if item.path.count == 1 { incoming.top.append(url) }
                 switch item.size {
-                case nil: try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-                case 0?: try Self.create(url).close(); try Self.mark(url)
+                case nil: try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false); try incoming.mark.put(on: url)
+                case 0?: try Self.create(url).close(); try incoming.mark.put(on: url)
                 case let size?: incoming.files.append((url, size))
                 }
             }
             incoming.files.reverse()
-            if progress.total == 0 { try finish(incoming) }
-            try channel.send(.fileAck, json: FileAck(id: offer.id, bytes: 0))
+            if progress.total == 0 {
+                try finish(incoming)
+                try channel.send(.fileAck, json: FileAck(id: offer.id, bytes: 0))
+            }
         } catch {
             let why = error as? FileError ?? .failed
             if incoming != nil { stopReceiving(why, tell: true); return }
-            var progress = progress
             progress.state = .stopped(why)
             onChange(progress)
             try? channel.send(.fileStop, json: FileStop(id: offer.id, reason: why.reason))
@@ -419,7 +564,7 @@ public final class FileTransfers: @unchecked Sendable {
                     guard let next = incoming.files.popLast() else { throw FileError.failed }
                     try incoming.handle?.close()
                     incoming.handle = try Self.create(next.url)
-                    try Self.mark(next.url)
+                    try incoming.mark.put(on: next.url)
                     incoming.left = next.size
                 }
                 let part = data.prefix(Int(min(UInt64(data.count), incoming.left)))
@@ -440,13 +585,17 @@ public final class FileTransfers: @unchecked Sendable {
     private func finish(_ incoming: Incoming) throws {
         try incoming.handle?.close()
         incoming.handle = nil
-        var places: [URL] = []
-        for item in try FileManager.default.contentsOfDirectory(at: incoming.folder, includingPropertiesForKeys: nil) {
-            places.append(try Self.move(item, into: inbox))
+        var moved: [(from: URL, to: URL)] = []
+        do {
+            for item in incoming.top { moved.append((item, try Self.move(item, into: inbox))) }
+        } catch {
+            // All or nothing.
+            for item in moved { _ = renamex_np(item.to.path, item.from.path, UInt32(RENAME_EXCL)) }
+            throw error
         }
-        try? FileManager.default.removeItem(at: incoming.folder)
+        Self.remove(incoming.folder)
         self.incoming = nil
-        incoming.progress.state = .done(places)
+        incoming.progress.state = .done(moved.map(\.to))
         onChange(incoming.progress)
     }
 
@@ -454,7 +603,7 @@ public final class FileTransfers: @unchecked Sendable {
         guard let incoming else { return }
         self.incoming = nil
         try? incoming.handle?.close()
-        try? FileManager.default.removeItem(at: incoming.folder)
+        Self.remove(incoming.folder)
         if tell { try? channel.send(.fileStop, json: FileStop(id: incoming.progress.id, reason: error.reason)) }
         incoming.progress.state = .stopped(error)
         onChange(incoming.progress)
@@ -468,11 +617,11 @@ public final class FileTransfers: @unchecked Sendable {
         return UInt64(max(0, (free ?? 0) - 500_000_000))
     }
 
-    /// Characters that turn text around can make "Photo[exe.jpg" look like something it isn't.
+    /// Characters that turn text around, or can't be seen, can make a name look like something it isn't.
     static func safe(_ name: String) -> String {
         String(String.UnicodeScalarView(name.unicodeScalars.map { scalar in
             switch scalar.value {
-            case 0..<32, 127, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: "_"
+            case 0..<32, 127...159, 0x200B, 0x200E, 0x200F, 0x2028...0x202E, 0x2060...0x206F, 0xFEFF: "_"
             default: scalar
             }
         }))
@@ -485,17 +634,65 @@ public final class FileTransfers: @unchecked Sendable {
     }
 
     /// Gatekeeper then checks it like any other download.
-    private static func mark(_ url: URL) throws {
+    private struct DownloadMark {
         #if os(macOS)
-        var url = url, values = URLResourceValues()
-        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload, kLSQuarantineAgentNameKey as String: "Tiptop Remote"]
-        try url.setResourceValues(values)
+        private static let name = "com.apple.quarantine"
+        private var value = Data()
+        /// Lets the system write it once and copies it from there, which is thirty times faster.
+        init(on folder: URL) throws {
+            var folder = folder, values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload, kLSQuarantineAgentNameKey as String: "Tiptop Remote"]
+            try folder.setResourceValues(values)
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            let count = getxattr(folder.path, Self.name, &buffer, buffer.count, 0, XATTR_NOFOLLOW)
+            guard count > 0 else { throw FileError.failed }
+            value = Data(buffer.prefix(count))
+        }
+        func put(on url: URL) throws {
+            guard value.withUnsafeBytes({ setxattr(url.path, Self.name, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }) == 0 else { throw FileError.failed }
+        }
+        #else
+        init(on folder: URL) throws {}
+        func put(on url: URL) throws {}
         #endif
     }
 
+    /// Where files wait until all of them are here. Inside the inbox, so that moving them out can't fail for lack of space or permission.
+    private static let hidden = ".tiptop-", unfinished = "unfinishedFiles", ledger = NSLock()
+
+    private static func makeFolder(in inbox: URL) throws -> URL {
+        let folder = inbox.appending(path: hidden + UUID().uuidString, directoryHint: .isDirectory)
+        remember { $0.append(folder.lastPathComponent) }
+        guard mkdir(folder.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return folder
+    }
+
+    private static func remove(_ folder: URL) {
+        try? FileManager.default.removeItem(at: folder)
+        remember { $0.removeAll { $0 == folder.lastPathComponent } }
+    }
+
+    private static func remember(_ change: (inout [String]) -> Void) {
+        ledger.withLock {
+            var names = UserDefaults.standard.stringArray(forKey: unfinished) ?? []
+            change(&names)
+            UserDefaults.standard.set(names.isEmpty ? nil : names, forKey: unfinished)
+        }
+    }
+
+    /// Call once when the app starts: it may have been quit in the middle. Touches the folder only if that is so.
+    public static func removeLeftovers(in inbox: URL) {
+        let names = UserDefaults.standard.stringArray(forKey: unfinished) ?? []
+        for name in names where name.hasPrefix(hidden) && UUID(uuidString: String(name.dropFirst(hidden.count))) != nil { remove(inbox.appending(path: name)) }
+    }
+
+    /// "Photo 2.jpg", shortened when it wouldn't fit any more.
     static func numbered(_ name: String, _ number: Int) -> String {
-        let name = name as NSString
-        return name.pathExtension.isEmpty ? "\(name) \(number)" : "\(name.deletingPathExtension) \(number).\(name.pathExtension)"
+        var base = name, end = " \(number)"
+        let type = (name as NSString).pathExtension
+        if !type.isEmpty, type.utf16.count < 100 { base = (name as NSString).deletingPathExtension; end += "." + type }
+        while base.utf16.count + end.utf16.count > 255 { base.removeLast() }
+        return base + end
     }
 
     /// Never overwrites, not even when something else saves a file with that name at the same moment.

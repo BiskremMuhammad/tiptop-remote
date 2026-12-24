@@ -53,6 +53,31 @@ final class TiptopUITests: XCTestCase {
         XCTAssertFalse(screen.exists)
     }
 
+    /// Saves what was copied there, then sends a photo and stops nothing. The simulator comes with a few photos.
+    func testFiles() throws {
+        let copied = FileManager.default.temporaryDirectory.appending(path: "Holiday plan.txt")
+        try Data("sun".utf8).write(to: copied)
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COPIED": copied.path])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(2)
+        press("Save “Holiday plan.txt” here")
+        XCTAssert(app.staticTexts["“Holiday plan.txt” is in Files, under Tiptop Remote"].waitForExistence(timeout: 20))
+        picture("saved")
+        press("Send")
+        picture("menu")
+        press("Photos")
+        let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
+        XCTAssert(photos.firstMatch.waitForExistence(timeout: 60))
+        photos.element(boundBy: 0).tap()
+        photos.element(boundBy: 1).tap()
+        picture("picker")
+        press("Add")
+        XCTAssert(app.staticTexts["2 items are in Downloads on MacBook Air"].waitForExistence(timeout: 60))
+        picture("sent")
+        press("Leave")
+    }
+
     /// Two devices, one account: a computer that signs in later shows up here by itself. Needs a development server in
     /// TEST_RUNNER_TIPTOP_SERVER, and a computer named Studio that signs in to it once this phone has.
     func testAccount() throws {

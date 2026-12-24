@@ -9,6 +9,7 @@ final class ClipboardSync {
     private let board: NSPasteboard
     private let onFiles: ([URL]) -> Void
     private var seen: Int
+    private var wasOn = ClipboardSync.isOn
     private var timer: Timer?
 
     /// The person opening a device expects what they just copied to be there; the other side only sends what is copied from now on.
@@ -28,6 +29,9 @@ final class ClipboardSync {
     private static let secret = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "com.agilebits.onepassword"].map { NSPasteboard.PasteboardType($0) }
 
     func check() {
+        // Turned off: what was copied before isn't shared any more either.
+        if wasOn, !Self.isOn { onFiles([]) }
+        wasOn = Self.isOn
         guard board.changeCount != seen else { return }
         seen = board.changeCount
         let isShared = Self.isOn && board.availableType(from: Self.secret) == nil
@@ -44,5 +48,7 @@ final class ClipboardSync {
         board.prepareForNewContents(with: .currentHostOnly)
         board.setString(clipboard.text, forType: .string)
         seen = board.changeCount
+        // They took the place of files that were copied here.
+        onFiles([])
     }
 }
