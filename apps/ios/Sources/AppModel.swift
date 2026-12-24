@@ -44,7 +44,7 @@ final class AppModel {
         viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: try PeerStore(file: folder.appending(path: "hosts.json")),
                                pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey))
         account = try AccountSetup.server.flatMap {
-            try AccountService(server: $0, file: folder.appending(path: "account.json"), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
+            try AccountService(server: $0, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
         }
         if let account { join(account) }
         viewer.browse()

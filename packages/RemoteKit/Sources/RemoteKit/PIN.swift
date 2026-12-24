@@ -55,16 +55,18 @@ public final class PINStore: @unchecked Sendable {
     public enum Verdict: Equatable, Sendable { case right, wrong(left: Int), locked }
 
     private struct State: Codable { var record: PINRecord?; var failures = 0 }
-    private let file: URL
+    private let name: String, lists: any Lists
     private let sealingKey: SymmetricKey
     private let lock = NSLock()
     private var state: State
 
-    public init(file: URL, sealingKey: SymmetricKey) throws {
-        self.file = file
+    public init(_ name: String, in lists: any Lists, sealingKey: SymmetricKey) throws {
+        self.name = name; self.lists = lists
         self.sealingKey = sealingKey
-        state = FileManager.default.fileExists(atPath: file.path)
-            ? try ChaChaPoly.open(.init(combined: Data(contentsOf: file)), using: sealingKey).decoded() : State()
+        state = try lists.read(name).map { try ChaChaPoly.open(.init(combined: $0), using: sealingKey).decoded() } ?? State()
+    }
+    public convenience init(file: URL, sealingKey: SymmetricKey) throws {
+        try self.init(file.lastPathComponent, in: PlainLists(file.deletingLastPathComponent()), sealingKey: sealingKey)
     }
 
     public var isSet: Bool { record != nil }
@@ -107,7 +109,7 @@ public final class PINStore: @unchecked Sendable {
         try lock.withLock {
             var next = state
             change(&next)
-            try ChaChaPoly.seal(JSONEncoder().encode(next), using: sealingKey).combined.writePrivately(to: file)
+            try lists.write(name, ChaChaPoly.seal(JSONEncoder().encode(next), using: sealingKey).combined, takesAway: false)
             state = next
         }
     }

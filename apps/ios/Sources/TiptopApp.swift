@@ -14,23 +14,6 @@ struct TiptopApp: App {
     }
 }
 
-private struct CannotStart: View {
-    let error: Error
-    let again: () -> Void
-    var body: some View {
-        ZStack {
-            Backdrop()
-            VStack(spacing: 14) {
-                Text("Tiptop can’t start").font(.system(size: 28, weight: .semibold))
-                Text(error.localizedDescription).foregroundStyle(Theme.soft).multilineTextAlignment(.center)
-                Button("Try again", action: again).buttonStyle(MainButton()).padding(.top, 8)
-            }
-            .padding(24)
-        }
-        .foregroundStyle(Theme.text).font(.system(size: Theme.body))
-    }
-}
-
 struct MainView: View {
     enum Page { case home, look, settings }
     let model: AppModel
