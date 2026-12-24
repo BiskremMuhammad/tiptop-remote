@@ -9,6 +9,7 @@
 //! log.append(entry.clone())?; // checks it, as every other device and the server will
 //! ```
 
+mod apple;
 mod bytes;
 mod flat;
 mod join;
@@ -18,6 +19,7 @@ mod record;
 mod recovery;
 mod signin;
 
+pub use apple::{AppleSignIn, AppleWay, NotOurs, pickup_code};
 pub use bytes::{Id, NotAnId, base64_bytes};
 pub use join::{join_code, join_commit};
 pub use log::{
