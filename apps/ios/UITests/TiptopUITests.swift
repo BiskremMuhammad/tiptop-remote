@@ -32,6 +32,81 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
+    /// A tap on the computer itself opens it, and asks as the button does. The air around it, a swipe and a name being typed don't.
+    func testOpeningOnThePicture() {
+        start(["TIPTOP_DEMO": "pin"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(2)
+        let open = app.buttons["Open"], asks = app.staticTexts["Enter your PIN"], laptop = above("MacBook Air", 0.45, 0.35)
+        // Right of its lid and above its keyboard: inside the picture, but not on the laptop.
+        above("MacBook Air", 0.82, 0.5).tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "In the air of its picture")
+        laptop.press(forDuration: 0.05, thenDragTo: place(0.05, 0.4))
+        XCTAssert(app.buttons["Studio Mac"].waitForExistence(timeout: 5))
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Swiped")
+        XCTAssert(open.exists)
+        laptop.press(forDuration: 0.05, thenDragTo: place(0.9, 0.4))
+        press("MacBook Air")
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssert(app.textFields.firstMatch.isHittable)
+        picture("renaming")
+        XCTAssertFalse(open.exists && open.isHittable, "The button is away while the name is typed")
+        place(0.45, 0.3).tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "While renaming")
+        app.textFields.firstMatch.typeText("\n")
+        XCTAssert(open.waitForExistence(timeout: 5))
+        sleep(1)
+        laptop.tap()
+        XCTAssert(asks.waitForExistence(timeout: 30))
+        sleep(1)
+        picture("pin")
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+    private func place(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+    /// Above the name of the computer in front, in widths of the screen: the computer stands there at the same place on every phone.
+    private func above(_ name: String, _ x: Double, _ up: Double) -> XCUICoordinate {
+        let name = app.buttons[name].frame, width = app.frame.width
+        return place(0, 0).withOffset(CGVector(dx: x * width, dy: name.minY - up * width))
+    }
+
+    /// Two quick taps open it once. Behind another page the picture does nothing.
+    func testPicturePressedTwiceAndBehindPages() {
+        start(["TIPTOP_DEMO": "pin"])
+        let open = app.buttons["Open"], asks = app.staticTexts["Enter your PIN"]
+        XCTAssert(open.waitForExistence(timeout: 30))
+        sleep(2)
+        press("Change look")
+        sleep(1)
+        place(0.45, 0.3).tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Choosing a look")
+        press("Done")
+        press("Settings")
+        sleep(1)
+        place(0.45, 0.35).tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "In Settings")
+        press("Done")
+        XCTAssert(open.waitForExistence(timeout: 5))
+        sleep(1)
+        above("MacBook Air", 0.45, 0.35).doubleTap()
+        XCTAssert(asks.waitForExistence(timeout: 30))
+        press("Cancel")
+        XCTAssert(open.waitForExistence(timeout: 10))
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Asked a second time")
+    }
+
+    /// Where the button signs in, the picture does too.
+    func testSigningInOnThePicture() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "signin"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(2)
+        for _ in 1...2 { place(0.9, 0.4).press(forDuration: 0.05, thenDragTo: place(0.1, 0.4)); sleep(1) }
+        XCTAssert(app.buttons["Pair without an account"].waitForExistence(timeout: 5))
+        place(0.5, 0.4).tap()
+        XCTAssert(app.buttons["Continue with Google"].waitForExistence(timeout: 10))
+    }
+
     func testPIN() {
         start(["TIPTOP_DEMO": "pin"])
         press("Open")
@@ -81,6 +156,8 @@ final class TiptopUITests: XCTestCase {
         start(["TIPTOP_DEMO": "gone"])
         XCTAssert(app.buttons["Old Mac"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["Open"].isEnabled)
+        place(0.45, 0.4).tap()
+        XCTAssertFalse(app.buttons["Cancel"].waitForExistence(timeout: 2), "It is away, so its picture does nothing")
         picture("gone")
         press("Remove")
         XCTAssert(app.staticTexts["To open it again, pair with it again."].waitForExistence(timeout: 10))
@@ -93,12 +170,25 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgain() {
         start(["TIPTOP_DEMO": "forgotten"])
         press("Open")
-        XCTAssert(app.staticTexts["That computer no longer trusts this device. Pair them again."].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["No longer paired. Pair again."].waitForExistence(timeout: 30))
         picture("forgotten")
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 10))
         press("Pair")
         press("Yes, pair")
         XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+    }
+
+    /// The most text there can be under a computer: both ways to connect, and why it needs one.
+    func testPairingAgainSignedOut() {
+        start(["TIPTOP_DEMO": "forgotten", "TIPTOP_ACCOUNT": "signin"])
+        press("Open")
+        let why = app.staticTexts["No longer paired. Pair again."], pair = app.buttons["Pair without an account"]
+        XCTAssert(why.waitForExistence(timeout: 30))
+        XCTAssert(pair.waitForExistence(timeout: 10))
+        sleep(2)
+        picture("signed-out")
+        XCTAssertGreaterThanOrEqual(why.frame.minY, pair.frame.maxY)
+        XCTAssertLessThan(why.frame.height, 30, "One line")
     }
 
     /// Leaving the app closes the computer, and coming back asks again.

@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: brew install xcodegen
-      - run: make chip-guard
+      - run: make chip-guard test-looks
       - name: Test, with a real account server
         run: |
           cargo build --locked -p tiptop-server --bins --example apple
