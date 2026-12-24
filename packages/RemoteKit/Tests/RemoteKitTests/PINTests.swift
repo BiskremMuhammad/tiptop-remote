@@ -78,6 +78,15 @@ import Testing
         #expect(try await open(host: pin, Answers([.pin("246810")])).host == nil)
     }
 
+    /// The lock of the phone app counts here, the computer counts there.
+    @Test func wrongTriesAtThePhonesLockDoNotKeepItFromOpeningAComputer() async throws {
+        let host = try temporaryPINs("246810"), phone = try sameAs(host)
+        for _ in 1...5 { _ = await phone.isThePIN("000000") }
+        #expect(phone.isLocked && !host.isLocked)
+        let result = try await open(host: host, viewer: phone, Answers([.pin("246810")]))
+        #expect(result.host == nil && result.viewer == nil)
+    }
+
     @Test func wrongTriesSurviveARestart() throws {
         let key = SymmetricKey(size: .bits256), file = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).pin")
         let store = try temporaryPINs("246810", key: key, file: file)

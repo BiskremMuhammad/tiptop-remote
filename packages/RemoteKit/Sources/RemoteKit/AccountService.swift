@@ -129,6 +129,9 @@ public final class AccountService {
 
     // MARK: Signing in
 
+    /// Set by an app that locks itself. Someone may have left it to fetch a code, and then its lock asks first.
+    public var untilUnlocked: @MainActor () async throws -> Void = {}
+
     public func signIn(_ provider: Provider) async {
         guard phase == .signedOut else { return }
         // A sign-out that is still waiting could be saved later, and take the new sign-in away.
@@ -138,6 +141,7 @@ public final class AccountService {
         do {
             let nonce = try await server.challenge()
             let identity = try await provider.ask(nonce.base64EncodedString()), idToken = identity.idToken
+            try await untilUnlocked()
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
             account = signedIn.account

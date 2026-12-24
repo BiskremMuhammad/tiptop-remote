@@ -146,6 +146,8 @@ final class TiptopUITests: XCTestCase {
         typePIN("111111")
         XCTAssert(unlock.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["Use PIN"].exists, "The PIN is used up")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Too many tries.'")).firstMatch.exists)
+        picture("lock-used-up")
     }
 
     func testUnlocking() {

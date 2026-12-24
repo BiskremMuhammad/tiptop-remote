@@ -4,7 +4,7 @@ import SwiftUI
 /// What the lock looks like. When it shows, and what opens it, is decided in `AppLock` and `LockKeeper`.
 struct LockPage: View {
     let page: AppLock.Page
-    let canUsePIN: Bool
+    let canUsePIN: Bool, pinIsUsedUp: Bool
     let unlock: () -> Void
     let usePIN: () -> Void
     let typed: (String) -> Void
@@ -27,6 +27,10 @@ struct LockPage: View {
                         VStack(spacing: 4) {
                             Button("Unlock", action: unlock).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
                             if canUsePIN { Button("Use PIN", action: usePIN).buttonStyle(LinkButton()) }
+                            else if pinIsUsedUp {
+                                Text("Too many tries. Use \(Self.otherWays).").font(.system(size: Theme.small)).foregroundStyle(Theme.accent)
+                                    .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 10)
+                            }
                         }
                         .frame(maxWidth: .infinity).offset(y: space.size.height * 0.635)
                     }
@@ -37,6 +41,8 @@ struct LockPage: View {
         .foregroundStyle(Theme.text).font(.system(size: Theme.body))
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
     }
+
+    private static var otherWays: String { Biometric.name == "your passcode" ? "your passcode" : "\(Biometric.name) or your passcode" }
 
     private func pin(_ question: PINQuestion) -> some View {
         // On a phone that lies on its side the keys need all the height.

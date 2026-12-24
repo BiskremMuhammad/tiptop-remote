@@ -24,7 +24,7 @@ struct MainView: View {
 
     init(model: AppModel) {
         self.model = model
-        _lock = State(initialValue: LockKeeper(pin: model.pin, left: model.wentAway, back: model.cameBack, unlocked: model.unlocked))
+        _lock = State(initialValue: LockKeeper(model))
     }
 
     var body: some View {

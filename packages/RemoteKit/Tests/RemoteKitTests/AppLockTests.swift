@@ -7,7 +7,7 @@ import Testing
 private final class Phone {
     private var lock = AppLock()
     var isLocked: Bool { lock.isLocked }
-    func shows(ownQuestion: Bool) -> AppLock.Page { lock.shows(ownQuestion: ownQuestion) }
+    func shows(ownQuestion: Bool, computerIsOpen: Bool = false) -> AppLock.Page { lock.shows(ownQuestion: ownQuestion, computerIsOpen: computerIsOpen) }
     func becameActive() { lock.becameActive() }
     func becameInactive() { lock.becameInactive() }
     func wentToBackground() { lock.wentToBackground() }
@@ -96,6 +96,26 @@ private final class Phone {
         #expect(lock.shows(ownQuestion: true) == .open && lock.shows(ownQuestion: false) == .covered)
         lock.wentToBackground()
         #expect(lock.shows(ownQuestion: true) == .asking && lock.isLocked)
+    }
+
+    @Test func anOpenComputerIsCoveredEvenUnderOurOwnQuestion() throws {
+        let lock = try unlocked()
+        #expect(lock.shows(ownQuestion: false, computerIsOpen: true) == .open)
+        lock.becameInactive()
+        #expect(lock.shows(ownQuestion: true, computerIsOpen: true) == .covered)
+        #expect(lock.shows(ownQuestion: false, computerIsOpen: true) == .covered)
+        lock.becameActive()
+        #expect(lock.shows(ownQuestion: true, computerIsOpen: true) == .open)
+    }
+
+    @Test func theFirstOfTwoQuestionsInOneLockComesTooLate() throws {
+        let lock = Phone()
+        lock.becameActive()
+        let first = try #require(lock.askByItself())
+        #expect(!lock.answered(first, .cancelled))
+        let second = try #require(lock.ask())
+        #expect(!lock.answered(first, .yes) && lock.isLocked && shown(lock) == .asking)
+        #expect(lock.answered(second, .yes) && !lock.isLocked)
     }
 
     @Test func aLateYesDoesNothing() throws {
@@ -212,6 +232,31 @@ private final class Phone {
         let lock = try unlocked()
         lock.usePIN()
         #expect(lock.ask() == nil && lock.checkPIN() == nil && shown(lock) == .open)
+    }
+}
+
+/// One count for the whole app, so one test at a time.
+@Suite(.serialized) struct OwnQuestionTests {
+    struct No: Error {}
+    private func asked(then: () throws -> Void = {}) throws { OwnQuestion.begin(); defer { OwnQuestion.end() }; try then() }
+
+    @Test func itIsOpenUntilTheLastOneIsOver() async throws {
+        let ended = Counter()
+        OwnQuestion.onEnd { ended.increment() }
+        defer { OwnQuestion.onEnd {} }
+        #expect(!OwnQuestion.isOpen)
+        OwnQuestion.begin()
+        try asked { #expect(OwnQuestion.isOpen) }
+        #expect(OwnQuestion.isOpen)
+        OwnQuestion.end()
+        #expect(!OwnQuestion.isOpen)
+        for _ in 1...100 where ended.value == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ended.value == 1)
+    }
+
+    @Test func anErrorEndsItToo() {
+        #expect(throws: No.self) { try asked { throw No() } }
+        #expect(!OwnQuestion.isOpen)
     }
 }
 

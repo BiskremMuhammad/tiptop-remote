@@ -1,7 +1,7 @@
 /// The rules of the lock on a phone, without any screen. It says what may be seen, and when to ask.
 ///
 /// - It is locked from the start, and again each time the app goes to the background. That is also when an open computer is closed.
-/// - Only not being active, as in the app switcher, covers the app and doesn't lock it.
+/// - Only not being active, as in the app switcher, covers the app and doesn't lock it. With a computer open there is no exception.
 /// - Every lock has its own number, and an answer counts only for the question it was given to. A yes that comes late does nothing.
 /// - Whatever goes wrong, it stays locked.
 ///
@@ -36,10 +36,10 @@ public struct AppLock: Sendable, Equatable {
 
     public init() {}
 
-    /// `ownQuestion`: the system asks because the app wanted it. The app stays visible under that, unless it is locked.
-    public func shows(ownQuestion: Bool) -> Page {
+    /// `ownQuestion`: the system asks because the app wanted it. The app stays visible under that, unless it is locked or shows another computer.
+    public func shows(ownQuestion: Bool, computerIsOpen: Bool) -> Page {
         if isLocked { return page }
-        return phase == .active || phase == .inactive && ownQuestion ? .open : .covered
+        return phase == .active || phase == .inactive && ownQuestion && !computerIsOpen ? .open : .covered
     }
 
     // MARK: Where the app is

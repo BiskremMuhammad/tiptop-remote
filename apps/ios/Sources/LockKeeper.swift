@@ -15,17 +15,20 @@ final class LockKeeper {
     @ObservationIgnored private weak var typing: UIResponder?
     @ObservationIgnored private var isCovering = false
     @ObservationIgnored private var question: LAContext?
-    private let pin: PINStore
-    private let left: () -> Void, back: () -> Void, unlocked: () -> Void
+    @ObservationIgnored private var listening: [any NSObjectProtocol] = []
+    @ObservationIgnored private var isWatching = false
+    private let model: AppModel
+    private var pin: PINStore { model.pin }
 
-    /// `left` and the lock always come together: the app locks exactly when it closes the open computer.
-    init(pin: PINStore, left: @escaping () -> Void, back: @escaping () -> Void, unlocked: @escaping () -> Void) {
-        self.pin = pin; self.left = left; self.back = back; self.unlocked = unlocked
-    }
+    init(_ model: AppModel) { self.model = model }
 
-    /// Call with the app's window before anything of the app is in it.
+    /// Call with the app's window before anything of the app is in it. If the system replaces the window, everything starts again, locked.
     func start(over app: UIWindow) {
-        guard self.app == nil, let scene = app.windowScene else { return }
+        if window != nil {
+            guard app !== self.app else { return }
+            tearDown()
+        }
+        guard let scene = app.windowScene else { return }
         self.app = app
         let page = UIHostingController(rootView: look(.asking)), window = UIWindow(windowScene: scene)
         // Plain even if the page isn't drawn yet.
@@ -38,31 +41,63 @@ final class LockKeeper {
 
         // Straight from the system and not through SwiftUI, which may draw too late for the picture in the app switcher.
         on(UIScene.willDeactivateNotification, scene) { $0.lock.becameInactive() }
-        on(UIScene.didEnterBackgroundNotification, scene) {
-            $0.lock.wentToBackground()
-            $0.question?.invalidate()
-            $0.left()
-        }
-        on(UIScene.didActivateNotification, scene) { $0.lock.becameActive(); $0.back() }
+        on(UIScene.didEnterBackgroundNotification, scene) { $0.leave() }
+        on(UIScene.didActivateNotification, scene) { $0.lock.becameActive(); $0.model.cameBack() }
+        // Another window took the keyboard. While it is locked, `show` takes it back.
+        on(UIWindow.didBecomeKeyNotification, nil) { _ in }
         // The app is a moment from being active again. If it isn't by then, someone is in the app switcher.
         OwnQuestion.onEnd { [weak self] in
             Task { try? await Task.sleep(for: .milliseconds(500)); self?.update() }
         }
-        if scene.activationState == .foregroundActive { lock.becameActive() }
+        model.account?.untilUnlocked = { [weak self] in try await self?.untilUnlocked() }
+        if !isWatching { isWatching = true; watchForComputer() }
+        if scene.activationState == .foregroundActive { lock.becameActive(); model.cameBack() }
         update()
         isUp = true
-        if isOff { unlocked() }
+        if isOff { model.unlocked() }
     }
 
-    private func on(_ name: Notification.Name, _ scene: UIScene, _ change: @escaping @MainActor (LockKeeper) -> Void) {
+    /// The app locks exactly when it closes the open computer.
+    private func leave() {
+        lock.wentToBackground()
+        question?.invalidate()
+        model.wentAway()
+    }
+
+    private func tearDown() {
+        isUp = false
+        leave()
+        lock.becameInactive()
+        listening.forEach(NotificationCenter.default.removeObserver)
+        listening = []
+        window?.isHidden = true
+        window = nil; page = nil; app = nil; typing = nil
+        isCovering = false
+    }
+
+    private func on(_ name: Notification.Name, _ scene: UIScene?, _ change: @escaping @MainActor (LockKeeper) -> Void) {
         // No queue: it has to be done before the system goes on.
-        NotificationCenter.default.addObserver(forName: name, object: scene, queue: nil) { [weak self] _ in
+        listening.append(NotificationCenter.default.addObserver(forName: name, object: scene, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 change(self)
                 self.update()
             }
+        })
+    }
+
+    /// A computer may open just before the app is active again after Face ID. Its screen has to be covered until then.
+    private func watchForComputer() {
+        withObservationTracking { _ = model.viewer.session == nil } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.update()
+                self?.watchForComputer()
+            }
         }
+    }
+
+    private func untilUnlocked() async throws {
+        while !isOff, lock.isLocked { try await Task.sleep(for: .milliseconds(100)) }
     }
 
     // MARK: Asking
@@ -81,7 +116,7 @@ final class LockKeeper {
     private func update() {
         if isOff { return }
         if let ticket = lock.askByItself() { ask(ticket) }
-        show(lock.shows(ownQuestion: OwnQuestion.isOpen))
+        show(lock.shows(ownQuestion: OwnQuestion.isOpen, computerIsOpen: model.viewer.session != nil))
     }
 
     private func ask(_ ticket: AppLock.Ticket) {
@@ -95,7 +130,7 @@ final class LockKeeper {
             let pin = pin
             Task.detached { try? pin.forgive() }
             update()
-            unlocked()
+            model.unlocked()
         }
     }
 
@@ -105,7 +140,7 @@ final class LockKeeper {
             let verdict = await pin.isThePIN(typed)
             let isUnlocked = lock.answered(ticket, verdict)
             update()
-            if isUnlocked { unlocked() }
+            if isUnlocked { model.unlocked() }
         }
     }
 
@@ -135,7 +170,7 @@ final class LockKeeper {
     // MARK: The window
 
     private func look(_ page: AppLock.Page) -> LockPage {
-        LockPage(page: page, canUsePIN: canUsePIN,
+        LockPage(page: page, canUsePIN: canUsePIN, pinIsUsedUp: pin.isSet && pin.isLocked,
                  unlock: { [weak self] in guard let self else { return }; if let ticket = lock.ask() { ask(ticket) }; update() },
                  usePIN: { [weak self] in self?.lock.usePIN(); self?.update() },
                  typed: { [weak self] in self?.check($0) })
@@ -144,7 +179,8 @@ final class LockKeeper {
     private func show(_ now: AppLock.Page) {
         guard let window, let page, let app else { return }
         guard now != .open else { return uncover(window, app) }
-        if !isCovering {
+        let isNew = !isCovering
+        if isNew {
             isCovering = true
             putKeyboardAway(app)
             app.accessibilityElementsHidden = true
@@ -159,6 +195,7 @@ final class LockKeeper {
         // Drawn now, not in the next round: the system may take its picture before that.
         page.view.setNeedsLayout()
         page.view.layoutIfNeeded()
+        if isNew { UIAccessibility.post(notification: .screenChanged, argument: nil) }
     }
 
     private func uncover(_ window: UIWindow, _ app: UIWindow) {
