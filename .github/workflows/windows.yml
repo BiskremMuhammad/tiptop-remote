@@ -70,6 +70,16 @@ jobs:
           retention-days: 7
       - name: The app
         run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - name: Without a security chip it says so, and makes no weaker key
+        run: |
+          $app = Start-Process "dist\app\Tiptop Remote\Tiptop Remote.exe" -PassThru
+          for ($i = 0; $i -lt 40 -and -not $app.HasExited -and $app.MainWindowTitle -notlike "Tiptop can*start"; $i++) { Start-Sleep 1; $app.Refresh() }
+          $title = $app.MainWindowTitle
+          $kept = @(Get-ChildItem "$env:LOCALAPPDATA\Tiptop Remote" -ErrorAction SilentlyContinue | ForEach-Object Name)
+          "Window: $title. Files: $kept"
+          if ($app.HasExited) { throw "It ended with $($app.ExitCode)" }
+          $app.Kill()
+          if ($title -notlike "Tiptop can*start" -or $kept) { throw "It should have refused" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Tiptop Remote for Windows

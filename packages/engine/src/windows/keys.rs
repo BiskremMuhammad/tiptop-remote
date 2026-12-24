@@ -54,8 +54,8 @@ const LENGTH: PCWSTR = w!("Length");
 const KEY_USAGE: PCWSTR = w!("Key Usage");
 const ONLY_DECRYPT: u32 = 1;
 const ONLY_SIGN: u32 = 2;
-/// 32 bytes the TPM wants to see before it uses the key.
-const USAGE_AUTH: PCWSTR = w!("PCP_USAGEAUTH");
+/// Text the TPM wants to see before it uses the key, set the way Microsoft's own sample does it (`PCPTool` in `TSS.MSR`).
+const PASSWORD: PCWSTR = NCRYPT_PIN_PROPERTY;
 /// 1: Hello never reuses an earlier gesture for this key.
 const HELLO_CACHE: PCWSTR = w!("NgcCacheType");
 /// 1: this use needs a gesture of its own.
@@ -272,6 +272,21 @@ fn text(value: &str) -> Vec<u8> {
         .collect()
 }
 
+/// The secret as the TPM's key store takes it.
+fn password(secret: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+    const DIGITS: [u8; 16] = *b"0123456789abcdef";
+    let digits = secret.iter().flat_map(|byte| {
+        [
+            DIGITS[usize::from(byte >> 4)],
+            DIGITS[usize::from(byte & 15)],
+        ]
+    });
+    // Exactly as long as needed: growing would leave copies in memory.
+    let mut text = Zeroizing::new(Vec::with_capacity(130));
+    text.extend(digits.chain([0]).flat_map(|digit| [digit, 0]));
+    text
+}
+
 fn random() -> Result<Zeroizing<[u8; 32]>> {
     let mut bytes = Zeroizing::new([0; 32]);
     getrandom::fill(&mut *bytes).map_err(|error| failed_because(&error.to_string()))?;
@@ -401,7 +416,10 @@ impl Guarded {
         let key = chip.create(
             ALGORITHM_P256,
             &self.name,
-            &[(KEY_USAGE, &number(ONLY_SIGN)), (USAGE_AUTH, &*secret)],
+            &[
+                (KEY_USAGE, &number(ONLY_SIGN)),
+                (PASSWORD, &password(&secret)),
+            ],
             SILENT,
         )?;
         let public = key.public()?;
@@ -418,7 +436,7 @@ impl Guarded {
             ));
         }
         let key = find()?;
-        key.set(USAGE_AUTH, &*secret)?;
+        key.set(PASSWORD, &password(&secret))?;
         if !is_valid(&key.sign(b"tiptop")?, b"tiptop", &public) {
             return Err(failed_because("The security chip signs wrongly"));
         }
@@ -449,7 +467,7 @@ impl Guarded {
         let key = Provider::open(CHIP)?
             .key(&self.name)?
             .ok_or(failed_because("The key is gone"))?;
-        key.set(USAGE_AUTH, &*secret)?;
+        key.set(PASSWORD, &password(&secret))?;
         key.sign(message)
     }
 }
@@ -661,6 +679,16 @@ mod tests {
         fs::copy(files.file("pin"), files.file("hosts")).unwrap();
         assert!(files.load("hosts".into()).is_err());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_chip_gets_the_secret_as_text() {
+        let mut secret = [0; 32];
+        (secret[0], secret[31]) = (0xA7, 0x0C);
+        let text = password(&secret);
+        let expected = format!("a7{}0c", "00".repeat(30));
+        assert_eq!(*text, super::text(&expected));
+        assert_eq!(text.capacity(), text.len());
     }
 
     #[test]
