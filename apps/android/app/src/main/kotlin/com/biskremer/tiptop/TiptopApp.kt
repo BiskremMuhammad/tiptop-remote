@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.security.Asker
+import com.biskremer.tiptop.security.LockKeeper
 import com.biskremer.tiptop.security.ViewerKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -24,6 +25,15 @@ class TiptopApp : Application() {
 
     val asker = Asker()
     private val scope = MainScope()
+    val lock by lazy {
+        LockKeeper(scope, asker.questions, object : LockKeeper.Phone {
+            override val isReady get() = start != Start.Waiting
+            override val pin get() = model?.pin
+            override val computerIsOpen get() = model?.viewer?.session != null
+            override val isOff get() = Demo.isUnlocked
+            override suspend fun ask(offersPin: Boolean, ownPage: () -> Boolean) = Demo.ownerAnswers() ?: asker.unlock(offersPin, ownPage)
+        }).also { asker.untilUnlocked = it::untilUnlocked }
+    }
     private var isStarting = false
     var start by mutableStateOf<Start>(Start.Waiting); private set
     val model get() = (start as? Start.Ready)?.model

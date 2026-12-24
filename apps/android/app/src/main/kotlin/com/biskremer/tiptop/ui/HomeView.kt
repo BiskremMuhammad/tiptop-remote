@@ -82,7 +82,6 @@ import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.PinAnswer
-import com.biskremer.tiptop.engine.PinQuestion
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -476,8 +475,7 @@ private fun Empty(viewer: ViewerService, account: Account?, isBlocked: Boolean, 
 private fun OpeningPanel(viewer: ViewerService, name: String) = Column(Modifier.padding(horizontal = 24.dp).alpha(if (viewer.session == null) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
     when (val stage = viewer.stage) {
         is ViewerService.Stage.Pin -> {
-            val question = stage.question
-            Text(if (question is PinQuestion.Wrong) (if (question.left == 1u) "Wrong PIN. 1 try left." else "Wrong PIN. ${question.left} tries left.") else "Enter your PIN", weight = FontWeight.SemiBold)
+            Text(stage.question.title, weight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             PinField("Your PIN") { viewer.answerPin(PinAnswer.Pin(it)) }
             Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp)) {
