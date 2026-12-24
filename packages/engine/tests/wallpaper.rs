@@ -412,7 +412,11 @@ async fn an_older_version_offers_nothing() {
 async fn a_picture_that_is_not_ready_is_waited_for() {
     let mut studio = Studio::new();
     studio.visits = Arc::default();
-    let me = || visitor(&studio.phone, &studio.phone_device);
+    // With the time that a device really gives it, which is longer than the computer waits.
+    let me = || WallpaperVisitor {
+        timeout: WallpaperVisitor::LONGEST,
+        ..visitor(&studio.phone, &studio.phone_device)
+    };
     let after = async |seconds: f64, file: Option<WallpaperFile>| {
         tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
         studio.visits.show(file);

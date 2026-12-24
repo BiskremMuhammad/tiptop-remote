@@ -182,7 +182,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The host allows two visits at a time and one per device; the next one is closed. A visit ends after 60 seconds. A device gets at most ten whole pictures in an hour.
 - Until the signature is checked, a visit counts like any other caller. After that it gives its place back, so that visits can't push out somebody who is typing a PIN.
 - The host makes the picture file by itself, when it starts and when the wallpaper changes. A visit only reads what is ready, so nobody can make the computer work or look at anything.
-- `wallpaper` in `hostAuth` is true in every version that knows visits, also while the picture isn't ready or sharing is off; then the answer says that there is none. If the picture isn't ready when the signature was checked, the host waits up to 10 of the 60 seconds for it and then closes without an answer: a failed visit.
+- `wallpaper` in `hostAuth` is true in every version that knows visits, also while the picture isn't ready or sharing is off; then the answer says that there is none. If the picture isn't ready when the signature was checked, the host waits up to 10 of the 60 seconds for it and then closes without an answer: a failed visit. The viewer doesn't give up before that: it allows 60 seconds for its whole visit, counted from the start of the connection, and has no shorter limit for the answer.
 
 **When a device asks**
 
