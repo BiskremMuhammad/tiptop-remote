@@ -34,5 +34,6 @@ Turning on "Let my devices open this PC", adding a device and setting the PIN as
 - The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
+- Files can be dropped on the picture or copied, not picked from a list. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
 - Windows Firewall asks once, the first time this PC is made openable.
 - Signing in with Apple or Google isn't there yet, only the test account of a development server.

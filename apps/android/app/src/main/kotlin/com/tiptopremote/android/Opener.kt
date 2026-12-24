@@ -21,7 +21,7 @@ interface Opener {
     suspend fun open(host: Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer
 }
 
-class EngineOpener(private val tiptop: Tiptop) : Opener {
+class EngineOpener(private val tiptop: Tiptop, private val saved: (List<String>) -> Unit) : Opener {
     init { tiptop.setCodecs(Decoder.codecs) }
 
     override val hosts get() = tiptop.hosts().map { Opener.Host(it.id(), it.name, it.key, it.look, it.fromAccount) }
@@ -30,7 +30,7 @@ class EngineOpener(private val tiptop: Tiptop) : Opener {
     override fun forget(host: Opener.Host) = tiptop.forget(host.key)
 
     override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
-        val events = EngineEvents()
+        val events = EngineEvents(saved)
         val port = (nearby?.port ?: 0).toUShort()
         val session = if (host != null) tiptop.openHost(host.key, nearby?.address, port, prompts, events) else tiptop.open(nearby!!.address, port, null, prompts, events)
         return EngineComputer(session, events, listener)

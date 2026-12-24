@@ -48,8 +48,12 @@ object Demo {
     fun show(model: AppModel, intent: Intent) {
         DemoComputer.copiesFiles = intent.hasExtra("files")
         RemoteScreenView.showsInPictures = intent.getStringExtra("pictures") != null
-        val (address, port, id, look) = intent.getStringExtra("computer")?.split(":")?.takeIf { it.size == 4 } ?: return
+        val computer = intent.getStringExtra("computer") ?: return
+        // First, so that a mistake in the address never leads to a real computer nearby.
         model.looksAround = false
+        val parts = computer.split(":")
+        require(parts.size == 4) { "This isn’t address:port:id:look: $computer" }
+        val (address, port, id, look) = parts
         model.viewer.found(listOf(Nearby(id, "Test Mac", address, port.toInt(), look)))
     }
 }

@@ -1,6 +1,7 @@
 package com.tiptopremote.android
 
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings.Global
@@ -57,7 +58,9 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             })
             val tiptop = Tiptop(name(context), key, DeviceKey(), storage)
             tiptop.setInbox(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
-            val service = ViewerService(EngineOpener(tiptop), settings, scope)
+            // The engine writes straight into the folder. Without this, a saved photo only shows up in other apps much later.
+            val opener = EngineOpener(tiptop) { places -> MediaScannerConnection.scanFile(context, places.toTypedArray(), null, null) }
+            val service = ViewerService(opener, settings, scope)
             viewer = service
             val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
             service.account = account

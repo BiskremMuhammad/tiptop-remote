@@ -3,6 +3,7 @@ package com.tiptopremote.android.screen
 import android.view.Surface
 import com.tiptopremote.engine.EngineException
 import com.tiptopremote.engine.FileProgress
+import com.tiptopremote.engine.FileState
 import com.tiptopremote.engine.PickedFile
 import com.tiptopremote.engine.PictureFormat
 import com.tiptopremote.engine.Session
@@ -11,14 +12,18 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-/** Hears from the engine before there is a session to hear about, because opening needs it. */
-class EngineEvents : SessionEvents {
+/** Hears from the engine before there is a session to hear about, because opening needs it. `saved`: these files and folders are new here. */
+class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     private var copied: Pair<Int, String>? = null
     var listener: Computer.Listener? = null
         @Synchronized get
         @Synchronized set(value) { field = value; copied?.let { (count, name) -> value?.filesCopied(count, name) } }
     @Synchronized override fun filesCopied(count: UInt, name: String) { copied = count.toInt() to name; listener?.filesCopied(count.toInt(), name) }
-    override fun filesMoved(progress: FileProgress) { listener?.filesMoved(progress) }
+    override fun filesMoved(progress: FileProgress) {
+        val state = progress.state
+        if (state is FileState.Done && state.places.isNotEmpty()) saved(state.places)
+        listener?.filesMoved(progress)
+    }
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
     @Volatile var session: Session? = null
