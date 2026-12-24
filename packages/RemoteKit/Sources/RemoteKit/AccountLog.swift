@@ -44,6 +44,9 @@ public struct DeviceRecord: Codable, Sendable, Equatable, Identifiable {
     }
     public var id: String { Peer.id(of: deviceKey) }
 
+    /// As a computer that this device can open. Nil for a phone.
+    public var computer: Peer? { platform.system.map { Peer(key: deviceKey, name: name, look: look, system: $0) } }
+
     static func read(_ bytes: Data) throws -> DeviceRecord {
         guard bytes.count <= 1024, let record: DeviceRecord = bytes.readStrictly(), record.viewerKey != record.deviceKey,
               record.name.unicodeScalars.count <= 48, record.look?.unicodeScalars.count ?? 0 <= 24,

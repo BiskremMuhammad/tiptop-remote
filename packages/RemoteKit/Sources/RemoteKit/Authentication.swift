@@ -217,11 +217,12 @@ public struct ViewerAuthenticator: Sendable {
     let timeout: Duration
     /// Shows the code and returns whether the user says it matches the other screen. Must return promptly if its task is cancelled.
     let confirmCode: @Sendable (_ hostName: String, _ code: String) async -> Bool
-    /// Hears of every opening, because afterwards that computer is asked for its wallpaper again.
+    /// Hears of every opening, because afterwards that computer is asked for its wallpaper again. Without a default, so that nobody
+    /// forgets it. Nil where no wallpapers are kept.
     let wallpapers: WallpaperStore?
 
     /// `key` must need a person for every signature. `deviceKey` signs without asking and only proves which device this is.
-    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore? = nil,
+    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore?,
                 timeout: Duration = .seconds(120), askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
                 confirmCode: @escaping @Sendable (String, String) async -> Bool) {
         self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.pin = pin; self.prompt = prompt

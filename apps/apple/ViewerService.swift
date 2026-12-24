@@ -184,7 +184,7 @@ final class ViewerService {
             do {
                 let stream = try await reach(endpoint, relay)
                 stage = .biometric
-                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt,
+                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
                                                         askPIN: { _, question in await self.askPIN(question) },
                                                         confirmCode: { host, code in await self.confirm(host, code) })
                 let (channel, peer) = try await authenticator.authenticate(stream, expected: expected)

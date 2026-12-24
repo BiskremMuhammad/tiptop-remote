@@ -60,7 +60,7 @@ final class AppModel {
     /// The account says which devices are the owner's. Opening one still asks, every time. Nothing can open this one.
     private func join(_ account: AccountService) {
         viewer.account = account
-        account.trust = { [viewer] records in viewer.trust(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name, look: $0.look) }) }
+        account.trust = { [viewer] records in viewer.trust(records.compactMap(\.computer)) }
         watch(account)
         account.start()
     }

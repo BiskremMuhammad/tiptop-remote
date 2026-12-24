@@ -203,6 +203,19 @@ import Testing
         #expect(store.peer(withKey: key)?.system == .linux)
     }
 
+    /// The account's list becomes the list of computers that can be opened, each with its system.
+    @Test func aComputerOnTheAccountBringsItsSystem() throws {
+        let device = SoftwareKey().publicKey, viewer = SoftwareKey().publicKey
+        func record(_ platform: DeviceRecord.Platform) -> DeviceRecord { DeviceRecord(viewerKey: viewer, deviceKey: device, name: "Studio", platform: platform, look: "tower-cube") }
+        let store = try temporaryStore()
+        for (platform, system) in [(DeviceRecord.Platform.mac, HostSystem.mac), (.windows, .windows), (.linux, .linux)] {
+            try store.matchAccount([record(platform)].compactMap(\.computer))
+            let peer = try #require(store.peer(withKey: device))
+            #expect(store.all.count == 1 && peer.system == system && peer.name == "Studio" && peer.look == "tower-cube" && peer.fromAccount == true)
+        }
+        #expect(record(.ios).computer == nil && record(.android).computer == nil)
+    }
+
     /// Whatever stands there, the rest is still read.
     @Test func aStrangeSystemCountsAsMissing() throws {
         for (said, system) in [("", nil), (#","system":"linux""#, HostSystem.linux), (#","system":"windows""#, .windows), (#","system":"mac""#, .mac), (#","system":"beos""#, nil), (#","system":"Mac""#, nil),

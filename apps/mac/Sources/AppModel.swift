@@ -105,7 +105,7 @@ final class AppModel {
         viewer.account = account
         account.trust = { [host, viewer] records in
             host.trust(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
-            viewer.trust(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name, look: $0.look) })
+            viewer.trust(records.compactMap(\.computer))
         }
         account.called = { [host] stream in Task { await host.welcome(stream, from: "relay") } }
         host.hostingChanged = { [weak account] on in account?.setHosting(on) }

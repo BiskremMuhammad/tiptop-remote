@@ -22,7 +22,9 @@ public struct WallpaperSettings: @unchecked Sendable {
 /// See "When a device asks" in PROTOCOL.md. When each one is due is up to `WallpaperStore`.
 @MainActor public final class WallpaperRounds {
     public let settings: WallpaperSettings
-    private let store: WallpaperStore, hosts: PeerStore, visitor: WallpaperVisitor
+    /// Whoever opens a computer passes it to `ViewerAuthenticator`.
+    public let store: WallpaperStore
+    private let hosts: PeerStore, visitor: WallpaperVisitor
     private let reach: @MainActor (String) async throws -> any ByteStream
     private let changed: @MainActor () -> Void
     private let pause: Duration

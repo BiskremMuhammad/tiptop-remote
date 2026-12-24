@@ -101,7 +101,7 @@ struct RustAccountTests {
 
         try await until("the Mac sees that the PC is on") { mac.account.devices.contains { $0.name == "Office" && $0.isOnline && $0.isHosting } }
         let key = try #require(mac.hosts.all.first).key, stream = try await mac.account.relay(to: Peer.id(of: key))
-        let viewer = ViewerAuthenticator(key: mac.viewerKey, deviceKey: mac.deviceKey, name: "Studio", hosts: mac.hosts, pin: try temporaryPINs(), timeout: .seconds(30), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        let viewer = ViewerAuthenticator(key: mac.viewerKey, deviceKey: mac.deviceKey, name: "Studio", hosts: mac.hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(30), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         let (channel, peer) = try await viewer.authenticate(stream, expected: key)
         #expect(peer.name == "Office")
         let message = try await channel.receive()

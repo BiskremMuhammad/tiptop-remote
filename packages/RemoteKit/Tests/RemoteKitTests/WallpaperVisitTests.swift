@@ -114,7 +114,7 @@ import Testing
     @Test(arguments: [MessageType.wallpaper, .wallpaperData, .wallpaperAck, .wallpaperRequest]) func theViewerTakesNoWallpaperWhileOpening(_ type: MessageType) async throws {
         let hosts = try temporaryStore(), (near, far) = try await connectedPair()
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
-        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
         async let opened = viewer.authenticate(near, expected: hostKey.publicKey)
         let channel = try await SecureChannel.accept(over: far)
         try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true))
@@ -518,7 +518,7 @@ import Testing
     func open(_ devices: PeerStore, _ host: HostAuthenticator) async throws -> (viewer: SecureChannel, host: SecureChannel) {
         let hosts = try temporaryStore(), (near, far) = try await connectedPair()
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
-        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         async let h = host.authenticate(far)
         async let v = viewer.authenticate(near, expected: hostKey.publicKey)
         return try await (v.0, h.0)

@@ -37,7 +37,7 @@ final class HostService {
     @ObservationIgnored private var session: HostSession?
     @ObservationIgnored private var viewerKey: Data?
     @ObservationIgnored private var strangers = Strangers()
-    /// Devices that fetch this Mac's wallpaper without opening it. They get no answer until `show` was called once.
+    /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
     @ObservationIgnored let visits = WallpaperVisits()
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
@@ -45,6 +45,8 @@ final class HostService {
     init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, port: NWEndpoint.Port = LocalService.port) {
         self.key = key; self.name = name; store = devices; self.pin = pin; self.hosting = hosting; self.port = port
         self.devices = devices.all
+        // Here comes this Mac's own picture. Until then they hear at once that there is none.
+        visits.show(nil)
     }
 
     func startIfEnabled() {
