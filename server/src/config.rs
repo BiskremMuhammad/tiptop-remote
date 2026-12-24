@@ -7,6 +7,10 @@ pub struct Config {
     pub hosts: Vec<String>,
     pub database: PathBuf,
     pub providers: Vec<ProviderConfig>,
+    /// Apple's sign-in in a browser, for devices without Apple's own button. Its one audience is our Services ID.
+    pub apple_web: Option<ProviderConfig>,
+    /// SHA-256 fingerprints of the certificates that sign our Android app, so that Android gives it the links meant for it.
+    pub android_fingerprints: Vec<String>,
     /// Lets anyone sign in as anyone. For development, on a private address only.
     pub test_provider: bool,
     /// Fifty times the usual rate limits. Only together with the test provider.
@@ -71,6 +75,8 @@ impl Config {
             hosts,
             database,
             providers: vec![],
+            apple_web: None,
+            android_fingerprints: vec![],
             test_provider: false,
             loose_limits: false,
             new_accounts: true,
@@ -124,13 +130,25 @@ impl Config {
                 config.providers.push(provider(client_ids));
             }
         }
-        if test_provider && (config.behind_proxy || !config.providers.is_empty()) {
+        let services_id = env::var("TIPTOP_APPLE_SERVICES_ID").unwrap_or_default();
+        let services_id = services_id.trim();
+        if services_id.contains(|character: char| character == ',' || character.is_whitespace()) {
+            return Err("TIPTOP_APPLE_SERVICES_ID is one id, such as com.example.app.web.".into());
+        }
+        if !services_id.is_empty() {
+            config.apple_web = Some(ProviderConfig::apple(vec![services_id.into()]));
+        }
+        config.android_fingerprints = (list("TIPTOP_ANDROID_FINGERPRINTS").iter())
+            .map(|text| fingerprint(text))
+            .collect::<Option<_>>()
+            .ok_or("TIPTOP_ANDROID_FINGERPRINTS are SHA-256 fingerprints, such as 14:6D:E9:..., 32 pairs each.")?;
+        if test_provider && (config.behind_proxy || !config.sign_in_providers().is_empty()) {
             return Err(
                 "The test provider lets anyone sign in as anyone. Never run it behind a proxy or together with Google or Apple."
                     .into(),
             );
         }
-        if config.providers.is_empty() && !test_provider {
+        if config.sign_in_providers().is_empty() && !test_provider {
             return Err(
                 "Nobody could sign in. Set TIPTOP_GOOGLE_CLIENT_IDS or TIPTOP_APPLE_CLIENT_IDS."
                     .into(),
@@ -138,10 +156,36 @@ impl Config {
         }
         Ok(config)
     }
+
+    /// Whose tokens `/v1/signin` accepts: also those made in a browser for our Services ID.
+    pub(crate) fn sign_in_providers(&self) -> Vec<ProviderConfig> {
+        let mut providers = self.providers.clone();
+        if let Some(web) = &self.apple_web {
+            match providers.iter_mut().find(|known| known.name == web.name) {
+                Some(apple) => apple.audiences.extend(web.audiences.iter().cloned()),
+                None => providers.push(web.clone()),
+            }
+        }
+        providers
+    }
 }
 
 pub fn database() -> PathBuf {
     env::var_os("TIPTOP_DATABASE").map_or_else(|| "tiptop.db".into(), PathBuf::from)
+}
+
+/// Written the way Android and Google want one: 32 pairs in capitals with colons in between. `keytool` prints that, `apksigner` small letters without colons.
+fn fingerprint(text: &str) -> Option<String> {
+    let text = text.to_ascii_uppercase();
+    let pairs: Vec<&str> = if text.contains(':') {
+        text.split(':').collect()
+    } else {
+        (text.as_bytes().chunks(2))
+            .map(|pair| std::str::from_utf8(pair).ok())
+            .collect::<Option<_>>()?
+    };
+    let is_pair = |pair: &&str| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit());
+    (pairs.len() == 32 && pairs.iter().all(is_pair)).then(|| pairs.join(":"))
 }
 
 fn list(name: &str) -> Vec<String> {
@@ -159,5 +203,33 @@ pub fn is_private(address: IpAddr) -> bool {
     match address.to_canonical() {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fingerprint_has_32_pairs() {
+        let right = ["AB"; 32].join(":");
+        let bare = right.replace(':', "");
+        for same in [&right, &right.to_lowercase(), &bare, &bare.to_lowercase()] {
+            assert_eq!(fingerprint(same).as_ref(), Some(&right), "{same}");
+        }
+        for wrong in [
+            "",
+            "AB",
+            &right[3..],
+            &bare[1..],
+            &bare[2..],
+            &format!("{bare}AB"),
+            &format!("é{}", &bare[2..]),
+            &format!("aé{}", &bare[3..]),
+            &format!("{right}:AB"),
+            &right.replacen("AB", "+A", 1),
+        ] {
+            assert_eq!(fingerprint(wrong), None, "{wrong}");
+        }
     }
 }
