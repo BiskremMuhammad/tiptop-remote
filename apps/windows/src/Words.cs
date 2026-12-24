@@ -50,10 +50,13 @@ static class Words
     };
 
     /// "Seen 3 hours ago"
-    public static string Seen(long milliseconds)
+    public static string Seen(long milliseconds) => "Seen " + Ago(milliseconds);
+
+    /// Since 1970.
+    public static string Ago(long milliseconds)
     {
         var ago = DateTimeOffset.Now - DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
-        static string Count(double number, string unit) => $"Seen {(int)number} {unit}{((int)number == 1 ? "" : "s")} ago";
-        return ago.TotalMinutes < 2 ? "Seen just now" : ago.TotalHours < 1 ? Count(ago.TotalMinutes, "minute") : ago.TotalDays < 1 ? Count(ago.TotalHours, "hour") : Count(ago.TotalDays, "day");
+        static string Count(double number, string unit) => $"{(int)number} {unit}{((int)number == 1 ? "" : "s")} ago";
+        return ago.TotalMinutes < 2 ? "just now" : ago.TotalHours < 1 ? Count(ago.TotalMinutes, "minute") : ago.TotalDays < 1 ? Count(ago.TotalHours, "hour") : Count(ago.TotalDays, "day");
     }
 }

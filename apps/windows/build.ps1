@@ -10,7 +10,8 @@ Set-Location $root
 
 # The engine, and C# that calls it. The generated file is never committed.
 $features = if ($Demo) { 'uniffi,demo' } else { 'uniffi' }
-cargo build --locked --release --package tiptop-engine --lib --target $target --features $features
+# A new PC doesn't have Microsoft's C++ runtime, so it goes inside.
+cargo build --locked --release --package tiptop-engine --lib --target $target --features $features --config "target.$target.rustflags=['-Ctarget-feature=+crt-static']"
 $built = "$(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' })\$target\release"
 $tools = "$root\target\tools"
 # This one goes with the uniffi version in packages\engine\Cargo.toml.

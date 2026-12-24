@@ -25,7 +25,7 @@ sealed partial class MainWindow : Window
     UIElement? drag;
     AppModel? model;
     Home? home;
-    bool isSigningIn, isRecovering;
+    bool isSigningIn, isRecovering, codeCanWait;
     (string Title, string Note, string Yes, Action Act)? question;
 
     public MainWindow()
@@ -124,8 +124,8 @@ sealed partial class MainWindow : Window
             cards.Show(check, () => Pairing($"Does {check.Host} show this code?", "", check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
-        else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering) is { } key)
-            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }), from: 0);
+        else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
+            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0);
         else cards.Show(null, () => null);
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
     }

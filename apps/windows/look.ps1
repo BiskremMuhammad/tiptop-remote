@@ -26,11 +26,12 @@ See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Dark wait:700 shot:settings-switched'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
-foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery') {
+foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
     $first = if ($scene -eq 'signin') { 'shot:account-outside press:Settings wait:600 press:Sign_in wait:900' } else { 'wait:300' }
     See "account-$scene" @('--look', 'light', '--account', $scene) "$first shot:account-$scene"
 }
 See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
+See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Sign_out wait:900 shot:account-signout'
 
 Get-Content $log -Encoding utf8

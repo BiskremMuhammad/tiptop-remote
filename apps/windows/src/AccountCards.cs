@@ -10,11 +10,11 @@ namespace Tiptop;
 /// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
 static class AccountCards
 {
-    enum Kind { SignIn, Waiting, Code, Recover, RecoveryCode, Request }
+    enum Kind { SignIn, Waiting, Code, Recover, RecoveryCode, Unsaved, Request }
     /// What the card shows. The same key keeps the card, with what was typed in it.
     sealed record Shown(Kind Kind, string Text, string? Problem, string? Code);
 
-    public static object? Key(AccountModel account, bool isSigningIn, bool isRecovering)
+    public static object? Key(AccountModel account, bool isSigningIn, bool isRecovering, bool codeCanWait)
     {
         var (state, problem) = (account.State, Words.For(account.State.Problem));
         if (state.RecoveryCode is { } groups) return new Shown(Kind.RecoveryCode, string.Join('-', groups), null, null);
@@ -22,10 +22,11 @@ static class AccountCards
         if (state.Phase is AccountPhase.Waiting waiting)
             return isRecovering ? new Shown(Kind.Recover, "", problem, null) : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
         if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, state.Phase is AccountPhase.Working ? "working" : "", problem, null);
+        if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
         return null;
     }
 
-    public static UIElement? Make(AccountModel account, object key, Action<bool> recover, Action close)
+    public static UIElement? Make(AccountModel account, object key, Action<bool> recover, Action close, Action later)
     {
         var shown = (Shown)key;
         var problem = Ui.Problem(shown.Problem);
@@ -40,6 +41,9 @@ static class AccountCards
             Kind.Waiting => Waiting(account, "One more step", "Open Tiptop on a device you already use. It will ask if this PC is yours.", problem, () => recover(true)),
             Kind.Recover => Recover(account, problem, () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),
+            // Nobody saved the code that works now, and it can't be shown again.
+            Kind.Unsaved => Ui.Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.", problem,
+                Go("Show my code", account.NewRecoveryCode), Ui.Link("Later", later).On(VirtualKey.Escape)),
             _ => Request(account, shown, problem),
         };
     }
@@ -92,7 +96,8 @@ static class AccountCards
     {
         var groups = code.Split('-');
         var text = Ui.Text($"{string.Join("  ", groups.Take(3))}\n{string.Join("  ", groups.Skip(3))}", 21, null, FontWeights.SemiBold);
-        (text.FontFamily, text.LineHeight, text.IsTextSelectionEnabled) = (new FontFamily("Cascadia Mono, Consolas"), 32, true);
+        // Not selectable: only the button below marks it as secret when it copies.
+        (text.FontFamily, text.LineHeight) = (new FontFamily("Cascadia Mono, Consolas"), 32);
         text.Named("Recovery code " + string.Join(' ', code.Replace("-", "").ToCharArray()));
         Button? copy = null;
         copy = Ui.Link("Copy", () => { if (ClipboardText.Write(code, isSecret: true)) copy!.Content = "Copied"; });
@@ -100,15 +105,17 @@ static class AccountCards
             text.With(new Thickness(0, 6, 0, 10)), Ui.Primary("I saved it", account.CodeSaved), copy);
     }
 
+    /// Can't be pressed again while it works.
+    static Button Go(string text, Func<Task> work)
+    {
+        Button? own = null;
+        return own = Ui.Primary(text, async () => { own!.IsEnabled = false; await work(); own.IsEnabled = true; });
+    }
+
     /// Another device is new, and this one can let it in.
     static Grid Request(AccountModel account, Shown shown, UIElement? problem)
     {
         var parts = shown.Text.Split('\n');
-        Button Go(string text, Func<Task> work)
-        {
-            Button? own = null;
-            return own = Ui.Primary(text, async () => { own!.IsEnabled = false; await work(); own.IsEnabled = true; });
-        }
         if (shown.Code is { } code)
             return Ui.Card($"Does {(parts[2] == "" ? "it" : parts[2])} show this code?", "Approve only if both codes are the same.", problem, Ui.Code(code), Go("Approve", account.Approve), Ui.Link("No, they’re different", account.Decline));
         var kind = parts[1] switch { "ios" => "an iPhone", "android" => "an Android device", "windows" => "a Windows PC", "linux" => "a Linux PC", "mac" => "a Mac", _ => "a device" };

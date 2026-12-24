@@ -39,6 +39,8 @@ static partial class Demo
             "request" => active with { Request = new("1", "android", null, null) },
             "approve" => active with { Request = new("1", "android", "Pixel", "482913") },
             "recovery" => active with { RecoveryCode = ["K7Q2M", "9XTRA", "4HWPD", "ZC81N", "VB36E"] },
+            "unsaved" => active with { IsRecoveryCodeUnsaved = true },
+            "offline" => active with { IsConnected = false, LastChecked = ago(26) },
             "devices" => active,
             _ => outside,
         };

@@ -128,6 +128,9 @@ sealed partial class SettingsView : UserControl
 
     // MARK: Account
 
+    /// A server that goes quiet could be hiding that a device was removed, so this says since when.
+    static string Offline(long? lastChecked) => lastChecked is { } time ? $"Offline. Your devices were last checked {Words.Ago(time)}" : "Offline. Your devices still work on this network";
+
     UIElement AccountRows(AccountModel account)
     {
         var (state, problem) = (account.State, Words.For(account.State.Problem));
@@ -135,7 +138,7 @@ sealed partial class SettingsView : UserControl
         void AskDelete() => window.Confirm("Delete your Tiptop account?", account.IsOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.",
             "Delete account", async () => await account.Delete());
         void AskSignOut() => window.Confirm("Sign out of Tiptop on this PC?", "This PC and your other devices stop finding each other.", "Sign out", async () => await account.SignOut());
-        var rows = Ui.Column(0, Ui.Row(state.Person ?? "Your account", problem ?? (state.IsConnected ? "Signed in" : "Offline. Your devices still work on this network"),
+        var rows = Ui.Column(0, Ui.Row(state.Person ?? "Your account", problem ?? (state.IsConnected ? "Signed in" : Offline(state.LastChecked)),
             Ui.Link("Sign out", account.IsOnlyDevice ? AskDelete : AskSignOut)));
         foreach (var device in state.Devices)
         {
