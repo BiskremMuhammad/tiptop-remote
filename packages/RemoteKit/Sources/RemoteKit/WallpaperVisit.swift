@@ -42,6 +42,9 @@ public final class WallpaperVisits: @unchecked Sendable {
         }
     }
 
+    /// Nil also while it isn't ready.
+    var shown: WallpaperFile? { lock.withLock { file ?? nil } }
+
     /// There was none, and now the owner wants one shown: visits wait for it again. One that is there stays.
     public func prepare() { lock.withLock { if case .some(.none) = file { file = nil } } }
 

@@ -39,13 +39,16 @@ final class HostService {
     @ObservationIgnored private var strangers = Strangers()
     /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
     @ObservationIgnored let visits = WallpaperVisits()
+    @ObservationIgnored private lazy var wallpaper = WallpaperSharing(visits) { WallpaperSharing.ask() }
+    /// "Share my wallpaper", for the owner's own devices only. On until they turn it off, as on Windows.
+    private(set) var sharesWallpaper = UserDefaults.standard.object(forKey: "shareWallpaper") as? Bool ?? true
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
     init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, port: NWEndpoint.Port = LocalService.port) {
         self.key = key; self.name = name; store = devices; self.pin = pin; self.hosting = hosting; self.port = port
         self.devices = devices.all
-        // Here comes this Mac's own picture. Until then they hear at once that there is none.
+        // They hear at once that there is none, until this Mac can be opened and shares its own.
         visits.show(nil)
     }
 
@@ -70,6 +73,12 @@ final class HostService {
             LoginItem.set(true)
             start()
         }
+    }
+
+    func setSharesWallpaper(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "shareWallpaper")
+        sharesWallpaper = on
+        wallpaper.isOn = isOn && on
     }
 
     func settingsChanged() { awake.update(hosting: isOn) }
@@ -111,6 +120,7 @@ final class HostService {
             listener.start(queue: .main)
             self.listener = listener
             isOn = true
+            wallpaper.isOn = sharesWallpaper
             hostingChanged?(true)
             settingsChanged()
         } catch {
@@ -122,6 +132,7 @@ final class HostService {
         listener?.cancel()
         listener = nil
         isOn = false
+        wallpaper.isOn = false
         hostingChanged?(false)
         settingsChanged()
         closePairing()
