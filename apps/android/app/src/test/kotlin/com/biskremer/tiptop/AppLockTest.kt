@@ -245,6 +245,62 @@ class AppLockTest {
         assertTrue("The open one still counts", answered(second, Answer.Yes))
     }
 
+    /** The system's own page is gone, and so is its answer. */
+    private fun AppLock.withoutAnAnswer(): AppLock.Ticket = askByItself()!!.also { getsOwnPage(it); behind(); assertFalse(left()); comeBack() }
+
+    @Test fun `an answer that never comes leads to a button, and that to a new question`() = inFront().run {
+        val old = withoutAnAnswer()
+        time += 2_999
+        assertTrue(shown == Page.Asking && ask() == null && !usePin())
+        time += 1
+        assertTrue(isLocked && shown == Page.Choices && askByItself() == null)
+        val new = ask()!!
+        assertEquals(Page.Asking, shown)
+        assertTrue("A late yes opens nothing", !answered(old, Answer.Yes) && isLocked && !getsOwnPage(old))
+        assertTrue(answered(new, Answer.Yes))
+    }
+
+    @Test fun `a late yes to a dropped question doesn't wait for the app either`() = inFront().run {
+        val old = withoutAnAnswer()
+        time += 3_000
+        val new = ask()!!
+        getsOwnPage(new)
+        behind()
+        assertFalse(left())
+        assertFalse(answered(old, Answer.Yes))
+        visible()
+        assertTrue(!toFront() && isLocked)
+    }
+
+    @Test fun `after a late answer to the PIN page's question it stays with the PIN`() = inFront().run {
+        val old = withoutAnAnswer()
+        time += 3_000
+        assertTrue(usePin())
+        assertTrue(!answered(old, Answer.Yes) && isLocked && shown == Page.Pin(PinQuestion.First))
+    }
+
+    @Test fun `the button stays after a look at the recent apps`() = inFront().run {
+        withoutAnAnswer()
+        time += 3_000
+        behind(); toFront()
+        assertTrue(shown == Page.Choices && ask() != null)
+    }
+
+    @Test fun `leaving with an overdue question is a new lock, which asks by itself`() = inFront().run {
+        val old = withoutAnAnswer()
+        time += 3_000
+        leave(); comeBack()
+        assertTrue(askByItself() != null && !answered(old, Answer.Yes))
+    }
+
+    @Test fun `there is no button behind a prompt that is simply answered slowly`() = inFront().run {
+        val ticket = askByItself()!!
+        getsOwnPage(ticket)
+        time += 60_000
+        assertTrue(shown == Page.Asking && ask() == null)
+        assertTrue(answered(ticket, Answer.Yes))
+    }
+
     @Test fun `only the open question gets a page, and only for itself`() = inFront().run {
         val first = askByItself()!!
         getsOwnPage(first)

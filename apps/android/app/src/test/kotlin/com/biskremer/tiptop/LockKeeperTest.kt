@@ -8,6 +8,7 @@ import com.biskremer.tiptop.security.AppLock.Page
 import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.LockKeeper
 import com.biskremer.tiptop.security.OwnQuestions
+import com.biskremer.tiptop.security.PasscodePage
 import com.biskremer.tiptop.security.PhonePin
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -130,6 +131,50 @@ class LockKeeperTest {
         time += 3_001
         comeBack()
         assertTrue(phone.questions.size == 2 && keeper.isLocked && done == 0)
+    }
+
+    @Test fun `an answer that never comes is dropped by a tap`() {
+        phone.takesPage = true
+        start()
+        leave(); comeBack()
+        keeper.unlock()
+        assertTrue(phone.questions.size == 1 && look.page == Page.Asking)
+        time += 3_000
+        keeper.update()
+        assertEquals(Page.Choices, look.page)
+        keeper.unlock()
+        assertTrue(phone.questions.size == 2 && look.page == Page.Asking)
+        phone.questions[0].complete(Answer.Yes)
+        assertTrue(keeper.isLocked && look.page == Page.Asking)
+        phone.answer(Answer.Yes)
+        assertFalse(keeper.isLocked)
+    }
+
+    @Test fun `the system's page answers only the question it was opened for`() {
+        val page = PasscodePage()
+        val names = mutableListOf<String>()
+        val answers = mutableListOf<Boolean>()
+        val old = scope.launch { answers += page.ask(names::add) }
+        old.cancel()
+        assertNull(page.name)
+        scope.launch { answers += page.ask(names::add) }
+        page.answered(names[0], true)
+        assertTrue(answers.isEmpty() && page.name == names[1])
+        page.answered(names[1], false)
+        assertTrue(answers == listOf(false) && page.name == null)
+    }
+
+    @Test fun `an old question that ends late leaves the new one alone`() {
+        val page = PasscodePage()
+        val names = mutableListOf<String>()
+        var isRight = false
+        val old = scope.launch { page.ask(names::add) }
+        scope.launch { isRight = page.ask(names::add) }
+        old.cancel()
+        page.answered(names[0], true)
+        assertTrue(!isRight && page.name == names[1])
+        page.answered(names[1], true)
+        assertTrue(isRight)
     }
 
     @Test fun `five wrong PINs, then the owner, then the PIN again`() {

@@ -56,7 +56,8 @@ class MainActivity : ComponentActivity() {
     private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); if (it) toSave?.let { what -> app.model?.viewer?.session?.files?.save(what) }; toSave = null }
     /** What the button said when it was tapped. */
     private var toSave: SharedFiles.Copied? = null
-    private val askForPasscode = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { app.asker.passcodeAnswered(it.resultCode == RESULT_OK) }
+    /** Each question has a launcher of its own, so that no answer reaches another question. */
+    private fun passcodeLauncher(name: String) = activityResultRegistry.register("passcode $name", ActivityResultContracts.StartActivityForResult()) { app.asker.passcode.answered(name, it.resultCode == RESULT_OK) }
     private var permission: OwnQuestions.Ticket? = null
     private lateinit var lock: LockWindow
     private val cover = { look: LockKeeper.Look -> lock.show(look, isProtected()); protect() }
@@ -67,7 +68,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.asker.attach(this)
-        app.asker.openPasscodePage = askForPasscode::launch
+        app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
+        // Asked by the page before this one, which Android has replaced meanwhile.
+        app.asker.passcode.name?.let(::passcodeLauncher)
         if (app.model == null) Demo.prepare(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
         // Nothing of the app exists before the lock lies over it.

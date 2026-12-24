@@ -49,6 +49,8 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
         val isUnlocked = lock.toFront()
         update()
         if (isUnlocked) scope.launch { ownerWasHere() }
+        // For an answer that never comes. A little more, because the two clocks don't tick together.
+        if (isLocked) scope.launch { delay(AppLock.PATIENCE + 100); update() }
     }
     fun visible() { lock.visible(); update() }
     fun behind() { lock.behind(); update() }
@@ -62,8 +64,9 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     /** For everything that must not happen behind the lock. */
     suspend fun untilUnlocked() { isOpen.first { it } }
 
-    fun unlock() { lock.ask()?.let(::ask); update() }
-    fun usePin() { if (canUsePin) lock.usePin(); update() }
+    // If an old question is still open, nobody waits for its answer any more.
+    fun unlock() { lock.ask()?.let { asking?.cancel(); ask(it) }; update() }
+    fun usePin() { if (canUsePin && lock.usePin()) asking?.cancel(); update() }
     fun typed(pin: String) {
         val store = phone.pin ?: return
         val ticket = lock.checkPin() ?: return
