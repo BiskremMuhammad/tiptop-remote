@@ -5,9 +5,10 @@ services:
     container_name: tiptop-server
     image: ${IMAGE:?}
     restart: unless-stopped
+    user: "65532:65532" # Also what the files in the volume belong to.
     env_file: server.env
     ports: ["127.0.0.1:8790:8080"]
-    volumes: ["data:/data", "./backups:/backups"]
+    volumes: ["data:/data"]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

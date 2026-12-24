@@ -17,6 +17,8 @@ impl Fail {
     /// A challenge that is expired, used, or from before a restart. Never 401, which would sign the device out.
     pub const NONCE: Fail = Fail(StatusCode::BAD_REQUEST, "nonce");
     pub const MALFORMED: Fail = Fail(StatusCode::BAD_REQUEST, "malformed");
+    /// The person is who they say, but has no account here, and this server takes no new ones.
+    pub const NO_NEW_ACCOUNTS: Fail = Fail(StatusCode::FORBIDDEN, "noNewAccounts");
     pub const NOT_ON_LIST: Fail = Fail(StatusCode::FORBIDDEN, "notOnList");
     pub const STALE: Fail = Fail(StatusCode::CONFLICT, "stale");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");

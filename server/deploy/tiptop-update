@@ -1,12 +1,13 @@
 #!/bin/bash
 # Fetches the newest server and switches to it. If that one doesn't work, goes back to the last one that did.
 # The machine asks for updates by itself, so nobody outside needs a way in. Runs from tiptop-update.timer.
+# It only takes what tiptop-verify accepts. Whenever it can't be sure, the version that runs stays, and this fails for all to see.
 set -euo pipefail
-cd /opt/tiptop
+cd "$(dirname "$0")"
 exec 9> .lock && flock -n 9 || exit 0
 # Its own Docker settings: a sign-in some other project keeps on this machine is never used for this.
-export DOCKER_CONFIG=/opt/tiptop/docker
-newest=${1:-ghcr.io/biskremmuhammad/tiptop-server:main} # Or an image that is already here, to install one by hand.
+export DOCKER_CONFIG=$PWD/docker
+images=ghcr.io/biskremmuhammad/tiptop-server
 
 start() { IMAGE=$1 docker compose up -d --quiet-pull --pull never; }
 works() {
@@ -17,28 +18,68 @@ works() {
     return 1
 }
 
-[ $# -gt 0 ] || docker pull -q "$newest" > /dev/null
+if [ -e restoring ]; then
+    echo "tiptop-restore was cut off while it put $(cat restoring) in place. Run it again first. Until then nothing is started here."
+    exit 1
+fi
+if [ $# -gt 0 ]; then
+    newest=$1 main='' # An image that is already here, to install one by hand.
+else
+    # Only a look, so that nothing more happens while main stays the same. What is installed is decided below.
+    main=$(docker manifest inspect "$images:main" | sha256sum)
+    [ "$main" != "$(cat seen 2> /dev/null || true)" ] || exit 0
+    made=$(./tiptop-verify "$images:main") || { echo "Can't prove that $images:main is ours. The version that runs stays."; exit 1; }
+    read -r digest run <<< "$made"
+    # Counted by run and not by age, so that going back on purpose works: that is a new run too.
+    last=$(cat run 2> /dev/null || true)
+    [ "$run" -ge "${last:-0}" ] || { echo "$images:main is from run $run, older than what was installed from run $last. The version that runs stays."; exit 1; }
+    newest=$images@$digest
+    docker pull -q "$newest" > /dev/null
+fi
+settled() { [ -z "$main" ] || echo "$main" > seen; } # Not looked at again until main changes.
+installed() { settled; [ -z "$main" ] || echo "$run" > run; }
+
 new=$(docker image inspect -f '{{.Id}}' "$newest")
 now=$(docker inspect -f '{{.Image}}' tiptop-server 2> /dev/null || true)
-[ "$new" != "$now" ] || exit 0
-if [ "$new" = "$(cat refused 2> /dev/null || true)" ]; then exit 0; fi
+if [ "$new" = "$now" ]; then echo "$newest already runs."; installed; exit 0; fi
+if [ "$new" = "$(cat refused 2> /dev/null || true)" ]; then
+    echo "$newest was tried before and didn't work. The version that runs stays. To try it again, delete $PWD/refused first."
+    settled
+    exit 0
+fi
 
 if [ -n "$now" ]; then
-    docker tag "$now" tiptop-server:previous
-    /opt/tiptop/tiptop-backup before-update
+    docker tag "$now" tiptop-server:fallback # So that nobody who cleans up images here takes it away meanwhile.
+    # The new version may be the cure for whatever is wrong here, so no trouble with a copy may keep it away. Then the files are kept as they are.
+    if ! ./tiptop-backup before-update; then
+        echo "No checked copy could be made. Keeping the files as they are instead."
+        docker stop tiptop-server > /dev/null
+        rm -rf backups/before-update-as-is
+        if ! { data=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data) && timeout 600 cp -a "$data" backups/before-update-as-is; }; then
+            rm -rf backups/before-update-as-is
+            docker start tiptop-server > /dev/null
+            echo "That didn't work either. The version that runs stays."
+            exit 1
+        fi
+        touch backups/before-update-as-is # It counts from today when old copies are deleted.
+    fi
 fi
 docker tag "$new" tiptop-server:current
 if start tiptop-server:current && works; then
     echo "Now running $new"
+    # Only now, so that it always is the one before the one that works.
+    [ -z "$now" ] || docker tag "$now" tiptop-server:previous
+    installed
     docker image prune -f --filter label=org.opencontainers.image.title=tiptop-server > /dev/null
     exit 0
 fi
 docker logs --tail 50 tiptop-server || true
 echo "$new" > refused
+settled
 [ -n "$now" ] || { echo "The first version doesn't work."; exit 1; }
 echo "$new doesn't work. Going back to $now"
 docker tag "$now" tiptop-server:current
 # Recreated even if Compose thinks nothing changed. The database stays: apps may have written to it since.
 IMAGE=tiptop-server:current docker compose up -d --force-recreate --pull never
-works || echo "The old one doesn't work either. The copy from before is backups/before-update.db"
+works || echo "The old one doesn't work either. If the new one changed the database: tiptop-restore before-update. See \"When an update changed the database\" in README.md."
 exit 1

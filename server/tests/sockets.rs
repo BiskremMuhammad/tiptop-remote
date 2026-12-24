@@ -217,6 +217,142 @@ async fn the_relay_keeps_to_its_speed_and_its_day() {
     assert_eq!(phone.socket(&server, &to).await.err(), Some(429));
 }
 
+/// The share belongs to the person, whichever account they have by now.
+#[tokio::test]
+async fn a_new_account_brings_no_new_share_of_the_relay() {
+    let server = Server::start_with(|config| config.relay_per_account = 100_000).await;
+    let (phone, pc, mut pc_live) = pair(&server).await;
+    let (mut viewer, mut host) = relay(&server, &phone, &pc, &mut pc_live).await;
+    for _ in 0..2 {
+        viewer.send(Message::binary(vec![7; 50_000])).await;
+        host.next().await;
+    }
+    phone.delete_account(&server).await;
+    let (phone, pc, _pc_live) = pair(&server).await;
+    let to = format!("relay?to={}", pc.id());
+    assert_eq!(phone.socket(&server, &to).await.err(), Some(429));
+
+    let (mut other, mut other_pc) = (
+        App::new("Phone", Platform::Android),
+        App::new("PC", Platform::Windows),
+    );
+    other.start(&server, "kim").await;
+    other.add(&server, &mut other_pc, "kim").await;
+    let mut live = other_pc.host(&server).await;
+    relay(&server, &other, &other_pc, &mut live).await;
+}
+
+/// They cost the server as much work as larger ones.
+#[tokio::test]
+async fn pings_and_empty_messages_count_and_wait_their_turn() {
+    for message in [Message::Ping(Bytes::new()), Message::binary("")] {
+        let server = Server::start_with(|config| {
+            config.relay_speed = 64_000;
+            config.relay_per_account = 64 * 2500;
+        })
+        .await;
+        let (phone, pc, mut pc_live) = pair(&server).await;
+        let (viewer, mut host) = relay(&server, &phone, &pc, &mut pc_live).await;
+        let start = Instant::now();
+        let (mut to_host, _from_host) = viewer.0.split();
+        let send = tokio::spawn(async move {
+            for _ in 0..2600 {
+                if to_host.send(message.clone()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let ended = timeout(Duration::from_secs(4), host.closed()).await;
+        send.abort();
+        assert_eq!(ended.map(|(_, code)| code), Ok(1013));
+        // A thousand a second, after two seconds' worth at once.
+        let took = start.elapsed();
+        assert!(took > Duration::from_millis(400), "{took:?}");
+        let to = format!("relay?to={}", pc.id());
+        assert_eq!(phone.socket(&server, &to).await.err(), Some(429));
+    }
+}
+
+#[tokio::test]
+async fn the_relays_of_an_account_share_one_speed() {
+    let server = Server::start_with(|config| config.relay_speed = 100_000).await;
+    let (phone, pc, mut pc_live) = pair(&server).await;
+    let mut relays = vec![];
+    for _ in 0..4 {
+        relays.push(relay(&server, &phone, &pc, &mut pc_live).await);
+    }
+    let part = || Message::binary(vec![7; 50_000]);
+    let start = Instant::now();
+    for _ in 0..3 {
+        for (viewer, host) in &mut relays {
+            viewer.send(part()).await;
+            assert!(host.next().await == Some(part()));
+        }
+    }
+    // Two seconds' worth goes through at once, and one more message in each. Then they wait for each other.
+    let took = start.elapsed();
+    assert!(took > Duration::from_millis(1000), "{took:?}");
+    // The way back has its own.
+    let start = Instant::now();
+    for (viewer, host) in &mut relays {
+        host.send(part()).await;
+        assert!(viewer.next().await == Some(part()));
+    }
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(500), "{took:?}");
+}
+
+/// Whoever lost the network a few times has old relays that nobody noticed are dead.
+#[tokio::test]
+async fn the_server_has_a_limit_of_relays_for_everyone_together() {
+    let server = Server::start_with(|config| {
+        assert_eq!(config.relays, 300);
+        config.relays = 2;
+    })
+    .await;
+    let (phone, pc, mut pc_live) = pair(&server).await;
+    let (viewer, host) = relay(&server, &phone, &pc, &mut pc_live).await;
+    let _second = relay(&server, &phone, &pc, &mut pc_live).await;
+    let to = format!("relay?to={}", pc.id());
+    assert_eq!(phone.socket(&server, &to).await.err(), Some(503));
+    drop((viewer, host));
+    // One that ended makes room, a moment later.
+    timeout(Duration::from_secs(5), async {
+        while phone.socket(&server, &to).await.is_err() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_account_has_four_relays_and_opening_the_same_computer_again_ends_the_oldest() {
+    let server = Server::start().await;
+    let (mut phone, pc, mut pc_live) = pair(&server).await;
+    let mut laptop = App::new("Laptop", Platform::Mac);
+    phone.add(&server, &mut laptop, "sam").await;
+    let mut laptop_live = laptop.host(&server).await;
+    let mut other = relay(&server, &phone, &laptop, &mut laptop_live).await;
+    let mut relays = vec![];
+    for _ in 0..3 {
+        relays.push(relay(&server, &phone, &pc, &mut pc_live).await);
+    }
+    let mut newest = relay(&server, &phone, &pc, &mut pc_live).await;
+    assert_eq!(relays[0].0.closed().await.1, 1000);
+    assert_eq!(relays[0].1.closed().await.1, 1000);
+    for (viewer, host) in [&mut newest, &mut other]
+        .into_iter()
+        .chain(&mut relays[1..])
+    {
+        viewer.send(Message::binary("still here")).await;
+        assert_eq!(host.next().await, Some(Message::binary("still here")));
+    }
+    // Another device's relays don't make room.
+    let to = format!("relay?to={}", laptop.id());
+    assert_eq!(pc.socket(&server, &to).await.err(), Some(404));
+}
+
 #[tokio::test]
 async fn health_says_which_build_runs() {
     let server = Server::start_with(|config| config.build = "abc".into()).await;

@@ -96,8 +96,11 @@ trial: profile
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
 # The copy for people: signed with the Developer ID and scanned by Apple, so it opens without a warning. Needs SERVER, Xcode signed in to the team, and its Developer ID profile in Signing.local.xcconfig.
+# Only from main exactly as it is at GitHub, so that everyone can see what they got. Its zip has a name of its own, because the one of "make package" isn't scanned.
 RELEASE := $(CACHE)/mac-release
 release: profile
+	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
+	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test "$(call signing,TIPTOP_IDENTITY)" = "Developer ID Application" || { echo "A release needs TIPTOP_IDENTITY = Developer ID Application, and a profile of that kind. See apps/mac/Config/Signing.example.xcconfig."; exit 1; }
 	cd apps/mac && xcodegen generate --quiet
@@ -121,7 +124,7 @@ release: profile
 	$(call check-signature,$(RELEASE)/ready/Tiptop Remote.app)
 	xcrun stapler validate -q "$(RELEASE)/ready/Tiptop Remote.app"
 	spctl --assess --type execute -v "$(RELEASE)/ready/Tiptop Remote.app"
-	rm -f dist/Tiptop-mac.zip && ditto -c -k --keepParent "$(RELEASE)/ready/Tiptop Remote.app" dist/Tiptop-mac.zip
+	rm -f dist/Tiptop-mac-release.zip && ditto -c -k --keepParent "$(RELEASE)/ready/Tiptop Remote.app" dist/Tiptop-mac-release.zip
 
 # The same for your own iPhone or iPad, connected by cable and unlocked: builds it, signed by your team, and installs it.
 phone:

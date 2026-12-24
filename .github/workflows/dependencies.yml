@@ -1,0 +1,28 @@
+name: Dependencies
+on:
+  pull_request: { paths: [Cargo.lock] }
+  schedule: [{ cron: "23 6 * * 1" }]
+  workflow_dispatch:
+permissions: { contents: read }
+# Known problems in what the Rust code uses, from rustsec.org.
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 2 }
+      - run: cargo install --locked cargo-audit@0.23.0
+      - name: All of it, every Monday. When this fails, GitHub emails the owner
+        if: github.event_name != 'pull_request'
+        run: cargo audit
+      # A problem that main has too isn't the pull request's fault.
+      - name: Only what this pull request brings in
+        if: github.event_name == 'pull_request'
+        run: |
+          # "checked" is there even without problems. If there is nothing at all, the check itself didn't work, and grep fails.
+          problems() { (cargo audit --json --file "$1" || true) | jq -r '"checked", (.vulnerabilities.list[] | "\(.package.name): \(.advisory.id) \(.advisory.title)")' | grep .; }
+          git show HEAD^1:Cargo.lock > "$RUNNER_TEMP/main.lock"
+          problems "$RUNNER_TEMP/main.lock" > "$RUNNER_TEMP/main"
+          problems Cargo.lock > "$RUNNER_TEMP/here"
+          if grep -vxFf "$RUNNER_TEMP/main" "$RUNNER_TEMP/here"; then exit 1; fi
