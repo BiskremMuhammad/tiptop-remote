@@ -76,7 +76,7 @@ jobs:
           curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8790/v1/challenge
           sudo /opt/tiptop/tiptop-backup && sudo /opt/tiptop/tiptop-backup
           printf 'FROM tiptop-server:%s\nENV TIPTOP_HOST= TIPTOP_LISTEN=nowhere\n' "$BUILD" | docker build -t broken -
-          ! sudo /opt/tiptop/tiptop-update broken
+          if sudo /opt/tiptop/tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi
           health | grep "$BUILD"
           sudo /opt/tiptop/tiptop-update broken # Not tried again.
           printf 'FROM tiptop-server:%s\nENV TIPTOP_BUILD=newer\n' "$BUILD" | docker build -t newer -
