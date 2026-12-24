@@ -2,8 +2,14 @@ package com.biskremer.tiptop.account
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -33,6 +39,21 @@ object SignIn {
     } catch (_: ActivityNotFoundException) {
         throw AppleInBrowser.NoBrowser("This ${if (activity.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"} has no browser. Try another way.")
     }
+
+    /** Whether Android gives our link to this app. If not, the way back would end in the browser. Before Android 12 nobody can ask. */
+    fun getsLinks(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val state = context.getSystemService(DomainVerificationManager::class.java).getDomainVerificationUserState(context.packageName) ?: return false
+        return getsLinks(state.isLinkHandlingAllowed, state.hostToStateMap[BuildConfig.SERVER.toUri().host])
+    }
+
+    /** `state`: null when Android doesn't know the address at all. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    internal fun getsLinks(isAllowed: Boolean, state: Int?) = isAllowed && (state == DomainVerificationUserState.DOMAIN_STATE_VERIFIED || state == DomainVerificationUserState.DOMAIN_STATE_SELECTED)
+
+    /** Where the person can change that. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    fun openLinkSettings(activity: Activity) = activity.startActivity(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, "package:${activity.packageName}".toUri()))
 
     /** A development server on this device or this network, and a debug build without Google. Never in a copy anyone else gets. */
     val test: Boolean get() = BuildConfig.DEBUG && google == null && isLocalServer(BuildConfig.SERVER)

@@ -1,6 +1,8 @@
 package com.biskremer.tiptop
 
+import android.content.pm.verify.domain.DomainVerificationUserState
 import com.biskremer.tiptop.account.AppleInBrowser
+import com.biskremer.tiptop.account.SignIn
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -110,6 +112,14 @@ class AppleInBrowserTest {
             apple.problemSeen()
             assertEquals(null, apple.problem)
         }
+    }
+
+    @Test fun `the browser only opens when Android gives the link back to us`() {
+        assertTrue(SignIn.getsLinks(true, DomainVerificationUserState.DOMAIN_STATE_VERIFIED))
+        assertTrue("Chosen by hand", SignIn.getsLinks(true, DomainVerificationUserState.DOMAIN_STATE_SELECTED))
+        assertFalse(SignIn.getsLinks(true, DomainVerificationUserState.DOMAIN_STATE_NONE))
+        assertFalse("Turned off in Android's settings", SignIn.getsLinks(false, DomainVerificationUserState.DOMAIN_STATE_VERIFIED))
+        assertFalse(SignIn.getsLinks(true, null))
     }
 
     @Test fun `without a browser, or for another kind of address, nothing waits`() {

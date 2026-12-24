@@ -1,5 +1,6 @@
 package com.biskremer.tiptop.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
@@ -107,12 +108,18 @@ private fun SignInCard(account: Account, close: () -> Unit) {
 private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> Unit) = Card("Sign in", "Use the same account on all your devices. They find each other by themselves.") {
     BackHandler(onBack = close)
     val activity = LocalActivity.current
-    fun signIn(provider: Account.Provider) { SignIn.apple?.problemSeen(); scope.launch { account.signIn(provider) } }
-    Problem(SignIn.apple?.problem ?: account.problem)
+    var linksAreOff by remember { mutableStateOf(false) }
+    fun signIn(provider: Account.Provider) { linksAreOff = false; SignIn.apple?.problemSeen(); scope.launch { account.signIn(provider) } }
+    Problem(if (linksAreOff) "First let Tiptop open its supported links." else SignIn.apple?.problem ?: account.problem)
+    if (linksAreOff && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LinkButton("Open settings") { SignIn.openLinkSettings(activity) }
     if (account.phase == Phase.Working) Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
-        SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) { apple.problemSeen(); scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } } } }
+        SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) {
+            apple.problemSeen()
+            linksAreOff = !SignIn.getsLinks(activity)
+            if (!linksAreOff) scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } }
+        } }
         SignIn.google?.let { client -> if (activity != null) GoogleButton(wide) { signIn(SignIn.google(activity, client)) } }
         if (SignIn.test) MainButton("Continue with a test account", wide) { signIn(SignIn.test("test@example.com")) }
     }
