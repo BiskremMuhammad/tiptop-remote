@@ -65,11 +65,12 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     /// Only after the owner said so with their biometric. The refused lists start empty.
     public func startOver() throws {
         let names = refused
-        for name in names { try remove(name) }
-        // Without the account nobody would tell this Mac that one of its devices was removed.
-        if names.contains(ListName.account) {
-            for name in [ListName.devices, ListName.hosts] { try PeerStore(name, in: self).matchAccount([]) }
-        }
+        for name in names where name != ListName.account { try remove(name) }
+        guard names.contains(ListName.account) else { return }
+        // Without the account nobody would tell this Mac that one of its devices was removed, so they go too. The account itself is
+        // last: cut off before that, it is still refused at the next start, and all of this happens again.
+        for name in [ListName.devices, ListName.hosts] { try PeerStore(name, in: self).matchAccount([]) }
+        try remove(ListName.account)
     }
 
     public func read(_ name: String) throws -> Data? { try lock.withLock { try find(name).data } }

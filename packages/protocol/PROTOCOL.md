@@ -74,8 +74,19 @@ The fallback when the biometric prompt is dismissed or can't be used. Six digits
 
 **Known limit:** other software running as the same user on a trusted computer can read what this app stores, use the device key, and guess the six digits from the record. That is slow, but possible, and it must be closed before release. Phones keep apps apart by themselves. On computers:
 
-- **Mac:** the keys are in the data-protection keychain, under the app's own access group. Older versions kept them in files; the first start after the update moves them. This is built, but not yet proven with a signed copy on a real Mac (`make test-keychain`), so the limit stands until then. Even after that, a copy of the old files, made before the update or in a backup, keeps working on that Mac. And the list of trusted devices is still a plain file: other software can put itself on it, and is then sent the PIN record like any device of the owner.
+- **Mac:** the keys are in the data-protection keychain, under the app's own access group. Older versions kept them in files; the first start after the update moves them. A signed test program with keys of its own does this correctly in the real keychain (`make test-keychain`); the app itself has not yet done it with real keys, so the limit stands until then. Even after that, a copy of the old files, made before the update or in a backup, keeps working on that Mac.
 - **Windows:** not closed.
+
+**The lists on a Mac.** The devices, the computers, the account and the PIN stay files, but one keychain item holds a fingerprint of each: SHA-256 over `tiptop list v1|`, the file's name, `|` and its contents. A file that doesn't fit is refused, whether it was changed, made up, swapped, older or is missing. Then the app doesn't start: nobody can open the Mac, and only its owner, with their biometric or password, can set the refused lists up again. They start empty, and when the account was one of them, the devices it brought go too.
+
+A change is written to a second file first, and counts from the moment the keychain item is replaced. Cut off before that, the old list counts; after it, the new one. If a removal can't be written to the disk, the fingerprint changes all the same, so the old list is refused rather than used.
+
+What this doesn't do:
+
+- The first start after the update believes the files it finds, once. What other software changed before that start stays, and nothing shows it. Look through the list of devices after updating.
+- Other software can still damage or delete the files. That opens nothing, but the owner has to set the lists up again.
+- If the keychain takes nothing at all, not even the keys, the app works on with plain files as before the update, and says so in its settings.
+- If the power fails just after a change, macOS may lose the keychain's part of it. Then the list from before the change counts again. This is untested.
 
 Adding a device, turning on hosting, and setting the PIN each need the owner's biometric or system password on that computer.
 

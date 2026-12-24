@@ -8,7 +8,7 @@ import Testing
 /// `swift test` may not use the real keychain, so this one stands in for it and can refuse at every step.
 final class PretendKeychain: Keychain {
     var items: [String: Data] = [:]
-    var refusesToRead = false, refusesToAdd = false, refusesToReplace = false, forgets = false, damages = false
+    var refusesToRead = false, refusesToAdd = false, refusesToReplace = false, replacesLeft = Int.max, forgets = false, damages = false
     /// Another copy of the app puts this in just before our own add.
     var faster: Data?
 
@@ -25,7 +25,8 @@ final class PretendKeychain: Keychain {
     }
     func remove(_ name: String) throws { items[name] = nil }
     func replace(_ name: String, _ data: Data) throws {
-        if refusesToReplace || items[name] == nil { throw IdentityError.keychain(errSecItemNotFound) }
+        if refusesToReplace || replacesLeft == 0 || items[name] == nil { throw IdentityError.keychain(errSecItemNotFound) }
+        replacesLeft -= 1
         items[name] = data
     }
 }

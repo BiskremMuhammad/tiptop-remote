@@ -237,7 +237,14 @@ import Testing
         try FileManager.default.removeItem(at: file(ListName.account))
         let next = try start()
         #expect(next.refused == [ListName.account])
-        try next.startOver()
+        // Cut off at any step, the account is still refused, so nobody stays trusted without it.
+        for steps in 0...1 {
+            keychain.replacesLeft = steps
+            #expect(throws: (any Error).self) { try start().startOver() }
+            keychain.replacesLeft = .max
+            #expect(try start().refused == [ListName.account])
+        }
+        try start().startOver()
         #expect(try start().refused.isEmpty && start().read(ListName.account) == nil)
         #expect(try names(start()) == ["Phone", "Laptop"])
     }

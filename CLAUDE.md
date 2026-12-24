@@ -20,7 +20,7 @@ make ios       # check that the iPhone and iPad app builds, unsigned
 make android   # build the Android app; apps/android/README.md says what it needs. Windows is built on GitHub, see apps/windows/README.md
 cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
-make test-keychain   # move keys of its own into the real keychain, signed like the app. Run it before a changed key storage or signature meets real keys
+make test-keychain   # move keys and lists of its own into the real keychain, signed like the app. Run it before a changed key storage or signature meets real keys
 make package   # dist/Tiptop-mac.zip, to copy to another Mac. Not scanned by Apple
 make release   # the same zip for people: Developer ID, scanned by Apple, opens without a warning
 make version   # stamp today's date as the version; read VERSIONING.md before any release
@@ -67,6 +67,7 @@ Keep these true:
 - `HostAuthenticator.authenticate` is the only way to a `HostSession`.
 - `EnclaveKey.sign` makes a new `LAContext` every time. Reusing one would skip the prompt.
 - The real Mac app keeps its keys in the keychain (`KeychainStorage`) and never writes one to a file. A key that was there and is gone is an error, never a reason to make a new one: the owner's other devices would no longer know this Mac.
+- What decides who is trusted is read and written through `Lists`, never as a file directly. On the Mac a list that doesn't fit its fingerprint in the keychain is refused; it never turns into an empty one without the owner. A new list goes into `ListName.all`.
 - The biometric prompt always comes first. The PIN is asked every time, needs the trusted device's key too, and turns off after 5 wrong tries.
 - A PIN record is only sent or accepted next to a biometric signature.
 - Every signature has its own purpose label (`Proof`) and covers the transcript.
