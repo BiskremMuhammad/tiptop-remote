@@ -4,7 +4,8 @@ use common::*;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::{
-    process::Command,
+    io::Read,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 use tiptop_account::*;
@@ -789,42 +790,97 @@ async fn the_test_provider_never_runs_in_public() {
     );
 
     // The program itself, as it is started for real.
-    let run = |arguments: &[&str], listen: &str| {
-        let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
-        program
-            .args(arguments)
-            .env_clear()
-            .env("TIPTOP_HOST", HOST)
-            .env("TIPTOP_LISTEN", listen);
-        let output = program
-            .env("TIPTOP_DATABASE", new_database())
-            .output()
-            .unwrap();
-        (
-            output.status.success(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
-    };
-    let (started, error) = run(&["--test-provider"], "0.0.0.0:0");
-    assert!(!started && error.contains("private address"), "{error}");
-    let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
-    program.arg("--test-provider").env_clear();
-    program.envs([("TIPTOP_HOST", HOST), ("TIPTOP_LISTEN", "127.0.0.1:0")]);
-    for (name, value) in [
-        ("TIPTOP_BEHIND_PROXY", "1"),
-        ("TIPTOP_APPLE_CLIENT_IDS", "app"),
+    let test = ["--test-provider"].as_slice();
+    let (near, apple) = ("127.0.0.1:0", "Never run it");
+    for (arguments, listen, setting, reason) in [
+        (test, "0.0.0.0:0", None, "private address"),
+        (test, near, Some(("TIPTOP_BEHIND_PROXY", "1")), apple),
+        (test, near, Some(("TIPTOP_APPLE_CLIENT_IDS", "app")), apple),
+        (test, near, Some(("TIPTOP_APPLE_SERVICES_ID", "web")), apple),
+        (&[], near, None, "Nobody could sign in"),
     ] {
-        let output = program.env(name, value).output().unwrap();
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            !output.status.success() && error.contains("Never run it"),
-            "{error}"
-        );
-        program.env_remove(name);
+        let error = Running::start(arguments, listen, setting).refusal().await;
+        assert!(error.contains(reason), "{setting:?}: {error}");
     }
-    let (started, error) = run(&[], "127.0.0.1:0");
-    assert!(
-        !started && error.contains("Nobody could sign in"),
-        "{error}"
-    );
+}
+
+/// Ends the program with the test, also when the test fails.
+struct Running(std::process::Child);
+
+impl Running {
+    /// Never with the settings of whoever runs the tests, and always with a database of its own.
+    fn start<'a>(
+        arguments: &[&str],
+        listen: &str,
+        settings: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
+        program.args(arguments).env_clear().stderr(Stdio::piped());
+        program.envs([("TIPTOP_HOST", HOST), ("TIPTOP_LISTEN", listen)]);
+        program.env("TIPTOP_DATABASE", new_database());
+        Self(program.envs(settings).spawn().unwrap())
+    }
+
+    /// What it says when it doesn't start. A test must not wait forever for one that does.
+    async fn refusal(mut self) -> String {
+        let since = Instant::now();
+        while self.0.try_wait().unwrap().is_none() {
+            assert!(since.elapsed() < Duration::from_secs(10), "it started");
+            sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!self.0.wait().unwrap().success());
+        let mut error = String::new();
+        let mut stderr = self.0.stderr.take().unwrap();
+        stderr.read_to_string(&mut error).unwrap();
+        error
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The program itself with only what Apple's sign-in in a browser needs.
+#[tokio::test]
+async fn the_settings_for_apple_in_a_browser_arrive() {
+    let settings = |services_id, fingerprint| {
+        [
+            ("TIPTOP_APPLE_SERVICES_ID", services_id),
+            ("TIPTOP_ANDROID_FINGERPRINTS", fingerprint),
+        ]
+    };
+    for (services_id, fingerprint, reason) in [
+        ("web", "AB:CD", "SHA-256 fingerprints"),
+        ("web,other", "", "is one id"),
+    ] {
+        let wrong = Running::start(&[], "127.0.0.1:0", settings(services_id, fingerprint));
+        let error = wrong.refusal().await;
+        assert!(error.contains(reason), "{error}");
+    }
+
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = free.local_addr().unwrap().to_string();
+    drop(free);
+    let _server = Running::start(&[], &address, settings("web", &"ab".repeat(32)));
+    let get = async |path: &str| {
+        for _ in 0..200 {
+            if let Ok(mut stream) = TcpStream::connect(&address).await {
+                let request =
+                    format!("GET {path} HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n");
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).await.unwrap();
+                return answer;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the server didn't start")
+    };
+    let page = get("/v1/apple/app").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    let links = get("/.well-known/assetlinks.json").await;
+    assert!(links.contains(&["AB"; 32].join(":")), "{links}");
 }
