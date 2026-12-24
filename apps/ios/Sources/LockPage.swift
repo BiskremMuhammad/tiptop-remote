@@ -22,7 +22,7 @@ struct LockPage: View {
                 }
             case .open, .covered, .asking, .choices:
                 GeometryReader { space in
-                    mark(128).position(x: space.size.width / 2, y: space.size.height * 0.46)
+                    mark(144).position(x: space.size.width / 2, y: space.size.height * 0.46)
                     if page == .choices {
                         VStack(spacing: 4) {
                             Button("Unlock", action: unlock).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
@@ -48,7 +48,7 @@ struct LockPage: View {
         // On a phone that lies on its side the keys need all the height.
         let layout = room == .compact ? AnyLayout(HStackLayout(spacing: 72)) : AnyLayout(VStackLayout(spacing: 60))
         return layout {
-            mark(96)
+            mark(108)
             VStack(spacing: 6) {
                 Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
                 PINField(label: "Your PIN", done: typed)
@@ -57,8 +57,8 @@ struct LockPage: View {
         }
     }
 
-    /// `width` is that of the icon itself. Its picture has room around it for the shadow.
+    /// `width` includes the room around the icon for its shadow. The picture is drawn for 144.
     private func mark(_ width: CGFloat) -> some View {
-        Image("Mark").resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: width * 344 / 285).accessibilityLabel("Tiptop Remote")
+        Image("Mark").resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: width).accessibilityLabel("Tiptop Remote")
     }
 }
