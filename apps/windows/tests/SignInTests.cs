@@ -126,6 +126,15 @@ await Test("Apple: the person goes back to the app", async () =>
 });
 await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
 await Test("Apple: it doesn't wait forever", () => Cancelled(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
+await Test("Licences: names, licences and paragraphs, with either line ends", () =>
+{
+    foreach (var end in (string[])["\n", "\r\n"])
+    {
+        var pieces = LicenceText.Read("Hello.\n\n@@ a 1, b 2\nMIT\n\n(c) A\n(c) B\n\nWords.\n".Replace("\n", end));
+        Same("Text Hello. 0|Name a 1, b 2 36|Licence MIT 4|Text (c) A\n(c) B 12|Text Words. 10", string.Join('|', pieces.Select(piece => $"{piece.Kind} {piece.Text} {piece.Above}")));
+    }
+    return Task.CompletedTask;
+});
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));

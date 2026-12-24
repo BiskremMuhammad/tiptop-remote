@@ -53,6 +53,8 @@
     <Content Include="obj/engine/tiptop_engine.dll" Link="tiptop_engine.dll" CopyToOutputDirectory="PreserveNewest" />
     <!-- The same pictures as on the Mac. -->
     <Content Include="../mac/Resources/Devices/*" LinkBase="Devices" CopyToOutputDirectory="PreserveNewest" />
+    <!-- GitHub's Windows run checks that it is up to date. -->
+    <Content Include="../../licences/windows.txt" Link="Licences.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tiptop.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
