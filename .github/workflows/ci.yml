@@ -57,14 +57,67 @@ jobs:
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs: { build: "${{ steps.build.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -f server/Dockerfile -t tiptop-server .
-      - name: The server starts, makes a backup, and starts again with its data
+      - name: Build
+        id: build
+        # Named after what goes into it, so that a change to an app doesn't make a new server.
         run: |
-          docker run -d --name server -p 127.0.0.1:8080:8080 -v tiptop:/data -e TIPTOP_HOST=api.example.com -e TIPTOP_BEHIND_PROXY=1 -e TIPTOP_APPLE_CLIENT_IDS=com.example.app tiptop-server
-          answers() { for i in $(seq 20); do curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8080/v1/challenge && return; sleep 1; done; docker logs server; exit 1; }
-          answers
-          docker exec server /tiptop-server --backup /data/copy.db
-          docker restart server
-          answers
+          build=$(git rev-parse HEAD:server/src HEAD:server/Cargo.toml HEAD:server/Dockerfile HEAD:packages/account HEAD:Cargo.toml HEAD:Cargo.lock | sha256sum | cut -c1-16)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          docker build -f server/Dockerfile --build-arg "BUILD=$build" -t "tiptop-server:$build" .
+      - name: Install it the way our own machine does, back it up, and survive a broken update
+        env: { BUILD: "${{ steps.build.outputs.build }}" }
+        run: |
+          health() { curl -sf http://127.0.0.1:8790/v1/health; }
+          sudo server/deploy/install.sh "tiptop-server:$BUILD"
+          health | grep "$BUILD"
+          curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8790/v1/challenge
+          sudo /opt/tiptop/tiptop-backup && sudo /opt/tiptop/tiptop-backup
+          printf 'FROM tiptop-server:%s\nENV TIPTOP_HOST= TIPTOP_LISTEN=nowhere\n' "$BUILD" | docker build -t broken -
+          if sudo /opt/tiptop/tiptop-update broken; then echo 'It took a broken update.'; exit 1; fi
+          health | grep "$BUILD"
+          sudo /opt/tiptop/tiptop-update broken # Not tried again.
+          printf 'FROM tiptop-server:%s\nENV TIPTOP_BUILD=newer\n' "$BUILD" | docker build -t newer -
+          sudo /opt/tiptop/tiptop-update newer
+          health | grep newer
+          sudo ls /opt/tiptop/backups | grep before-update.db
+          docker restart tiptop-server && sleep 2 && health
+      - run: docker save "tiptop-server:${{ steps.build.outputs.build }}" | zstd -o server.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: server, path: server.tar.zst, retention-days: 7 }
+
+  # The image that was just tested. Our machine fetches it by itself, see server/deploy.
+  publish:
+    if: github.event_name == 'push'
+    needs: [apple, rust, android, container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { packages: write }
+    env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-server, BUILD: "${{ needs.container.outputs.build }}" }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: server }
+      - run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker manifest inspect "$IMAGE:$BUILD" > /dev/null 2>&1; then
+            zstd -dc server.tar.zst | docker load
+            docker tag "tiptop-server:$BUILD" "$IMAGE:$BUILD"
+            docker push -q "$IMAGE:$BUILD"
+          fi
+          docker buildx imagetools create -t "$IMAGE:main" "$IMAGE:$BUILD"
+
+  # Fails, and so emails the owner, when our machine went back to the old version.
+  deployed:
+    needs: [publish, container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - env: { BUILD: "${{ needs.container.outputs.build }}" }
+        run: |
+          for i in $(seq 60); do
+            curl -sf -m 10 https://api.tiptop.biskremer.com/v1/health | grep "\"$BUILD\"" && exit
+            sleep 15
+          done
+          echo "The server doesn't run build $BUILD. See server/deploy/README.md."; exit 1

@@ -1,0 +1,8 @@
+[Unit]
+Description=Look for a new version of Tiptop's server
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30
+[Install]
+WantedBy=timers.target

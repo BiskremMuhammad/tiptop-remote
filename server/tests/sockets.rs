@@ -193,6 +193,38 @@ async fn a_slow_receiver_slows_the_sender_down() {
 }
 
 #[tokio::test]
+async fn the_relay_keeps_to_its_speed_and_its_day() {
+    let server = Server::start_with(|config| {
+        config.relay_speed = 100_000;
+        config.relay_per_account = 300_000;
+    })
+    .await;
+    let (phone, pc, mut pc_live) = pair(&server).await;
+    let (mut viewer, mut host) = relay(&server, &phone, &pc, &mut pc_live).await;
+    let part = || Message::binary(vec![7; 50_000]);
+    let start = Instant::now();
+    for _ in 0..6 {
+        viewer.send(part()).await;
+        assert!(host.next().await == Some(part()));
+    }
+    // Two seconds' worth goes through at once. The rest comes at the speed: 250,000 bytes are paid for by then.
+    let took = start.elapsed();
+    assert!(took > Duration::from_millis(400), "{took:?}");
+    viewer.send(part()).await;
+    assert_eq!(viewer.closed().await.1, 1013);
+    assert_eq!(host.closed().await.1, 1013);
+    let to = format!("relay?to={}", pc.id());
+    assert_eq!(phone.socket(&server, &to).await.err(), Some(429));
+}
+
+#[tokio::test]
+async fn health_says_which_build_runs() {
+    let server = Server::start_with(|config| config.build = "abc".into()).await;
+    let answer = server.send_raw("GET", "health", &[], String::new()).await;
+    assert_eq!(answer, (OK, json!({ "build": "abc" })));
+}
+
+#[tokio::test]
 async fn live_says_who_is_online_and_hosting() {
     let server = Server::start().await;
     let (phone, pc, pc_live) = pair(&server).await;

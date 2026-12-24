@@ -1,0 +1,44 @@
+#!/bin/bash
+# Fetches the newest server and switches to it. If that one doesn't work, goes back to the last one that did.
+# The machine asks for updates by itself, so nobody outside needs a way in. Runs from tiptop-update.timer.
+set -euo pipefail
+cd /opt/tiptop
+exec 9> .lock && flock -n 9 || exit 0
+# Its own Docker settings: a sign-in some other project keeps on this machine is never used for this.
+export DOCKER_CONFIG=/opt/tiptop/docker
+newest=${1:-ghcr.io/biskremmuhammad/tiptop-server:main} # Or an image that is already here, to install one by hand.
+
+start() { IMAGE=$1 docker compose up -d --quiet-pull --pull never; }
+works() {
+    for _ in $(seq 30); do
+        curl -sf -m 3 -o /dev/null http://127.0.0.1:8790/v1/health && return
+        sleep 1
+    done
+    return 1
+}
+
+[ $# -gt 0 ] || docker pull -q "$newest" > /dev/null
+new=$(docker image inspect -f '{{.Id}}' "$newest")
+now=$(docker inspect -f '{{.Image}}' tiptop-server 2> /dev/null || true)
+[ "$new" != "$now" ] || exit 0
+if [ "$new" = "$(cat refused 2> /dev/null || true)" ]; then exit 0; fi
+
+if [ -n "$now" ]; then
+    docker tag "$now" tiptop-server:previous
+    /opt/tiptop/tiptop-backup before-update
+fi
+docker tag "$new" tiptop-server:current
+if start tiptop-server:current && works; then
+    echo "Now running $new"
+    docker image prune -f --filter label=org.opencontainers.image.title=tiptop-server > /dev/null
+    exit 0
+fi
+docker logs --tail 50 tiptop-server || true
+echo "$new" > refused
+[ -n "$now" ] || { echo "The first version doesn't work."; exit 1; }
+echo "$new doesn't work. Going back to $now"
+docker tag "$now" tiptop-server:current
+# Recreated even if Compose thinks nothing changed. The database stays: apps may have written to it since.
+IMAGE=tiptop-server:current docker compose up -d --force-recreate --pull never
+works || echo "The old one doesn't work either. The copy from before is backups/before-update.db"
+exit 1

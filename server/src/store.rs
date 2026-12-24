@@ -1,6 +1,6 @@
 //! Everything the server keeps, in one SQLite file.
 use crate::error::{Fail, Result};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{
     fs::OpenOptions,
     path::Path,
@@ -174,7 +174,8 @@ impl Store {
         let db = self.0.clone();
         let run = move || {
             let mut db = db.lock().unwrap_or_else(PoisonError::into_inner);
-            let tx = db.transaction()?;
+            // Waits its turn now. Beginning as a reader fails later if another program wrote in between.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let result = work(&tx)?;
             tx.commit()?;
             Ok(result)
