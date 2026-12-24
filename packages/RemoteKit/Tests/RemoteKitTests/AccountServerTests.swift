@@ -260,12 +260,54 @@ struct AccountServerTests {
         await new.account.recover(with: code)
         #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.recoveryCode != code, "\(new.account.problem ?? "")")
     }
+
+    @Test func aNewDeviceSeesAtOnceWhatIsOn() async throws {
+        let (mac, _) = try await first("Studio"), phone = try Machine("Phone", .ios)
+        mac.account.setHosting(true)
+        try await add(phone, by: mac)
+        try await until("the phone sees the Mac is on", seconds: 5) { phone.account.devices.first { $0.id == mac.id }.map { $0.isOnline && $0.isHosting } == true }
+    }
+
+    /// A server that is being moved, or one behind a broken proxy, must not make devices forget each other.
+    @Test func onlyAClearNoSignsOut() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        mac.account.recoveryCodeSaved()
+        try await add(Machine("Phone", .ios), by: mac)
+        #expect(mac.trusted.all.count == 1)
+        for status in ["404 Not Found", "401 Unauthorized", "403 Forbidden", "500 Internal Server Error", "200 OK"] {
+            network.answer(status)
+            do { _ = try await AccountServer(url: network.url)!.challenge(); Issue.record("answered") } catch let refusal as AccountServer.Refusal { #expect(status.hasPrefix("\(refusal.status)")) } catch { #expect(status == "200 OK", "\(error)") }
+            try mac.restart()
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(mac.account.phase == .active && mac.trusted.all.count == 1 && !mac.account.isConnected, "\(status)")
+        }
+        network.answer(nil)
+        try mac.restart()
+        try await until("it is back") { mac.account.isConnected }
+    }
+
+    @Test func twoFirstDevicesAtTheSameMoment() async throws {
+        let a = try Machine("One"), b = try Machine("Two")
+        async let one: Void = a.account.signIn(SignIn.test(name: person))
+        async let two: Void = b.account.signIn(SignIn.test(name: person))
+        _ = await (one, two)
+        let (first, second) = a.account.phase == .active ? (a, b) : (b, a)
+        #expect(first.account.phase == .active && second.account.phase == .waiting(code: nil), "\(a.account.problem ?? "") \(b.account.problem ?? "")")
+        #expect(second.account.recoveryCode == nil && !second.account.needsRecoveryCode)
+        try await until("the request arrives") { first.account.request != nil }
+        // Changing one's mind takes the question away on the other device too.
+        second.account.cancelJoining()
+        #expect(second.account.phase == .signedOut)
+        try await until("the question goes away") { first.account.request == nil }
+    }
+
 }
 
 /// Passes everything on to the server, but can lose its answers to changes of the list.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0
+    private var toLose = 0, hasLost = 0, status: String?
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
 
@@ -279,6 +321,8 @@ private final class LossyNetwork: @unchecked Sendable {
     deinit { listener.cancel() }
 
     func lose(_ count: Int) { lock.withLock { toLose = count } }
+    /// Answers everything itself, as a broken proxy does.
+    func answer(_ status: String?) { lock.withLock { self.status = status } }
 
     private func join(_ app: NWConnection) {
         let far = NWConnection(to: server, using: .tcp)
@@ -288,6 +332,10 @@ private final class LossyNetwork: @unchecked Sendable {
                 if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
                     lock.withLock { hasLost += 1 }
                     app.forceCancel(); far.cancel()
+                    return
+                }
+                if data != nil, !isAnswer, let status = lock.withLock({ status }) {
+                    app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
                     return
                 }
                 if let data {

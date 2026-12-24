@@ -90,6 +90,11 @@ final class AccountServer: @unchecked Sendable {
     func answer(_ id: String, _ answer: Join.Answer) async throws { try await call("POST", "joins/\(id)/answer", answer) }
     func reveal(_ id: String, _ reveal: Join.Reveal) async throws { try await call("POST", "joins/\(id)/reveal", reveal) }
     func decline(_ id: String) async throws { try await call("POST", "joins/\(id)/decline") }
+    /// For a device that forgets its token right after this. Nobody waits for the answer.
+    func declineAndGo(_ id: String) {
+        let request = request("POST", "joins/\(id)/decline")
+        Task { [session] in if let (bytes, _) = try? await session.bytes(for: request) { bytes.task.cancel() } }
+    }
     func deleteAccount(nonce: Data, signature: Data) async throws {
         struct Body: Encodable { var nonce, signature: Data }
         try await call("DELETE", "account", Body(nonce: nonce, signature: signature))
