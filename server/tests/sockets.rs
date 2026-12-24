@@ -302,6 +302,34 @@ async fn the_relays_of_an_account_share_one_speed() {
     assert!(took < Duration::from_millis(500), "{took:?}");
 }
 
+/// Whoever lost the network a few times has old relays that nobody noticed are dead.
+#[tokio::test]
+async fn an_account_has_four_relays_and_opening_the_same_computer_again_ends_the_oldest() {
+    let server = Server::start().await;
+    let (mut phone, pc, mut pc_live) = pair(&server).await;
+    let mut laptop = App::new("Laptop", Platform::Mac);
+    phone.add(&server, &mut laptop, "sam").await;
+    let mut laptop_live = laptop.host(&server).await;
+    let mut other = relay(&server, &phone, &laptop, &mut laptop_live).await;
+    let mut relays = vec![];
+    for _ in 0..3 {
+        relays.push(relay(&server, &phone, &pc, &mut pc_live).await);
+    }
+    let mut newest = relay(&server, &phone, &pc, &mut pc_live).await;
+    assert_eq!(relays[0].0.closed().await.1, 1000);
+    assert_eq!(relays[0].1.closed().await.1, 1000);
+    for (viewer, host) in [&mut newest, &mut other]
+        .into_iter()
+        .chain(&mut relays[1..])
+    {
+        viewer.send(Message::binary("still here")).await;
+        assert_eq!(host.next().await, Some(Message::binary("still here")));
+    }
+    // Another device's relays don't make room.
+    let to = format!("relay?to={}", laptop.id());
+    assert_eq!(pc.socket(&server, &to).await.err(), Some(404));
+}
+
 #[tokio::test]
 async fn health_says_which_build_runs() {
     let server = Server::start_with(|config| config.build = "abc".into()).await;

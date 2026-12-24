@@ -53,7 +53,8 @@ const LARGEST_BODY: usize = 16 * 1024;
 const LARGEST_PROFILE: usize = 176 * 1024;
 const CONNECTIONS: usize = 20_000;
 const LIVE_SOCKETS: usize = 20_000;
-const RELAYS: usize = 2_000;
+/// Messages that nobody takes wait in memory. With all of these stuck, the server stays within the 512 MB it has.
+const RELAYS: usize = 300;
 
 struct App {
     config: Config,
