@@ -1,0 +1,127 @@
+#!/bin/bash
+# Tests the scripts in this folder with stand-ins for Docker and the network, so that everything that can go wrong does. Needs Linux and
+# root, and touches nothing outside a temporary folder. What Docker really does is tested in ci.yml. From a Mac:
+#   docker run --rm -v "$PWD/server/deploy:/deploy:ro" ubuntu:22.04 bash -c "apt-get -qq update; apt-get -qq install sqlite3 > /dev/null; /deploy/test.sh"
+# shellcheck disable=SC2016,SC2086,SC2329 # Text for the stand-ins, and functions that "is" calls.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+all=$(mktemp -d)
+trap 'rm -rf "$all"' EXIT
+chmod 755 "$all"
+wrong=0
+images=ghcr.io/biskremmuhammad/tiptop-server
+A=sha256:$(printf 'a%.0s' {1..64}) B=sha256:$(printf 'b%.0s' {1..64})
+
+is() { # is <what should be true> <command that says so>
+    if "${@:2}"; then echo "  ok     $1"; else echo "  WRONG  $1"; wrong=1; fi
+}
+isnt() { is "$1" not "${@:2}"; }
+not() { ! "$@"; }
+
+# A machine as it is on a normal day: version A runs and works, main has B, and everything answers.
+machine() {
+    echo "$1"
+    M=$(mktemp -d "$all/machine.XXXX") && chmod 755 "$M"
+    export M PATH="$M/bin:$BASE" WORLD=$M/world
+    mkdir -p "$M"/{bin,backups,docker,world/{data,tags}}
+    cp "$here/tiptop-backup" "$M"
+    chmod 700 "$M/backups"
+    sqlite3 "$WORLD/data/tiptop.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('from the server')"
+    echo unfinished > "$WORLD/data/tiptop.db-wal"
+    chown -R 65532:65532 "$WORLD/data"
+    echo "$A" > "$WORLD/running" && echo "$A" > "$WORLD/tags/tiptop-server:current"
+    echo 'points to B' > "$WORLD/main"
+    makes 'sqlite3 "$1" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES (\"a copy\")"'
+    proves "$B" 7
+    echo 5 > "$M/run"
+    stand_in docker '
+        echo "$*" >> "$WORLD/log"
+        id() { case $1 in *@*) echo "${1#*@}";; sha256:*) echo "$1";; *) cat "$WORLD/tags/$1";; esac; }
+        case "$*" in
+            run*verify-attestation*) cat "$WORLD/proof";;
+            run*--backup*) bash "$WORLD/backup" "$(grep -oP "\S+(?=:/incoming)" <<< "$*")/copy.db";;
+            manifest*) cat "$WORLD/main";;
+            pull*) ;;
+            "image inspect"*) id "${@: -1}";;
+            "image prune"*|logs*) ;;
+            inspect*) cat "$WORLD/running" 2> /dev/null;;
+            tag*) new=$(id "$2") && echo "$new" > "$WORLD/tags/$3";;
+            "volume inspect"*) echo "$WORLD/data"; [ ! -e "$WORLD/no-volume" ];;
+            stop*) touch "$WORLD/stopped";;
+            start*) rm -f "$WORLD/stopped";;
+            compose*) id "$IMAGE" > "$WORLD/running"; rm -f "$WORLD/stopped";;
+            *) echo "Nobody told the stand-in about: $*" >&2; exit 1;;
+        esac'
+    stand_in curl '[ ! -e "$WORLD/stopped" ] && ! grep -qxf "$WORLD/running" "$WORLD/broken" 2> /dev/null'
+    stand_in sleep ''
+}
+stand_in() { printf '#!/bin/bash\n%s\n' "$2" > "$M/bin/$1"; chmod 755 "$M/bin/$1"; }
+makes() { echo "$1" > "$WORLD/backup"; } # What the container that makes the copy does. $1 there is the file.
+# What cosign prints: one line for each statement that is right. Here for a digest and any number of runs.
+proves() {
+    for run in "${@:2}"; do
+        printf '{"payload":"%s","payloadType":"application/vnd.in-toto+json","signatures":[{"sig":"x"}]}\n' "$(base64 -w 0 << END
+{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"$images","digest":{"sha256":"${1#*:}"}}],"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{"resolvedDependencies":[{"uri":"git+https://github.com/BiskremMuhammad/tiptop-remote@refs/heads/main","digest":{"gitCommit":"a879c72cfbfbeffcf6b567c93a1e46b5fc99455d"}}]},"runDetails":{"metadata":{"invocationId":"https://github.com/BiskremMuhammad/tiptop-remote/actions/runs/$run/attempts/1"}}}}
+END
+)"
+    done > "$WORLD/proof"
+}
+run() { timeout 20 "$M/$1" "${@:2}" > "$M/said" 2>&1; status=$?; }
+works() { [ $status -eq 0 ]; }
+runs() { [ "$(cat "$WORLD/running")" = "$1" ] && [ ! -e "$WORLD/stopped" ]; }
+asked() { grep -q -e "$1" "$WORLD/log" 2> /dev/null; }
+said() { grep -q -e "$1" "$M/said"; }
+holds() { [ "$(sqlite3 "$1" 'SELECT name FROM accounts' 2>&1)" = "$2" ]; }
+nothing_in() { [ -z "$(ls -A "$1")" ]; }
+no_leftovers() { ! ls -d "$M"/copying.* > /dev/null 2>&1; }
+BASE=$PATH
+
+machine 'A copy'
+run tiptop-backup by-hand
+is 'is made' works
+is 'holds the data' holds "$M/backups/by-hand.db" 'a copy'
+is 'belongs to root alone' [ "$(stat -c '%U:%G %a' "$M/backups/by-hand.db")" = 'root:root 600' ]
+is 'leaves nothing else' no_leftovers
+is 'is made without a network, by a user without rights' asked '--network none .*--cap-drop ALL .*--user 65532:65532'
+
+# Something of root's that would even pass as a database, if anyone followed a link to it.
+secret() { sqlite3 "$WORLD/secret.db" "CREATE TABLE accounts (name TEXT); INSERT INTO accounts VALUES ('secret')"; chmod 600 "$WORLD/secret.db"; }
+for what in 'ln -s "$WORLD/secret.db" "$1"' 'mkfifo "$1"' 'mkdir "$1"' 'echo rubbish > "$1"' ': > "$1"' 'exit 1' ':'; do
+    machine "Instead of a copy: $what"
+    secret
+    makes "$what"
+    run tiptop-backup by-hand
+    isnt 'is refused' works
+    is 'at once' [ $status -ne 124 ]
+    is 'and nothing is kept' nothing_in "$M/backups"
+    is 'nor left' no_leftovers
+done
+
+for what in 'ln -s "$WORLD/secret.db"' mkfifo; do
+    machine "Swapped just before it is read: $what"
+    secret
+    stand_in dd 'file=${1#if=}; rm "$file"; '"$what"' "$file"; PATH=${PATH#*:} exec dd "$@"'
+    run tiptop-backup by-hand
+    isnt 'is refused' works
+    is 'at once' [ $status -ne 124 ]
+    is 'and nothing is kept' nothing_in "$M/backups"
+done
+
+machine 'A link where the copy should go'
+mkdir "$WORLD/elsewhere" && ln -s "$WORLD/elsewhere" "$M/backups/by-hand.db"
+run tiptop-backup by-hand
+is 'is replaced' holds "$M/backups/by-hand.db" 'a copy'
+is 'and not followed' nothing_in "$WORLD/elsewhere"
+
+machine 'Old copies, when no new one can be made'
+makes 'exit 1'
+mkdir "$M/backups/as-is" && touch "$M/backups/as-is/tiptop.db"
+for name in as-is old.db new.db; do touch "$M/backups/$name"; done
+touch -d '13 days ago 1 hour ago' "$M/backups/as-is" "$M/backups/old.db"
+touch -d '13 days ago 1 hour' "$M/backups/new.db"
+run tiptop-backup
+isnt 'fails' works
+is 'they go before they are two weeks old, and no sooner' [ "$(ls "$M/backups")" = new.db ]
+
+[ $wrong = 0 ] && echo 'All as it should be.'
+exit $wrong

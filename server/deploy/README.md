@@ -4,7 +4,7 @@
 
 **Updates.** After every test on `main` passes, GitHub publishes the image it tested, if the server's code changed. The machine looks every five minutes, backs up the database, and switches. If the new version doesn't answer within 30 seconds it goes back to the last one, and never tries that one again. GitHub then sees that the new build isn't running, its `deployed` check fails, and it emails the owner. GitHub has no way into the machine.
 
-**Backups.** Every night at 03:40 into `/opt/tiptop/backups`, two weeks of them, and one before each update. They are on the same disk, so they don't help if the machine is lost.
+**Backups.** Every night at 03:40 into `/opt/tiptop/backups`, and one before each update. None gets older than two weeks: we promise that to people who delete their account. A container that runs only for this makes the copy, so it also works while the server crashes, and the server can't reach any copy. Root checks each one before keeping it. All of it is on the same disk, so it doesn't help if the machine is lost, and nobody is told when a night's copy fails.
 
 **Limits.** 512 MB of memory, one processor. The relay passes on at most 100 GB a day for everyone, 25 GB for one account, and 20 megabits per second each way.
 
