@@ -34,14 +34,13 @@ use crate::{
     WallpaperVisits,
     wallpaper::{
         Pixels, PlainJpeg, WallpaperFile,
+        keeper::Keeper,
         layout::{Area, Layout, Position},
     },
 };
 
 /// Windows tells windows about a new wallpaper, but not reliably about the next one of a slideshow.
 const PAUSE: Duration = Duration::from_secs(30);
-/// Looks in a row that brought nothing, before others are told that there is none.
-const PATIENCE: u32 = 3;
 const LARGEST_COPY: u64 = 200 * 1024 * 1024;
 
 /// Keeps what the owner's devices get up to date, until it is dropped.
@@ -74,27 +73,13 @@ impl Sharing {
             .name("tiptop-wallpaper".into())
             .spawn(move || {
                 let _com = Com::start();
-                let (mut shown, mut failures) = (None, 0);
+                let mut keeper = Keeper::default();
                 loop {
                     // While it is locked, the last one stays.
-                    if !is_locked() {
-                        let now = look();
-                        if now.is_some() && now == shown {
-                            failures = 0; // only those in a row count
-                        }
-                        if now.is_none() || now != shown {
-                            match now.as_ref().and_then(Look::make) {
-                                Some(file) => {
-                                    show(Some(file));
-                                    (shown, failures) = (now, 0);
-                                }
-                                None => failures += 1,
-                            }
-                            if failures == PATIENCE {
-                                show(None);
-                                shown = None;
-                            }
-                        }
+                    if !is_locked()
+                        && let Some(file) = keeper.look(look(), Look::make)
+                    {
+                        show(file);
                     }
                     if over.recv_timeout(PAUSE) != Err(mpsc::RecvTimeoutError::Timeout) {
                         return;
