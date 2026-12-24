@@ -1,0 +1,127 @@
+import CryptoKit
+import Foundation
+
+/// The wallpapers of the computers on the list, on this device only. Sealed, each for its own computer. One that can't be read is as good as none.
+///
+/// Slow with a new picture, so not on the main thread.
+public final class WallpaperStore: @unchecked Sendable {
+    private struct Record: Codable {
+        /// The last visit, and the last one that got an answer.
+        var asked: Date?, answered: Date?
+        /// Of the last picture that came. Without a `picture` next to it, it was refused, or the app crashed while it tried it.
+        var fingerprint: Data?
+        /// Made by us from the pixels. What arrived is never kept.
+        var picture: Data?
+    }
+
+    /// How soon to ask again: without a picture, and with one.
+    static let soon: TimeInterval = 15 * 60, daily: TimeInterval = 24 * 60 * 60
+
+    private let folder: URL, sealingKey: SymmetricKey, hosts: PeerStore
+    private let lock = NSLock()
+    /// Steps 4 and 5. Tests put a crash in its place.
+    private let remake: @Sendable (WallpaperFile) -> WallpaperFile?
+
+    /// `folder` is for this alone. Forgets computers that aren't on the list any more.
+    public convenience init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore) { self.init(folder: folder, sealingKey: sealingKey, hosts: hosts) { $0.remade() } }
+
+    init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore, remake: @escaping @Sendable (WallpaperFile) -> WallpaperFile?) {
+        self.folder = folder; self.sealingKey = sealingKey; self.hosts = hosts; self.remake = remake
+        removeUnlisted()
+    }
+
+    /// A plain JPEG.
+    public func picture(of id: String) -> Data? { lock.withLock { read(id)?.picture } }
+    /// What to send along as `have`.
+    public func fingerprint(of id: String) -> Data? { lock.withLock { read(id)?.fingerprint } }
+
+    // MARK: Asking
+
+    /// The computer to visit now, if any, out of those that can be reached. One after the other.
+    public func next(of reachable: [String], now: Date = .now) -> String? {
+        lock.withLock {
+            reachable.first { id in
+                guard isListed(id) else { return false }
+                guard let record = read(id) else { return true }
+                /// A time in the future means that the clock was wrong.
+                func isOver(_ time: Date?, _ pause: TimeInterval) -> Bool { time.map { $0 > now || now.timeIntervalSince($0) >= pause } ?? true }
+                return isOver(record.asked, Self.soon) && (record.picture == nil || isOver(record.answered, Self.daily))
+            }
+        }
+    }
+
+    /// Before each visit, so that a computer that can't be reached isn't tried all the time.
+    public func isAsking(_ id: String, now: Date = .now) { change(id) { $0.asked = now } }
+
+    /// What the visit brought. Returns whether the picture changed.
+    @discardableResult public func take(_ news: WallpaperNews, from id: String, now: Date = .now) -> Bool {
+        switch news {
+        case .notOffered: return false
+        case .same: change(id) { $0.answered = now }; return false
+        case .nothing, .unknownHere:
+            let had = picture(of: id) != nil
+            change(id) { $0 = Record(asked: $0.asked, answered: now) }
+            return had
+        case .picture(let new):
+            let had = picture(of: id) != nil, fingerprint = new.parcel.fingerprint
+            // Written down before anything looks at it. If the app crashes on the way, this is what stays: known, and without a picture.
+            guard change(id, { $0 = Record(asked: $0.asked, answered: now, fingerprint: fingerprint) }) else { return false }
+            guard let file = new.parcel.opened(), let ours = remake(file) else { return had }
+            // The computer may have been removed meanwhile.
+            return change(id, onlyIf: { $0.fingerprint == fingerprint }) { $0.picture = ours.data } || had
+        }
+    }
+
+    // MARK: Deleting
+
+    public func remove(_ id: String) { lock.withLock { delete(id) } }
+
+    /// When this device was removed from the account or signed out.
+    public func removeAll() { lock.withLock { try? FileManager.default.removeItem(at: folder) } }
+
+    /// Whenever the list of computers changes.
+    public func removeUnlisted() {
+        lock.withLock {
+            let listed = Set(hosts.all.map(\.id))
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !listed.contains(name) { delete(name) }
+        }
+    }
+
+    // MARK: Files
+
+    /// Ids are ours, made from the computer's key.
+    private func isListed(_ id: String) -> Bool { hosts.all.contains { $0.id == id } }
+    private func file(_ id: String) -> URL { folder.appending(path: id) }
+    private func delete(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
+    private static func bound(_ id: String) -> Data { Data("tiptop wallpaper store v1|\(id)".utf8) }
+
+    private func read(_ id: String) -> Record? {
+        guard isListed(id), let sealed = try? Data(contentsOf: file(id)), let box = try? ChaChaPoly.SealedBox(combined: sealed),
+              let plain = try? ChaChaPoly.open(box, using: sealingKey, authenticating: Self.bound(id)) else { return nil }
+        return try? plain.decoded(as: Record.self)
+    }
+
+    /// Nothing is written for a computer that isn't on the list. False when nothing was saved.
+    @discardableResult private func change(_ id: String, onlyIf fits: (Record) -> Bool = { _ in true }, _ change: (inout Record) -> Void) -> Bool {
+        lock.withLock {
+            guard isListed(id) else { return false }
+            var record = read(id) ?? Record()
+            guard fits(record) else { return false }
+            change(&record)
+            do {
+                try makeFolder()
+                let sealed = try ChaChaPoly.seal(JSONEncoder().encode(record), using: sealingKey, authenticating: Self.bound(id)).combined
+                try sealed.writePrivately(to: file(id), whileUnlocked: true)
+                return true
+            } catch { return false }
+        }
+    }
+
+    private func makeFolder() throws {
+        guard !FileManager.default.fileExists(atPath: folder.path) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var folder = folder, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+    }
+}
