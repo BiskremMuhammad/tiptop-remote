@@ -9,7 +9,7 @@ final class AppModel {
     let pin: PINStore
     /// Nil when this copy was built without a server.
     let account: AccountService?
-    /// The keys couldn't be moved into the keychain, so other programs on this Mac can still use them.
+    /// A key of an older version is still in its file, so other programs on this Mac can use it.
     private(set) var hasExposedKeys = false
     @ObservationIgnored var showWindow: (() -> Void)?
 
@@ -42,9 +42,9 @@ final class AppModel {
         let lists = PlainLists(folder)
         #else
         let lists = try keys.lists()
-        if let guarded = lists as? GuardedLists, !guarded.refused.isEmpty {
+        if !lists.refused.isEmpty {
             guard startsOver else { throw ListError.refused }
-            try guarded.startOver()
+            try lists.startOver()
         }
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)

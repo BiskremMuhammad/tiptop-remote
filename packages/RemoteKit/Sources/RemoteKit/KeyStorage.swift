@@ -1,6 +1,5 @@
 import Foundation
 import Security
-import os
 
 /// Keeps the blobs of this device's keys. A blob only works in this one chip, but there it works for every program that can read it.
 public protocol KeyStorage {
@@ -92,76 +91,36 @@ public struct SystemKeychain: Keychain {
     }
 }
 
-/// Keeps the keys in the keychain, and moves them there from the files where older versions kept them.
-/// Each key moves by itself: into the keychain, read back, and only then out of the file. It can stop anywhere and go on at the next start.
+/// Keeps the keys in the keychain. When the keychain fails, so does this: a file is never used in its place.
 public final class KeychainStorage: KeyStorage {
-    /// Takes the key's place in its file. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read this as a key,
-    /// while without any file it would quietly make a new one, and the owner's other devices wouldn't know this Mac any more.
+    /// What the key's file holds instead of the key. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read this as a
+    /// key, while without any file it would quietly make a new one, and the owner's other devices wouldn't know this Mac any more.
     static let mark = Data("Tiptop Remote keeps this key in the keychain now. Please leave this file here.\n".utf8)
 
-    /// Why a key is still in a file, where other programs can use it. Nil when all is well.
-    public private(set) var problem: Error?
-    /// Whether this Mac had a key before this start.
-    private(set) var hadKeys = false
-    /// Whether the keychain holds a key.
-    private(set) var isInUse = false
     let folder: URL
     let keychain: any Keychain
-    private let log = Logger(subsystem: "com.biskremer.tiptop", category: "keys")
+    let old: OldFiles
+    /// Why a key is still in a file of an older version. Nil when all is well.
+    public var problem: Error? { old.problem }
 
-    /// `folder` is where the files were.
-    public init(folder: URL, keychain: any Keychain = SystemKeychain()) { self.folder = folder; self.keychain = keychain }
+    /// `folder` is where the marks are, and where older versions had the keys.
+    public init(folder: URL, keychain: any Keychain = SystemKeychain()) {
+        self.folder = folder; self.keychain = keychain
+        old = OldFiles(folder: folder, keychain: keychain)
+    }
 
     public func blob(_ name: String, works: (Data) throws -> Bool, make: () throws -> Data) throws -> Data {
-        let file = folder.appending(path: name), found = try Data(ifExists: file), wasMoved = found == Self.mark
-        let old = wasMoved ? nil : found
-        if found != nil { hadKeys = true }
-        let kept: Data?
-        do { kept = try keychain.read(name) } catch {
-            guard let old else { throw error }
-            stays(name, error)
-            return old
-        }
-        if let kept {
-            (hadKeys, isInUse) = (true, true)
-            if let old, old != kept {
-                // The keychain's is this Mac's key. What is in the file came later, so it stays unused.
-                log.error("\(name, privacy: .public): the file holds another key than the keychain, ignored")
-            } else if !wasMoved {
-                // The last start was cut off before this.
-                clear(file, name)
-            }
+        let file = folder.appending(path: name), found = try Data(ifExists: file)
+        if let kept = try keychain.read(name) {
+            old.isKept(kept, name, file: found)
             return kept
         }
         // Never make a new key for a Mac that had one. Its owner has to know.
-        if wasMoved { throw IdentityError.keysLost }
-        guard let old else {
-            let new = try keychain.keep(make(), name)
-            isInUse = true
-            clear(file, name)
-            return new
-        }
-        // Damaged, or copied from another Mac: in the keychain it would only be in the way.
-        guard try works(old) else { stays(name, IdentityError.keychain(errSecDecode)); return old }
-        do {
-            guard try keychain.keep(old, name) == old else { throw IdentityError.keychain(errSecDuplicateItem) }
-            isInUse = true
-            // The keychain has to reach the disk before the file goes, or a power cut could take both.
-            guard sync_volume_np(folder.path, SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
-            clear(file, name)
-            log.notice("\(name, privacy: .public): moved into the keychain")
-        } catch { stays(name, error) }
-        return old
-    }
-
-    private func clear(_ file: URL, _ name: String) {
-        let hadKey = FileManager.default.fileExists(atPath: file.path)
-        do { try Self.mark.writePrivately(to: file) } catch { if hadKey { stays(name, error) } }
-    }
-
-    private func stays(_ name: String, _ error: Error) {
-        problem = error
-        log.error("\(name, privacy: .public) is still in a file: \(error.localizedDescription, privacy: .public)")
+        if found == Self.mark { throw IdentityError.keysLost }
+        if let found { return try old.move(found, name, works: works) }
+        let new = try keychain.keep(make(), name)
+        try? Self.mark.writePrivately(to: file)
+        return new
     }
 }
 #endif

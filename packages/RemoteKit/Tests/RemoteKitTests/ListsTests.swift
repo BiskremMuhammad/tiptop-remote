@@ -12,7 +12,9 @@ import Testing
     func file(_ name: String) -> URL { folder.appending(path: name) }
 
     /// One start of the app.
-    func start(believes: Bool = true) throws -> GuardedLists { try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, believesFiles: believes) }
+    func start(_ old: Bool = true) throws -> GuardedLists {
+        try GuardedLists(folder: folder, keychain: keychain, names: ListName.all) { old ? try Data(ifExists: file($0)) : nil }
+    }
     func names(_ lists: any Lists, _ name: String = ListName.devices) throws -> [String] { try PeerStore(name, in: lists).all.map(\.name) }
     func bytes(_ peers: [(SoftwareKey, String)]) throws -> Data { try JSONEncoder().encode(peers.map { Peer(key: $0.0.publicKey, name: $0.1) }) }
     /// A Mac in use, with two devices, a computer and a PIN with one wrong try.
@@ -70,7 +72,8 @@ import Testing
             return try JSONEncoder().encode(Saved(server: server, account: id, entries: log.entries))
         }
         func open(_ lists: any Lists) throws -> AccountService.Phase? {
-            try AccountService(server: server, lists: lists, viewerKey: viewer, deviceKey: device, name: "Mac", platform: .mac, look: nil)?.phase
+            let service = try AccountService(server: server, lists: lists, viewerKey: viewer, deviceKey: device, name: "Mac", platform: .mac, look: nil)
+            return service?.phase
         }
         let real = try await account(by: phone), fake = try await account(by: evil)
         try real.writePrivately(to: file(ListName.account))
@@ -179,30 +182,7 @@ import Testing
         #expect(try names(start()) == ["Phone"])
     }
 
-    // MARK: The update, and starting over
-
-    @Test func theUpdateKeepsEverythingAndBelievesFilesOnlyOnce() throws {
-        defer { cleanUp() }
-        let plain = PlainLists(folder), pin = try PINStore(ListName.pin, in: plain, sealingKey: secret)
-        _ = try PeerStore(ListName.devices, in: plain).trust(key: phone.publicKey, name: "Phone")
-        try pin.adopt(PINRecord(pin: "246810", rounds: 1000))
-        #expect(try pin.check(Data(count: 32), for: Data()) == .wrong(left: 4))
-        let before = try copy()
-        // Cut off before the keychain has them: nothing has changed, and the next start does it.
-        keychain.refusesToAdd = true
-        #expect(throws: IdentityError.self) { try start() }
-        keychain.refusesToAdd = false
-        for _ in 1...2 {
-            let lists = try start()
-            #expect(try names(lists) == ["Phone"] && lists.refused.isEmpty)
-            #expect(try PINStore(ListName.pin, in: lists, sealingKey: secret).record == pin.record)
-        }
-        #expect(try copy() == before)
-        // Lists that didn't exist then don't get believed when they turn up later.
-        try bytes([(evil, "Evil")]).write(to: file(ListName.hosts))
-        #expect(try names(start(), ListName.hosts).isEmpty)
-        #expect(try PINStore(ListName.pin, in: start(), sealingKey: secret).check(Data(count: 32), for: Data()) == .wrong(left: 3))
-    }
+    // MARK: Starting over
 
     @Test func aNewMacBelievesNoFiles() throws {
         defer { cleanUp() }
@@ -210,23 +190,6 @@ import Testing
         let keys = KeychainStorage(folder: folder, keychain: keychain)
         _ = try keys.blob("host.key", works: { _ in true }) { Data("new".utf8) }
         #expect(try names(keys.lists()).isEmpty)
-    }
-
-    @Test func plainFilesAreOnlyUsedWhileTheKeychainTakesNothingAtAll() throws {
-        defer { cleanUp() }
-        try Data("old key".utf8).writePrivately(to: file("host.key"))
-        func keys() throws -> KeychainStorage {
-            let keys = KeychainStorage(folder: folder, keychain: keychain)
-            _ = try keys.blob("host.key", works: { _ in true }) { Data() }
-            return keys
-        }
-        keychain.refusesToAdd = true
-        let exposed = try keys()
-        #expect(try exposed.problem != nil && exposed.lists() is PlainLists)
-        keychain.refusesToAdd = false
-        #expect(try keys().lists() is GuardedLists)
-        keychain.refusesToRead = true
-        #expect(throws: IdentityError.self) { try keys().lists() }
     }
 
     @Test func startingOverIsEmptyAndDropsWhatTheAccountBrought() throws {

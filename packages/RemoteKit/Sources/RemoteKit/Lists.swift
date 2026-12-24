@@ -15,7 +15,7 @@ public enum ListError: LocalizedError, Equatable {
     case refused, openTwice
     public var errorDescription: String? {
         switch self {
-        case .refused: "Something changed Tiptop's lists of trusted devices, so nobody can open this Mac until you set them up again."
+        case .refused: "Something else changed Tiptop’s saved data. To be safe, nobody can open this Mac with Tiptop until you set it up again."
         case .openTwice: "Tiptop is open twice. Quit both, then open it again."
         }
     }
@@ -48,13 +48,12 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     private var prints: [String: Data]
     private let log = Logger(subsystem: "com.biskremer.tiptop", category: "lists")
 
-    /// The first time ever, it believes the files that are there, all of them at once, and never again after that.
-    /// `believesFiles` is false on a Mac that had no keys before: such files can't be from here.
-    init(folder: URL, keychain: any Keychain, names: [String], believesFiles: Bool, item: String = GuardedLists.item) throws {
+    /// `old` gives the files of an older version. It is asked the first time ever, for all lists at once, and never again after that.
+    init(folder: URL, keychain: any Keychain, names: [String], old: (String) throws -> Data? = { _ in nil }, item: String = GuardedLists.item) throws {
         self.folder = folder; self.keychain = keychain; self.item = item
         if let kept = try keychain.read(item) { prints = try kept.decoded(); return }
         let found = try Dictionary(uniqueKeysWithValues: names.map { name in
-            (name, try believesFiles ? Data(ifExists: folder.appending(path: name)).map { Self.print(name, $0) } ?? Self.none : Self.none)
+            (name, try old(name).map { Self.print(name, $0) } ?? Self.none)
         })
         prints = try keychain.keep(JSONEncoder().encode(found), item).decoded()
     }
@@ -128,10 +127,8 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 
 extension KeychainStorage {
     /// Ask for this after the keys, because they tell whether this Mac had any.
-    public func lists() throws -> any Lists {
-        do { return try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, believesFiles: hadKeys) }
-        // The keychain takes nothing at all, not even the keys. Then it all stays as it was, and `problem` says so.
-        catch IdentityError.keychain where !isInUse && problem != nil { return PlainLists(folder) }
+    public func lists() throws -> GuardedLists {
+        try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, old: old.list)
     }
 }
 #endif

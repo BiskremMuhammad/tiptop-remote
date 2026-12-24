@@ -29,7 +29,7 @@ var failed = false
 /// Its fingerprints are in an item of their own, not in the app's.
 @MainActor func listsAsTheApp(_ folder: URL) throws {
     let list = "devices.json", one = Data("one device".utf8), two = Data("two devices".utf8), slots = [list, list + ".2"].map { folder.appending(path: $0) }
-    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: SystemKeychain(), names: [list], believesFiles: true, item: names[2]) }
+    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: SystemKeychain(), names: [list], old: { try Data(contentsOf: folder.appending(path: $0)) }, item: names[2]) }
     try two.write(to: slots[0])
     for _ in 1...2 { check("lists: the update keeps what was there", try start().read(list) == two) }
     try start().write(list, one, takesAway: true)
