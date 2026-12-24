@@ -10,6 +10,7 @@ import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
 import com.biskremer.tiptop.ui.besideKeyboard
 import com.biskremer.tiptop.ui.canTap
+import com.biskremer.tiptop.ui.looksRoom
 import com.biskremer.tiptop.ui.scrollFor
 import java.io.File
 import java.security.MessageDigest
@@ -78,6 +79,19 @@ class StageTest {
         assertTrue(canTap(isPhone = true, renaming = false, keyboard = 0f) && canTap(isPhone = false, renaming = false, keyboard = 0f))
         assertTrue(!canTap(isPhone = true, renaming = true, keyboard = 336f) && !canTap(isPhone = false, renaming = true, keyboard = 0f))
         assertTrue("The keyboard was put away with Back", canTap(isPhone = true, renaming = true, keyboard = 0f))
+    }
+
+    /** Four rows of shapes, without and with the switch for the wallpaper. */
+    @Test fun `it stays above twelve shapes`() {
+        for (hasSwitch in listOf(false, true)) every { what, phone, all ->
+            val above = phone.top + 48
+            val below = looksRoom(12, hasSwitch, isPhone = true, free = phone.high - 24 - above)
+            assertEquals(what, if (phone.high == 640) 344f else if (hasSwitch) 569f else 516f, below, 0.01f)
+            val spot = phone.plan(below = below).spot(all, 0f)
+            assertTrue("$what: on the looks", spot.center.y + (all.rest.bottom - 0.5f) * spot.box.height <= phone.high - 24 - below - 9.9f)
+            assertTrue("$what: under the top row", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= above - 0.1f)
+            assertTrue("$what: too small", all.rest.height * spot.box.height >= 60 && all.rest.width * spot.box.width >= 80)
+        }
     }
 
     @Test fun `the chosen shape can be seen when the looks open`() {
