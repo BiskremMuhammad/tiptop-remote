@@ -5,14 +5,15 @@ import Testing
 
 @Suite struct WallpaperStoreTests {
     let folder = keyFolder().appending(path: "Wallpapers"), key = SymmetricKey(size: .bits256)
-    let hosts: PeerStore, studio: Peer, air: Peer
+    let hosts: PeerStore, studio: Peer, air: Peer, settings: WallpaperSettings
 
     init() throws {
         hosts = try temporaryStore()
         studio = try hosts.trust(key: SoftwareKey().publicKey, name: "Studio")
         air = try hosts.trust(key: SoftwareKey().publicKey, name: "Air")
+        settings = temporarySettings()
     }
-    func store(_ remake: @escaping @Sendable (WallpaperFile) -> WallpaperFile? = { $0.remade() }) -> WallpaperStore { WallpaperStore(folder: folder, sealingKey: key, hosts: hosts, remake: remake) }
+    func store(_ remake: @escaping @Sendable (WallpaperFile) -> WallpaperFile? = { $0.remade() }) -> WallpaperStore { WallpaperStore(folder: folder, sealingKey: key, hosts: hosts, settings: settings, remake: remake) }
     func file(_ width: Int = 60) throws -> WallpaperFile { try #require(WallpaperFile(painted(width, 40))) }
     func arrived(_ file: WallpaperFile) -> WallpaperNews { .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: file.fingerprint, size: file.data.count, bytes: WallpaperPieces.fill(file.data)))) }
     var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
@@ -36,7 +37,7 @@ import Testing
         #expect(store.picture(of: air.id) == nil && store.picture(of: studio.id) != nil)
         try Data("nonsense".utf8).write(to: folder.appending(path: studio.id))
         #expect(store.picture(of: studio.id) == nil && store.fingerprint(of: studio.id) == nil)
-        #expect(WallpaperStore(folder: folder, sealingKey: SymmetricKey(size: .bits256), hosts: hosts).picture(of: studio.id) == nil)
+        #expect(WallpaperStore(folder: folder, sealingKey: SymmetricKey(size: .bits256), hosts: hosts, settings: settings).picture(of: studio.id) == nil)
     }
 
     /// The app dies inside the system's decoder. What is on the disk at that moment is all the next start has.
@@ -46,7 +47,7 @@ import Testing
         store.take(arrived(try self.file(61)), from: id)
         try FileManager.default.removeItem(at: afterwards)
         store.take(arrived(file), from: id)
-        let next = WallpaperStore(folder: afterwards, sealingKey: key, hosts: hosts)
+        let next = WallpaperStore(folder: afterwards, sealingKey: key, hosts: hosts, settings: settings)
         #expect(next.fingerprint(of: id) == file.fingerprint, "So the other computer says that it is the same, and sends nothing")
         #expect(next.picture(of: id) == nil)
         next.take(.same, from: id)
@@ -93,12 +94,27 @@ import Testing
         #expect(files == [air.id])
         try fill()
         try hosts.remove(key: studio.key)
-        store.removeUnlisted()
+        store.removeUnwanted()
         #expect(files == [air.id])
         store.take(arrived(try file()), from: studio.id)
         #expect(files == [air.id], "Nothing for a computer that isn't on the list")
         store.removeAll()
         #expect(files.isEmpty)
+    }
+
+    @Test func turnedOffNothingIsKeptShownOrAskedFor() throws {
+        let store = store()
+        for everything in [true, false] {
+            for peer in [studio, air] { store.take(arrived(try file()), from: peer.id) }
+            if everything { settings.set(false) } else { settings.set(false, for: studio.id) }
+            #expect(store.wallpaper(of: studio.id) == nil, "Also before it is deleted")
+            store.removeUnwanted()
+            #expect(files == (everything ? [] : [air.id]))
+            #expect(store.next(of: [studio.id]) == nil && !store.take(arrived(try file()), from: studio.id))
+            #expect(files == (everything ? [] : [air.id]))
+            if everything { settings.set(true) } else { settings.set(true, for: studio.id) }
+            #expect(store.next(of: [studio.id]) == studio.id, "Turned on again, it asks at once")
+        }
     }
 
     @Test func aStartDeletesWhatIsNotOnTheList() throws {
@@ -172,4 +188,20 @@ import Testing
         #expect(store.next(of: [air.id], now: after(90_000)) == nil)
         #expect(store.next(of: [air.id], now: after(-90_000)) == air.id, "The clock was wrong")
     }
+}
+
+/// Never the settings of the program that runs the tests.
+func temporarySettings() -> WallpaperSettings {
+    let name = "tiptop-tests-\(UUID().uuidString)"
+    return WallpaperSettings(Volatile(suiteName: name)!)
+}
+
+/// Keeps everything in memory, so that no files stay behind.
+private final class Volatile: UserDefaults, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Any] = [:]
+    override func object(forKey name: String) -> Any? { lock.withLock { values[name] } }
+    override func set(_ value: Any?, forKey name: String) { lock.withLock { values[name] = value } }
+    override func set(_ value: Bool, forKey name: String) { lock.withLock { values[name] = value } }
+    override func removeObject(forKey name: String) { lock.withLock { values[name] = nil } }
 }

@@ -63,8 +63,9 @@ final class AppModel {
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)
         host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists), port: port)
-        viewer = ViewerService(key: viewerKey, deviceKey: hostKey, name: name,
-                               hosts: try PeerStore(ListName.hosts, in: lists), pin: pin, ownHostID: Peer.id(of: hostKey.publicKey))
+        let hosts = try PeerStore(ListName.hosts, in: lists)
+        viewer = ViewerService(key: viewerKey, deviceKey: hostKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: hostKey.publicKey),
+                               wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: lists, viewerKey: viewerKey, deviceKey: hostKey, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
@@ -75,6 +76,7 @@ final class AppModel {
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()
+        askForWallpapersInFront()
         #if !DEBUG
         Task {
             try? await Task.sleep(for: .seconds(30))
@@ -84,6 +86,15 @@ final class AppModel {
         #if DEBUG
         SecondCopy.play()
         #endif
+    }
+
+    private func askForWallpapersInFront() {
+        viewer.wallpapers?.isInUse = NSApp?.isActive == true
+        for (name, isInUse) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.viewer.wallpapers?.isInUse = isInUse }
+            }
+        }
     }
 
     /// The account says which devices are the owner's. Opening one still asks, every time.

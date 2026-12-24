@@ -24,6 +24,7 @@ public final class WallpaperStore: @unchecked Sendable {
     static let soon: TimeInterval = 15 * 60, daily: TimeInterval = 24 * 60 * 60
 
     private let folder: URL, sealingKey: SymmetricKey, hosts: PeerStore
+    let settings: WallpaperSettings
     private let lock = NSLock()
     /// The last visits since the app started, also when they couldn't be written down.
     private var asked: [String: Date] = [:]
@@ -32,12 +33,14 @@ public final class WallpaperStore: @unchecked Sendable {
     /// Steps 4 and 5. Tests put a crash in its place.
     private let remake: @Sendable (WallpaperFile) -> WallpaperFile?
 
-    /// `folder` is for this alone. Forgets computers that aren't on the list any more.
-    public convenience init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore) { self.init(folder: folder, sealingKey: sealingKey, hosts: hosts) { $0.remade() } }
+    /// `folder` is for this alone. Forgets computers that aren't on the list any more, or whose wallpaper the person turned off.
+    public convenience init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore, settings: WallpaperSettings = .init()) {
+        self.init(folder: folder, sealingKey: sealingKey, hosts: hosts, settings: settings) { $0.remade() }
+    }
 
-    init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore, remake: @escaping @Sendable (WallpaperFile) -> WallpaperFile?) {
-        self.folder = folder; self.sealingKey = sealingKey; self.hosts = hosts; self.remake = remake
-        removeUnlisted()
+    init(folder: URL, sealingKey: SymmetricKey, hosts: PeerStore, settings: WallpaperSettings, remake: @escaping @Sendable (WallpaperFile) -> WallpaperFile?) {
+        self.folder = folder; self.sealingKey = sealingKey; self.hosts = hosts; self.settings = settings; self.remake = remake
+        removeUnwanted()
     }
 
     public func wallpaper(of id: String) -> Kept? {
@@ -53,7 +56,7 @@ public final class WallpaperStore: @unchecked Sendable {
     public func next(of reachable: [String], now: Date = .now) -> String? {
         lock.withLock {
             reachable.first { id in
-                guard isListed(id) else { return false }
+                guard isWanted(id) else { return false }
                 let record = read(id) ?? Record()
                 /// A time in the future means that the clock was wrong.
                 func isOver(_ time: Date?, _ pause: TimeInterval) -> Bool { time.map { $0 > now || now.timeIntervalSince($0) >= pause } ?? true }
@@ -64,7 +67,7 @@ public final class WallpaperStore: @unchecked Sendable {
 
     /// Before each visit, so that a computer that can't be reached isn't tried all the time.
     public func isAsking(_ id: String, now: Date = .now) {
-        lock.withLock { if isListed(id) { asked[id] = now } }
+        lock.withLock { if isWanted(id) { asked[id] = now } }
         change(id) { $0.asked = now }
     }
 
@@ -100,8 +103,8 @@ public final class WallpaperStore: @unchecked Sendable {
 
     private func keep(_ ours: Kept, _ fingerprint: Data, for id: String, _ now: Date) -> Bool {
         lock.withLock {
-            // The computer may have been removed meanwhile.
-            guard isListed(id), trying[id] == fingerprint else { return false }
+            // The computer may have been removed or turned off meanwhile.
+            guard isWanted(id), trying[id] == fingerprint else { return false }
             trying[id] = nil
             do { try write(Record(asked: asked[id], answered: now, fingerprint: fingerprint, picture: ours.picture, sign: ours.sign, lightBar: ours.hasLightBar ? true : nil), id); return true } catch {
                 // The phone was just locked, or the disk is full. The note would say that the picture was refused, and it is a good one.
@@ -118,10 +121,10 @@ public final class WallpaperStore: @unchecked Sendable {
     /// When this device was removed from the account or signed out.
     public func removeAll() { lock.withLock { asked = [:]; trying = [:]; try? FileManager.default.removeItem(at: folder) } }
 
-    /// Whenever the list of computers changes.
-    public func removeUnlisted() {
+    /// Whenever the list of computers or the settings change. Change those first: then nothing can come back in between.
+    public func removeUnwanted() {
         lock.withLock {
-            let listed = Set(hosts.all.map(\.id))
+            let listed = Set(hosts.all.map(\.id).filter(settings.isWanted))
             asked = asked.filter { listed.contains($0.key) }
             trying = trying.filter { listed.contains($0.key) }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !listed.contains(name) { delete(name) }
@@ -131,21 +134,21 @@ public final class WallpaperStore: @unchecked Sendable {
     // MARK: Files
 
     /// Ids are ours, made from the computer's key.
-    private func isListed(_ id: String) -> Bool { hosts.all.contains { $0.id == id } }
+    private func isWanted(_ id: String) -> Bool { settings.isWanted(id) && hosts.all.contains { $0.id == id } }
     private func file(_ id: String) -> URL { folder.appending(path: id) }
     private func delete(_ id: String) { asked[id] = nil; trying[id] = nil; try? FileManager.default.removeItem(at: file(id)) }
     private static func bound(_ id: String) -> Data { Data("tiptop wallpaper store v1|\(id)".utf8) }
 
     private func read(_ id: String) -> Record? {
-        guard isListed(id), let sealed = try? Data(contentsOf: file(id)), let box = try? ChaChaPoly.SealedBox(combined: sealed),
+        guard isWanted(id), let sealed = try? Data(contentsOf: file(id)), let box = try? ChaChaPoly.SealedBox(combined: sealed),
               let plain = try? ChaChaPoly.open(box, using: sealingKey, authenticating: Self.bound(id)) else { return nil }
         return try? plain.decoded(as: Record.self)
     }
 
-    /// Nothing is written for a computer that isn't on the list. False when nothing was saved.
+    /// Nothing is written for a computer that isn't on the list, or is turned off. False when nothing was saved.
     @discardableResult private func change(_ id: String, _ change: (inout Record) -> Void, then: () -> Void = {}) -> Bool {
         lock.withLock {
-            guard isListed(id) else { return false }
+            guard isWanted(id) else { return false }
             var record = read(id) ?? Record()
             change(&record)
             do { try write(record, id) } catch { return false }
