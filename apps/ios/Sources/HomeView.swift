@@ -52,15 +52,17 @@ struct HomeView: View {
             .contentShape(.rect)
             .gesture(swipe(plan))
             .ignoresSafeArea()
-            .animation(Theme.settle, value: page)
-            .animation(Theme.settle, value: viewer.opening)
-            .animation(Theme.settle, value: asksPIN)
+            // The keyboard brings its own movement.
+            .transaction(value: plan.panel) { if still { $0.animation = nil } }
+            .animation(still ? nil : Theme.settle, value: page)
+            .animation(still ? nil : Theme.settle, value: viewer.opening)
+            .animation(still ? nil : Theme.settle, value: asksPIN)
         }
         .overlay { if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) } }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
-            else if now == nil, viewer.session == nil { turn.goBack() }
+            else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
@@ -86,7 +88,7 @@ struct HomeView: View {
         Task { try? await Task.sleep(for: .milliseconds(500)); justLeft = false }
         uncovered = false
         withAnimation(still ? nil : Theme.dive) { inside = false }
-        turn.goBack()
+        turn.goBack(still: still)
     }
 
     // MARK: Computers on stage
@@ -267,7 +269,7 @@ struct HomeView: View {
         .padding(.horizontal, 28)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
             // The first time it is simply there.
-            withAnimation(infoHeight == 0 ? nil : Theme.settle) { infoHeight = new }
+            withAnimation(infoHeight == 0 || still ? nil : Theme.settle) { infoHeight = new }
         }
         .animation(nil, value: device?.id)
     }

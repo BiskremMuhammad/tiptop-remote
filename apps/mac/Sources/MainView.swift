@@ -64,9 +64,9 @@ private struct HomeView: View {
                 }
                 if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) }
             }
-            .animation(Theme.settle, value: page)
-            .animation(Theme.settle, value: viewer.opening)
-            .animation(Theme.settle, value: index)
+            .animation(still ? nil : Theme.settle, value: page)
+            .animation(still ? nil : Theme.settle, value: viewer.opening)
+            .animation(still ? nil : Theme.settle, value: index)
         }
         .ignoresSafeArea()
         .overlay(alignment: .topTrailing) {
@@ -82,7 +82,7 @@ private struct HomeView: View {
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
-            else if now == nil, viewer.session == nil { turn.goBack() }
+            else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
@@ -108,7 +108,7 @@ private struct HomeView: View {
         Task { try? await Task.sleep(for: .milliseconds(500)); justLeft = false }
         uncovered = false
         withAnimation(still ? nil : Theme.dive) { inside = false }
-        turn.goBack()
+        turn.goBack(still: still)
     }
 
     // MARK: Devices on stage
