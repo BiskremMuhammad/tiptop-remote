@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// While a name is being typed, Return and Esc belong to it.
+struct IsTypingName: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// A name that turns into a text field when you click it.
+struct EditableName: View {
+    let name: String, label: String, size: CGFloat, isOn: Bool, placeholder: String
+    @Binding var editing: Bool
+    let save: (String) -> Void
+    @State private var typed = ""
+    @State private var over = false
+    @FocusState private var focused: Bool
+
+    init(_ name: String, _ label: String, size: CGFloat, isOn: Bool = true, placeholder: String = "Name", editing: Binding<Bool>, save: @escaping (String) -> Void) {
+        self.name = name; self.label = label; self.size = size; self.isOn = isOn; self.placeholder = placeholder; _editing = editing; self.save = save
+    }
+    private var isBig: Bool { size > 18 }
+
+    var body: some View {
+        Group {
+            if editing {
+                TextField(placeholder, text: $typed).textFieldStyle(.plain).focused($focused).multilineTextAlignment(isBig ? .center : .leading)
+                    .submitLabel(.done).onSubmit(finish).autocorrectionDisabled()
+                    #if os(macOS)
+                    .onExitCommand { editing = false }
+                    #endif
+                    .padding(.horizontal, 10).padding(.vertical, isBig ? 2 : 4).frame(maxWidth: isBig ? 360 : 240).background(Theme.fill, in: .rect(cornerRadius: isBig ? 12 : 8))
+                    .onAppear { typed = name; focused = true }
+                    // Clicking somewhere else keeps what was typed.
+                    .onChange(of: focused) { _, now in if !now { finish() } }
+            } else if isOn {
+                Button { editing = true } label: {
+                    Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "pencil").font(.system(size: isBig ? 15 : 11)).foregroundStyle(Theme.soft).offset(x: isBig ? 24 : 18).opacity(shows ? 1 : 0).accessibilityHidden(true)
+                        }
+                        .padding(.trailing, isBig ? 0 : 20).contentShape(.rect)
+                }
+                .buttonStyle(.plain).onHover { over = $0 }.help("Rename").accessibilityLabel(name.isEmpty ? placeholder : name).accessibilityHint(label)
+            } else { Text(name).lineLimit(1).minimumScaleFactor(0.6) }
+        }
+        .font(.system(size: size, weight: isBig ? .semibold : .medium))
+        .preference(key: IsTypingName.self, value: editing)
+    }
+
+    #if os(macOS)
+    private var shows: Bool { over }
+    #else
+    private var shows: Bool { true }
+    #endif
+
+    private func finish() {
+        guard editing else { return }
+        editing = false
+        if typed.trimmingCharacters(in: .whitespacesAndNewlines) != name { save(typed) }
+    }
+}

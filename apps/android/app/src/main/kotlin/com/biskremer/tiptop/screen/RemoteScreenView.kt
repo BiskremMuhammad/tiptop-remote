@@ -1,0 +1,348 @@
+package com.biskremer.tiptop.screen
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Choreographer
+import android.view.HapticFeedbackConstants
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PointerIcon
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Draws the other computer's picture and turns fingers, a mouse and keys into messages.
+ * Tap: click. Hold: right click. One finger: drag. Two fingers: scroll. Pinch: zoom, and move the picture around.
+ */
+@SuppressLint("ViewConstructor")
+class RemoteScreenView(context: Context, private val session: RemoteSession, private val clipboard: ClipboardSync) : ViewGroup(context), SurfaceHolder.Callback {
+    private val video = SurfaceView(context)
+    private val computer get() = session.computer
+    private val keys get() = session.keys
+    private val viewport = Viewport()
+    /** Where the person last did something, from 0 to 1. */
+    private var focus = Point(0.5f, 0.5f)
+    private val unit = resources.displayMetrics.density
+
+    init {
+        // Kept out of screenshots, recordings and the list of recent apps, whatever the window says.
+        if (!showsInPictures) video.setSecure(true)
+        video.holder.addCallback(this)
+        addView(video)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
+        keepScreenOn = true
+        // The other computer draws its own pointer.
+        pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
+        contentDescription = session.computer.name
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    // MARK: The picture
+
+    override fun surfaceCreated(holder: SurfaceHolder) = computer.draw(holder.surface)
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+    override fun surfaceDestroyed(holder: SurfaceHolder) = computer.draw(null)
+
+    fun setPictureSize(width: Int, height: Int) {
+        viewport.setPicture(width, height)
+        viewport.setRoom(viewport.full, viewport.free, focus)
+        place()
+    }
+
+    fun setRoom(full: Box, free: Box) {
+        if (full.isEmpty || free.isEmpty || (full == viewport.full && free == viewport.free)) return
+        viewport.setRoom(full, free, focus)
+        place()
+    }
+
+    private fun place() = viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = place()
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+        viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start() }
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(holding)
+        stopGliding()
+        clipboard.stop()
+    }
+
+    /** Nothing may stay down on the other computer when this window no longer hears about it. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) clipboard.send() else keys.releaseAll()
+    }
+
+    // MARK: Fingers
+
+    private sealed interface Gesture {
+        data object None : Gesture
+        /** One finger, not decided yet. */
+        class Touching(val at: Point, val clicks: Int) : Gesture
+        data object Dragging : Gesture
+        /** Two fingers, not decided yet. */
+        class Pair(val at: Point, val apart: Float) : Gesture
+        data object Scrolling : Gesture
+        data object Pinching : Gesture
+        /** Nothing more until every finger is up. */
+        data object Finished : Gesture
+    }
+
+    private var gesture: Gesture = Gesture.None
+    private var last = Point(0f, 0f)
+    private var lastApart = 0f
+    private var lastTime = 0L
+    private var speedX = 0f
+    private var speedY = 0f
+    private var tapTime = 0L
+    private var tapAt = Point(0f, 0f)
+    private var taps = 0
+    /** Held still: a right click. */
+    private val holding = Runnable {
+        val touching = gesture as? Gesture.Touching ?: return@Runnable
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        click(1, touching.at, 1)
+        gesture = Gesture.Finished
+    }
+
+    private fun MotionEvent.at(index: Int = 0) = Point(getX(index), getY(index))
+    private fun MotionEvent.middle() = Point((getX(0) + getX(1)) / 2, (getY(0) + getY(1)) / 2)
+    private fun MotionEvent.apart() = distance(at(0), at(1))
+    private fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+
+    /** How many times in a row this place was tapped. */
+    private fun count(at: Point, time: Long): Int {
+        taps = if (time - tapTime < ViewConfiguration.getDoubleTapTimeout() && distance(at, tapAt) < 24 * unit) taps + 1 else 1
+        tapTime = time; tapAt = at
+        return taps
+    }
+
+    @SuppressLint("ClickableViewAccessibility")   // a tap means something only on the other computer
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        session.touch()
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stopGliding()
+                // The black around the picture isn't part of the other screen. A little beyond the edge still counts as the edge.
+                if (!viewport.frame.contains(event.at(), 20 * unit)) gesture = Gesture.Finished
+                else {
+                    gesture = Gesture.Touching(event.at(), count(event.at(), event.eventTime))
+                    postDelayed(holding, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2 && (gesture is Gesture.Touching || gesture == Gesture.Finished)) {
+                removeCallbacks(holding)
+                gesture = Gesture.Pair(event.middle(), event.apart())
+            }
+            MotionEvent.ACTION_MOVE -> move(event)
+            MotionEvent.ACTION_POINTER_UP -> lift(event, isLast = false)
+            MotionEvent.ACTION_UP -> { lift(event, isLast = true); gesture = Gesture.None }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holding)
+                if (gesture == Gesture.Dragging) press(0, false, event.at(), 1)
+                gesture = Gesture.None
+            }
+        }
+        return true
+    }
+
+    private fun move(event: MotionEvent) {
+        when (val now = gesture) {
+            is Gesture.Touching -> if (distance(now.at, event.at()) > 10 * unit) {
+                removeCallbacks(holding)
+                press(0, true, now.at, now.clicks)
+                point(event.at())
+                gesture = Gesture.Dragging
+            }
+            Gesture.Dragging -> point(event.at())
+            is Gesture.Pair -> if (event.pointerCount >= 2) {
+                last = event.middle(); lastApart = event.apart(); lastTime = event.eventTime; speedX = 0f; speedY = 0f
+                if (abs(lastApart - now.apart) > 14 * unit) gesture = Gesture.Pinching
+                else if (distance(now.at, last) > 8 * unit) {
+                    // What is under the fingers scrolls.
+                    point(now.at)
+                    gesture = Gesture.Scrolling
+                }
+            }
+            Gesture.Scrolling -> if (event.pointerCount >= 2) {
+                val to = event.middle()
+                val passed = max(4, event.eventTime - lastTime) / 1000f
+                scroll(to.x - last.x, to.y - last.y)
+                speedX = 0.6f * speedX + 0.4f * (to.x - last.x) / passed
+                speedY = 0.6f * speedY + 0.4f * (to.y - last.y) / passed
+                last = to; lastTime = event.eventTime
+            }
+            Gesture.Pinching -> if (event.pointerCount >= 2) {
+                val to = event.middle()
+                val apart = event.apart()
+                viewport.moveBy(to.x - last.x, to.y - last.y)
+                if (lastApart > 1) viewport.zoomBy(apart / lastApart, to)
+                focus = viewport.fraction(viewport.free.middle)
+                last = to; lastApart = apart
+                place()
+            }
+            else -> {}
+        }
+    }
+
+    private fun lift(event: MotionEvent, isLast: Boolean) {
+        removeCallbacks(holding)
+        when (val now = gesture) {
+            is Gesture.Touching -> click(0, now.at, now.clicks)
+            Gesture.Dragging -> if (event.actionIndex == 0) { press(0, false, event.at(), 1); gesture = Gesture.Finished }
+            Gesture.Scrolling -> {
+                // Fingers that rested before lifting meant to stop.
+                if (event.eventTime - lastTime < 50) glide()
+                gesture = Gesture.Finished
+            }
+            else -> if (!isLast) gesture = Gesture.Finished
+        }
+    }
+
+    // MARK: A connected mouse or trackpad
+
+    private fun mouse(event: MotionEvent): Boolean {
+        if (Build.VERSION.SDK_INT >= 34 && event.actionMasked != MotionEvent.ACTION_UP) {
+            // A trackpad says how far the content moves, and how much larger it gets.
+            if (event.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
+                if (event.actionMasked == MotionEvent.ACTION_MOVE) scroll(-sum(event, MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE), -sum(event, MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE))
+                return true
+            }
+            if (event.classification == MotionEvent.CLASSIFICATION_PINCH) {
+                if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                    viewport.zoomBy(event.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR), event.middleOfAll())
+                    place()
+                }
+                return true
+            }
+        }
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) point(event.at())
+        return true
+    }
+
+    private fun MotionEvent.middleOfAll() = Point((0 until pointerCount).map { getX(it) }.average().toFloat(), (0 until pointerCount).map { getY(it) }.average().toFloat())
+    /** Several small moves may arrive as one event. */
+    private fun sum(event: MotionEvent, axis: Int) = event.getAxisValue(axis) + (0 until event.historySize).fold(0f) { sum, i -> sum + event.getHistoricalAxisValue(axis, i) }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(event)
+        session.touch()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> point(event.at())
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val button = when (event.actionButton) { MotionEvent.BUTTON_PRIMARY -> 0; MotionEvent.BUTTON_SECONDARY -> 1; MotionEvent.BUTTON_TERTIARY -> 2; else -> return true }
+                val down = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+                press(button, down, event.at(), if (down) count(event.at(), event.eventTime) else max(1, taps))
+            }
+            MotionEvent.ACTION_SCROLL -> computer.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * -LINES, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * LINES, false, keys.modifiers)
+        }
+        return true
+    }
+
+    // MARK: Messages
+
+    private fun point(at: Point) = computer.pointer(viewport.fraction(at))
+
+    private fun press(button: Int, down: Boolean, at: Point, clicks: Int) {
+        focus = viewport.fraction(at)
+        computer.button(focus, button, down, clicks, keys.modifiers)
+        if (!down) keys.letGo()
+    }
+
+    private fun click(button: Int, at: Point, clicks: Int) {
+        // Moving there first, as a mouse would, wakes up things that react to the pointer.
+        point(at)
+        press(button, true, at, clicks)
+        press(button, false, at, clicks)
+    }
+
+    /** In pixels of this screen. The other computer's content moves along with the fingers: it is usually drawn at two pixels to a point. */
+    private fun scroll(dx: Float, dy: Float) {
+        val width = viewport.frame.width
+        if ((dx == 0f && dy == 0f) || width <= 0) return
+        val scale = viewport.pictureWidth / 2 / width
+        computer.scroll(dx * scale, dy * scale, true, keys.modifiers)
+    }
+
+    /** Scrolling runs on a little, as everywhere on Android. */
+    private var gliding: Choreographer.FrameCallback? = null
+    private fun glide() {
+        if (hypot(speedX, speedY) < 60 * unit) return
+        var before = SystemClock.uptimeMillis()
+        gliding = object : Choreographer.FrameCallback {
+            override fun doFrame(nanos: Long) {
+                if (gliding !== this) return
+                val now = SystemClock.uptimeMillis()
+                val passed = (now - before) / 1000f
+                before = now
+                scroll(speedX * passed, speedY * passed)
+                val slower = 0.135f.pow(passed / 0.5f)
+                speedX *= slower; speedY *= slower
+                if (hypot(speedX, speedY) < 20 * unit) stopGliding() else Choreographer.getInstance().postFrameCallback(this)
+            }
+        }.also(Choreographer.getInstance()::postFrameCallback)
+    }
+    private fun stopGliding() { gliding?.let(Choreographer.getInstance()::removeFrameCallback); gliding = null }
+
+    // MARK: Keys
+
+    /** From the activity, before anything on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
+    fun key(event: KeyEvent): Boolean {
+        if (event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
+        session.touch()
+        val usage = Usages.of(event)
+        // An on-screen keyboard may send text this way too.
+        if (usage == null) { if (event.action == KeyEvent.ACTION_DOWN && event.unicodeChar != 0) keys.type(event.unicodeChar.toChar().toString()); return true }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            // So that copy here, then paste there, works.
+            if (usage == Usages.V && event.repeatCount == 0) clipboard.send()
+            keys.press(usage, event.repeatCount > 0, event.isCapsLockOn)
+        } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
+        return true
+    }
+
+    private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
+
+    /** Shows or hides the on-screen keyboard. */
+    fun setTyping(on: Boolean) {
+        requestFocus()
+        if (on) keyboard.showSoftInput(this, 0) else keyboard.hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    override fun onCheckIsTextEditor() = true
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
+        // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        return Typing(this) { session.touch(); it(keys) }
+    }
+
+    companion object {
+        /** Only the demo turns this on, to take pictures of it. */
+        var showsInPictures = false
+        /** One notch of a wheel. */
+        private const val LINES = 3f
+        private val OURS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER)
+    }
+}

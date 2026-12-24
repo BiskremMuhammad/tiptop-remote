@@ -7,14 +7,14 @@
 #[path = "../tests/support/mod.rs"]
 mod support;
 
-use std::{io::Write, sync::Arc, time::Duration};
+use std::{io::Write, path::PathBuf, sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use support::*;
 use tiptop_engine::{message::*, *};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::mpsc};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,11 +31,49 @@ struct Scenario {
     /// What the person says about the code, on either side.
     agrees: bool,
     pictures: Option<u32>,
+    /// Runs a real session for files instead: sends the first, lets the other side fetch the second, and fetches what is copied there.
+    files: Option<Files>,
+}
+
+#[derive(Deserialize)]
+struct Files {
+    inbox: PathBuf,
+    send: PathBuf,
+    copied: PathBuf,
+}
+
+/// Tells about files that are done.
+struct Listening(mpsc::UnboundedSender<FileNews>);
+
+impl SessionEvents for Listening {
+    fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError> {
+        let _ = self.0.send(FileNews::Copied { id, count, name });
+        Ok(())
+    }
+    fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError> {
+        let _ = self.0.send(FileNews::Moved(progress));
+        Ok(())
+    }
+    fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn round_trip(&self, _: f64) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn ended(&self) -> Result<(), PlatformError> {
+        Ok(())
+    }
 }
 
 struct Silent;
 
 impl SessionEvents for Silent {
+    fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
+        Ok(())
+    }
     fn clipboard(&self, _: String) -> Result<(), PlatformError> {
         Ok(())
     }
@@ -132,6 +170,9 @@ async fn main() {
         Ok(opened) => {
             report["opened"] = opened.peer.name.clone().into();
             match scenario.pictures {
+                None if let Some(files) = scenario.files => {
+                    report["input"] = trade(opened, files, scenario.port.is_some()).await.into()
+                }
                 Some(count) if scenario.port.is_some() => {
                     report["bytes"] = watch(opened, count).await.into()
                 }
@@ -163,6 +204,50 @@ async fn watch(opened: Opened, count: u32) -> usize {
     }
     session.leave();
     bytes
+}
+
+/// Sends and gets files until the other side leaves. Returns how each transfer ended.
+async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
+    let (news, mut told) = mpsc::unbounded_channel();
+    let mut ended = Vec::new();
+    // What can be fetched.
+    let mut note = |new| match new {
+        FileNews::Moved(progress) => {
+            let way = if progress.is_sending { "sent" } else { "got" };
+            match progress.state {
+                FileState::Moving => {}
+                FileState::Done { .. } => ended.push(format!("{way} {}", progress.name)),
+                FileState::Stopped { why } => ended.push(format!("{way} {why:?}")),
+            }
+            None
+        }
+        FileNews::Copied { id, .. } => Some(id),
+    };
+    if is_viewer {
+        let codecs = vec![HEVC.into(), H264.into()];
+        let session =
+            ViewerSession::showing(opened, codecs, Some(files.inbox), Arc::new(Listening(news)));
+        let transfers = session.files().unwrap();
+        transfers.send(vec![Outgoing::Path(files.send)]);
+        while let Some(new) = told.recv().await {
+            if let Some(id) = note(new) {
+                transfers.fetch(id);
+            }
+        }
+    } else {
+        let mut session = HostSession::new(opened);
+        let transfers = FileTransfers::start(session.sender(), true, files.inbox, move |new| {
+            let _ = news.send(new);
+        });
+        let transfers = Arc::new(transfers.unwrap());
+        transfers.copied(vec![files.copied]);
+        session.files = Some(transfers);
+        show_numbers(session).await;
+        while let Some(new) = told.recv().await {
+            note(new);
+        }
+    }
+    ended
 }
 
 /// Shows this many pictures, one byte each, and writes down what the viewer does.

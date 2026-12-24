@@ -12,7 +12,7 @@ TIPTOP_HOST=127.0.0.1,localhost TIPTOP_DATABASE=/tmp/tiptop-test.db cargo run -p
 
 It listens on `http://127.0.0.1:8080`. With `--test-provider` anyone can sign in as anyone, so the server refuses to start with it on a public address, behind a proxy, or together with Google or Apple. To reach it from a phone, use the Mac's own address, in both places: `TIPTOP_HOST=192.168.1.20 TIPTOP_LISTEN=192.168.1.20:8080`.
 
-To try accounts on your own Macs before Google and Apple sign-in are set up: `make server` on one Mac and leave it running, `make trial`, then copy `dist/Tiptop-mac-trial.zip` to each Mac and choose the test account there. The copy knows this Mac by its address, so build it again when that changes. Only for a network you trust.
+To try accounts on your own Macs: `make server` on one Mac and leave it running, `make trial`, then copy `dist/Tiptop-mac-trial.zip` to each Mac and sign in there. With Google's client ids in `google.local.mk` (see the `Makefile`) that is real Google sign-in; without them it is a test account. The copy knows this Mac by its address, so build it again when that changes. Only for a network you trust.
 
 `cargo test -p tiptop-server` runs a real server and talks to it over HTTP and WebSocket.
 
@@ -29,7 +29,7 @@ api.example.com {
 | Setting | |
 |---|---|
 | `TIPTOP_HOST` | Required. The name apps use, such as `api.example.com`, without a port. Signatures must name it. More than one: separate with commas |
-| `TIPTOP_GOOGLE_CLIENT_IDS`, `TIPTOP_APPLE_CLIENT_IDS` | Whose ID tokens to accept, separated with commas. For an Apple app that is its bundle id. At least one of the two |
+| `TIPTOP_GOOGLE_CLIENT_IDS`, `TIPTOP_APPLE_CLIENT_IDS` | Whose ID tokens to accept, separated with commas. For an Apple app that is its bundle id. Google gives one id to each kind of app: "iOS" for Mac and iPhone, "Web application" for Android, "Desktop app" for Windows, all in the same Google project. At least one of the two |
 | `TIPTOP_BEHIND_PROXY` | Set to `1` behind a proxy, so that rate limits count callers and not the proxy. Never without one: callers could then invent their address |
 | `TIPTOP_LISTEN` | `127.0.0.1:8080` unless set |
 | `TIPTOP_DATABASE` | `tiptop.db` unless set |
@@ -54,4 +54,4 @@ Run it with the server's `TIPTOP_DATABASE`. It is safe while the server runs; co
 
 Restore by putting the copy in place of `TIPTOP_DATABASE` with the server stopped. Use the newest one: devices remember every change they have seen, and a device that saw one the copy doesn't have can't change the list any more.
 
-The file holds public keys, device names and each person's id at Apple or Google. It holds no private keys, no email addresses and no usable tokens.
+The file holds public keys, device names, each person's id at Apple or Google, and the name and picture they chose. It holds no private keys, no email addresses and no usable tokens.

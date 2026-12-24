@@ -13,7 +13,7 @@ public enum SignIn {
             var page = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
             page.queryItems = [
                 .init(name: "client_id", value: client), .init(name: "redirect_uri", value: redirect), .init(name: "response_type", value: "code"),
-                .init(name: "scope", value: "openid email"), .init(name: "nonce", value: nonce), .init(name: "state", value: state),
+                .init(name: "scope", value: "openid email profile"), .init(name: "nonce", value: nonce), .init(name: "state", value: state),
                 .init(name: "code_challenge", value: Data(SHA256.hash(data: Data(verifier.utf8))).urlBase64), .init(name: "code_challenge_method", value: "S256"),
                 .init(name: "prompt", value: "select_account"),
             ]
@@ -33,7 +33,7 @@ public enum SignIn {
             struct Reply: Decodable { var id_token: String }
             let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200, let reply: Reply = try? data.decoded() else { throw AccountError.signInFailed }
-            return reply.id_token
+            return .init(idToken: reply.id_token)
         }
     }
 
@@ -43,7 +43,7 @@ public enum SignIn {
 
     /// Only a development server accepts this.
     public static func test(name: String) -> AccountService.Provider {
-        .init(id: "test") { nonce in String(decoding: try JSONEncoder().encode(["sub": name, "nonce": nonce]), as: UTF8.self) }
+        .init(id: "test") { nonce in .init(idToken: String(decoding: try JSONEncoder().encode(["sub": name, "nonce": nonce]), as: UTF8.self)) }
     }
 }
 
@@ -77,14 +77,14 @@ private var frontWindow: ASPresentationAnchor {
 
 @MainActor
 private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
-    private var continuation: CheckedContinuation<String, Error>?
+    private var continuation: CheckedContinuation<AccountService.Identity, Error>?
     private var controller: ASAuthorizationController?
 
-    func ask(_ nonce: String) async throws -> String {
+    func ask(_ nonce: String) async throws -> AccountService.Identity {
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             let request = ASAuthorizationAppleIDProvider().createRequest()
-            request.requestedScopes = [.email]
+            request.requestedScopes = [.email, .fullName]
             request.nonce = nonce
             let controller = ASAuthorizationController(authorizationRequests: [request])
             controller.delegate = self
@@ -94,11 +94,12 @@ private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASA
         }
     }
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { frontWindow }
-    private func finish(_ result: Result<String, Error>) { continuation?.resume(with: result); continuation = nil }
+    private func finish(_ result: Result<AccountService.Identity, Error>) { continuation?.resume(with: result); continuation = nil }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-        guard let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken else { return finish(.failure(AccountError.signInFailed)) }
-        finish(.success(String(decoding: token, as: UTF8.self)))
+        guard let person = authorization.credential as? ASAuthorizationAppleIDCredential, let token = person.identityToken else { return finish(.failure(AccountError.signInFailed)) }
+        // Apple says the name only the first time.
+        finish(.success(.init(idToken: String(decoding: token, as: UTF8.self), name: person.fullName?.formatted())))
     }
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         finish(.failure((error as? ASAuthorizationError)?.code == .canceled ? IdentityError.cancelled : AccountError.signInFailed))

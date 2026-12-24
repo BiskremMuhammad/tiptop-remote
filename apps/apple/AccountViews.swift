@@ -82,9 +82,9 @@ private struct SignInCard: View {
             VStack(spacing: 10) {
                 if account.phase == .working { ProgressView().controlSize(.small).frame(height: 44) }
                 else {
-                    if AccountSetup.apple { way("Continue with Apple", icon: "apple.logo") { SignIn.apple() } }
-                    if let client = AccountSetup.google { way("Continue with Google", icon: nil) { SignIn.google(client: client) } }
-                    if AccountSetup.test { way("Continue with a test account", icon: nil) { SignIn.test(name: "test@example.com") } }
+                    if AccountSetup.apple { way(.apple) { SignIn.apple() } }
+                    if let client = AccountSetup.google { way(.google) { SignIn.google(client: client) } }
+                    if AccountSetup.test { way(.test) { SignIn.test(name: "test@example.com") } }
                 }
             }
             .padding(.top, 6)
@@ -92,11 +92,8 @@ private struct SignInCard: View {
         }
     }
 
-    private func way(_ title: String, icon: String?, _ provider: @escaping @MainActor () -> AccountService.Provider) -> some View {
-        Button { Task { await account.signIn(provider()) } } label: {
-            HStack(spacing: 8) { if let icon { Image(systemName: icon) }; Text(title) }.frame(width: 240)
-        }
-        .buttonStyle(MainButton())
+    private func way(_ way: SignInButton.Way, _ provider: @escaping @MainActor () -> AccountService.Provider) -> some View {
+        SignInButton(way: way) { Task { await account.signIn(provider()) } }
     }
 }
 
@@ -239,63 +236,5 @@ private struct RequestCard: View {
                 Button("No, it’s not me") { account.decline() }.buttonStyle(LinkButton())
             }
         }
-    }
-}
-
-// MARK: Settings
-
-struct AccountRows: View {
-    let account: AccountService
-    let signIn: () -> Void
-    @State private var asking: Question?
-    private enum Question: Identifiable, Equatable {
-        case signOut, delete, remove(AccountService.Device)
-        var id: String { switch self { case .signOut: "out"; case .delete: "delete"; case .remove(let device): device.id } }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if account.phase == .active {
-                Row(account.person ?? "Your account", account.problem ?? (account.isConnected ? "Signed in" : offline)) {
-                    Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(LinkButton())
-                }
-                ForEach(account.devices) { device in
-                    SmallRow(device.name, status(device), device.isThis ? nil : "Remove") { asking = .remove(device) }
-                }
-                SmallRow("Recovery code", account.needsRecoveryCode ? "Not saved yet" : "", "Make a new one") { Task { await account.newRecoveryCode() } }
-                if !account.isOnlyDevice { SmallRow("", "", "Delete account…") { asking = .delete } }
-            } else {
-                Row("Account", account.problem ?? "Sign in and your devices find each other") { Button("Sign in", action: signIn).buttonStyle(LinkButton()) }
-            }
-        }
-        .padding(.bottom, account.phase == .active ? 10 : 0)
-        .confirmationDialog(title, isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, presenting: asking) { question in
-            switch question {
-            case .signOut: Button("Sign out", role: .destructive) { Task { await account.signOut() } }
-            case .delete: Button("Delete account", role: .destructive) { Task { await account.deleteAccount() } }
-            case .remove(let device): Button("Remove", role: .destructive) { Task { await account.remove(device) } }
-            }
-        } message: { question in
-            switch question {
-            case .signOut: Text("This \(ThisDevice.name) and your other devices stop finding each other.")
-            case .delete: Text(account.isOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.")
-            case .remove: Text("It stops working with your other devices right away.")
-            }
-        }
-    }
-
-    /// A server that goes quiet could be hiding that a device was removed, so this says since when.
-    private var offline: String {
-        guard let checked = account.lastChecked else { return "Offline. Your devices still work on this network" }
-        return "Offline. Your devices were last checked " + checked.formatted(.relative(presentation: .named))
-    }
-
-    private var title: String {
-        switch asking { case .signOut: "Sign out of Tiptop on this \(ThisDevice.name)?"; case .delete: "Delete your Tiptop account?"; case .remove(let device): "Remove \(device.name)?"; case nil: "" }
-    }
-    private func status(_ device: AccountService.Device) -> String {
-        if device.isThis { return "This \(ThisDevice.name)" }
-        if device.isOnline { return "Online" }
-        return device.lastSeen.map { "Seen " + $0.formatted(.relative(presentation: .named)) } ?? ""
     }
 }

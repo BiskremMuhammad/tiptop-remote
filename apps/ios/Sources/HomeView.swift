@@ -13,6 +13,7 @@ struct HomeView: View {
     @State private var turn = TurnPlayer()
     @State private var inside = false        // the camera has gone into the screen
     @State private var uncovered = false     // the live picture is showing
+    @State private var renaming = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
@@ -35,6 +36,7 @@ struct HomeView: View {
 
                 if !busy {
                     HStack(spacing: 0) {
+                        ThemeSwitch()
                         if device != nil { Button("Change look") { page = page == .look ? .home : .look } }
                         Button("Settings") { page = .settings }
                     }
@@ -56,6 +58,8 @@ struct HomeView: View {
             if now == device.id { page = .home; turn.face(device.look, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack() }
         }
+        .onChange(of: device?.id) { renaming = false }
+        .onChange(of: page) { renaming = false }
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
     }
@@ -162,10 +166,10 @@ struct HomeView: View {
             }
             if let device {
                 VStack(spacing: 3) {
-                    Text(device.name).font(.system(size: 30, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                    EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
                     Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
                 .padding(.bottom, 20)
                 if !device.isPaired, let account, account.phase != .active {

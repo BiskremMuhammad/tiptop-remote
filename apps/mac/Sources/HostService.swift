@@ -5,7 +5,7 @@ import Observation
 import RemoteKit
 import os
 
-let log = Logger(subsystem: "com.tiptopremote.mac", category: "app")
+let log = Logger(subsystem: "com.biskremer.tiptop", category: "app")
 
 /// Lets paired devices open this Mac. Off until the user turns it on.
 @MainActor @Observable

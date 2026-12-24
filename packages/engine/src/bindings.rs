@@ -32,19 +32,25 @@
 //! account.approve()                                   // after the person compared the codes
 //! ```
 
-use std::sync::{
-    Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use tokio::runtime::{Builder, Handle, Runtime};
 
+#[cfg(not(windows))]
+use crate::FileContent;
 use crate::{
     AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, HostPlatform,
-    HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Peer, PeerStore, Picture, PinStore, RelayStream,
-    SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Outgoing, Peer, PeerStore, Picture, PinStore,
+    RelayStream, SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts,
+    ViewerSession,
     message::{Button, Key, Scroll},
-    reach,
+    reach, remove_leftovers,
 };
 
 /// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
@@ -109,6 +115,7 @@ pub struct Tiptop {
     devices: Arc<PeerStore>,
     pin: Arc<PinStore>,
     codecs: Mutex<Vec<String>>,
+    pub(crate) inbox: Arc<Mutex<Option<PathBuf>>>,
     link: Arc<Link>,
 }
 
@@ -209,6 +216,7 @@ impl Tiptop {
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
             codecs: Mutex::new(vec![HEVC.into(), H264.into()]),
+            inbox: Arc::default(),
             link: Arc::default(),
             storage,
         })
@@ -254,6 +262,14 @@ impl Tiptop {
     /// `h264`, so it always belongs on the list. Counts for sessions opened afterwards.
     pub fn set_codecs(&self, codecs: Vec<String>) {
         *self.codecs.lock().unwrap_or_else(PoisonError::into_inner) = codecs;
+    }
+
+    /// Where received files go, such as the Downloads folder. Call it once when the app starts: it also deletes what was only half
+    /// received when the app last ended. Without it there are no files, either way.
+    pub fn set_inbox(&self, folder: String) {
+        let folder = PathBuf::from(folder);
+        remove_leftovers(&folder);
+        *self.inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(folder);
     }
 
     /// The computers this device may open: paired by hand, or on the account.
@@ -337,12 +353,14 @@ impl Tiptop {
         };
         let codecs = self.codecs.lock();
         let codecs = codecs.unwrap_or_else(PoisonError::into_inner).clone();
+        let inbox = self.inbox.lock();
+        let inbox = inbox.unwrap_or_else(PoisonError::into_inner).clone();
         run(async move {
             let opened = authenticator
                 .authenticate(way.await?, expected.as_deref())
                 .await?;
             Ok(Session {
-                inner: ViewerSession::showing(opened, codecs, events),
+                inner: ViewerSession::showing(opened, codecs, inbox, events),
                 current: Mutex::default(),
             })
         })
@@ -481,5 +499,60 @@ impl Session {
     /// Ends it at once. `next_picture` then returns `None`, and `ended` is not called.
     pub fn leave(&self) {
         self.inner.leave();
+    }
+    /// Sends files and folders to the Downloads folder over there. `SessionEvents::files_moved` tells how it goes.
+    pub fn send_paths(&self, paths: Vec<String>) {
+        self.send(
+            paths
+                .into_iter()
+                .map(|path| Outgoing::Path(path.into()))
+                .collect(),
+        );
+    }
+
+    /// Gets what `SessionEvents::files_copied` announced with this id. It goes to the inbox. Nothing happens when something else
+    /// was copied meanwhile, which is then announced too.
+    pub fn fetch_files(&self, id: u32) {
+        if let Some(files) = self.inner.files() {
+            files.fetch(id);
+        }
+    }
+
+    /// Stops the transfer with this id. Nothing of it stays, on either side.
+    pub fn stop_files(&self, id: u32) {
+        if let Some(files) = self.inner.files() {
+            files.cancel(id);
+        }
+    }
+}
+
+impl Session {
+    fn send(&self, things: Vec<Outgoing>) {
+        if let Some(files) = self.inner.files() {
+            files.send(things);
+        }
+    }
+}
+
+/// A file the person picked. `size` must be exactly what `content` gives.
+#[cfg(not(windows))]
+#[derive(uniffi::Record)]
+pub struct PickedFile {
+    pub name: String,
+    pub size: u64,
+    pub content: Arc<dyn FileContent>,
+}
+
+#[cfg(not(windows))]
+#[uniffi::export]
+impl Session {
+    /// Like `send_paths`, for files that only the system can open.
+    pub fn send_files(&self, files: Vec<PickedFile>) {
+        let lent = |file: PickedFile| Outgoing::Lent {
+            name: file.name,
+            size: file.size,
+            content: crate::Lent::new(file.content),
+        };
+        self.send(files.into_iter().map(lent).collect());
     }
 }

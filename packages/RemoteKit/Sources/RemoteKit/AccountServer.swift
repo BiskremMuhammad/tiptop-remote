@@ -78,6 +78,11 @@ final class AccountServer: @unchecked Sendable {
         struct Reply: Decodable { var devices: [Presence] }
         return try await call("GET", "devices", as: Reply.self).devices
     }
+    struct Profile: Codable { var version: Int; var body: Data? }
+    /// The body is left out when `version` is the one the server has.
+    func profile(unless version: Int) async throws -> Profile { try await call("GET", "profile?have=\(version)", as: Profile.self) }
+    /// 409 when another device was quicker.
+    func setProfile(_ body: Data, version: Int) async throws { try await call("PUT", "profile", Profile(version: version, body: body)) }
     func ask(commit: Data) async throws -> String {
         struct Body: Encodable { var commit: Data }
         struct Reply: Decodable { var id: String }

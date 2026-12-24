@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Dispatching;
 using Tiptop.Engine;
@@ -12,17 +13,24 @@ sealed class AccountModel : Observable, AccountEvents
     public AccountState State { get; private set; } = nothing;
     public bool IsActive => State.Phase is AccountPhase.Active;
     public bool IsOnlyDevice => State.Devices.Length <= 1;
+    /// This copy was built to sign in with Google: `-p:TiptopGoogleClient=… -p:TiptopGoogleSecret=…`.
+    public readonly bool HasGoogle;
+    /// The browser has the question, and this waits for its answer.
+    public bool IsInBrowser { get; private set; }
     /// Only a server for development lets anyone sign in as anyone.
     public readonly bool HasTestSignIn;
     /// Another device wants to be added.
     public event Action? Asked;
 
     readonly AccountService? service;
+    CancellationTokenSource? browser;
+
+    static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
 
     /// The server's address is part of the build: `-p:TiptopServer=…`. Without one there are no accounts, and pairing still works.
     public static AccountModel? Make(DispatcherQueue queue, Core core)
     {
-        var server = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == "TiptopServer")?.Value;
+        var server = Built("TiptopServer");
 #if DEMO
         if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, Demo.Account(scene)) : null;
         server = Environment.GetEnvironmentVariable("TIPTOP_SERVER") ?? server;
@@ -33,12 +41,13 @@ sealed class AccountModel : Observable, AccountEvents
     AccountModel(DispatcherQueue queue, Core core, string server) : base(queue)
     {
         HasTestSignIn = EngineTools.IsLocalServer(server);
+        HasGoogle = Built("TiptopGoogleClient") != null;
         service = core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
         State = service.State();
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, State) = (true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, State) = (true, true, scene);
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -50,6 +59,19 @@ sealed class AccountModel : Observable, AccountEvents
     });
 
     public void Start() => service?.Start();
+
+    /// `answered`: the browser is done, so this app can come to the front again.
+    public async Task SignInWithGoogle(Action answered)
+    {
+        if (IsInBrowser || Built("TiptopGoogleClient") is not { } client) return;
+        using var stop = browser = new CancellationTokenSource();
+        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", page => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true }));
+        void InBrowser(bool now) => Queue.TryEnqueue(() => { IsInBrowser = now; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
+        try { await Do(() => service?.SignIn("google", new GoogleTokens(google, InBrowser, stop.Token))); }
+        finally { browser = null; }
+    }
+
+    public void LeaveBrowser() => browser?.Cancel();
 
     public Task SignInForTesting() => Do(() => service?.SignIn("test", new TestTokens()));
     public Task Recover(string code) => Do(() => service?.Recover(code));
@@ -68,6 +90,18 @@ sealed class AccountModel : Observable, AccountEvents
 
     /// What goes wrong is in `State.Problem`.
     static async Task Do(Func<Task?> work) { if (work() is { } task) await task; }
+
+    sealed class GoogleTokens(GoogleSignIn google, Action<bool> inBrowser, CancellationToken stop) : IdTokens
+    {
+        public async Task<string> Ask(string nonce)
+        {
+            inBrowser(true);
+            try { return await google.Ask(nonce, stop); }
+            catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
+            catch (Exception error) { throw new PlatformException.Failed(error.Message); }
+            finally { inBrowser(false); }
+        }
+    }
 
     sealed class TestTokens : IdTokens
     {

@@ -13,6 +13,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     /// With the reason, if there is something to explain.
     public event Action<string?>? Ended;
 
+    public readonly SharedFiles Files;
     readonly Session session;
     readonly Settings settings;
     readonly ClipboardSync clipboard;
@@ -25,6 +26,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     {
         (this.session, this.settings, Name) = (session, settings, name);
         clipboard = new(queue, sendsCurrent: true, () => settings.ShareClipboard, text => session.SendClipboard(text));
+        Files = new(queue, session, name);
         ticker = queue.CreateTimer();
         ticker.Interval = TimeSpan.FromSeconds(1);
         ticker.Tick += (_, _) => Tick();
@@ -47,9 +49,9 @@ sealed class RemoteSession : Observable, ScreenEvents
 
     void Tick()
     {
-        // Nobody is using it: any key, click or movement on this PC counts.
+        // A big file may take longer than the person stays. Nobody is using it: any key, click or movement on this PC counts.
         var quiet = Math.Min(Native.Idle().TotalSeconds, screen?.QuietSeconds() ?? double.MaxValue);
-        if (settings.IdleMinutes > 0 && quiet > settings.IdleMinutes * 60) { End("Closed, because nobody was using it."); return; }
+        if (settings.IdleMinutes > 0 && quiet > settings.IdleMinutes * 60 && !Files.IsBusy) { End("Closed, because nobody was using it."); return; }
         var shown = screen?.Count() ?? 0;
         Status = roundTrip is { } time ? $"{shown} fps · {time:0} ms" : "";
         Notify();

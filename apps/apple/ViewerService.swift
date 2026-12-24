@@ -91,6 +91,18 @@ final class ViewerService {
         refresh()
     }
 
+    /// On the account it changes on all the owner's devices, and in Settings. Without one, only here.
+    func rename(_ device: Device, to name: String) {
+        guard device.isPaired, let peer = store.all.first(where: { $0.id == device.id }) else { return }
+        if peer.fromAccount == true, let account {
+            Task { await account.rename(device: device.id, to: name); if let trouble = account.problem { problem = trouble } }
+        } else {
+            do { try store.rename(key: peer.key, to: name) } catch { problem = error.localizedDescription }
+            refresh()
+        }
+    }
+    func look(of device: AccountService.Device) -> DeviceLook { look(device.id, device.look) }
+
     private func refresh() {
         let online = Dictionary((account?.devices ?? []).map { ($0.id, $0) }) { a, _ in a }
         let paired = store.all.compactMap { peer -> Device? in

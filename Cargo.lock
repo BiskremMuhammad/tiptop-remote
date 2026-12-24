@@ -1772,6 +1772,7 @@ dependencies = [
  "p256",
  "pbkdf2",
  "rusqlite",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

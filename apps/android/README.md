@@ -7,12 +7,12 @@ make android            # from the repo root: builds the engine, its Kotlin side
 cd apps/android
 ./gradlew test lint     # no device needed
 ./gradlew connectedDebugAndroidTest   # keys, storage and finding, on a device with a screen lock
-adb shell am start -S -n com.tiptopremote.android/.MainActivity --es demo 1   # every screen without another computer, see Demo.kt
+adb shell am start -S -n com.biskremer.tiptop/.MainActivity --es demo 1   # every screen without another computer, see Demo.kt
 ```
 
 It needs Rust with `rustup target add aarch64-linux-android x86_64-linux-android`, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
 
-In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in, `tiptop.build` the `versionCode`.
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.build` the `versionCode`.
 
 ## Where things are
 
@@ -20,7 +20,7 @@ In `gradle.properties` or with `-P`: `tiptop.server` is the account server's add
 |---|---|
 | `ViewerService.kt` | Which computers there are, and opening one |
 | `security/` | The two Keystore keys, the system's prompt, sealed storage |
-| `screen/` | The open computer: decoder, touch, keyboard, clipboard |
+| `screen/` | The open computer: decoder, touch, keyboard, clipboard, files |
 | `ui/` | What you see. No Material: the look is the Mac app's |
 | `account/` | What the account screens need, and Google sign-in |
 | `src/debug` | The demo. The release build has an empty one |
@@ -29,6 +29,7 @@ In `gradle.properties` or with `-P`: `tiptop.server` is the account server's add
 
 - `ViewerKey` asks for every signature, with no time window. On Android 9 and 10 the chip can't take the device PIN for this, so there it is the fingerprint or the app's PIN.
 - `PinField` is not a text field, so nothing can pre-fill it.
-- When the app leaves the screen, the open computer closes.
+- When the app leaves the screen, the open computer closes. Android's list of files is another app, so picking files closes it too: coming back asks for the fingerprint again, and then sends them.
 - `EngineComputer` takes a picture only when the decoder has room. Don't add a queue.
+- The engine writes received files straight into Downloads. Up to Android 10 that needs a permission, asked for at the first save.
 - `FLAG_SECURE` is on while a remote picture, a code or a PIN shows.

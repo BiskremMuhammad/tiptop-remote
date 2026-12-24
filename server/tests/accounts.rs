@@ -763,6 +763,9 @@ async fn deleting_an_account_needs_a_person_and_leaves_nothing() {
     mac.start(&server, "sam").await;
     mac.add(&server, &mut phone, "sam").await;
     let mut phone_live = phone.live(&server).await;
+    let profile = json!({ "version": 1, "body": base64("{}") });
+    let set = server.send("PUT", "profile", &mac.token, Some(profile));
+    assert_eq!(set.await.0, OK);
     let nonce = server.challenge().await;
     let delete = async |key: &Pair, account: Id| {
         let signature = key.sign(&delete_message(HOST, &nonce, account));
@@ -788,7 +791,7 @@ async fn deleting_an_account_needs_a_person_and_leaves_nothing() {
     let left: i64 = {
         let db = rusqlite::Connection::open(&server.database).unwrap();
         let count = "SELECT (SELECT count(*) FROM accounts) + (SELECT count(*) FROM entries) + (SELECT count(*) FROM members)
-            + (SELECT count(*) FROM devices) + (SELECT count(*) FROM tokens) + (SELECT count(*) FROM joins)";
+            + (SELECT count(*) FROM profiles) + (SELECT count(*) FROM devices) + (SELECT count(*) FROM tokens) + (SELECT count(*) FROM joins)";
         db.query_row(count, [], |row| row.get(0)).unwrap()
     };
     assert_eq!(left, 0);
@@ -834,4 +837,63 @@ async fn a_long_list_comes_in_pages() {
     }
     assert_eq!((pages, phone.log.head()), (3, mac.log.head()));
     phone.read(&server).await;
+}
+
+#[tokio::test]
+async fn the_profile_reaches_every_device_and_nobody_else() {
+    let server = Server::start().await;
+    let [mut mac, mut phone, mut waiting] =
+        ["Mac", "Phone", "New"].map(|name| App::new(name, Platform::Mac));
+    mac.start(&server, "sam").await;
+    mac.add(&server, &mut phone, "sam").await;
+    waiting.sign_in(&server, "sam").await;
+    let put = async |app: &App, version: i64, body: &[u8]| {
+        let profile = json!({ "version": version, "body": base64(body) });
+        server
+            .send("PUT", "profile", &app.token, Some(profile))
+            .await
+    };
+    assert_eq!(
+        mac.get(&server, "profile").await,
+        (OK, json!({ "version": 0 }))
+    );
+
+    let mut live = phone.live(&server).await;
+    assert_eq!(put(&mac, 1, b"one").await.0, OK);
+    live.hint("profile").await;
+    let one = json!({ "version": 1, "body": base64("one") });
+    assert_eq!(phone.get(&server, "profile?have=0").await, (OK, one));
+    // Nothing to send to whoever has it already.
+    let known = phone.get(&server, "profile?have=1").await;
+    assert_eq!(known, (OK, json!({ "version": 1 })));
+
+    // Two devices at once: the second has to look first.
+    assert_eq!(put(&phone, 1, b"other").await.0, 409);
+    assert_eq!(put(&phone, 3, b"other").await.0, 409);
+    assert_eq!(put(&phone, 2, b"two").await.0, OK);
+
+    // Signed in isn't enough.
+    assert_eq!(waiting.get(&server, "profile").await.0, 403);
+    assert_eq!(put(&waiting, 3, b"three").await.0, 403);
+
+    // A picture fits, and there is a limit.
+    assert_eq!(put(&mac, 3, &[1; 128 * 1024]).await.0, OK);
+    assert_eq!(put(&mac, 4, &[1; 128 * 1024 + 1]).await.0, 413);
+    assert_eq!(put(&mac, 4, &[1; 200 * 1024]).await.0, 413);
+}
+
+/// The file of a server from before there were profiles.
+#[tokio::test]
+async fn an_older_file_gets_what_is_new() {
+    let server = Server::start().await;
+    let mut mac = App::new("Mac", Platform::Mac);
+    mac.start(&server, "sam").await;
+    server.sql("DROP TABLE profiles; PRAGMA user_version = 1");
+    let database = server.stop().await;
+    let server = Server::start_with(|config| config.database = database).await;
+    let (status, reply) = mac.ask_token(&server).await;
+    assert_eq!((status, &reply["state"]), (OK, &json!("active")));
+    mac.token = reply["token"].as_str().unwrap().into();
+    let empty = mac.get(&server, "profile").await;
+    assert_eq!(empty, (OK, json!({ "version": 0 })));
 }

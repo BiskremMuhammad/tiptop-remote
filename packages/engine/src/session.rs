@@ -1,17 +1,20 @@
 //! What happens after a device was opened.
 
 use std::{
+    path::PathBuf,
     pin::pin,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 
+use bytes::BytesMut;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::{
     Opened,
     channel::{Receiver, Sender, decode},
     error::{Error, PlatformError},
+    files::{FileNews, FileProgress, FileTransfers},
     message::{
         Button, Clipboard, DenialReason, Key, MessageType, Pointer, Scroll, Text, VideoAck,
         VideoConfig, VideoRequest,
@@ -32,6 +35,10 @@ pub trait SessionEvents: Send + Sync {
     fn clipboard(&self, text: String) -> Result<(), PlatformError>;
     /// Network round trip, about once a second.
     fn round_trip(&self, milliseconds: f64) -> Result<(), PlatformError>;
+    /// Files were copied on the other device and can be fetched. `count` 0: no longer.
+    fn files_copied(&self, id: u32, count: u32, name: String) -> Result<(), PlatformError>;
+    /// Files are on their way, arrived or didn't. For files only, these two run on a thread of their own.
+    fn files_moved(&self, progress: FileProgress) -> Result<(), PlatformError>;
     /// The other device or the network ended it. Not called when this side left.
     fn ended(&self) -> Result<(), PlatformError>;
 }
@@ -42,16 +49,23 @@ pub struct ViewerSession {
     sender: Sender,
     pictures: Arc<Pictures>,
     problem: Arc<OnceLock<Error>>,
+    files: Option<Arc<FileTransfers>>,
 }
 
 impl ViewerSession {
     /// For an app that can show every codec. Must run inside a tokio runtime.
     pub fn start(opened: Opened, events: Arc<dyn SessionEvents>) -> Self {
-        Self::showing(opened, vec![HEVC.into(), H264.into()], events)
+        Self::showing(opened, vec![HEVC.into(), H264.into()], None, events)
     }
 
     /// `codecs`: what the app can show, best first. [`H264`] always belongs on it, because not every computer can make another.
-    pub fn showing(opened: Opened, codecs: Vec<String>, events: Arc<dyn SessionEvents>) -> Self {
+    /// `inbox`: where received files go. Without it there are no files, either way.
+    pub fn showing(
+        opened: Opened,
+        codecs: Vec<String>,
+        inbox: Option<PathBuf>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Self {
         let Opened {
             channel,
             peer,
@@ -64,19 +78,33 @@ impl ViewerSession {
             let _ = (channel.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs });
         }
         let pictures = Arc::new(Pictures::new(channel.sender.clone(), codecs));
+        let files = inbox.and_then(|inbox| {
+            let events = events.clone();
+            let files = FileTransfers::start(channel.sender.clone(), false, inbox, move |news| {
+                let _ = match news {
+                    FileNews::Copied { id, count, name } => events.files_copied(id, count, name),
+                    FileNews::Moved(progress) => events.files_moved(progress),
+                };
+            });
+            files.ok().map(Arc::new)
+        });
         let problem = Arc::new(OnceLock::new());
         let session = Self {
             host: peer,
             sender: channel.sender.clone(),
             pictures: pictures.clone(),
             problem: problem.clone(),
+            files: files.clone(),
         };
         tokio::spawn(async move {
             let why = tokio::select! {
-                why = read(channel.receiver, &channel.sender, &pictures, &*events) => why,
+                why = read(channel.receiver, &channel.sender, &pictures, files.as_deref(), &*events) => why,
                 () = trusted.removal(&key) => Error::HostChanged,
             };
             channel.sender.close();
+            if let Some(files) = files {
+                files.close();
+            }
             let _ = problem.set(why);
             // Already over means that this side left.
             if pictures.end() {
@@ -106,6 +134,11 @@ impl ViewerSession {
     /// For a decoder that lost its state. Skips everything until a keyframe, which comes with its `config` again.
     pub fn restart_video(&self) {
         self.pictures.restart();
+    }
+
+    /// Files both ways, if the app has a place for them.
+    pub fn files(&self) -> Option<&FileTransfers> {
+        self.files.as_deref()
     }
 
     pub fn pointer(&self, x: f64, y: f64) {
@@ -174,9 +207,10 @@ async fn read(
     mut receiver: Receiver,
     sender: &Sender,
     pictures: &Pictures,
+    files: Option<&FileTransfers>,
     events: &dyn SessionEvents,
 ) -> Error {
-    let result = keep_reading(&mut receiver, sender, pictures, events).await;
+    let result = keep_reading(&mut receiver, sender, pictures, files, events).await;
     result.err().unwrap_or(Error::Closed)
 }
 
@@ -184,6 +218,7 @@ async fn keep_reading(
     receiver: &mut Receiver,
     sender: &Sender,
     pictures: &Pictures,
+    files: Option<&FileTransfers>,
     events: &dyn SessionEvents,
 ) -> Result<(), Error> {
     let started = Instant::now();
@@ -228,10 +263,26 @@ async fn keep_reading(
                     Ok(())
                 }
             }
-            _ => return Err(Error::unexpected(kind)),
+            _ => {
+                about_files(files, kind, payload)?;
+                Ok(())
+            }
         };
         busy = Instant::now();
     }
+}
+
+/// Without files they are ignored, like messages from a newer version. The other side then says that this one needs an update.
+fn about_files(
+    files: Option<&FileTransfers>,
+    kind: MessageType,
+    payload: BytesMut,
+) -> Result<(), Error> {
+    let is_known = match files {
+        Some(files) => files.receive(kind, payload)?,
+        None => kind.is_about_files(),
+    };
+    is_known.then_some(()).ok_or(Error::unexpected(kind))
 }
 
 /// What the viewer's person does. Everything here comes from an authenticated device, and is still only as good as that device.
@@ -253,6 +304,8 @@ pub struct HostSession {
     trusted: Arc<PeerStore>,
     sender: Sender,
     receiver: Receiver,
+    /// Put them here before [`run`](Self::run), to take and give files.
+    pub files: Option<Arc<FileTransfers>>,
 }
 
 impl HostSession {
@@ -267,6 +320,7 @@ impl HostSession {
             trusted,
             sender: channel.sender,
             receiver: channel.receiver,
+            files: None,
         }
     }
 
@@ -299,10 +353,14 @@ impl HostSession {
                 }
             };
             pings |= matches!(message, Ok((MessageType::Ping, _)));
-            if let Err(error) = message
-                .and_then(|(kind, payload)| apply(kind, &payload, &self.sender, video, input.0))
-            {
+            if let Err(error) = message.and_then(|(kind, payload)| match kind {
+                kind if kind.is_about_files() => about_files(self.files.as_deref(), kind, payload),
+                kind => apply(kind, &payload, &self.sender, video, input.0),
+            }) {
                 self.sender.close();
+                if let Some(files) = &self.files {
+                    files.close();
+                }
                 return error;
             }
         }

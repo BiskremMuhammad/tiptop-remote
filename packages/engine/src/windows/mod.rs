@@ -15,6 +15,7 @@ mod decode;
 mod demo;
 mod discovery;
 mod encode;
+pub(crate) mod files;
 mod gpu;
 mod host;
 mod input;

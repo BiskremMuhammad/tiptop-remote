@@ -48,6 +48,8 @@ use tower::ServiceExt;
 
 /// The largest real request is a sign-in with its ID token, about 4 KiB.
 const LARGEST_BODY: usize = 16 * 1024;
+/// With a picture in base64, inside base64.
+const LARGEST_PROFILE: usize = 176 * 1024;
 const CONNECTIONS: usize = 20_000;
 const LIVE_SOCKETS: usize = 20_000;
 const RELAYS: usize = 2_000;
@@ -179,6 +181,12 @@ fn router(app: Arc<App>) -> Router {
         .route("/head", get(api::head))
         .route("/entries", get(api::entries).post(api::add_entry))
         .route("/devices", get(api::devices))
+        .route(
+            "/profile",
+            get(api::profile)
+                .put(api::set_profile)
+                .layer(DefaultBodyLimit::max(LARGEST_PROFILE)),
+        )
         .route("/joins", get(api::joins).post(api::ask))
         .route("/joins/{id}/answer", post(api::answer))
         .route("/joins/{id}/reveal", post(api::reveal))

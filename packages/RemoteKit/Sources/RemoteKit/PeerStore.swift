@@ -60,6 +60,12 @@ public final class PeerStore: @unchecked Sendable {
         if next != all { try update { $0 = next } }
     }
 
+    /// For a device paired by hand. Those on the account get their names from there.
+    public func rename(key: Data, to name: String) throws {
+        guard let name = name.asName else { return }
+        try update { peers in if let index = peers.firstIndex(where: { $0.key == key && $0.fromAccount != true }) { peers[index].name = name } }
+    }
+
     public func remove(key: Data) throws { try update { $0.removeAll { $0.key == key } } }
 
     private func update(_ change: (inout [Peer]) -> Void) throws {

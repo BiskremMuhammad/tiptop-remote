@@ -23,6 +23,8 @@ use tiptop_account::*;
 const MOST_ENTRIES: usize = 1000;
 /// How much of the list goes in one answer, in bytes of bodies.
 const PAGE: usize = 64 * 1024;
+/// A profile, in bytes: a small picture and at most 32 names.
+const LARGEST_PROFILE: usize = 128 * 1024;
 const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
 
 type Server = State<Arc<App>>;
@@ -382,6 +384,61 @@ pub struct DeleteAccount {
     nonce: Nonce,
     #[serde(with = "base64_bytes")]
     signature: Signature,
+}
+
+// MARK: The profile
+
+/// The person's name and picture and what they call their devices. The server only passes it on.
+#[derive(Serialize, Deserialize)]
+pub struct Profile {
+    version: i64,
+    #[serde(
+        with = "base64_bytes::option",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    body: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+pub struct Have {
+    have: Option<i64>,
+}
+
+pub async fn profile(
+    State(app): Server,
+    token: Token,
+    have: Result<Query<Have>, QueryRejection>,
+) -> Result<Json<Profile>> {
+    let Query(Have { have }) = have.map_err(|_| Fail::MALFORMED)?;
+    let read = app.signed_in(token, move |db, caller| {
+        caller.active()?;
+        store::profile(db, caller.account, have.unwrap_or(-1))
+    });
+    let (version, body) = read.await?;
+    Ok(Json(Profile { version, body }))
+}
+
+pub async fn set_profile(
+    State(app): Server,
+    token: Token,
+    Json(profile): Json<Profile>,
+) -> Result<Json<Nothing>> {
+    let body = profile.body.ok_or(Fail::MALFORMED)?;
+    if body.len() > LARGEST_PROFILE {
+        return Err(Fail(StatusCode::PAYLOAD_TOO_LARGE, "tooLong"));
+    }
+    let inside = app.clone();
+    let saved = app.signed_in(token, move |db, caller| {
+        caller.active()?;
+        inside
+            .limits
+            .check(Rule::Profile, Who::Device(caller.device))?;
+        store::save_profile(db, caller.account, profile.version, &body)?;
+        Ok(caller.account)
+    });
+    app.hub.hint(saved.await?, Hint::Profile, None);
+    Ok(OK)
 }
 
 // MARK: Joining

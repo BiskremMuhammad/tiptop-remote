@@ -1,6 +1,6 @@
 name: Tiptop
 options:
-  bundleIdPrefix: com.tiptopremote
+  bundleIdPrefix: com.biskremer
   deploymentTarget: { iOS: "17.0" }
   createIntermediateGroups: true
 settings:
@@ -24,7 +24,7 @@ targets:
     settings:
       base: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon, TARGETED_DEVICE_FAMILY: "1,2" }
       # A separate app on the phone, so trying things out never touches the real one.
-      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.ios.debug } }
+      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.debug } }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist
@@ -58,7 +58,7 @@ targets:
     platform: iOS
     sources: UITests
     dependencies: [{ target: Tiptop }]
-    settings: { GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2", PRODUCT_BUNDLE_IDENTIFIER: com.tiptopremote.ios.uitests, SWIFT_VERSION: "5.0" }
+    settings: { GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2", PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.uitests, SWIFT_VERSION: "5.0" }
 schemes:
   Tiptop:
     build: { targets: { Tiptop: all, TiptopUITests: [test] } }

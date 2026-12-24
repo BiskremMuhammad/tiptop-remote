@@ -68,13 +68,15 @@ public final class FileTransfers: @unchecked Sendable {
     private let channel: SecureChannel
     private let inbox: URL
     private let onChange: @Sendable (FileProgress) -> Void
-    private let onCopied: @Sendable (_ count: Int, _ name: String) -> Void
+    private let onCopied: @Sendable (_ id: UInt32, _ count: Int, _ name: String) -> Void
     private let freeSpace: @Sendable (URL) -> UInt64
     private let answerTime: DispatchTimeInterval, stallTime: Duration
     private let queue = DispatchQueue(label: "tiptop.files", qos: .utility)
 
     static let piece = 64 * 1024, largestWindow = 4 << 20, mostWaiting = 8 << 20
     static let mostItems = 10_000
+    /// All names of an offer together, in bytes.
+    static let mostNames = 8 << 20
     /// An offer is cut into parts of about this size.
     static let part = 64 * 1024
     private static let largestPart = 128 * 1024, largestNote = 4096
@@ -98,12 +100,12 @@ public final class FileTransfers: @unchecked Sendable {
 
     /// `inbox`: where received files go. `onCopied`: files on the host that can be fetched; 0 when there are none any more.
     public convenience init(channel: SecureChannel, isHost: Bool, inbox: URL,
-                            onCopied: @escaping @Sendable (Int, String) -> Void = { _, _ in }, onChange: @escaping @Sendable (FileProgress) -> Void) {
+                            onCopied: @escaping @Sendable (UInt32, Int, String) -> Void = { _, _, _ in }, onChange: @escaping @Sendable (FileProgress) -> Void) {
         self.init(channel: channel, isHost: isHost, inbox: inbox, answerTime: .seconds(10), freeSpace: Self.freeSpace, onCopied: onCopied, onChange: onChange)
     }
 
     init(channel: SecureChannel, isHost: Bool, inbox: URL, answerTime: DispatchTimeInterval, stallTime: Duration = .seconds(60), freeSpace: @escaping @Sendable (URL) -> UInt64,
-         onCopied: @escaping @Sendable (Int, String) -> Void, onChange: @escaping @Sendable (FileProgress) -> Void) {
+         onCopied: @escaping @Sendable (UInt32, Int, String) -> Void, onChange: @escaping @Sendable (FileProgress) -> Void) {
         self.channel = channel; self.inbox = inbox; self.answerTime = answerTime; self.stallTime = stallTime; self.freeSpace = freeSpace
         self.onCopied = onCopied; self.onChange = onChange
         nextID = isHost ? 2 : 1
@@ -134,10 +136,10 @@ public final class FileTransfers: @unchecked Sendable {
         }
     }
 
-    /// Viewer: fetches what was copied on the host.
-    public func fetch() {
+    /// Viewer: fetches what `onCopied` told about. Nothing if something else was copied meanwhile: the person agreed to what they saw.
+    public func fetch(_ id: UInt32) {
         queue.async { [self] in
-            guard !isOver, let offered, asked == nil, incoming == nil else { return }
+            guard !isOver, let offered, offered.id == id, asked == nil, incoming == nil else { return }
             asked = offered
             try? channel.send(.fileRequest, json: FileRequest(id: offered.id))
         }
@@ -179,7 +181,7 @@ public final class FileTransfers: @unchecked Sendable {
             message.name = Self.safe(message.name)
             try later(payload) { [self, message] in
                 offered = message.count > 0 ? message : nil
-                onCopied(message.count, message.name)
+                onCopied(message.id, message.count, message.name)
             }
         case .fileRequest:
             let id = try payload.decoded(as: FileRequest.self).id
@@ -368,9 +370,10 @@ public final class FileTransfers: @unchecked Sendable {
     /// Everything to send, folders before what is in them. Links and special files are left out.
     static func list(_ urls: [URL]) throws -> (items: [FileOffer.Item], files: [Source], leftOut: Int) {
         var items: [FileOffer.Item] = [], files: [Source] = [], leftOut = 0
-        var names: Set<String> = []
+        var names: Set<String> = [], length = 0
         func add(_ url: URL, _ path: [String]) throws {
-            guard items.count < mostItems else { throw FileError.tooMany }
+            length += path.reduce(0) { $0 + $1.utf8.count }
+            guard items.count < mostItems, length <= mostNames else { throw FileError.tooMany }
             guard isName(path.last!) else { throw FileError.failed }
             let stamp = try Stamp(url)
             switch stamp.kind {
@@ -493,13 +496,14 @@ public final class FileTransfers: @unchecked Sendable {
     private struct Listing {
         let id: UInt32
         private(set) var items: [FileOffer.Item] = [], total: UInt64 = 0, leftOut = 0
-        private var folders: Set<[String]> = [[]], seen: Set<[String]> = []
+        private var folders: Set<[String]> = [[]], seen: Set<[String]> = [], names = 0
         init(id: UInt32) { self.id = id }
 
         mutating func add(_ offer: FileOffer) throws {
             guard offer.id == id, !offer.items.isEmpty, items.count + offer.items.count <= mostItems, (0...1_000_000).contains(offer.leftOut ?? 0) else { throw ChannelError.malformed }
             for item in offer.items {
-                guard (1...32).contains(item.path.count), item.path.allSatisfy(isName), folders.contains(item.path.dropLast()), seen.insert(item.path).inserted else { throw ChannelError.malformed }
+                names += item.path.reduce(0) { $0 + $1.utf8.count }
+                guard names <= mostNames, (1...32).contains(item.path.count), item.path.allSatisfy(isName), folders.contains(item.path.dropLast()), seen.insert(item.path).inserted else { throw ChannelError.malformed }
                 if let size = item.size {
                     let (sum, tooBig) = total.addingReportingOverflow(size)
                     guard !tooBig else { throw ChannelError.malformed }

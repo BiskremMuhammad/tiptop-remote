@@ -42,9 +42,44 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(screen.waitForExistence(timeout: 30))
     }
 
+    /// Its name on the home screen is where you change it.
+    func testRenaming() {
+        start(["TIPTOP_DEMO": "1"])
+        press("MacBook Air")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11) + "Kitchen\n")
+        XCTAssert(app.buttons["Kitchen"].waitForExistence(timeout: 10))
+        picture("renamed")
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        press("Leave")
+    }
+
+    func testSettings() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices"])
+        press("Settings")
+        XCTAssert(app.buttons["Alex Morgan"].waitForExistence(timeout: 10))
+        picture("account")
+        app.swipeUp()
+        press("Dark")
+        XCTAssert(app.staticTexts["Recovery code"].waitForExistence(timeout: 10))
+        picture("more")
+        press("Done")
+        press("Switch to light theme")
+        XCTAssert(app.buttons["Switch to dark theme"].waitForExistence(timeout: 10))
+        picture("home")
+        app.terminate()
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "signin"])
+        press("Settings")
+        press("Sign in")
+        XCTAssert(app.buttons["Continue with Google"].waitForExistence(timeout: 10))
+        picture("signin")
+    }
+
     func testRemovingOneThatIsGone() {
         start(["TIPTOP_DEMO": "gone"])
-        XCTAssert(app.staticTexts["Old Mac"].waitForExistence(timeout: 30))
+        XCTAssert(app.buttons["Old Mac"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["Open"].isEnabled)
         picture("gone")
         press("Remove")
@@ -122,13 +157,13 @@ final class TiptopUITests: XCTestCase {
         picture("codes")
         press("Approve")
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 60))
-        XCTAssert(app.staticTexts["Studio"].exists)
+        XCTAssert(app.buttons["Studio"].exists)
         picture("found")
         app.terminate()
         start(phone)
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30), "Still there after a restart")
         press("Settings")
-        XCTAssert(app.staticTexts["Signed in"].waitForExistence(timeout: 20))
+        XCTAssert(app.staticTexts["Your devices"].waitForExistence(timeout: 20))
         picture("list")
     }
 

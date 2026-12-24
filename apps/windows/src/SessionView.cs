@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
 using WinRT;
 
 namespace Tiptop;
@@ -21,6 +22,10 @@ sealed partial class SessionView : Grid
     readonly TextBlock status = Ui.Line("", 12, Theme.Soft);
     readonly Button full;
     readonly ColumnDefinition captions = new();
+    /// About files: in the bar, or over the picture while there is no bar.
+    readonly Border files = new() { VerticalAlignment = VerticalAlignment.Center };
+    object? shownFiles;
+    ProgressRing? moving;
     /// Counts clicks: which button, when, where, and how many so far.
     (byte Button, ulong Time, Windows.Foundation.Point At, uint Count) last;
 
@@ -32,12 +37,15 @@ sealed partial class SessionView : Grid
         var name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         var drag = new Border { Background = Theme.Clear };
         var right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), full, Ui.Quiet("Leave", session.Leave)).With(down: VerticalAlignment.Center);
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(captions);
-        SetColumnSpan(name, 3);
+        SetColumnSpan(name, 4);
         name.IsHitTestVisible = false;
-        SetColumn(right, 1);
+        // Not over the files: what drags the window can't be clicked.
+        SetColumn(drag, 1);
+        SetColumn(right, 2);
         foreach (var part in (UIElement[])[drag, name, right]) bar.Children.Add(part);
         Children.Add(panel);
         Children.Add(bar);
@@ -59,7 +67,61 @@ sealed partial class SessionView : Grid
         };
         panel.SizeChanged += (_, _) => Fit();
         session.Changed += () => status.Text = session.Status;
+        session.Files.Changed += ShowFiles;
         Listen();
+        TakeFiles();
+    }
+
+    // MARK: Files
+
+    void TakeFiles()
+    {
+        AllowDrop = true;
+        DragOver += (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = $"Send to {session.Name}";
+        };
+        Drop += async (_, e) =>
+        {
+            var wait = e.GetDeferral();
+            try
+            {
+                var paths = (await e.DataView.GetStorageItemsAsync()).Select(item => item.Path).ToArray();
+                // Such as an attachment that is dragged right out of a mail.
+                if (paths.Any(string.IsNullOrEmpty)) session.Files.Say("Save it on this PC first, then drag it here.");
+                else session.Files.Send(paths);
+            }
+            catch (Exception) { session.Files.Say("That can’t be sent."); }
+            finally { wait.Complete(); }
+        };
+    }
+
+    /// Only made again when it says something else, so that a click on Stop doesn't miss.
+    void ShowFiles()
+    {
+        if (!Equals(shownFiles, session.Files.What))
+        {
+            shownFiles = session.Files.What;
+            files.Child = session.Files.Line();
+            moving = (files.Child as Panel)?.Children.OfType<ProgressRing>().FirstOrDefault();
+        }
+        if (moving != null) moving.Value = session.Files.Percent;
+        var isInBar = bar.Visibility == Visibility.Visible;
+        var place = isInBar ? bar : (Panel)this;
+        if (files.Parent != place)
+        {
+            (files.Parent as Panel)?.Children.Remove(files);
+            place.Children.Add(files);
+        }
+        files.Visibility = shownFiles == null ? Visibility.Collapsed : Visibility.Visible;
+        files.MaxWidth = isInBar ? 320 : 480;
+        files.Margin = isInBar ? new Thickness(14, 0, 0, 0) : new Thickness(0, 12, 0, 0);
+        files.Padding = isInBar ? default : new Thickness(14, 6, 14, 6);
+        files.CornerRadius = new CornerRadius(isInBar ? 0 : 18);
+        files.Background = isInBar ? null : Theme.Panel;
+        (files.HorizontalAlignment, files.VerticalAlignment) = isInBar ? (HorizontalAlignment.Left, VerticalAlignment.Center) : (HorizontalAlignment.Center, VerticalAlignment.Top);
     }
 
     void WindowChanged(AppWindow sender, AppWindowChangedEventArgs change) { if (change.DidPresenterChange) Place(); }
@@ -75,7 +137,7 @@ sealed partial class SessionView : Grid
         ShowBar(!isFull);
     }
 
-    void ShowBar(bool show) => bar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    void ShowBar(bool show) { bar.Visibility = show ? Visibility.Visible : Visibility.Collapsed; ShowFiles(); }
 
     unsafe void Fit()
     {

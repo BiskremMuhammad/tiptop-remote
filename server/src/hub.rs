@@ -79,6 +79,7 @@ pub enum Hint {
     Entries,
     Joins,
     Devices,
+    Profile,
 }
 
 impl Hint {
@@ -87,6 +88,7 @@ impl Hint {
             Hint::Entries => "entries",
             Hint::Joins => "joins",
             Hint::Devices => "devices",
+            Hint::Profile => "profile",
         }
     }
 }

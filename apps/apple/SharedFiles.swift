@@ -15,7 +15,7 @@ final class SharedFiles {
     /// Something else to say about files. Goes away by itself.
     private(set) var note: String?
     /// Files copied over there that can be saved here.
-    private(set) var copied: (name: String, count: Int)?
+    private(set) var copied: (id: UInt32, name: String, count: Int)?
     /// Files are being held over the picture.
     var isDropping = false
     let computer: String
@@ -24,10 +24,10 @@ final class SharedFiles {
 
     init(channel: SecureChannel, computer: String) {
         self.computer = computer
-        let (changes, change) = AsyncStream.makeStream(of: FileProgress.self), (copies, copy) = AsyncStream.makeStream(of: (String, Int).self, bufferingPolicy: .bufferingNewest(1))
-        transfers = FileTransfers(channel: channel, isHost: false, inbox: Inbox.folder, onCopied: { copy.yield(($1, $0)) }, onChange: { change.yield($0) })
+        let (changes, change) = AsyncStream.makeStream(of: FileProgress.self), (copies, copy) = AsyncStream.makeStream(of: (UInt32, String, Int).self, bufferingPolicy: .bufferingNewest(1))
+        transfers = FileTransfers(channel: channel, isHost: false, inbox: Inbox.folder, onCopied: { copy.yield(($0, $2, $1)) }, onChange: { change.yield($0) })
         Task { [weak self] in for await progress in changes { self?.update(progress) } }
-        Task { [weak self] in for await (name, count) in copies { self?.copied = count > 0 ? (name, count) : nil } }
+        Task { [weak self] in for await (id, name, count) in copies { self?.copied = count > 0 ? (id, name, count) : nil } }
     }
 
     func send(_ urls: [URL]) { transfers.send(urls) }
@@ -49,7 +49,8 @@ final class SharedFiles {
     /// Something is really moving. A transfer that hangs doesn't keep the computer open.
     var isBusy: Bool { !moving.isEmpty && ContinuousClock.now - lastMoved < .seconds(60) }
 
-    func save() { copied = nil; transfers.fetch() }
+    /// `id`: what the button said. Something else may have been copied since.
+    func save(_ id: UInt32) { if copied?.id == id { copied = nil }; transfers.fetch(id) }
 
     private func update(_ progress: FileProgress) {
         lastMoved = .now
@@ -92,7 +93,7 @@ struct FileStatus: View {
             } else if let note = files.note {
                 Text(note).foregroundStyle(Theme.accent).lineLimit(1)
             } else if let copied = files.copied {
-                Button { files.save() } label: { Label("Save \(copied.count > 1 ? "\(copied.count) copied files" : "“\(copied.name)”") here", systemImage: "arrow.down.circle").lineLimit(1).truncationMode(.middle) }
+                Button { files.save(copied.id) } label: { Label("Save \(copied.count > 1 ? "\(copied.count) copied files" : "“\(copied.name)”") here", systemImage: "arrow.down.circle").lineLimit(1).truncationMode(.middle) }
                     .buttonStyle(LinkButton())
             }
         }

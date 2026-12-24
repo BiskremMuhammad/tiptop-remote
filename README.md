@@ -24,7 +24,7 @@ And nothing else. No chat, no meetings, no dashboards.
 | 3 | iPhone and iPad (open other devices, are never controlled) | works in the simulator |
 | 4 | Windows | builds and passes its tests, not tried on a real PC yet |
 | 5 | Android (opens other devices, is never controlled) | works in the emulator |
-| 6 | Files | between Macs, iPhone and iPad |
+| 6 | Files | works in tests on Mac, iPhone, iPad, Android and Windows |
 | 7 | Helping someone with a one-time password | planned |
 | 8 | Linux | planned |
 

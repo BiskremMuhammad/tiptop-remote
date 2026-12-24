@@ -5,3 +5,4 @@ dist/
 *.local.xcconfig
 xcuserdata/
 target/
+*.local.mk

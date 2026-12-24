@@ -33,6 +33,19 @@ static class Words
         _ => "Something went wrong. Try again.",
     };
 
+    public static string For(FileProblem problem) => problem switch
+    {
+        FileProblem.Cancelled => "Stopped.",
+        FileProblem.NoSpace => "There isn’t enough free space.",
+        FileProblem.Changed => "A file changed while it was on its way. Nothing was saved. Try again.",
+        FileProblem.TooMany => "That’s more than 10,000 files. Send fewer at a time.",
+        FileProblem.IsApp => "Mac apps can’t be sent as they are. Compress it there first, then save the zip file.",
+        FileProblem.NeedsUpdate => "Update Tiptop on the other computer to send files.",
+        FileProblem.Stalled => "The other computer stopped answering. Nothing was saved.",
+        FileProblem.Disconnected => "The connection ended first. Nothing was saved.",
+        _ => "Something went wrong. Nothing was saved.",
+    };
+
     public static string? For(AccountProblem? problem) => problem switch
     {
         null => null,
