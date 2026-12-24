@@ -1,4 +1,5 @@
 #if os(macOS)
+import CoreGraphics
 import CryptoKit
 import Foundation
 import os
@@ -17,24 +18,51 @@ public enum OldFileError: LocalizedError, Equatable {
     case unusable
     /// The Mac stopped the last time the chip got this key. It isn't handed over again unless a person says so.
     case cutOff
+    /// The chip gave an answer we don't know, or was locked too often. It isn't handed over again unless a person says so.
+    case unclear
     public var errorDescription: String? {
         switch self {
         case .unusable: "One of Tiptop’s saved keys is damaged or comes from another Mac. Set Tiptop up again to go on."
         case .cutOff: "This Mac stopped while Tiptop was checking one of its saved keys. If the power went out, the key is probably fine. If not, the key may be damaged, and trying it again could restart this Mac."
+        case .unclear: "This Mac couldn’t check one of Tiptop’s saved keys. The key may be damaged, and trying it again could restart this Mac."
+        }
+    }
+}
+
+/// What the move has to know about the Mac. Tests say it themselves.
+struct Surroundings {
+    /// Another one after every restart of the Mac.
+    var boot: String
+    var isLocked: () -> Bool
+
+    static var real: Surroundings {
+        var size = 0
+        sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0)
+        var name = [UInt8](repeating: 0, count: size)
+        sysctlbyname("kern.bootsessionuuid", &name, &size, nil, 0)
+        return Surroundings(boot: String(decoding: name.prefix { $0 != 0 }, as: UTF8.self)) {
+            (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
         }
     }
 }
 
 final class OldFiles {
-    /// Which key the chip got last, written before it got it. If the Mac goes down with it, that is all the next start knows.
+    /// Which keys the chip got, each written before it got it. If the Mac goes down with one, that is all the next start knows.
     static let note = "old-key-check"
-    private struct Note: Codable { var print: Data; var isUnusable = false }
+    private struct Tried: Codable {
+        enum Answer: String, Codable { case none, works, locked, unusable, unclear }
+        var print: Data, boot: String, answer = Answer.none, times = 0
+    }
+    /// How often the chip may get the same key while it only says that the Mac is locked.
+    static let lockedLimit = 3
+    /// In the keychain, next to the fingerprints: the owner chose to start over, and that isn't finished.
+    private static let startingOver = "starting over"
 
-    private let folder: URL, keychain: any Keychain, listsItem: String, keys: [String], wasHosting: Bool
+    private let folder: URL, keychain: any Keychain, listsItem: String, keys: [String], wasHosting: Bool, mac: Surroundings
     private let log = Logger(subsystem: "com.biskremer.tiptop", category: "keys")
 
-    init(folder: URL, keychain: any Keychain, listsItem: String, keys: [String], wasHosting: Bool) {
-        self.folder = folder; self.keychain = keychain; self.listsItem = listsItem; self.keys = keys; self.wasHosting = wasHosting
+    init(folder: URL, keychain: any Keychain, listsItem: String, keys: [String], wasHosting: Bool, mac: Surroundings) {
+        self.folder = folder; self.keychain = keychain; self.listsItem = listsItem; self.keys = keys; self.wasHosting = wasHosting; self.mac = mac
     }
 
     private func file(_ name: String) -> URL { folder.appending(path: name) }
@@ -44,7 +72,10 @@ final class OldFiles {
 
     /// The fingerprints of the old keys, kept in the same item as those of the lists. The first call ever decides them all.
     @discardableResult func settle() throws -> [String: Data] {
-        if let kept = try keychain.read(listsItem) { return try kept.decoded() }
+        if let kept = try keychain.read(listsItem) {
+            let kept: [String: Data] = try kept.decoded()
+            return kept[Self.startingOver] == nil ? kept : try finishStartingOver()
+        }
         let found = try keys.reduce(into: [:]) { found, name in found[name] = try key(name).map { Self.print(name, $0) } }
         // Without any key, lists can't be from here.
         _ = try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, old: found.isEmpty ? { _ in nil } : list, also: found, item: listsItem)
@@ -52,26 +83,30 @@ final class OldFiles {
         return try kept.decoded()
     }
 
-    /// The keychain has this key. If the last start was cut off before the file went, it goes now.
+    /// The keychain has this key. If the last start was cut off before the file went, it goes now. Whatever is wrong with the file, the app
+    /// doesn't need it, so other software can't stop the app with it.
     func isKept(_ kept: Data, _ name: String) throws {
-        guard let found = try key(name) else { return }
-        // Another key came later. The keychain's is this Mac's, so what is in the file stays unused and never gets to the chip.
-        guard found == kept else { return log.error("\(name, privacy: .public): the file holds another key than the keychain, ignored") }
-        try FileManager.default.removeItem(at: file(name))
+        // Right after the move, the Mac may have gone down because of this very key.
+        if let print = try settle()[name] { try allow(print, name) }
+        do {
+            guard let found = try key(name) else { return }
+            // Another key came later. The keychain's is this Mac's, so what is in the file stays unused and never gets to the chip.
+            guard found == kept else { return log.error("\(name, privacy: .public): the file holds another key than the keychain, ignored") }
+            try FileManager.default.removeItem(at: file(name))
+        } catch { log.error("\(name, privacy: .public): the old file stays: \(error.localizedDescription, privacy: .public)") }
     }
 
     /// Into the keychain, read back, and only then out of the file. It can stop anywhere and go on at the next start.
     /// Nil when this Mac had no such key at its first start. When a key can't move, this fails and the app doesn't start.
     func move(_ name: String, check: (Data) throws -> Void) throws -> Data? {
-        let expected = try settle()[name], found = try key(name)
-        guard let expected else {
+        guard let expected = try settle()[name] else {
             // It came after the first start, so it isn't from here.
-            if found != nil { try FileManager.default.removeItem(at: file(name)) }
+            if !KeychainStorage.isMark(file(name)) { try? FileManager.default.removeItem(at: file(name)) }
             return nil
         }
         // Changed or gone since the first start. The chip never gets to see it.
-        guard let found, Self.print(name, found) == expected else { throw OldFileError.unusable }
-        try ask(found, expected, check)
+        guard let found = try key(name), Self.print(name, found) == expected else { throw OldFileError.unusable }
+        try ask(found, expected, name, check)
         guard try keychain.keep(found, name) == found else { throw IdentityError.keychain(errSecDuplicateItem) }
         // The keychain has to reach the disk before the file goes, or a power cut could take both.
         try sync()
@@ -84,21 +119,56 @@ final class OldFiles {
 
     /// Other software can change the file, and damaged key data has crashed a whole Mac. Nothing here can tell a damaged key from a good one of
     /// the right size. So this only makes sure that the same file can't crash the Mac over and over.
-    private func ask(_ key: Data, _ print: Data, _ check: (Data) throws -> Void) throws {
+    private func ask(_ key: Data, _ print: Data, _ name: String, _ check: (Data) throws -> Void) throws {
         guard Self.looksLikeAKey(key) else { throw OldFileError.unusable }
-        if let last = try? Data(contentsOf: file(Self.note)), let last: Note = try? last.decoded(), last.print == print {
-            throw last.isUnusable ? OldFileError.unusable : .cutOff
+        try allow(print, name)
+        // The chip would only say so too. This way it doesn't get the key for nothing.
+        guard !mac.isLocked() else { throw IdentityError.keychain(errSecInteractionNotAllowed) }
+        var tried = try tried(), this = Tried(print: print, boot: mac.boot)
+        if let last = tried[name], last.print == print { this.times = last.times }
+        this.times += 1
+        func write(_ answer: Tried.Answer) throws {
+            this.answer = answer; tried[name] = this
+            try JSONEncoder().encode(tried).writePrivately(to: file(Self.note))
         }
-        try JSONEncoder().encode(Note(print: print)).writePrivately(to: file(Self.note))
-        try sync()
+        try write(.none)
+        // Not surely on the disk, so the chip doesn't get it, and the note may not say that it did.
+        do { try sync() } catch { try? FileManager.default.removeItem(at: file(Self.note)); throw error }
+        // The note stays after every answer, because the Mac can go down a moment later. If the answer can't be written, "none" blocks the key too.
         do { try check(key) } catch {
+            log.error("\(name, privacy: .public): the chip says \(error, privacy: .public)")
             let meaning = Self.meaning(of: error)
-            // Never again for a key that can't work. If this can't be written, the note from above stays and blocks it too.
-            if meaning as? OldFileError == .unusable { try? JSONEncoder().encode(Note(print: print, isUnusable: true)).writePrivately(to: file(Self.note)) }
-            else { try? FileManager.default.removeItem(at: file(Self.note)) }
+            try? write(meaning as? OldFileError == .unusable ? .unusable : meaning is IdentityError ? .locked : .unclear)
             throw meaning
         }
-        try? FileManager.default.removeItem(at: file(Self.note))
+        try write(.works)
+    }
+
+    /// Fails for a key that the chip shouldn't get without a person.
+    private func allow(_ print: Data, _ name: String) throws {
+        guard let last = try tried()[name], last.print == print else { return }
+        switch last.answer {
+        case .none: throw OldFileError.cutOff
+        // Not for a Tiptop that was only closed: then the Mac is still running, so the key did it no harm.
+        case .works: if last.boot != mac.boot { throw OldFileError.cutOff }
+        case .locked: if last.times >= Self.lockedLimit { throw OldFileError.unclear }
+        case .unusable: throw OldFileError.unusable
+        case .unclear: throw OldFileError.unclear
+        }
+    }
+
+    /// Something else in place of the note says nothing about the keys, so a person decides.
+    private func tried() throws -> [String: Tried] {
+        guard FileManager.default.fileExists(atPath: file(Self.note).path) else { return [:] }
+        do { return try Data(contentsOf: file(Self.note)).decoded() } catch { throw OldFileError.cutOff }
+    }
+
+    /// The app has run for a while with these keys, and the Mac still does. That ends the update: from here on this is a Mac in use.
+    func hold(_ lists: GuardedLists) throws {
+        guard try settle().keys.contains(where: keys.contains) else { return }
+        // Without the fingerprints the note counts for nothing, so it may stay if it has to.
+        try? tryOnceMore()
+        try lists.forget(keys)
     }
 
     /// The one key whose size we know had 324 bytes. Others may differ, so this only catches what clearly isn't one:
@@ -106,7 +176,7 @@ final class OldFiles {
     static func looksLikeAKey(_ data: Data) -> Bool { (200...2000).contains(data.count) && Set(data).count >= 32 }
 
     /// "Not now", as on a locked Mac, counts as the keychain failing, so it is tried again by itself. A damaged key never is.
-    /// Everything we don't know stays what it is: the app doesn't start, and only a person tries again.
+    /// Everything we don't know is for a person to decide.
     static func meaning(of error: Error) -> Error {
         if error as? IdentityError == .unguarded { return OldFileError.unusable }
         var next: NSError? = error as NSError
@@ -115,7 +185,7 @@ final class OldFiles {
             if now.domain == NSOSStatusErrorDomain, now.code == Int(errSecInteractionNotAllowed) { return IdentityError.keychain(errSecInteractionNotAllowed) }
             next = now.userInfo[NSUnderlyingErrorKey] as? NSError
         }
-        return error
+        return OldFileError.unclear
     }
 
     private func sync() throws {
@@ -128,24 +198,29 @@ final class OldFiles {
     private func list(_ name: String) throws -> Data? {
         guard name == ListName.hosting else { return try Data(ifExists: file(name)) }
         guard wasHosting else { return nil }
-        try HostingSwitch.on.writePrivately(to: file(name))
-        return HostingSwitch.on
+        let on = HostingSwitch.newOn()
+        try on.writePrivately(to: file(name))
+        return on
     }
 
     // MARK: The ways on
 
     func tryOnceMore() throws { if FileManager.default.fileExists(atPath: file(Self.note).path) { try FileManager.default.removeItem(at: file(Self.note)) } }
 
-    /// This Mac becomes a new one. First the fingerprints of everything old go, in one step: cut off anywhere after that, nothing old is believed.
+    /// This Mac becomes a new one. In one step the fingerprints of everything old go, and the keychain says that this has to be finished.
+    /// Does nothing on a Mac in use: its keys have no fingerprints here any more.
     func startOver() throws {
-        // Only while a move is unfinished. Later this could take the keys of a Mac in use.
-        let settled = try settle()
-        guard try keys.contains(where: { try settled[$0] != nil && keychain.read($0) == nil }) else { return }
-        try keychain.replace(listsItem, JSONEncoder().encode([String: Data]()))
-        for name in keys + ListName.all.flatMap({ [$0, $0 + ".2"] }) + [Self.note] where FileManager.default.fileExists(atPath: file(name).path) {
-            try FileManager.default.removeItem(at: file(name))
-        }
+        guard try settle().keys.contains(where: keys.contains) else { return }
+        try keychain.replace(listsItem, JSONEncoder().encode([Self.startingOver: Data([1])]))
+        _ = try settle()
+    }
+
+    /// At every start until it is done. The keys go first. A file that can't be deleted is no reason to stop: without fingerprints nothing believes it.
+    private func finishStartingOver() throws -> [String: Data] {
         for name in keys { try keychain.remove(name) }
+        for name in keys + ListName.all.flatMap({ [$0, $0 + ".2"] }) + [Self.note] { try? FileManager.default.removeItem(at: file(name)) }
+        try keychain.replace(listsItem, JSONEncoder().encode([String: Data]()))
+        return [:]
     }
 }
 
@@ -154,5 +229,7 @@ extension KeychainStorage {
     public func tryOldKeyOnceMore() throws { try old.tryOnceMore() }
     /// Only after the owner said so with their biometric.
     public func forgetOldFiles() throws { try old.startOver() }
+    /// Call this when the app has run for some seconds. A Mac that a key brings down doesn't get that far.
+    public func oldKeysHold(_ lists: GuardedLists) throws { try old.hold(lists) }
 }
 #endif

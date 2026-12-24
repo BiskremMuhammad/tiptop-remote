@@ -101,6 +101,21 @@ public final class GuardedLists: Lists, @unchecked Sendable {
         }
     }
 
+    /// These names aren't needed in the keychain any more.
+    func forget(_ names: [String]) throws {
+        try lock.withLock {
+            try checkOnlyCopy()
+            let next = prints.filter { !names.contains($0.key) }
+            try keychain.replace(item, JSONEncoder().encode(next))
+            prints = next
+        }
+    }
+
+    /// Hosting whose file is gone or changed is off. Its fingerprint goes too, or putting the file back would turn it on.
+    func finishTurningHostingOff() {
+        lock.withLock { if (try? find(ListName.hosting)) == nil { try? commit(ListName.hosting, Self.none) } }
+    }
+
     private func files(_ name: String) -> [URL] { [folder.appending(path: name), folder.appending(path: name + ".2")] }
 
     private func find(_ name: String) throws -> (data: Data?, slot: URL?) {
@@ -131,7 +146,9 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 extension KeychainStorage {
     public func lists() throws -> GuardedLists {
         try old.settle()
-        return try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, item: listsItem)
+        let lists = try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, item: listsItem)
+        lists.finishTurningHostingOff()
+        return lists
     }
 }
 #endif
@@ -150,13 +167,16 @@ public enum ListName {
 
 /// Whether this device lets others open it. Kept with the lists, so that on a Mac no other program can turn it on.
 public struct HostingSwitch: Sendable {
-    static let on = Data("on".utf8)
+    private static let on = Data("on ".utf8)
+    /// Different every time, so that an earlier one never fits again.
+    static func newOn() -> Data { on + Data(SymmetricKey(size: .bits128).withUnsafeBytes { Array($0) }) }
     private let lists: any Lists
     public init(in lists: any Lists) { self.lists = lists }
     /// Off when in doubt.
-    public var isOn: Bool { (try? lists.read(ListName.hosting)) == Self.on }
+    public var isOn: Bool { (try? lists.read(ListName.hosting))?.starts(with: Self.on) == true }
     /// Only after the owner said so with their biometric.
-    public func turnOn() throws { try lists.write(ListName.hosting, Self.on, takesAway: false) }
+    public func turnOn() throws { try lists.write(ListName.hosting, Self.newOn(), takesAway: false) }
+    /// When this fails, hosting is off, but try again: until it works, a copy of the file put back would turn it on at the next start.
     public func turnOff() throws { try lists.remove(ListName.hosting) }
 }
 

@@ -104,20 +104,23 @@ public final class KeychainStorage: KeyStorage {
     let old: OldFiles
 
     /// `folder` is where the marks and the lists are, and where older versions had the keys. `wasHosting` is the setting of an older version.
-    public init(folder: URL, keychain: any Keychain = SystemKeychain(), listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false) {
+    public convenience init(folder: URL, keychain: any Keychain = SystemKeychain(), listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false) {
+        self.init(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting, mac: .real)
+    }
+    init(folder: URL, keychain: any Keychain, listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false, mac: Surroundings) {
         self.folder = folder; self.keychain = keychain; self.listsItem = listsItem
-        old = OldFiles(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting)
+        old = OldFiles(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting, mac: mac)
     }
 
     public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
-        try old.settle()
+        let isOld = try old.settle()[name] != nil
         if let kept = try keychain.read(name) {
             try old.isKept(kept, name)
             leaveMark(name)
             return kept
         }
         // Never make a new key for a Mac that had one. Its owner has to know.
-        if Self.isMark(folder.appending(path: name)) { throw IdentityError.keysLost }
+        if !isOld, Self.isMark(folder.appending(path: name)) { throw IdentityError.keysLost }
         let key = try old.move(name, check: check) ?? keychain.keep(make(), name)
         leaveMark(name)
         return key

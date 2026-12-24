@@ -24,21 +24,25 @@ enum OldTiptop {
     }
 }
 
+final class PretendMac { var boot = "first", isLocked = false }
+
 /// Goes together with OldFiles.swift, before the first public release. Only ever uses the pretend chip.
 @Suite struct OldFilesTests {
-    let folder = keyFolder(), keychain = PretendKeychain(), chip = PretendChip(), phone = SoftwareKey(), evil = SoftwareKey()
+    let folder = keyFolder(), keychain = PretendKeychain(), chip = PretendChip(), phone = SoftwareKey(), evil = SoftwareKey(), mac = PretendMac()
     func file(_ name: String) -> URL { folder.appending(path: name) }
     func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }
 
     struct Started { var host: Data, viewer: Data, pin: PINRecord?, devices: [String], isHosting: Bool }
     /// One start of the app, in its order.
-    func start(newKeys: Bool = false, onceMore: Bool = false, wasHosting: Bool = false) throws -> Started {
-        let keys = KeychainStorage(folder: folder, keychain: keychain, wasHosting: wasHosting)
+    /// `holds`: it then runs for a while. Otherwise it ends right after the start.
+    func start(newKeys: Bool = false, onceMore: Bool = false, wasHosting: Bool = false, holds: Bool = false) throws -> Started {
+        let mac = mac, keys = KeychainStorage(folder: folder, keychain: keychain, wasHosting: wasHosting, mac: Surroundings(boot: mac.boot) { mac.isLocked })
         if newKeys { try keys.forgetOldFiles() }
         if onceMore { try keys.tryOldKeyOnceMore() }
         let host = try EnclaveKey(KeyName.host, in: keys, protection: .deviceOnly, chip: chip), viewer = try EnclaveKey(KeyName.viewer, in: keys, protection: .userPresence, chip: chip)
         let secret = try EnclaveSealer.key(KeyName.storage, in: keys, chip: chip), lists = try keys.lists()
         guard lists.refused.isEmpty else { throw ListError.refused }
+        if holds { try keys.oldKeysHold(lists) }
         return Started(host: host.publicKey, viewer: viewer.publicKey, pin: try PINStore(ListName.pin, in: lists, sealingKey: secret).record,
                        devices: try PeerStore(ListName.devices, in: lists).all.map(\.name), isHosting: HostingSwitch(in: lists).isOn)
     }
@@ -62,7 +66,8 @@ enum OldTiptop {
         let before = try oldMac(), blobs = try KeyName.all.map { try Data(contentsOf: file($0)) }
         // The setting counts once. Later it is only a leftover that any program can change.
         for setting in [wasHosting, !wasHosting, !wasHosting] {
-            let now = try start(wasHosting: setting)
+            let now = try start(wasHosting: setting, holds: true)
+            mac.boot += "+"
             #expect(isSame(now, before) && now.isHosting == wasHosting)
         }
         #expect(KeyName.all.map { keychain.items[$0] } == blobs && KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) })
@@ -149,7 +154,12 @@ enum OldTiptop {
         chip.answers = answer
         #expect(throws: (any Error).self) { try start() }
         chip.answers = nil
-        guard isSwapped else { return #expect(isSame(try start(), before)) }
+        let isLocked = answer == PretendChip.locked, given = chip.given.count
+        guard isSwapped else {
+            // After an answer we don't know, a person has to say so first.
+            if !isLocked { #expect(throws: OldFileError.unclear) { try start() }; #expect(chip.given.count == given) }
+            return #expect(isSame(try start(onceMore: !isLocked), before))
+        }
         try replace(KeyName.host, theirs)
         #expect(throws: OldFileError.unusable) { try start() }
         #expect(!chip.given.contains(theirs) && keychain.items[KeyName.host] == nil)
@@ -169,13 +179,33 @@ enum OldTiptop {
     @Test @MainActor func onALockedMacTheUpdateWaitsForTheUnlock() async throws {
         defer { cleanUp() }
         let before = try oldMac(), clock = PretendClock()
-        chip.isLocked = true
+        mac.isLocked = true
+        let given = chip.given.count
         let starting = Starting(sleep: clock.sleep) { try start() }
-        for _ in 1...3 { await clock.isWaiting(); await clock.ring() }
+        for _ in 1...8 { await clock.isWaiting(); await clock.ring() }
+        // It knows that the Mac is locked, so the chip isn't even asked.
+        #expect(chip.given.count == given && !FileManager.default.fileExists(atPath: file(OldFiles.note).path))
         #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try starting.result.get() }
-        chip.isLocked = false
+        mac.isLocked = false
         starting.keychainMayWork()
         #expect(isSame(try starting.result.get(), before))
+    }
+
+    /// The system says unlocked but the chip says locked: the timer hands the key over three times at most, also across restarts.
+    @Test @MainActor func aChipThatKeepsSayingLockedIsNotAskedForever() async throws {
+        defer { cleanUp() }
+        let before = try oldMac(), clock = PretendClock(), blob = try Data(contentsOf: file(KeyName.host))
+        chip.answers = PretendChip.locked
+        func handedOver() -> Int { chip.given.filter { $0 == blob }.count }
+        let already = handedOver()
+        #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try start() }
+        mac.boot = "second"
+        let starting = Starting(sleep: clock.sleep) { try start() }
+        for _ in 1...5 { for _ in 1...50 { await Task.yield() }; await clock.ring() }
+        #expect(handedOver() - already == OldFiles.lockedLimit && clock.sleepers == 0)
+        #expect(throws: OldFileError.unclear) { try starting.result.get() }
+        chip.answers = nil
+        #expect(isSame(try start(onceMore: true), before))
     }
 
     @Test @MainActor func aKeyThatNeverWorksIsNotTriedByTheTimer() async throws {
@@ -249,44 +279,111 @@ enum OldTiptop {
 
     // MARK: Setting up again
 
-    /// Cut off after each step, the next start believes nothing old.
-    @Test func settingUpAgainMakesANewMacWhereverItIsCutOff() throws {
-        defer { cleanUp() }
-        for steps in 0...12 {
-            cleanUp(); keychain.items = [:]
+    /// Cut off after each step, or with files that can't be deleted, every start goes on until this is a new Mac. Also its first key goes, which had already moved.
+    @Test(arguments: [false, true]) func settingUpAgainMakesANewMacWhereverItIsCutOff(isBlocked: Bool) throws {
+        defer { release(); cleanUp() }
+        for steps in 0...8 {
+            release(); cleanUp(); keychain.items = [:]
             let before = try oldMac(), foreign = try PretendChip().newSigningKey(.userPresence)
             try replace(KeyName.viewer, foreign)
             #expect(throws: OldFileError.unusable) { try start(wasHosting: true) }
+            #expect(keychain.items[KeyName.host] != nil)
+            if isBlocked { try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file(ListName.devices).path) }
             keychain.stepsLeft = steps
             let direct = try? start(newKeys: true, wasHosting: true)
             keychain.stepsLeft = .max
-            guard let now = direct ?? (try? start(wasHosting: true)) else {
-                // Nothing had happened yet.
+            if steps == 0 {
+                // Nothing had happened yet, so it is offered again.
                 #expect(throws: OldFileError.unusable) { try start() }
                 continue
             }
-            #expect(now.viewer != before.viewer && now.pin == nil && now.devices.isEmpty && !now.isHosting, "after \(steps) steps")
-            #expect(keychain.items[KeyName.viewer] != foreign)
-            if direct != nil { #expect(now.host != before.host) }
-            #expect(try isSame(start(), now))
+            let now = try direct ?? start(wasHosting: true)
+            #expect(now.host != before.host && now.viewer != before.viewer && now.pin == nil && now.devices.isEmpty && !now.isHosting, "after \(steps) steps")
+            let again = try start(holds: true)
+            #expect(isSame(again, now))
         }
     }
+    func release() { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file(ListName.devices).path) }
 
     /// The marks are folders. Setting up the lists again leaves them and the keys alone, and so does asking to forget old files on a Mac in use.
     @Test func aMacInUseKeepsItsKeys() throws {
         defer { cleanUp() }
         let before = try oldMac()
-        _ = try start()
+        _ = try start(holds: true)
         #expect(isSame(try start(newKeys: true), before))
         try Data("changed".utf8).write(to: file(ListName.devices))
         #expect(throws: ListError.refused) { try start() }
         try KeychainStorage(folder: folder, keychain: keychain).lists().startOver()
-        let now = try start()
+        let now = try start(newKeys: true)
         #expect(now.host == before.host && now.pin == before.pin && now.devices.isEmpty)
         // The owner moves the whole folder to the Trash: the keys are still this Mac's.
         try FileManager.default.removeItem(at: folder)
-        #expect(throws: ListError.refused) { try start() }
-        #expect(KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) })
+        #expect(throws: ListError.refused) { try start(newKeys: true) }
+        #expect(KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) && keychain.items[$0] != nil })
+    }
+
+    /// Whatever other software puts in the place of the marks or the note, a Mac in use starts, the same as before.
+    @Test(arguments: ["unreadable", "deleted", "old key, locked", "full", "link", "note"]) func nothingInTheFolderStopsAMacInUse(_ how: String) throws {
+        let host = file(KeyName.host)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: host.path); cleanUp() }
+        let before = try oldMac(), blob = try Data(contentsOf: host)
+        _ = try start(holds: true)
+        mac.boot = "second"
+        let kept = keychain.items
+        switch how {
+        case "unreadable": try replace(KeyName.host, Data("x".utf8)); try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: host.path)
+        case "deleted": try FileManager.default.removeItem(at: host)
+        case "old key, locked": try replace(KeyName.host, blob); try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: host.path)
+        case "full": try Data([1]).write(to: host.appending(path: "x"))
+        case "link": try FileManager.default.removeItem(at: host); try FileManager.default.createSymbolicLink(at: host, withDestinationURL: URL(filePath: "/usr"))
+        default: try FileManager.default.createDirectory(at: file(OldFiles.note).appending(path: "x"), withIntermediateDirectories: true)
+        }
+        #expect(isSame(try start(), before) && keychain.items == kept)
+    }
+
+    // MARK: The moment after the answer
+
+    /// The Mac goes down a moment after the chip said yes. The key is in the keychain by then, and still isn't handed over again by itself.
+    @Test(arguments: ["once more", "set up again", "only closed"]) func theMacGoesDownRightAfterItWorked(_ then: String) throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        _ = try start()
+        // Closing Tiptop, or a crash of the app alone, is no reason to ask anybody.
+        if then == "only closed" { return #expect(isSame(try start(), before)) }
+        mac.boot = "second"
+        let given = chip.given.count
+        for _ in 1...2 { #expect(throws: OldFileError.cutOff) { try start() } }
+        #expect(chip.given.count == given)
+        if then == "once more" {
+            #expect(isSame(try start(onceMore: true, holds: true), before))
+            mac.boot = "third"
+            #expect(isSame(try start(), before))
+        } else {
+            let new = try start(newKeys: true)
+            #expect(new.host != before.host && new.viewer != before.viewer && new.devices.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true]) func somethingElseInPlaceOfTheNoteAsksAPerson(isFull: Bool) throws {
+        defer { cleanUp() }
+        let before = try oldMac(), given = chip.given.count
+        try FileManager.default.createDirectory(at: file(OldFiles.note).appending(path: isFull ? "x" : ""), withIntermediateDirectories: true)
+        #expect(throws: OldFileError.cutOff) { try start() }
+        #expect(chip.given.count == given)
+        #expect(isSame(try start(onceMore: true), before))
+    }
+
+    /// Once the first start has seen the key. Before that, a folder there means that this Mac's keys are gone, and says so.
+    @Test func aFolderInPlaceOfAnOldKeyLeavesAWayOn() throws {
+        defer { cleanUp() }
+        try oldMac()
+        mac.isLocked = true
+        #expect(throws: IdentityError.self) { try start() }
+        mac.isLocked = false
+        try FileManager.default.removeItem(at: file(KeyName.host))
+        try FileManager.default.createDirectory(at: file(KeyName.host), withIntermediateDirectories: false)
+        #expect(throws: OldFileError.unusable) { try start() }
+        #expect(try start(newKeys: true).devices.isEmpty)
     }
 
     // MARK: A new Mac

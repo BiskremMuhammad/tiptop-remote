@@ -27,6 +27,7 @@ final class HostService {
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private let pin: PINStore
     @ObservationIgnored private let hosting: HostingSwitch
+    @ObservationIgnored private var offAgain: Task<Void, Never>?
     /// Brings the window up so a pairing request is seen.
     @ObservationIgnored var needsWindow: (() -> Void)?
     /// Tells the account whether this Mac can be opened.
@@ -56,15 +57,28 @@ final class HostService {
     func setOn(_ on: Bool) {
         guard on else {
             stop()
-            do { try hosting.turnOff(); problem = nil } catch { problem = "It’s off now, but may be on again after a restart. \(error.localizedDescription)" }
+            turnOffForGood()
             return
         }
         Task {
             guard await ThisDevice.ownerIsHere("let your devices open this Mac") else { return }
+            offAgain?.cancel()
             do { try hosting.turnOn() } catch { problem = "Couldn’t turn this on: \(error.localizedDescription)"; return }
             // Being reachable after a restart is the point. It can be turned off right below.
             LoginItem.set(true)
             start()
+        }
+    }
+
+    /// Until the keychain knows. Meanwhile this Mac can't be opened, but after a restart it might.
+    private func turnOffForGood() {
+        offAgain?.cancel()
+        do { try hosting.turnOff(); problem = nil } catch {
+            problem = "It’s off now, but may be on again after a restart. \(error.localizedDescription)"
+            offAgain = Task {
+                try? await Task.sleep(for: .seconds(10))
+                if !Task.isCancelled, !isOn { turnOffForGood() }
+            }
         }
     }
 

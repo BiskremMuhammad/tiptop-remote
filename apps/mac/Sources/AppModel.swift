@@ -66,6 +66,12 @@ final class AppModel {
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()
+        #if !DEBUG
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            do { try keys.oldKeysHold(lists) } catch { log.error("The update isn't finished: \(error.localizedDescription, privacy: .public)") }
+        }
+        #endif
         #if DEBUG
         SecondCopy.play()
         #endif

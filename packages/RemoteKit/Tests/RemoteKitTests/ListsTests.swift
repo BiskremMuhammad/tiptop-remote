@@ -187,7 +187,7 @@ import Testing
     /// Turned on by another program, put back, or damaged: hosting is off, and nothing else happens.
     @Test func onlyTiptopTurnsHostingOn() throws {
         defer { cleanUp() }
-        let on = Data("on".utf8), slots = [ListName.hosting, ListName.hosting + ".2"]
+        let on = HostingSwitch.newOn(), slots = [ListName.hosting, ListName.hosting + ".2"]
         func plant() throws { for slot in slots { try on.writePrivately(to: file(slot)) } }
         #expect(try !HostingSwitch(in: start()).isOn)
         try plant()
@@ -210,11 +210,29 @@ import Testing
         defer { cleanUp() }
         let hosting = try HostingSwitch(in: start())
         try hosting.turnOn()
+        let copy = try Data(contentsOf: file(ListName.hosting))
         keychain.refusesToReplace = true
         #expect(throws: IdentityError.self) { try hosting.turnOff() }
         #expect(!hosting.isOn)
         keychain.refusesToReplace = false
+        // Trying again, as the app does, settles it: even an exact copy put back is off.
+        try hosting.turnOff()
+        for slot in [ListName.hosting, ListName.hosting + ".2"] { try copy.writePrivately(to: file(slot)) }
         #expect(try !HostingSwitch(in: start()).isOn)
+    }
+
+    /// The same when the app was closed before the keychain worked again. The next start settles it.
+    @Test func hostingWithoutItsFileIsSettledAtTheNextStart() throws {
+        defer { cleanUp() }
+        let app = { try KeychainStorage(folder: folder, keychain: keychain).lists() }, hosting = try HostingSwitch(in: app())
+        try hosting.turnOn()
+        let copy = try Data(contentsOf: file(ListName.hosting))
+        keychain.refusesToReplace = true
+        #expect(throws: IdentityError.self) { try hosting.turnOff() }
+        keychain.refusesToReplace = false
+        #expect(try !HostingSwitch(in: app()).isOn)
+        for slot in [ListName.hosting, ListName.hosting + ".2"] { try copy.writePrivately(to: file(slot)) }
+        #expect(try !HostingSwitch(in: app()).isOn)
     }
 
     // MARK: Starting over

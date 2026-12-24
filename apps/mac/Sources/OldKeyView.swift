@@ -9,8 +9,8 @@ struct OldKeyView: View {
     @State private var asksToTry = false
     var body: some View {
         InsteadOfTheApp(title: "Tiptop can’t use its old key", text: error.localizedDescription) {
-            if error == .cutOff { Button("Try once more…") { asksToTry = true }.buttonStyle(MainButton()) }
-            if error == .cutOff { startOver.buttonStyle(QuietButton()) } else { startOver.buttonStyle(MainButton()) }
+            if error != .unusable { Button("Try once more…") { asksToTry = true }.buttonStyle(MainButton()) }
+            if error != .unusable { startOver.buttonStyle(QuietButton()) } else { startOver.buttonStyle(MainButton()) }
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(QuietButton())
         }
         .confirmationDialog("Try this key once more?", isPresented: $asksToTry, titleVisibility: .visible) {
