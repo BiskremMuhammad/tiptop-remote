@@ -141,7 +141,7 @@ import Testing
 
     /// The phone is locked, or the disk is full, exactly while the picture is being decoded.
     @Test func aGoodPictureThatCannotBeSavedIsNotRefused() throws {
-        let folder = folder, file = try file(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        let folder = folder, file = try file()
         let store = store { [folder, id = studio.id] file in
             // Something is in the way: it can be neither read nor written, but deleted, as on a locked phone.
             try? FileManager.default.removeItem(at: folder.appending(path: id))
@@ -158,7 +158,7 @@ import Testing
 
     /// Pictures that differ a little and all crash the app: one a day.
     @Test func afterARefusedPictureItWaitsADayAndNothingMakesItForget() throws {
-        let store = store { _ in nil }, start = Date(timeIntervalSince1970: 1_800_000_000), file = try file(), id = studio.id
+        let store = store { _ in nil }, file = try file(), id = studio.id
         store.isAsking(id, now: start)
         store.take(arrived(file), from: id, now: start)
         #expect(store.next(of: [id], now: start.addingTimeInterval(86_399)) == nil)
@@ -171,24 +171,127 @@ import Testing
     }
 
     @Test func whenToAskAgain() throws {
-        let store = store(), start = Date(timeIntervalSince1970: 1_800_000_000), all = [studio.id, air.id]
-        func after(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+        let store = store(), all = [studio.id, air.id]
         #expect(store.next(of: ["nobody"] + all, now: start) == studio.id && store.next(of: [], now: start) == nil)
         store.isAsking(studio.id, now: start)
         #expect(store.next(of: all, now: start) == air.id, "One after the other")
         store.isAsking(air.id, now: start)
         store.take(arrived(try file()), from: air.id, now: start)
-        #expect(store.next(of: all, now: after(899)) == nil)
-        #expect(store.next(of: all, now: after(900)) == studio.id, "No picture yet")
-        #expect(store.next(of: [air.id], now: after(86_399)) == nil)
-        #expect(store.next(of: [air.id], now: after(86_400)) == air.id)
+        // One that never answered: after 1 minute, then 5, then every 15. The other one has a picture.
+        var last: TimeInterval = 0
+        for pause: TimeInterval in [60, 300, 900, 900] {
+            for store in [store, self.store()] {
+                #expect(store.next(of: all, now: after(last + pause - 1)) == nil, "Also after a restart")
+                #expect(store.next(of: all, now: after(last + pause)) == studio.id)
+            }
+            last += pause
+            store.isAsking(studio.id, now: after(last))
+        }
+        // Moving a switch starts anew.
+        settings.set(false, for: studio.id)
+        store.removeUnwanted()
+        settings.set(true, for: studio.id)
+        #expect(store.next(of: all, now: after(last)) == studio.id)
+        store.isAsking(studio.id, now: after(last))
+        #expect(store.next(of: all, now: after(last + 59)) == nil && store.next(of: all, now: after(last + 60)) == studio.id)
+        // There is none to show: that is an answer, so no more quick tries.
+        store.take(.nothing, from: studio.id, now: after(last))
+        for store in [store, self.store()] {
+            #expect(store.next(of: all, now: after(last + 899)) == nil)
+            #expect(store.next(of: all, now: after(last + 900)) == studio.id, "No picture yet")
+        }
+        // An older version: that is an answer too.
+        store.isAsking(studio.id, now: after(900))
+        store.take(.notOffered, from: studio.id, now: after(900))
+        #expect(store.next(of: all, now: after(day - 1)) == nil && store.next(of: all, now: after(day)) == air.id)
         // It couldn't be reached: soon again, not only tomorrow.
-        store.isAsking(air.id, now: after(86_400))
-        #expect(store.next(of: [air.id], now: after(86_401)) == nil && store.next(of: [air.id], now: after(87_300)) == air.id)
-        store.take(.same, from: air.id, now: after(87_300))
-        #expect(store.next(of: [air.id], now: after(90_000)) == nil)
-        #expect(store.next(of: [air.id], now: after(-90_000)) == air.id, "The clock was wrong")
+        store.isAsking(air.id, now: after(day))
+        #expect(store.next(of: [air.id], now: after(day + 899)) == nil && store.next(of: [air.id], now: after(day + 900)) == air.id)
+        store.take(.same, from: air.id, now: after(day + 900))
+        #expect(store.next(of: [air.id], now: after(day + 1800)) == nil)
+        #expect(store.next(of: [air.id], now: after(-2 * day)) == air.id, "The clock was wrong")
     }
+
+    @Test func aNewerVersionIsNoticedWhenTheComputerIsOpened() throws {
+        let store = store(), id = studio.id
+        store.isAsking(id, now: start)
+        store.take(.notOffered, from: id, now: start)
+        store.opened(id, offersWallpaper: false)
+        #expect(!isDue(store, day - 1), "Still the older one")
+        store.opened(id, offersWallpaper: true)
+        #expect(!isDue(store, 899) && isDue(store, 900))
+        // A refused picture still waits.
+        let refusing = self.store { _ in nil }
+        refusing.take(arrived(try file()), from: id, now: start)
+        refusing.take(.notOffered, from: id, now: start)
+        refusing.opened(id, offersWallpaper: true)
+        #expect(!isDue(refusing, day - 1))
+        // Nothing is written for a computer that nobody asked yet.
+        store.opened(air.id, offersWallpaper: true)
+        #expect(files == [id])
+    }
+
+    @Test func afterASessionItIsDueOnce() throws {
+        let id = studio.id, good = arrived(try file())
+        for news in [WallpaperNews.same, good, .notOffered] {
+            let store = store()
+            store.isAsking(id, now: start)
+            store.take(good, from: id, now: start)
+            #expect(!isDue(store, day - 1))
+            store.opened(id, offersWallpaper: true)
+            // Also when the app ended meanwhile.
+            for store in [store, self.store()] { #expect(!isDue(store, 899) && isDue(store, 900)) }
+            // It couldn't be reached: it stays due.
+            store.isAsking(id, now: after(900))
+            #expect(!isDue(store, 1799) && isDue(store, 1800))
+            store.isAsking(id, now: after(1800))
+            store.take(news, from: id, now: after(1800))
+            #expect(!isDue(store, 1800 + day - 1), "Once is enough")
+        }
+        // It has an older version now, and says so.
+        let store = store()
+        store.opened(id, offersWallpaper: false)
+        #expect(!isDue(store, day - 1))
+
+        // One that was refused: no session makes it sooner, or a computer that was taken over could send the next one.
+        let refusing = self.store { _ in nil }
+        refusing.take(good, from: id, now: start)
+        for offers in [true, false] {
+            refusing.opened(id, offersWallpaper: offers)
+            #expect(!isDue(refusing, day - 1) && isDue(refusing, day))
+        }
+        // Also when it was due before that one came.
+        self.store().take(good, from: id, now: start)
+        refusing.opened(id, offersWallpaper: true)
+        refusing.take(good, from: id, now: start)
+        #expect(!isDue(refusing, day - 1))
+    }
+
+    /// A visit that just ended refuses its picture at the same moment.
+    @Test func aPictureRefusedWhileTheComputerIsOpenedWaitsADay() throws {
+        final class Later: @unchecked Sendable { var store: WallpaperStore? }
+        let id = studio.id, later = Later(), good = arrived(try file())
+        store().take(good, from: id, now: start)
+        let store = store { _ in later.store?.opened(id, offersWallpaper: true); return nil }
+        later.store = store
+        defer { later.store = nil }
+        store.take(good, from: id, now: start)
+        #expect(store.picture(of: id) == nil && !isDue(store, day - 1) && isDue(store, day))
+    }
+
+    /// Notes of the version before know nothing of tries, older versions and sessions.
+    @Test func olderNotesAreStillRead() throws {
+        struct Older: Encodable { let asked: Date, answered: Date, fingerprint: Data }
+        let id = studio.id, note = try JSONEncoder().encode(Older(asked: start, answered: start, fingerprint: Data(count: 32)))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try ChaChaPoly.seal(note, using: key, authenticating: Data("tiptop wallpaper store v1|\(id)".utf8)).combined.write(to: folder.appending(path: id))
+        let store = store()
+        #expect(store.fingerprint(of: id) == Data(count: 32) && !isDue(store, day - 1) && isDue(store, day))
+    }
+
+    let start = Date(timeIntervalSince1970: 1_800_000_000), day: TimeInterval = 86_400
+    func after(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+    func isDue(_ store: WallpaperStore, _ seconds: TimeInterval) -> Bool { store.next(of: [studio.id], now: after(seconds)) != nil }
 }
 
 /// Never the settings of the program that runs the tests.

@@ -156,6 +156,56 @@ import Testing
         #expect(!has(air) && hosts.all.count == 1, "Only the pictures go")
     }
 
+    @Test func afterASessionItAsksAgain() async throws {
+        let id = studio.peer.id, own = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey)
+        // Its picture came a moment ago, so there would be a day until the next visit.
+        let news = try await own.visit(studio.connect(), host: studio.peer, have: nil)
+        #expect(store.take(news, from: id))
+        rounds.reachable = [id]
+        rounds.isInUse = true
+        try await moment()
+        #expect(studio.calls == 1, "Not yet")
+        rounds.isBusy = true
+        store.opened(id, offersWallpaper: true)
+        // Its owner doesn't want it shown any more.
+        studio.visits.show(nil)
+        try await moment()
+        #expect(studio.calls == 1 && has(studio), "It is open")
+        // The app isn't in front when the session ends.
+        rounds.isInUse = false
+        rounds.isBusy = false
+        try await moment()
+        #expect(studio.calls == 1)
+        rounds.isInUse = true
+        try await until("the picture is gone") { !has(studio) }
+        try await moment()
+        #expect(studio.calls == 2, "Once")
+    }
+
+    @Test func theScreenHearsWhichSystemAComputerRuns() async throws {
+        studio.visits.show(nil)
+        rounds.reachable = [studio.peer.id]
+        rounds.isInUse = true
+        try await until("the system") { hosts.peer(withKey: studio.key.publicKey)?.system == HostSystem.here && changes.value == 1 }
+        #expect(!has(studio))
+    }
+
+    /// The list couldn't let it go, so it is still one of the owner's.
+    @Test func onlyAComputerThatIsReallyGoneIsForgotten() async throws {
+        let id = studio.peer.id
+        rounds.reachable = [id]
+        rounds.isInUse = true
+        try await until("the picture") { has(studio) }
+        rounds.forget(id)
+        #expect(has(studio))
+        rounds.setOn(false, for: id)
+        rounds.forget(id)
+        #expect(!settings.isOn(for: id))
+        try hosts.remove(key: studio.key.publicKey)
+        rounds.forget(id)
+        #expect(settings.isOn(for: id) && !has(studio))
+    }
+
     /// The computer is there, but says no or breaks off: never one call after the other.
     @Test func aFailedVisitIsNotRepeatedAllTheTime() async throws {
         try studio.devices.remove(key: viewerKey.publicKey)

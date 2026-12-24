@@ -185,6 +185,54 @@ import Testing
         print("megabytes taken before hanging up: \(megabytes)")
     }
 
+    @Test func whatAComputerSaysAboutItsSystemCountsUntilItSaysSomethingElse() throws {
+        let store = try temporaryStore(), key = SoftwareKey().publicKey
+        _ = try store.trust(key: key, name: "By hand")
+        for system in [HostSystem.mac, .windows, nil] {
+            store.note(system: system, of: key)
+            #expect(store.peer(withKey: key)?.system == system)
+        }
+        // Nobody gets on the list this way.
+        store.note(system: .mac, of: SoftwareKey().publicKey)
+        #expect(store.all.count == 1)
+        // The account wins, also over what was there before.
+        store.note(system: .mac, of: key)
+        try store.matchAccount([Peer(key: key, name: "Listed", system: .linux)])
+        store.note(system: .mac, of: key)
+        store.note(system: nil, of: key)
+        #expect(store.peer(withKey: key)?.system == .linux)
+    }
+
+    /// Whatever stands there, the rest is still read.
+    @Test func aStrangeSystemCountsAsMissing() throws {
+        for (said, system) in [("", nil), (#","system":"linux""#, HostSystem.linux), (#","system":"windows""#, .windows), (#","system":"mac""#, .mac), (#","system":"beos""#, nil), (#","system":"Mac""#, nil),
+                               (#","system":7"#, nil), (#","system":null"#, nil), (#","system":["mac"]"#, nil), (#","system":{"mac":true}"#, nil)] as [(String, HostSystem?)] {
+            let peer: Peer = try Data(#"{"key":"AQ==","name":"Air","added":0,"look":"laptop-slim","fromAccount":true\#(said)}"#.utf8).decoded()
+            #expect(peer.system == system && peer.look == "laptop-slim" && peer.fromAccount == true, "\(said)")
+            let host: HostAuth = try Data(#"{"name":"Air","key":"AQ==","signature":"Ag==","wallpaper":true\#(said)}"#.utf8).decoded()
+            #expect(host.system == system && host.wallpaper == true, "\(said)")
+            #expect(try JSONEncoder().encode(host).decoded(as: HostAuth.self).system == system && JSONEncoder().encode(peer).decoded(as: Peer.self) == peer)
+        }
+        #expect([DeviceRecord.Platform.mac, .windows, .linux, .ios, .android].map(\.system) == [.mac, .windows, .linux, nil, nil])
+    }
+
+    @Test func aRemovalIsToldAtOnceAndOnlyOnce() throws {
+        let store = try temporaryStore(), gone = SoftwareKey().publicKey, stays = SoftwareKey().publicKey, told = Counter(), never = Counter()
+        for key in [gone, stays] { _ = try store.trust(key: key, name: "Phone") }
+        _ = store.watch(gone) { told.increment() }
+        _ = store.watch(stays) { never.increment() }
+        store.stopWatching(store.watch(gone) { never.increment() })
+        try store.rename(key: gone, to: "Other")
+        #expect(told.value == 0)
+        try store.matchAccount([])
+        try store.remove(key: gone)
+        try store.remove(key: gone)
+        #expect(told.value == 1)
+        _ = store.watch(gone) { told.increment() }
+        #expect(told.value == 2, "It is gone already")
+        #expect(never.value == 0)
+    }
+
     @Test func aRemovalCountsEvenWhenItCantBeSaved() throws {
         let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), store = try PeerStore(file: folder.appending(path: "devices.json"))
         let stolen = SoftwareKey().publicKey, mine = SoftwareKey().publicKey, new = SoftwareKey().publicKey

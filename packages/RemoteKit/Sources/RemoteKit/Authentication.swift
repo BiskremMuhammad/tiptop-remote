@@ -46,6 +46,8 @@ public struct HostAuthenticator: Sendable {
     let key: any SigningKey
     let name: String
     let look: String?
+    /// So that others can draw it with the right bar.
+    let system: HostSystem?
     let devices: PeerStore
     let pin: PINStore
     let timeout: Duration
@@ -57,11 +59,11 @@ public struct HostAuthenticator: Sendable {
     /// Called when a device on the list has asked for the PIN, and its owner is typing now.
     let isTypingPIN: @Sendable (_ device: Data) async -> Void
 
-    public init(key: any SigningKey, name: String, look: String? = nil, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120),
+    public init(key: any SigningKey, name: String, look: String? = nil, system: HostSystem? = HostSystem.here, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120),
                 visits: WallpaperVisits? = nil, visitMayGoOn: @escaping @Sendable () async -> Bool = { true },
                 isTypingPIN: @escaping @Sendable (Data) async -> Void = { _ in },
                 approve: @escaping @Sendable (PairingPrompt) async -> Bool?) {
-        self.key = key; self.name = name; self.look = look; self.devices = devices; self.pin = pin; self.timeout = timeout; self.approve = approve
+        self.key = key; self.name = name; self.look = look; self.system = system; self.devices = devices; self.pin = pin; self.timeout = timeout; self.approve = approve
         self.visits = visits; self.visitMayGoOn = visitMayGoOn; self.isTypingPIN = isTypingPIN
     }
 
@@ -70,11 +72,17 @@ public struct HostAuthenticator: Sendable {
         return try await closing(stream, after: timeout) {
             let channel = try await SecureChannel.accept(over: stream)
             let proof = try await key.sign(Proof.host(channel), reason: "prove this is \(name)")
-            try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look, wallpaper: visits?.isReady == true ? true : nil))
+            try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look, wallpaper: visits == nil ? nil : true, system: system))
 
             var asking: Peer?   // someone we know who is typing a PIN
+            var watch: UUID?
+            defer { if let watch { devices.stopWatching(watch) } }
             while true {
-                let (type, payload) = try await channel.receive()
+                let type: MessageType, payload: Data
+                do { (type, payload) = try await channel.receive() } catch {
+                    if let asking, devices.peer(withKey: asking.key) == nil { throw AuthError.denied(.unknownDevice) }
+                    throw error
+                }
                 switch type {
                 case .unlock:
                     let unlock: Unlock = try payload.decoded()
@@ -90,6 +98,8 @@ public struct HostAuthenticator: Sendable {
                 case .pinRequest where asking == nil:
                     let known = try allowPIN(channel, payload.decoded())
                     asking = known
+                    // Its owner removes it while somebody types.
+                    watch = devices.watch(known.key) { _ = try? deny(channel, .unknownDevice); stream.close() }
                     await isTypingPIN(known.key)
                 case .wallpaperRequest where asking == nil:
                     guard let visits else { throw ChannelError.unexpected(type) }
@@ -102,6 +112,7 @@ public struct HostAuthenticator: Sendable {
                     guard let asking else { throw ChannelError.unexpected(type) }
                     switch try pin.check(payload.decoded(as: PINProof.self).proof, for: Proof.pin(channel, host: key.publicKey)) {
                     case .right:
+                        guard devices.peer(withKey: asking.key) != nil else { throw try deny(channel, .unknownDevice) }
                         channel.allowLargeFrames()
                         try channel.send(.accepted, json: Accepted())
                         return (channel, asking)
@@ -206,13 +217,15 @@ public struct ViewerAuthenticator: Sendable {
     let timeout: Duration
     /// Shows the code and returns whether the user says it matches the other screen. Must return promptly if its task is cancelled.
     let confirmCode: @Sendable (_ hostName: String, _ code: String) async -> Bool
+    /// Hears of every opening, because afterwards that computer is asked for its wallpaper again.
+    let wallpapers: WallpaperStore?
 
     /// `key` must need a person for every signature. `deviceKey` signs without asking and only proves which device this is.
-    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(),
+    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore? = nil,
                 timeout: Duration = .seconds(120), askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
                 confirmCode: @escaping @Sendable (String, String) async -> Bool) {
         self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.pin = pin; self.prompt = prompt
-        self.askPIN = askPIN; self.timeout = timeout; self.confirmCode = confirmCode
+        self.askPIN = askPIN; self.timeout = timeout; self.confirmCode = confirmCode; self.wallpapers = wallpapers
     }
 
     /// `expected` pins the host: pass the stored key whenever the user picked a device they already paired.
@@ -225,6 +238,7 @@ public struct ViewerAuthenticator: Sendable {
             // Settle who the host is before asking for a fingerprint.
             guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
             if let expected, expected != host.key { throw AuthError.hostChanged }
+            hosts.note(system: host.system, of: host.key)
 
             let hostName = host.name.asDeviceName
             if let known = hosts.peer(withKey: host.key) {
@@ -233,6 +247,7 @@ public struct ViewerAuthenticator: Sendable {
                 // By the name its owner knows it by.
                 try await unlock(channel, known, known.name)
                 channel.allowLargeFrames()
+                wallpapers?.opened(known.id, offersWallpaper: host.wallpaper == true)
                 return (channel, known)
             } else {
                 try channel.send(.pairRequest, json: PairRequest(name: name, key: key.publicKey))
@@ -258,7 +273,7 @@ public struct ViewerAuthenticator: Sendable {
                 }
                 try pin.adopt(theirs)
                 channel.allowLargeFrames()
-                return (channel, try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }))
+                return (channel, try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }, system: host.system))
             }
         }
     }

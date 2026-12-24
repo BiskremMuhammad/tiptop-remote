@@ -56,8 +56,11 @@ public struct WallpaperSettings: @unchecked Sendable {
     /// A computer came or went. Call it after every change of the list.
     public func listChanged() { drop { id in !hosts.all.contains { $0.id == id } } }
 
-    /// The person removed it. If it comes back, it starts with everything on.
-    public func forget(_ id: String) { settings.forget(id); listChanged() }
+    /// The person removed it. If it comes back, it starts with everything on. While it is still on the list, nothing is forgotten.
+    public func forget(_ id: String) {
+        if !hosts.all.contains(where: { $0.id == id }) { settings.forget(id) }
+        listChanged()
+    }
 
     /// While it was being opened, the computer said that it doesn't know this device.
     public func isUnknown(at id: String) { if store.take(.unknownHere, from: id) { changed() } }
@@ -106,6 +109,8 @@ public struct WallpaperSettings: @unchecked Sendable {
             let have = await Task.detached { store.isAsking(id); return store.fingerprint(of: id) }.value
             guard round == mine else { return }
             let news = try? await visit(host, have)
+            // It may have said which system it runs, even if there is no news about the wallpaper.
+            if let now = hosts.peer(withKey: host.key), now.system != host.system { changed() }
             guard round == mine else { return }
             visiting = nil
             // Couldn't be reached, or broke off. Its turn comes again later.
@@ -118,6 +123,6 @@ public struct WallpaperSettings: @unchecked Sendable {
     private func visit(_ host: Peer, _ have: Data?) async throws -> WallpaperNews {
         let stream = try await reach(host.id)
         guard !Task.isCancelled else { stream.close(); throw CancellationError() }
-        return try await visitor.visit(stream, host: host, have: have)
+        return try await visitor.visit(stream, host: host, have: have, hosts: hosts)
     }
 }

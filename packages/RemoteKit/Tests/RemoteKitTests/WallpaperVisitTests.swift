@@ -22,8 +22,8 @@ import Testing
     }
 
     var me: Peer { Peer(key: hostKey.publicKey, name: "Studio") }
-    func host(_ mayGoOn: @escaping @Sendable () async -> Bool = { true }) -> HostAuthenticator {
-        HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(10), visits: visits, visitMayGoOn: mayGoOn) { _ in true }
+    func host(visits: WallpaperVisits? = nil, _ mayGoOn: @escaping @Sendable () async -> Bool = { true }) -> HostAuthenticator {
+        HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(10), visits: visits ?? self.visits, visitMayGoOn: mayGoOn) { _ in true }
     }
     /// How the host's side ended. A session is never what we want here.
     func answer(_ stream: any ByteStream, _ host: HostAuthenticator? = nil) async -> any Error {
@@ -31,11 +31,11 @@ import Testing
     }
     struct Opened: Error {}
 
-    func visit(as key: SoftwareKey? = nil, device: (any SigningKey)? = nil, to expected: Peer? = nil, have: Data? = nil) async throws -> (news: Result<WallpaperNews, any Error>, host: any Error) {
+    func visit(as key: SoftwareKey? = nil, device: (any SigningKey)? = nil, to expected: Peer? = nil, have: Data? = nil, at computer: HostAuthenticator? = nil, hosts: PeerStore? = nil) async throws -> (news: Result<WallpaperNews, any Error>, host: any Error) {
         let (near, far) = try await connectedPair()
-        async let host = answer(far)
+        async let host = answer(far, computer)
         let news: Result<WallpaperNews, any Error>
-        do { news = .success(try await WallpaperVisitor(viewerKey: (key ?? viewerKey).publicKey, deviceKey: device ?? deviceKey, timeout: .seconds(10)).visit(near, host: expected ?? me, have: have)) } catch { news = .failure(error) }
+        do { news = .success(try await WallpaperVisitor(viewerKey: (key ?? viewerKey).publicKey, deviceKey: device ?? deviceKey, timeout: .seconds(10)).visit(near, host: expected ?? me, have: have, hosts: hosts)) } catch { news = .failure(error) }
         return await (news, host)
     }
 
@@ -154,11 +154,160 @@ import Testing
         guard case .notOffered = try await WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey).visit(near, host: me, have: nil) else { Issue.record("Something came"); return }
         _ = await ended
         #expect(deviceKey.used.value == 0)
+    }
 
-        let (again, other) = try await connectedPair(), notReady = HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(10), visits: WallpaperVisits()) { _ in nil }
-        async let second = answer(other, notReady)
-        guard case .notOffered = try await WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey).visit(again, host: me, have: nil) else { Issue.record("Something came"); return }
-        _ = await second
+    /// The computer has only just started.
+    @Test func aPictureThatIsNotReadyIsWaitedFor() async throws {
+        let time = PretendTime(), visits = WallpaperVisits(now: { time.now }, sleep: time.sleep), host = host(visits: visits)
+        func offers() async throws -> Bool? {
+            let (near, far) = try await connectedPair()
+            async let ended = answer(far, host)
+            let auth = try await call(near).1
+            near.close()
+            _ = await ended
+            return auth.wallpaper
+        }
+        /// What a visit brings while `meanwhile` happens.
+        func waits(_ meanwhile: () -> Void) async throws -> (news: Result<WallpaperNews, any Error>, host: any Error) {
+            async let visited = visit(at: host)
+            try await time.somebodySleeps()
+            meanwhile()
+            return try await visited
+        }
+        #expect(try await offers() == true)
+
+        // Never ready: a failed visit, and no answer.
+        let never = try await waits { time.add(.seconds(9.9)); #expect(time.sleepers == 1, "Not yet"); time.add(.seconds(0.1)) }
+        #expect({ if case AuthError.timedOut = never.host { true } else { false } }(), "\(never.host)")
+        #expect(throws: (any Error).self) { try never.news.get() }
+
+        guard case .picture(let new) = try await waits({ time.add(.seconds(9.5)); visits.show(wallpaper) }).news.get() else { Issue.record("No picture"); return }
+        #expect(new.parcel.opened()?.wallpaper == wallpaper)
+        // One that is there isn't waited for. The time stands still, so waiting would never end.
+        visits.prepare()
+        guard case .picture = try await visit(at: host).news.get() else { Issue.record("No picture"); return }
+
+        // Turned off, it is still offered, and the answer says that there is none. So the device deletes the one it has.
+        visits.show(nil)
+        #expect(try await offers() == true)
+        guard case .nothing = try await visit(at: host).news.get() else { Issue.record("Something came"); return }
+        // On again, and off while somebody waits.
+        visits.prepare()
+        guard case .nothing = try await waits({ visits.show(nil) }).news.get() else { Issue.record("Something came"); return }
+        #expect(time.sleepers == 0)
+    }
+
+    /// While the computer waits for its picture, the same rules hold as afterwards. The time stands still, so nothing here ends because it is up.
+    @Test func waitingAllowsNothingAndEndsWhenItHasTo() async throws {
+        let time = PretendTime(), visits = WallpaperVisits(now: { time.now }, sleep: time.sleep), host = host(visits: visits)
+        func ask() async throws -> (stream: NetworkStream, channel: SecureChannel, ended: Task<any Error, Never>) {
+            let (near, far) = try await connectedPair(), ended = Task { await answer(far, host) }
+            let (channel, _) = try await call(near)
+            try await channel.send(.wallpaperRequest, json: request(channel))
+            try await time.somebodySleeps()
+            return (near, channel, ended)
+        }
+        func isOver(_ one: (stream: NetworkStream, channel: SecureChannel, ended: Task<any Error, Never>)) async -> any Error {
+            let error = await one.ended.value
+            await #expect(throws: (any Error).self) { _ = try await one.channel.receive() }
+            #expect(time.sleepers == 0)
+            one.stream.close()
+            return error
+        }
+        for type in [MessageType.unlock, .wallpaperAck] {
+            let one = try await ask()
+            try one.channel.send(type, Data("{}".utf8))
+            let error = await isOver(one)
+            #expect(isUnexpected(error, type), "\(error)")
+        }
+        // It counts as a visit.
+        let first = try await ask()
+        #expect(try await visit(at: host).host is StreamError)
+        // When the device hangs up, its place is free at once.
+        first.stream.close()
+        _ = await isOver(first)
+        // Removed.
+        let second = try await ask()
+        try devices.remove(key: viewerKey.publicKey)
+        visits.leaveUntrusted(devices)
+        _ = await isOver(second)
+        // It gets another device key, and then the picture is ready.
+        _ = try devices.trust(key: viewerKey.publicKey, name: "Phone", deviceKey: deviceKey.publicKey)
+        let third = try await ask()
+        _ = try devices.trust(key: viewerKey.publicKey, name: "Phone", deviceKey: SoftwareKey().publicKey)
+        visits.show(wallpaper)
+        let error = await isOver(third)
+        #expect(error is StreamError, "\(error)")
+    }
+
+    /// The only thing about the computer that a visit changes.
+    @Test func aVisitNotesTheSystem() async throws {
+        let hosts = try temporaryStore(), known = try hosts.trust(key: hostKey.publicKey, name: "Studio")
+        func computer(_ system: HostSystem?, key: (any SigningKey)? = nil, visits: WallpaperVisits?) -> HostAuthenticator {
+            HostAuthenticator(key: key ?? hostKey, name: "New", look: "tower-cube", system: system, devices: devices, pin: pin, timeout: .seconds(10), visits: visits) { _ in nil }
+        }
+        func with(_ system: HostSystem?) -> Peer { var peer = known; peer.system = system; return peer }
+        for system in [HostSystem.windows, nil, .linux] {
+            guard case .picture = try await visit(at: computer(system, visits: visits), hosts: hosts).news.get() else { Issue.record("No picture"); return }
+            #expect(hosts.all == [with(system)])
+        }
+        // Also when it answers no visits.
+        guard case .notOffered = try await visit(at: computer(.mac, visits: nil), hosts: hosts).news.get() else { Issue.record("Something came"); return }
+        #expect(hosts.all == [with(.mac)])
+        // But not before it has proved who it is.
+        let fake = try await visit(at: computer(.windows, key: Liar(publicKey: hostKey.publicKey), visits: visits), hosts: hosts)
+        #expect(throws: AuthError.self) { try fake.news.get() }
+        #expect(hosts.all == [with(.mac)])
+    }
+    /// Says that it has this key, and has another one.
+    struct Liar: SigningKey {
+        let publicKey: Data
+        func sign(_ message: Data, reason: String) async throws -> Data { try await SoftwareKey().sign(message, reason: reason) }
+    }
+
+    /// Also when it is paired. And afterwards the computer is asked for its wallpaper again.
+    @Test func openingNotesTheSystemAndThatAWallpaperIsOffered() async throws {
+        let hosts = try temporaryStore(), store = WallpaperStore(folder: keyFolder().appending(path: "Wallpapers"), sealingKey: SymmetricKey(size: .bits256), hosts: hosts, settings: temporarySettings())
+        func open(_ system: HostSystem?, _ visits: WallpaperVisits?) async throws {
+            let (near, far) = try await connectedPair()
+            let host = HostAuthenticator(key: hostKey, name: "Studio", system: system, devices: devices, pin: pin, timeout: .seconds(10), visits: visits) { _ in true }
+            let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: store, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+            async let h = host.authenticate(far)
+            async let v = viewer.authenticate(near, expected: nil)
+            let (theirs, mine) = try await (h, v)
+            #expect(mine.1.system == system && hosts.all.map(\.system) == [system])
+            theirs.0.close(); mine.0.close()
+        }
+        let start = Date.now.addingTimeInterval(-3600), id = me.id
+        try await open(.linux, nil)
+        try await open(.windows, visits)
+        // An older version first, and then it has a newer one.
+        store.take(.notOffered, from: id, now: start)
+        try await open(nil, nil)
+        #expect(store.next(of: [id]) == nil)
+        try await open(.windows, visits)
+        #expect(store.next(of: [id]) == id)
+        // It has a picture, and may have another one now.
+        store.take(.picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: wallpaper.fingerprint, size: wallpaper.data.count, bytes: WallpaperPieces.fill(wallpaper.data)))), from: id, now: start)
+        #expect(store.next(of: [id]) == nil)
+        try await open(.windows, visits)
+        #expect(store.next(of: [id]) == id)
+    }
+
+    /// Its owner removes the device while somebody types the PIN on it.
+    @Test func aDeviceThatIsRemovedWhileItTypesIsSentAway() async throws {
+        let (near, far) = try await connectedPair()
+        async let ended = answer(far)
+        let (channel, _) = try await call(near)
+        try await channel.send(.pinRequest, json: PINRequest(key: viewerKey.publicKey, signature: deviceKey.sign(Proof.pinRequest(channel, host: hostKey.publicKey), reason: "")))
+        #expect(try await channel.receive().type == .pinChallenge)
+        try devices.remove(key: viewerKey.publicKey)
+        let (type, payload) = try await channel.receive()
+        #expect(type == .denied)
+        #expect(try payload.decoded(as: Denied.self).reason == .unknownDevice)
+        let error = await ended
+        #expect(isDenied(error, .unknownDevice), "\(error)")
+        near.close()
     }
 
     // MARK: Who may
@@ -265,7 +414,7 @@ import Testing
     }
 
     @Test func tenPicturesInAnHour() async throws {
-        let clock = Clock(), visits = WallpaperVisits(now: { clock.now })
+        let clock = PretendTime(), visits = WallpaperVisits(now: { clock.now })
         visits.show(wallpaper)
         func gets(have: Data? = nil) async throws -> Bool {
             let (near, far) = try await connectedPair()
@@ -455,11 +604,45 @@ import Testing
     }
 }
 
-private final class Clock: @unchecked Sendable {
+/// Moves only when a test says so.
+private final class PretendTime: @unchecked Sendable {
     private let lock = NSLock()
     private var time = ContinuousClock.now
+    private var sleeping: [UUID: (until: ContinuousClock.Instant, wake: CheckedContinuation<Void, any Error>)] = [:]
+
     var now: ContinuousClock.Instant { lock.withLock { time } }
-    func add(_ more: Duration) { lock.withLock { time += more } }
+    var sleepers: Int { lock.withLock { sleeping.count } }
+
+    func add(_ more: Duration) {
+        let over = lock.withLock {
+            time += more
+            let over = sleeping.filter { $0.value.until <= time }
+            for id in over.keys { sleeping[id] = nil }
+            return over
+        }
+        for one in over.values { one.wake.resume() }
+    }
+
+    @Sendable func sleep(_ length: Duration) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (wake: CheckedContinuation<Void, any Error>) in
+                let isCancelled = lock.withLock {
+                    if !Task.isCancelled { sleeping[id] = (until: time + length, wake: wake) }
+                    return sleeping[id] == nil
+                }
+                if isCancelled { wake.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            let one = lock.withLock { sleeping.removeValue(forKey: id) }
+            one?.wake.resume(throwing: CancellationError())
+        }
+    }
+
+    func somebodySleeps() async throws {
+        for _ in 0..<1000 { if sleepers > 0 { return }; try await Task.sleep(for: .milliseconds(10)) }
+        Issue.record("Nobody waits")
+    }
 }
 
 private actor Door {

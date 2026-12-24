@@ -25,7 +25,11 @@ public enum AccountError: LocalizedError, Equatable {
 public struct DeviceRecord: Codable, Sendable, Equatable, Identifiable {
     public enum Platform: String, Codable, Sendable {
         case mac, windows, linux, ios, android
-        public var canBeOpened: Bool { self == .mac || self == .windows || self == .linux }
+        /// Nil for phones, which only open others.
+        public var system: HostSystem? {
+            switch self { case .mac: .mac; case .windows: .windows; case .linux: .linux; case .ios, .android: nil }
+        }
+        public var canBeOpened: Bool { system != nil }
     }
     /// Needs a person for every signature.
     public var viewerKey: Data

@@ -14,8 +14,19 @@ public enum MessageType: UInt8, Sendable {
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
-/// `wallpaper`: it answers visits.
-public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String?; public var wallpaper: Bool? }
+/// `wallpaper`: it answers visits. `system`: also only for drawing.
+public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String?; public var wallpaper: Bool?; public var system: HostSystem? }
+extension HostAuth {
+    public init(from decoder: any Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        name = try from.decode(String.self, forKey: .name)
+        key = try from.decode(Data.self, forKey: .key)
+        signature = try from.decode(Data.self, forKey: .signature)
+        look = try from.decodeIfPresent(String.self, forKey: .look)
+        wallpaper = try from.decodeIfPresent(Bool.self, forKey: .wallpaper)
+        system = HostSystem.read(from, .system)
+    }
+}
 public struct PairRequest: Codable, Sendable { public var name: String; public var key: Data }
 /// `deviceKey` signs PIN requests later. `pin` keeps the owner's one PIN the same on every device.
 public struct PairConfirm: Codable, Sendable { public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
