@@ -45,6 +45,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override val needsNewRecoveryCode get() = state.isRecoveryCodeUnsaved && state.recoveryCode == null
     override val person get() = state.person
     override val isConnected get() = state.isConnected
+    override val lastChecked get() = state.lastChecked
     override val isOnlyDevice get() = state.devices.size == 1
     override val problem get() = state.problem?.let(::explain)
     override fun problemSeen() = service.problemSeen()

@@ -54,11 +54,11 @@ import kotlinx.coroutines.launch
 /** What to call the device in your hands. */
 val thisDevice: String @Composable get() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
-private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, SignIn }
+private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, SignIn, UnsavedCode }
 
 /** Everything about the account that needs an answer now, one card at a time, over whatever is on screen. */
 @Composable
-fun AccountCards(account: Account, signingIn: Boolean, close: () -> Unit) {
+fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, codeLater: () -> Unit, close: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
     val phase = account.phase
     LaunchedEffect(phase) { if (phase == Phase.Active) { close(); recovering = false } }
@@ -67,6 +67,7 @@ fun AccountCards(account: Account, signingIn: Boolean, close: () -> Unit) {
         account.request != null -> Shown.Request
         phase is Phase.Waiting -> if (recovering) Shown.Recover else Shown.Waiting
         signingIn && phase != Phase.Active -> Shown.SignIn
+        phase == Phase.Active && account.needsNewRecoveryCode && !codeCanWait -> Shown.UnsavedCode
         else -> Shown.Nothing
     }
     AnimatedContent(shown, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "account") {
@@ -76,6 +77,7 @@ fun AccountCards(account: Account, signingIn: Boolean, close: () -> Unit) {
             Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code) { recovering = true }
             Shown.Recover -> RecoverCard(account) { recovering = false }
             Shown.SignIn -> SignInCard(account) { close(); account.problemSeen() }
+            Shown.UnsavedCode -> UnsavedCodeCard(account, codeLater)
             Shown.Nothing -> {}
         }
     }
@@ -154,6 +156,17 @@ private fun RecoveryCodeCard(groups: List<String>, saved: () -> Unit) = Card("Sa
     LinkButton(if (copied) "Copied" else "Copy") { ClipboardSync.copySecret(context, groups.joinToString("-")); copied = true }
 }
 
+/** Nobody saved the code that works now, and it can't be shown again. */
+@Composable
+private fun UnsavedCodeCard(account: Account, later: () -> Unit) = Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.") {
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = later)
+    Problem(account.problem)
+    MainButton("Show my code", enabled = !busy) { busy = true; scope.launch { account.newRecoveryCode(); busy = false } }
+    LinkButton("Later", action = later)
+}
+
 /** Another device is new, and this one can let it in. */
 @Composable
 private fun RequestCard(account: Account, request: Account.Request) {
@@ -190,7 +203,7 @@ fun AccountRows(account: Account, signIn: () -> Unit, ask: (AccountQuestion) -> 
     val scope = rememberCoroutineScope()
     if (account.phase != Phase.Active) SettingRow("Account", account.problem ?: "Sign in and your devices find each other") { LinkButton("Sign in", action = signIn) }
     else {
-        SettingRow(account.person ?: "Your account", account.problem ?: if (account.isConnected) "Signed in" else "Offline. Your devices still work on this network") {
+        SettingRow(account.person ?: "Your account", account.problem ?: if (account.isConnected) "Signed in" else offline(account.lastChecked)) {
             LinkButton("Sign out") { ask(if (account.isOnlyDevice) AccountQuestion.Delete else AccountQuestion.SignOut) }
         }
         for (device in account.devices) SmallRow(device.name, status(device), if (device.isThis) null else "Remove") { ask(AccountQuestion.Remove(device)) }
@@ -213,9 +226,14 @@ fun AccountConfirmation(account: Account, question: AccountQuestion, scope: Coro
     }
 }
 
+/** A server that goes quiet could be hiding that a device was removed, so this says since when. */
+private fun offline(checked: Long?) = if (checked == null) "Offline. Your devices still work on this network" else "Offline. Your devices were last checked " + ago(checked)
+
+private fun ago(time: Long) = if (System.currentTimeMillis() - time < DateUtils.MINUTE_IN_MILLIS) "just now" else DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar(Char::lowercase)
+
 @Composable
 private fun status(device: Account.Device): String = when {
     device.isThis -> "This $thisDevice"
     device.isOnline -> "Online"
-    else -> device.lastSeen?.let { "Seen " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar(Char::lowercase) }.orEmpty()
+    else -> device.lastSeen?.let { "Seen " + ago(it) }.orEmpty()
 }

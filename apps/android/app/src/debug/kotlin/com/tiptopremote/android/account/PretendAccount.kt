@@ -10,7 +10,7 @@ import kotlinx.coroutines.delay
 
 /** Every account screen without a server. The same scenes as `AccountService.Scene` in Swift. */
 class PretendAccount(scene: Scene) : Account {
-    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, devices }
+    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, unsaved, devices }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
     override var devices by mutableStateOf(listOf(
@@ -20,9 +20,10 @@ class PretendAccount(scene: Scene) : Account {
     )); private set
     override var request by mutableStateOf<Request?>(null); private set
     override var recoveryCode by mutableStateOf<List<String>?>(null); private set
-    override val needsNewRecoveryCode = false
+    override var needsNewRecoveryCode by mutableStateOf(false); private set
     override var person by mutableStateOf<String?>("you@example.com"); private set
     override val isConnected = true
+    override val lastChecked: Long? = null
     override val isOnlyDevice get() = devices.size == 1
     override val problem: String? = null
     override fun problemSeen() {}
@@ -35,6 +36,7 @@ class PretendAccount(scene: Scene) : Account {
             Scene.request -> request = Request("demo", "ios", null, null)
             Scene.approve -> request = Request("demo", "ios", "New iPhone", CODE)
             Scene.recovery -> recoveryCode = RECOVERY
+            Scene.unsaved -> needsNewRecoveryCode = true
             Scene.devices -> {}
         }
     }
@@ -48,7 +50,7 @@ class PretendAccount(scene: Scene) : Account {
     override suspend fun approve() { delay(1000); request = null }
     override fun decline() { request = null }
     override suspend fun remove(device: Device) { devices = devices - device }
-    override suspend fun newRecoveryCode() { delay(500); recoveryCode = RECOVERY }
+    override suspend fun newRecoveryCode() { delay(500); recoveryCode = RECOVERY; needsNewRecoveryCode = false }
     override fun recoveryCodeSaved() { recoveryCode = null }
     override suspend fun signOut() { phase = Phase.SignedOut }
     override suspend fun deleteAccount() = signOut()

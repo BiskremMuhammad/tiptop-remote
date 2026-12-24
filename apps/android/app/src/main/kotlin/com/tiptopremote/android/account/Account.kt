@@ -28,11 +28,13 @@ interface Account {
     val request: Request?
     /** Five groups of five characters, set once, right after it is made. Forgotten when the person says they saved it. */
     val recoveryCode: List<String>?
-    /** The app closed before the person said they saved the last one. */
+    /** Nobody saved the code that works now, and it can't be shown again. */
     val needsNewRecoveryCode: Boolean
     /** Who signed in, as the provider named them. */
     val person: String?
     val isConnected: Boolean
+    /** When the list of devices was last checked, in milliseconds since 1970. */
+    val lastChecked: Long?
     val isOnlyDevice: Boolean
     val problem: String?
     fun problemSeen()

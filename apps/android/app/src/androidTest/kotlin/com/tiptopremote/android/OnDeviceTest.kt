@@ -74,13 +74,14 @@ class OnDeviceTest {
         assertTrue(ClipboardSync.mayBeSent(clip.description))
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         assertFalse(ClipboardSync.mayBeSent(clip.description))
-        assertFalse(ClipboardSync.mayBeSent(null))
+        // What came from the other computer doesn't go straight back.
+        assertFalse(ClipboardSync.mayBeSent(ClipData.newPlainText("Tiptop Remote", "hello").description))
     }
 
-    /** A pretend computer on this device's own network. Allow the network permission first on Android 17. */
+    /** A pretend computer. Real devices on the same network see it too, for a second. Allow the network permission first on Android 17. */
     @Test fun aComputerOnTheNetworkIsFound() {
         assumeTrue(Finder.isAllowed(context))
-        val service = NsdServiceInfo().apply { serviceName = "Test Mac"; serviceType = "_tiptop._tcp"; port = 47110; setAttribute("id", "abc123"); setAttribute("look", "laptop-pro") }
+        val service = NsdServiceInfo().apply { serviceName = "Test Mac"; serviceType = "_tiptop._tcp"; port = 47110; setAttribute("id", ID); setAttribute("look", "laptop-pro") }
         val manager = context.getSystemService(NsdManager::class.java)
         val registration = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {}
@@ -91,13 +92,16 @@ class OnDeviceTest {
         manager.registerService(service, NsdManager.PROTOCOL_DNS_SD, registration)
         val seen = CountDownLatch(1)
         var found: Nearby? = null
-        val finder = Finder(context) { all -> all.find { it.id == "abc123" }?.let { found = it; seen.countDown() } }
+        val finder = Finder(context) { all -> all.find { it.id == ID }?.let { found = it; seen.countDown() } }
         InstrumentationRegistry.getInstrumentation().runOnMainSync(finder::start)
         try { assertTrue("Android ${Build.VERSION.SDK_INT}", seen.await(20, TimeUnit.SECONDS)) }
         finally { InstrumentationRegistry.getInstrumentation().runOnMainSync(finder::stop); manager.unregisterService(registration) }
-        assertEquals("Test Mac", found!!.name)
-        assertEquals("laptop-pro", found!!.look)
-        assertEquals(47110, found!!.port)
-        assertTrue(found!!.address.isNotEmpty())
+        val computer = found!!
+        assertEquals("Test Mac", computer.name)
+        assertEquals("laptop-pro", computer.look)
+        assertEquals(47110, computer.port)
+        assertTrue(computer.address.isNotEmpty())
     }
+
+    private companion object { const val ID = "0123456789abcdef0123456789abcdef" }
 }

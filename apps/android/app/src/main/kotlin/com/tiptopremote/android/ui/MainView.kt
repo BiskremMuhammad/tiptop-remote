@@ -44,6 +44,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
     val account = model.account
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var signingIn by rememberSaveable { mutableStateOf(false) }
+    var codeCanWait by rememberSaveable { mutableStateOf(false) }
     var typesPin by remember { mutableStateOf(false) }
     /** The live picture is showing, and the page with the computers is gone from in front of it. */
     var uncovered by remember { mutableStateOf(false) }
@@ -52,7 +53,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || (account?.phase as? Account.Phase.Waiting)?.code != null
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
     /** A card is in front of everything. */
-    val asks = viewer.codeCheck != null || (account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || (signingIn && account.phase != Account.Phase.Active)))
+    val asks = viewer.codeCheck != null || (account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||
+        if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn))
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
 
@@ -83,7 +85,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
                 LinkButton("No") { viewer.answerCode(false) }
             }
         }
-        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signingIn) { signingIn = false } }
+        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signingIn, codeCanWait, { codeCanWait = true }) { signingIn = false } }
     }
 }
 
