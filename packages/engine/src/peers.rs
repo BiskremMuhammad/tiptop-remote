@@ -159,6 +159,19 @@ impl PeerStore {
         while self.peer(key).is_some() && changes.changed().await.is_ok() {}
     }
 
+    /// Only one that was paired by hand. Names on the account are changed there, for all devices.
+    pub fn rename(&self, key: &[u8], name: &str) -> Result<(), Error> {
+        let Some(name) = chosen_name(name) else {
+            return Ok(());
+        };
+        self.update(|peers| {
+            let mut peers = peers.iter_mut();
+            if let Some(peer) = peers.find(|peer| peer.key == key && !peer.from_account) {
+                peer.name = name;
+            }
+        })
+    }
+
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
         self.update(|peers| peers.retain(|peer| peer.key != key))
     }
@@ -226,6 +239,11 @@ pub(crate) fn device_name(name: &str) -> String {
     } else {
         clean.into()
     }
+}
+
+/// The same for a name that a person typed. `None` when nothing is left.
+pub(crate) fn chosen_name(name: &str) -> Option<String> {
+    Some(device_name(name)).filter(|name| name != "Unnamed device")
 }
 
 /// Unicode's control and format characters (Cc and Cf), which include everything that changes text direction.

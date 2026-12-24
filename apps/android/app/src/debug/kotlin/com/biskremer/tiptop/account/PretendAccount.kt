@@ -14,14 +14,16 @@ class PretendAccount(scene: Scene) : Account {
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
     override var devices by mutableStateOf(listOf(
-        Device("this", "My Android", "android", null, isThis = true, isOnline = true, isHosting = false, lastSeen = null),
-        Device("a", "MacBook Air", "mac", "laptop-slim", isThis = false, isOnline = true, isHosting = true, lastSeen = System.currentTimeMillis()),
-        Device("phone", "iPhone", "ios", null, isThis = false, isOnline = false, isHosting = false, lastSeen = System.currentTimeMillis() - 7_200_000),
+        Device("this", "My Android", "My Android", "android", null, isThis = true, isOnline = true, isHosting = false, lastSeen = null),
+        Device("a", "Travel Mac", "MacBook Air", "mac", "laptop-slim", isThis = false, isOnline = true, isHosting = true, lastSeen = System.currentTimeMillis()),
+        Device("phone", "iPhone", "iPhone", "ios", null, isThis = false, isOnline = false, isHosting = false, lastSeen = System.currentTimeMillis() - 7_200_000),
     )); private set
     override var request by mutableStateOf<Request?>(null); private set
     override var recoveryCode by mutableStateOf<List<String>?>(null); private set
     override var needsNewRecoveryCode by mutableStateOf(false); private set
     override var person by mutableStateOf<String?>("you@example.com"); private set
+    override var name by mutableStateOf<String?>("Alex Morgan"); private set
+    override var photo by mutableStateOf<ByteArray?>(null); private set
     override val isConnected = true
     override val lastChecked: Long? = null
     override val isOnlyDevice get() = devices.size == 1
@@ -49,6 +51,9 @@ class PretendAccount(scene: Scene) : Account {
     override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
     override suspend fun approve() { delay(1000); request = null }
     override fun decline() { request = null }
+    override suspend fun rename(name: String) { this.name = name.trim().ifEmpty { null } }
+    override suspend fun setPhoto(photo: ByteArray?) { this.photo = photo }
+    override suspend fun rename(device: String, name: String) { devices = devices.map { if (it.id == device) it.copy(name = name.trim().ifEmpty { it.ownName }) else it } }
     override suspend fun remove(device: Device) { devices = devices - device }
     override suspend fun newRecoveryCode() { delay(500); recoveryCode = RECOVERY; needsNewRecoveryCode = false }
     override fun recoveryCodeSaved() { recoveryCode = null }

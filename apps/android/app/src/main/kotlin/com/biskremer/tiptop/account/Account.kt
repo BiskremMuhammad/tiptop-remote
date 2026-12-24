@@ -15,7 +15,12 @@ interface Account {
         data object Active : Phase
     }
 
-    data class Device(val id: String, val name: String, val platform: String, val look: String?, val isThis: Boolean, val isOnline: Boolean, val isHosting: Boolean, val lastSeen: Long?)
+    /** `ownName` is what it calls itself, which is signed. */
+    data class Device(val id: String, val name: String, val ownName: String, val platform: String, val look: String?, val isThis: Boolean, val isOnline: Boolean, val isHosting: Boolean, val lastSeen: Long?) {
+        /** For questions where a wrong name could do harm. */
+        val fullName get() = if (name == ownName) name else "$name ($ownName)"
+        val canBeOpened get() = platform != "ios" && platform != "android"
+    }
 
     /** Someone signed in on a new device and wants to be added. Name and code come once the person here chose to look. */
     data class Request(val id: String, val platform: String, val name: String?, val code: String?)
@@ -32,6 +37,9 @@ interface Account {
     val needsNewRecoveryCode: Boolean
     /** Who signed in, as the provider named them. */
     val person: String?
+    /** The owner's name and picture, the same on all their devices. */
+    val name: String?
+    val photo: ByteArray?
     val isConnected: Boolean
     /** When the list of devices was last checked, in milliseconds since 1970. */
     val lastChecked: Long?
@@ -52,6 +60,13 @@ interface Account {
     suspend fun look(request: Request)
     suspend fun approve()
     fun decline()
+
+    /** An empty name takes it away. */
+    suspend fun rename(name: String)
+    /** From `ProfilePhoto.make`. Null takes it away. */
+    suspend fun setPhoto(photo: ByteArray?)
+    /** On all the owner's devices. An empty name gives it back its own. */
+    suspend fun rename(device: String, name: String)
 
     suspend fun remove(device: Device)
     suspend fun newRecoveryCode()

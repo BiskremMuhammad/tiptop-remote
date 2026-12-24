@@ -39,11 +39,13 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         is AccountPhase.Waiting -> Account.Phase.Waiting(phase.code)
         AccountPhase.Active -> Account.Phase.Active
     }
-    override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
+    override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.ownName, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
     override val request get() = state.request?.let { Account.Request(it.id, it.platform, it.name, it.code) }
     override val recoveryCode get() = state.recoveryCode
     override val needsNewRecoveryCode get() = state.isRecoveryCodeUnsaved && state.recoveryCode == null
     override val person get() = state.person
+    override val name get() = state.name
+    override val photo get() = state.photo
     override val isConnected get() = state.isConnected
     override val lastChecked get() = state.lastChecked
     override val isOnlyDevice get() = state.devices.size == 1
@@ -78,6 +80,10 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override suspend fun look(request: Account.Request) = service.look(request.id)
     override suspend fun approve() = service.approve()
     override fun decline() = service.decline()
+
+    override suspend fun rename(name: String) = service.setName(name)
+    override suspend fun setPhoto(photo: ByteArray?) = service.setPhoto(photo)
+    override suspend fun rename(device: String, name: String) = service.renameDevice(device, name)
 
     override suspend fun remove(device: Account.Device) = service.remove(device.id)
     override suspend fun newRecoveryCode() = service.newRecoveryCode()

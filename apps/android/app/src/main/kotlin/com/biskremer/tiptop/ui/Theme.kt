@@ -30,16 +30,18 @@ import androidx.compose.ui.unit.sp
 @Immutable
 class Palette(
     val isDark: Boolean, val base: Color, val glow: Color, val text: Color, val soft: Color, val line: Color, val fill: Color,
-    val button: Color, val buttonText: Color, val panel: Color, val shadow: Color, val accent: Color,
-)
+    val button: Color, val buttonText: Color, val panel: Color, val raised: Color, val shadow: Color, val accent: Color,
+) {
+    val online = Color(0xFF6FA36B)
+}
 
 private val light = Palette(
     false, base = Color(0xFFEFEAE4), glow = Color(0xFFF8F5F1), text = Color(0xFF241D19), soft = Color(0xFF756A62), line = Color(0x1A3C281C), fill = Color(0x12463022),
-    button = Color(0xFF2A211C), buttonText = Color(0xFFFBF7F2), panel = Color(0xFFFBF9F6), shadow = Color(0x334A3020), accent = Color(0xFFA4583A),
+    button = Color(0xFF2A211C), buttonText = Color(0xFFFBF7F2), panel = Color(0xFFFBF9F6), raised = Color(0xFFFFFFFF), shadow = Color(0x334A3020), accent = Color(0xFFA4583A),
 )
 private val dark = Palette(
     true, base = Color(0xFF171210), glow = Color(0xFF241C18), text = Color(0xFFF5EEE7), soft = Color(0xFFAB9D92), line = Color(0x17FFEBDC), fill = Color(0x14FFEBDC),
-    button = Color(0xFFF3E9DF), buttonText = Color(0xFF231A15), panel = Color(0xFF2A211D), shadow = Color(0x6B000000), accent = Color(0xFFDD9A76),
+    button = Color(0xFFF3E9DF), buttonText = Color(0xFF231A15), panel = Color(0xFF2A211D), raised = Color(0xFF4A3D36), shadow = Color(0x6B000000), accent = Color(0xFFDD9A76),
 )
 private val LocalPalette = staticCompositionLocalOf { light }
 

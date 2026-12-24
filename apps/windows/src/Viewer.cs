@@ -81,6 +81,22 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     /// The style the person chose, or else the one that matches the kind of computer it says it is.
     DeviceLook Look(string id, string? hint) => DeviceLook.Read(settings.Looks.GetValueOrDefault(id)) ?? DeviceLook.Read(hint) ?? DeviceLook.Fallback;
 
+    public DeviceLook LookOf(AccountDevice device) => Look(device.Id, device.Look);
+
+    /// On the account it changes on all the owner's devices, and in Settings. Without one, only here.
+    public async void Rename(Device device, string name)
+    {
+        Problem = null;
+        try
+        {
+            if (device.IsOwnPair) { if (Peer(device) is { } peer) core.RenameHost(peer.Key, name); }
+            else if (Account != null) { await Account.RenameDevice(device.Id, name); Problem = Words.For(Account.State.Problem); }
+        }
+        catch (EngineException error) { Problem = Words.For(error); }
+        Refresh();
+        Notify();
+    }
+
     public void SetLook(Device device, DeviceLook look)
     {
         settings.Looks[device.Id] = look.Id;

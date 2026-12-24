@@ -13,7 +13,10 @@ use super::{
     AccountPhase, AccountProblem, Fault, Inner, State, text,
     wire::{Nothing, ServedProfile},
 };
-use crate::{b64, peers::device_name};
+use crate::{
+    b64,
+    peers::{chosen_name as clean, device_name},
+};
 
 const LARGEST: usize = 128 * 1024;
 const LARGEST_PHOTO: usize = 64 * 1024;
@@ -55,11 +58,6 @@ impl Profile {
         });
         profile
     }
-}
-
-/// Without anything that could disguise it. `None` when nothing is left.
-fn clean(name: &str) -> Option<String> {
-    Some(device_name(name)).filter(|name| name != "Unnamed device")
 }
 
 fn is_photo(photo: &[u8]) -> bool {

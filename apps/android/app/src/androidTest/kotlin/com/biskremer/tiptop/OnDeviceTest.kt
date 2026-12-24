@@ -1,5 +1,11 @@
 package com.biskremer.tiptop
 
+import java.nio.ByteBuffer
+import java.io.ByteArrayOutputStream
+import androidx.core.graphics.createBitmap
+import android.graphics.ImageDecoder
+import android.graphics.Color
+import android.graphics.Bitmap
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
@@ -81,6 +87,24 @@ class OnDeviceTest {
         picked.content.finished()
         file.delete()
         assertNull(Picked(context, Uri.fromFile(file)).prepare())
+    }
+
+    @Test fun anyPictureBecomesASmallSquare() {
+        fun file(width: Int, height: Int) = ByteArrayOutputStream().also { createBitmap(width, height).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        fun make(file: ByteArray) = ProfilePhoto.make(ImageDecoder.createSource(ByteBuffer.wrap(file)))
+        for ((width, height) in listOf(900 to 300, 40 to 700, 1 to 1, 3000 to 4000)) {
+            val photo = make(file(width, height))!!
+            assertTrue("$width x $height", photo.size <= ProfilePhoto.LARGEST && photo[0] == 0xFF.toByte() && photo[1] == 0xD8.toByte())
+            val picture = ProfilePhoto.read(photo)!!
+            assertEquals(ProfilePhoto.SIDE to ProfilePhoto.SIDE, picture.width to picture.height)
+            // See-through becomes white, not black.
+            assertEquals(Color.WHITE, picture.getPixel(128, 128))
+        }
+        assertNull(make(file(1, 2000)))
+        assertNull(make("nonsense".toByteArray()))
+        // The server could send one that is small to send and huge to show.
+        assertNull(ProfilePhoto.read(file(1025, 10)))
+        assertNull(ProfilePhoto.read(ByteArray(0)))
     }
 
     @Test fun secretsStayOnThisDevice() {

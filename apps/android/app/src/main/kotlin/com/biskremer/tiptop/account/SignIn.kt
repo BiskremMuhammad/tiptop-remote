@@ -16,8 +16,8 @@ import kotlinx.coroutines.CancellationException
 object SignIn {
     val google: String? = BuildConfig.GOOGLE_CLIENT.ifEmpty { null }
 
-    /** A development server on this device or this network, and a debug build. Never in a copy anyone else gets. */
-    val test: Boolean get() = BuildConfig.DEBUG && isLocalServer(BuildConfig.SERVER)
+    /** A development server on this device or this network, and a debug build without Google. Never in a copy anyone else gets. */
+    val test: Boolean get() = BuildConfig.DEBUG && google == null && isLocalServer(BuildConfig.SERVER)
 
     /** The system's own sheet. The token only counts for this one `nonce`. */
     fun google(activity: Activity, client: String) = Account.Provider("google") { nonce ->

@@ -18,14 +18,15 @@ function See($name, $options, $steps) {
 }
 
 foreach ($look in 'light', 'dark') {
-    See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look"
+    See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look press:Leave wait:1800 shot:left-$look"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
-See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Dark wait:700 shot:settings-switched'
+See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
+See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
@@ -35,7 +36,9 @@ foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery'
 }
 See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
-See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Sign_out wait:900 shot:account-signout'
+See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
+See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'
+See 'account-signin-dark' @('--look', 'dark', '--account', 'signin') 'press:Settings wait:600 press:Sign_in wait:900 shot:account-signin-dark'
 
 Get-Content $log -Encoding utf8
 if ($failed) { throw "These didn't work: $($failed -join ', ')" }

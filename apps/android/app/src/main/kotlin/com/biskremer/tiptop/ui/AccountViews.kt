@@ -1,6 +1,5 @@
 package com.biskremer.tiptop.ui
 
-import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
@@ -93,7 +92,7 @@ private fun SignInCard(account: Account, close: () -> Unit) = Card("Sign in", "U
     if (account.phase == Phase.Working) Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
-        SignIn.google?.let { client -> if (activity != null) MainButton("Continue with Google", wide) { signIn(SignIn.google(activity, client)) } }
+        SignIn.google?.let { client -> if (activity != null) GoogleButton(wide) { signIn(SignIn.google(activity, client)) } }
         if (SignIn.test) MainButton("Continue with a test account", wide) { signIn(SignIn.test("test@example.com")) }
     }
     LinkButton("Not now", action = close)
@@ -202,20 +201,6 @@ sealed interface AccountQuestion {
     data class Remove(val device: Account.Device) : AccountQuestion
 }
 
-@Composable
-fun AccountRows(account: Account, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column {
-    val scope = rememberCoroutineScope()
-    if (account.phase != Phase.Active) SettingRow("Account", account.problem ?: "Sign in and your devices find each other") { LinkButton("Sign in", action = signIn) }
-    else {
-        SettingRow(account.person ?: "Your account", account.problem ?: if (account.isConnected) "Signed in" else offline(account.lastChecked)) {
-            LinkButton("Sign out") { ask(if (account.isOnlyDevice) AccountQuestion.Delete else AccountQuestion.SignOut) }
-        }
-        for (device in account.devices) SmallRow(device.name, status(device), if (device.isThis) null else "Remove") { ask(AccountQuestion.Remove(device)) }
-        SmallRow("Recovery code", if (account.needsNewRecoveryCode) "Not saved yet" else "", button = "Make a new one") { scope.launch { account.newRecoveryCode() } }
-        if (!account.isOnlyDevice) SmallRow("", button = "Delete account…") { ask(AccountQuestion.Delete) }
-    }
-}
-
 /** "Are you sure?", for the questions above. `scope` outlives the question, because the work goes on after it closes. */
 @Composable
 fun AccountConfirmation(account: Account, question: AccountQuestion, scope: CoroutineScope, close: () -> Unit) {
@@ -226,18 +211,6 @@ fun AccountConfirmation(account: Account, question: AccountQuestion, scope: Coro
             "Delete your Tiptop account?",
             if (account.isOnlyDevice) "This is your only device, so signing out deletes your account." else "Your devices will no longer find each other. This can’t be undone.", "Delete account", close,
         ) { scope.launch { account.deleteAccount() } }
-        is AccountQuestion.Remove -> Question("Remove ${question.device.name}?", "It stops working with your other devices right away.", "Remove", close) { scope.launch { account.remove(question.device) } }
+        is AccountQuestion.Remove -> Question("Remove ${question.device.fullName}?", "It stops working with your other devices right away.", "Remove", close) { scope.launch { account.remove(question.device) } }
     }
-}
-
-/** A server that goes quiet could be hiding that a device was removed, so this says since when. */
-private fun offline(checked: Long?) = if (checked == null) "Offline. Your devices still work on this network" else "Offline. Your devices were last checked " + ago(checked)
-
-private fun ago(time: Long) = if (System.currentTimeMillis() - time < DateUtils.MINUTE_IN_MILLIS) "just now" else DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar(Char::lowercase)
-
-@Composable
-private fun status(device: Account.Device): String = when {
-    device.isThis -> "This $thisDevice"
-    device.isOnline -> "Online"
-    else -> device.lastSeen?.let { "Seen " + ago(it) }.orEmpty()
 }

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Tiptop.Engine;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics.Imaging;
 
 namespace Tiptop;
@@ -26,12 +27,12 @@ static partial class Demo
         long ago(double hours) => DateTimeOffset.Now.AddHours(-hours).ToUnixTimeMilliseconds();
         AccountDevice[] devices =
         [
-            new("1", "Studio PC", DevicePlatform.Windows, "tower-classic", true, true, true, ago(0)),
-            new("2", "MacBook Air", DevicePlatform.Mac, "laptop-slim", false, true, true, ago(0)),
-            new("3", "iPhone", DevicePlatform.Ios, null, false, false, false, ago(3)),
+            new("1", "Studio PC", "Studio PC", DevicePlatform.Windows, "tower-classic", true, true, true, ago(0)),
+            new("2", "Travel Mac", "MacBook Air", DevicePlatform.Mac, "laptop-slim", false, true, true, ago(0)),
+            new("3", "iPhone", "iPhone", DevicePlatform.Ios, null, false, false, false, ago(3)),
         ];
-        var active = new AccountState(new AccountPhase.Active(), devices, null, null, false, "you@example.com", true, ago(0), null);
-        var outside = new AccountState(new AccountPhase.SignedOut(), [], null, null, false, null, false, null, null);
+        var active = new AccountState(new AccountPhase.Active(), devices, null, null, false, "you@example.com", "Alex Morgan", null, true, ago(0), null);
+        var outside = new AccountState(new AccountPhase.SignedOut(), [], null, null, false, null, null, null, false, null, null);
         return scene switch
         {
             "waiting" => outside with { Phase = new AccountPhase.Waiting(null) },
@@ -95,6 +96,9 @@ static partial class Demo
                 {
                     case "press": Press(window, value); break;
                     case "type": foreach (var digit in value) { Find<PinField>(window).Single().Press(digit); await Task.Delay(40); } break;
+                    // Types a name and clicks somewhere else, which keeps it.
+                    case "write": await Write(window, value); break;
+                    case "photo": await Photo(model); break;
                     case "wait": await Task.Delay(int.Parse(value)); break;
                     // Until the other computer's picture has been on the screen for a while.
                     case "open":
@@ -142,6 +146,45 @@ static partial class Demo
         else ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
     }
 
+    static async Task Write(MainWindow window, string text)
+    {
+        var box = Find<TextBox>(window).Single();
+        Must(NameField.IsOpen && box.FocusState != FocusState.Unfocused, "the name can be typed");
+        box.Text = text;
+        Find<ButtonBase>(window).First(button => button.IsTabStop && button.IsEnabled).Focus(FocusState.Programmatic);
+        await Task.Delay(700);
+        Must(!NameField.IsOpen && !Find<TextBox>(window).Any(), "typing the name is over");
+    }
+
+    static async Task Photo(AppModel model)
+    {
+        async Task<Windows.Storage.Streams.IRandomAccessStream> Drawn(uint width, uint height, byte alpha)
+        {
+            var file = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            var png = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file);
+            var pixels = new byte[width * height * 4];
+            // Copper on the left and cream on the right, so a picture that isn't cut in the middle shows.
+            for (var i = 0; i < pixels.Length; i += 4)
+                (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = i / 4 % width < width / 2 ? ((byte)0x3A, (byte)0x58, (byte)0xA4, alpha) : ((byte)0xDC, (byte)0xE8, (byte)0xF5, alpha);
+            png.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, width, height, 96, 96, pixels);
+            await png.FlushAsync();
+            file.Seek(0);
+            return file;
+        }
+        foreach (var (width, height) in ((uint, uint)[])[(40, 700), (1, 1), (900, 300)])
+        {
+            var photo = await ProfilePhoto.Make(await Drawn(width, height, 255));
+            Must(photo is [0xFF, 0xD8, 0xFF, ..] && photo.Length <= ProfilePhoto.Largest && await ProfilePhoto.Read(photo) is { PixelWidth: 256, PixelHeight: 256 }, $"a picture of {width} x {height} becomes a small square");
+        }
+        var clear = await ProfilePhoto.Make(await Drawn(300, 300, 0));
+        Must((await ProfilePhoto.Read(clear!))!.PixelBuffer.ToArray().All(part => part > 250), "see-through becomes white");
+        Must(await ProfilePhoto.Make(await Drawn(1, 2000, 255)) == null, "a thread is refused");
+        Must(await ProfilePhoto.Make(new MemoryStream("nonsense"u8.ToArray()).AsRandomAccessStream()) == null, "so is what isn't a picture");
+        Must(await ProfilePhoto.Read([0xFF, 0xD8, 0xFF, 0]) == null, "and a broken one from the server");
+        Must(AccountPage.LettersOf("Alex van der morgan") == "AM" && AccountPage.LettersOf(" sam ") == "S" && AccountPage.LettersOf("  ") == null, "without a picture there are letters");
+        await model.Account!.Use(await ProfilePhoto.Make(await Drawn(900, 600, 255)));
+    }
+
     static string NameOf(ButtonBase button) => AutomationProperties.GetName(button) is { Length: > 0 } name ? name : button.Content as string ?? "";
 
     static IEnumerable<T> Find<T>(MainWindow window) where T : DependencyObject
@@ -152,7 +195,8 @@ static partial class Demo
             if (from is T one) yield return one;
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) foreach (var found in Inside(VisualTreeHelper.GetChild(from, i))) yield return found;
         }
-        return Inside(window.Content);
+        // An open menu is in front of the window, not in it.
+        return VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).SelectMany(popup => popup.Child is { } child ? Inside(child) : []).Concat(Inside(window.Content));
     }
 
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }

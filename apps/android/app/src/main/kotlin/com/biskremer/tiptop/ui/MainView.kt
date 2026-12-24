@@ -74,7 +74,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || asks) hidden else Modifier)) {
-            HomeView(viewer, account, model.art, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
+            HomeView(viewer, model.settings, account, model.art, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
         }
         AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             SettingsView(model, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }

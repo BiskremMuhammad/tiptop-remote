@@ -55,6 +55,8 @@ static class Ui
     }
 
     public static UIElement Rule() => new Border { Height = 1, Background = Theme.Line };
+    /// From Windows' own set of icons.
+    public static FontIcon Glyph(string glyph, double size, Brush? color = null) => new() { Glyph = glyph, FontSize = size, Foreground = color ?? Theme.Soft };
     public static ProgressRing Busy() => new() { Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Foreground = Theme.Soft, IsActive = true };
 
     // MARK: Buttons
@@ -89,16 +91,81 @@ static class Ui
         var button = Bare(text, pressed, 22);
         (button.Background, button.Foreground, button.FontSize, button.FontWeight) = (Theme.Button, Theme.ButtonText, 15, FontWeights.SemiBold);
         (button.Padding, button.MinWidth, button.Height, button.HorizontalAlignment) = (new Thickness(30, 0, 30, 2), 132, 44, HorizontalAlignment.Center);
-        var size = Motion.Transform(button);
-        void Press(double scale) { Motion.To(size, "ScaleX", scale, (0, 0, 0.58, 1, 150)); Motion.To(size, "ScaleY", scale, (0, 0, 0.58, 1, 150)); }
-        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Press(0.97)), true);
-        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Press(1)), true);
-        button.PointerCaptureLost += (_, _) => Press(1);
+        Sinks(button);
         void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
         button.IsEnabledChanged += (_, _) => Dim();
         // It says nothing about a change before it is on the screen.
         button.Loaded += (_, _) => Dim();
         return button;
+    }
+
+    /// Gives way a little under the mouse.
+    static void Sinks(Button button)
+    {
+        var size = Motion.Transform(button);
+        void Press(double scale) { Motion.To(size, "ScaleX", scale, (0, 0, 0.58, 1, 150)); Motion.To(size, "ScaleY", scale, (0, 0, 0.58, 1, 150)); }
+        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Press(0.97)), true);
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Press(1)), true);
+        button.PointerCaptureLost += (_, _) => Press(1);
+    }
+
+    /// Google's own colours and logo, as its rules ask. White in both themes.
+    public static Button Google(Action pressed)
+    {
+        var logo = (UIElement)XamlReader.Load($"""
+        <Viewbox {Namespaces} Width="18" Height="18"><Canvas Width="48" Height="48">
+          <Path Fill="#EA4335" Data="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+          <Path Fill="#4285F4" Data="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+          <Path Fill="#FBBC05" Data="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+          <Path Fill="#34A853" Data="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+        </Canvas></Viewbox>
+        """);
+        var inside = Across(10, logo, Line("Continue with Google", 15, Theme.GoogleText, FontWeights.Medium)).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
+        var button = Bare(new Border { Background = Theme.White, BorderBrush = Theme.GoogleLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Child = inside }, pressed, 22).Named("Continue with Google");
+        (button.HorizontalContentAlignment, button.VerticalContentAlignment, button.HorizontalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Center);
+        (button.Width, button.Height) = (260, 44);
+        Sinks(button);
+        return button;
+    }
+
+    /// A few things to do, right under what you clicked.
+    public static void Menu(FrameworkElement under, params (string Name, Action Act, bool IsAlert)[] actions)
+    {
+        var look = new Style(typeof(FlyoutPresenter));
+        foreach (var (what, value) in ((DependencyProperty, object)[])
+        [
+            (Control.BackgroundProperty, Theme.Raised), (Control.BorderBrushProperty, Theme.Line), (Control.CornerRadiusProperty, new CornerRadius(14)),
+            (Control.PaddingProperty, new Thickness(6)), (FrameworkElement.MinWidthProperty, 160.0),
+        ]) look.Setters.Add(new Setter(what, value));
+        var list = new StackPanel();
+        var menu = new Flyout { Content = list, FlyoutPresenterStyle = look, Placement = FlyoutPlacementMode.Bottom };
+        Action? chosen = null;
+        foreach (var (name, act, isAlert) in actions)
+        {
+            var item = Bare(Line(name, 14, isAlert ? Theme.Accent : null), () => { chosen = act; menu.Hide(); }, 9).Named(name);
+            (item.Height, item.Padding, item.HorizontalAlignment, item.HorizontalContentAlignment) = (36, new Thickness(12, 0, 12, 1), HorizontalAlignment.Stretch, HorizontalAlignment.Left);
+            item.PointerEntered += (_, _) => item.Background = Theme.Fill;
+            item.PointerExited += (_, _) => item.Background = Theme.Clear;
+            list.Children.Add(item);
+        }
+        // Closing gives the focus back first. What was chosen may want it.
+        menu.Closed += (_, _) => chosen?.Invoke();
+        menu.ShowAt(under);
+    }
+
+    /// One line to type in. It looks like Tiptop, and Windows does the rest.
+    public static TextBox Field(string name, string placeholder, double size, double height)
+    {
+        var box = new TextBox
+        {
+            PlaceholderText = placeholder, FontSize = size, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Height = height, MinHeight = 0,
+            Padding = new Thickness(12, Math.Max(0, (height - size * 1.34) / 2), 12, 0), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(Math.Min(14, height / 3)),
+        }.Named(name);
+        foreach (var key in (string[])["TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused"]) box.Resources[key] = Theme.Fill;
+        foreach (var key in (string[])["TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused"]) box.Resources[key] = Theme.Text;
+        foreach (var key in (string[])["TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused"]) box.Resources[key] = Theme.Soft;
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
+        return box;
     }
 
     public static Button Link(string text, Action pressed)
@@ -136,7 +203,7 @@ static class Ui
         shortcut.Invoked += (_, e) =>
         {
             // Another button that is focused takes Enter itself, and a hidden one takes nothing.
-            if (!button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
+            if (NameField.IsOpen || !button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
             if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
             e.Handled = true;
             new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
@@ -201,13 +268,45 @@ static class Ui
                 Template = word.Value, GroupName = group, Content = text, Height = 30, MinWidth = 0, MinHeight = 0, Padding = new Thickness(side, 0, side, 1),
                 IsChecked = Equals(value, chosen), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-1),
             };
-            void Show() => (option.Background, option.Foreground) = option.IsChecked == true ? (Theme.Panel, Theme.Text) : (Theme.Clear, Theme.Soft);
+            void Show() => (option.Background, option.Foreground) = option.IsChecked == true ? (Theme.Raised, Theme.Text) : (Theme.Clear, Theme.Soft);
             option.Checked += (_, _) => { Show(); set(value); };
             option.Unchecked += (_, _) => Show();
             Show();
             row.Children.Add(option);
         }
         return new Border { Background = Theme.Fill, CornerRadius = new CornerRadius(13), Padding = new Thickness(3), Child = row, VerticalAlignment = VerticalAlignment.Center }.Named(name);
+    }
+
+    static readonly Lazy<ControlTemplate> tile = new(() => Template("RadioButton", """<ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />"""));
+
+    /// Auto, light or dark, each with its icon.
+    public static FrameworkElement ThemePicker(string chosen, Action<string> set)
+    {
+        var row = new Grid { ColumnSpacing = 10, Margin = new Thickness(0, 16, 0, 16) }.Named("Theme");
+        var group = Guid.NewGuid().ToString();
+        foreach (var (id, name, glyph) in ((string, string, string)[])[("auto", "Auto", "\uE793"), ("light", "Light", "\uE706"), ("dark", "Dark", "\uE708")])
+        {
+            var (icon, text) = (Glyph(glyph, 22), Text(name, 13));
+            var box = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1.5), Padding = new Thickness(0, 14, 0, 12), Child = Column(8, icon, text) };
+            var option = new RadioButton
+            {
+                Template = tile.Value, GroupName = group, Content = box, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, IsChecked = id == chosen,
+                CornerRadius = new CornerRadius(14), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3),
+            }.Named(name);
+            void Show()
+            {
+                var isOn = option.IsChecked == true;
+                (box.Background, box.BorderBrush, icon.Foreground) = isOn ? (Theme.Raised, Theme.Accent, Theme.Accent) : (Theme.Fill, Theme.Clear, Theme.Soft);
+                (text.Foreground, text.FontWeight) = isOn ? (Theme.Text, FontWeights.SemiBold) : (Theme.Soft, FontWeights.Normal);
+            }
+            option.Checked += (_, _) => { Show(); set(id); };
+            option.Unchecked += (_, _) => Show();
+            Show();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(option, row.Children.Count);
+            row.Children.Add(option);
+        }
+        return row;
     }
 
     public static DependencyObject? Find(DependencyObject from, string name)
@@ -223,6 +322,20 @@ static class Ui
 
     // MARK: Rows and cards
 
+    /// Settings that belong together, with a line between them.
+    public static FrameworkElement Panel(string title, params UIElement?[] rows)
+    {
+        var inside = new StackPanel();
+        foreach (var row in rows)
+        {
+            if (row == null) continue;
+            if (inside.Children.Count > 0) inside.Children.Add(Rule());
+            inside.Children.Add(row);
+        }
+        var panel = new Border { Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = new Thickness(18, 0, 18, 0), Child = inside };
+        return title == "" ? panel : Column(8, Line(title, 13, Theme.Soft, FontWeights.Medium).With(new Thickness(18, 0, 0, 0)), panel);
+    }
+
     public static FrameworkElement Row(string title, string note, FrameworkElement? control)
     {
         var words = Column(1, Line(title, 15, null, FontWeights.Medium)).With(down: VerticalAlignment.Center);
@@ -234,15 +347,6 @@ static class Ui
         }
         return Sides(words, control, 24, 64);
     }
-
-    public static FrameworkElement SmallRow(string text, string note = "", string? button = null, Action? pressed = null)
-    {
-        var right = Across(8, Line(note, 12, Theme.Soft).With(new Thickness(0, 0, button == null ? 10 : 0, 0)), button == null ? null : Link(button, pressed!)).With(down: VerticalAlignment.Center);
-        return Sides(Line(text, 13, Theme.Soft), right, 8, 32).With(new Thickness(14, 0, 0, 0));
-    }
-
-    public static FrameworkElement SmallSwitch(string text, bool on, Action<bool> set) =>
-        Sides(Line(text, 13, Theme.Soft), Switch(text, on, set, small: true).With(new Thickness(0, 0, 10, 0)), 8, 32).With(new Thickness(14, 0, 0, 0));
 
     static Grid Sides(FrameworkElement left, FrameworkElement? right, double space, double height)
     {

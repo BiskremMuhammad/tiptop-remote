@@ -17,6 +17,8 @@ interface Opener {
     /** Only after the person showed a fingerprint, a face or this device's own PIN. */
     suspend fun setPin(pin: String)
     fun forget(host: Host)
+    /** One that was paired by hand. */
+    fun rename(host: Host, name: String)
     /** Opens `host`, on this network at `nearby` or else through the account's server. Without a `host`, pairs with what answers at `nearby`. */
     suspend fun open(host: Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer
 }
@@ -28,6 +30,7 @@ class EngineOpener(private val tiptop: Tiptop, private val saved: (List<String>)
     override val hasPin get() = tiptop.hasPin()
     override suspend fun setPin(pin: String) = tiptop.setPin(pin)
     override fun forget(host: Opener.Host) = tiptop.forget(host.key)
+    override fun rename(host: Opener.Host, name: String) = tiptop.renameHost(host.key, name)
 
     override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         val events = EngineEvents(saved)

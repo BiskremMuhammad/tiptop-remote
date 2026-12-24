@@ -1372,6 +1372,17 @@ async fn names_and_the_picture_are_the_same_everywhere() {
     })
     .await;
 
+    // One that was paired by hand is renamed only here.
+    let own = SoftwareKey::new().public();
+    let hosts = &phone.hosts;
+    hosts.trust(&own, "Old PC".into(), None, None).unwrap();
+    hosts.rename(&own, " Attic ").unwrap();
+    hosts.rename(&own, "\u{200B}").unwrap();
+    hosts.rename(&mac.device_key.public(), "Other").unwrap();
+    assert_eq!(hosts.peer(&own).unwrap().name, "Attic");
+    let known = hosts.peer(&mac.device_key.public()).unwrap();
+    assert_eq!(known.name, "Desk");
+
     // It is there without the server, and a picture that isn't one is refused.
     let phone = phone.restarted(&server);
     assert_eq!(phone.names(), ["Desk", "Pocket"]);

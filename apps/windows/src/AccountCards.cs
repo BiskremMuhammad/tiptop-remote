@@ -50,7 +50,7 @@ static class AccountCards
     static StackPanel Ways(AccountModel account, Action comeForward)
     {
         var ways = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
-        if (account.HasGoogle) ways.Children.Add(Ui.Primary("Continue with Google", async () => await account.SignInWithGoogle(comeForward)));
+        if (account.HasGoogle) ways.Children.Add(Ui.Google(async () => await account.SignInWithGoogle(comeForward)));
         if (account.HasTestSignIn) ways.Children.Add(Ui.Primary("Continue with a test account", async () => await account.SignInForTesting()));
         if (ways.Children.Count == 0) ways.Children.Add(Ui.Text("This copy of Tiptop wasn’t built with a way to sign in.", 13, Theme.Accent));
         return ways;
@@ -77,16 +77,8 @@ static class AccountCards
     /// Every other device is lost.
     static Grid Recover(AccountModel account, UIElement? problem, Action back)
     {
-        var box = new TextBox
-        {
-            PlaceholderText = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 14, TextAlignment = TextAlignment.Center,
-            IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, CharacterCasing = CharacterCasing.Upper, Height = 44, Padding = new Thickness(12, 12, 12, 0),
-            BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(14), HorizontalAlignment = HorizontalAlignment.Stretch,
-        }.Named("Recovery code");
-        foreach (var name in (string[])["TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused"]) box.Resources[name] = Theme.Fill;
-        foreach (var name in (string[])["TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused"]) box.Resources[name] = Theme.Text;
-        foreach (var name in (string[])["TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver", "TextControlPlaceholderForegroundFocused"]) box.Resources[name] = Theme.Soft;
-        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
+        var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
+        (box.FontFamily, box.TextAlignment, box.CharacterCasing) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper);
         Button? go = null;
         go = Ui.Primary("Continue", async () =>
         {
