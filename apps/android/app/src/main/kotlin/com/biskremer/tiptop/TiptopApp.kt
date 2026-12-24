@@ -36,6 +36,8 @@ class TiptopApp : Application() {
             override suspend fun ask(offersPin: Boolean, ownPage: () -> Boolean) = Demo.ownerAnswers() ?: asker.unlock(offersPin, ownPage)
         }, SystemClock::elapsedRealtime).also { asker.untilUnlocked = it::untilUnlocked; SignIn.apple?.untilUnlocked = it::untilUnlocked }
     }
+    /** Leaving locks the app, and closes the open computer. */
+    val page = CurrentPage { lock.left(); model?.wentAway() }
     private var isStarting = false
     var start by mutableStateOf<Start>(Start.Waiting); private set
     val model get() = (start as? Start.Ready)?.model

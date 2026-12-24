@@ -47,17 +47,18 @@ class MainActivity : ComponentActivity() {
     private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); app.model?.cameBack(this) }
-    /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. */
+    /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. Who cancels the unlock doesn't send them. */
     private val pickFiles = registerForActivityResult(OpenFiles()) { files ->
         val model = app.model ?: return@registerForActivityResult
         val picked = files.map { Picked(applicationContext, it) }
-        model.scope.launch { app.lock.untilUnlocked(); model.viewer.send(picked) }
+        model.scope.launch { model.viewer.send(if (app.lock.isUnlockedNow()) picked else emptyList()) }
     }
     /** Only up to Android 10. Since then an app may put files in Downloads, and touch only its own there. */
     private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); if (it) toSave?.let { what -> app.model?.viewer?.session?.files?.save(what) }; toSave = null }
     /** What the button said when it was tapped. */
     private var toSave: SharedFiles.Copied? = null
-    private val askForPasscode = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { app.asker.passcodeAnswered(it.resultCode == RESULT_OK) }
+    /** Each question has a launcher of its own, so that no answer reaches another question. */
+    private fun passcodeLauncher(name: String) = activityResultRegistry.register("passcode $name", ActivityResultContracts.StartActivityForResult()) { app.asker.passcode.answered(name, it.resultCode == RESULT_OK) }
     private var permission: OwnQuestions.Ticket? = null
     private lateinit var lock: LockWindow
     private val cover = { look: LockKeeper.Look -> lock.show(look, isProtected()); protect() }
@@ -69,7 +70,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         app.asker.attach(this)
         isLink(intent)
-        app.asker.openPasscodePage = askForPasscode::launch
+        app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
+        // Asked by the page before this one, which Android has replaced meanwhile.
+        app.asker.passcode.name?.let(::passcodeLauncher)
         if (app.model == null) Demo.prepare(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
         // Nothing of the app exists before the lock lies over it.
@@ -79,6 +82,7 @@ class MainActivity : ComponentActivity() {
             TiptopTheme(dark, content)
         }) { look -> LockPage(look, app.lock::unlock, app.lock::usePin, app.lock::typed) { startActivity(Intent(ACTION_SECURITY_SETTINGS)) } }
         app.lock.show = cover
+        app.page.begins(this)
         setContent {
             val start = app.start
             val dark = isDark(appearance)
@@ -121,6 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isOnScreen = true
+        app.page.visible(this)
         app.asker.attach(this)
         app.lock.visible()
         val running = app.model
@@ -131,20 +136,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); app.lock.toFront() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
-    override fun onPause() { app.lock.behind(); super.onPause() }
+    override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
 
     /** Not visible any more: another app, the home screen, or the screen went off. */
     override fun onStop() {
         super.onStop()
         isOnScreen = false
-        app.lock.left()
-        app.model?.wentAway()
+        app.page.stopped(this)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         // A new one may already have taken over.
         if (app.lock.show === cover) app.lock.show = {}
+        app.page.ended(this)
         lock.close()
     }
 

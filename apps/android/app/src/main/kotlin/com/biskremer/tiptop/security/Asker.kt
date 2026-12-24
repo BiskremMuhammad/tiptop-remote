@@ -12,7 +12,6 @@ import android.os.CancellationSignal
 import java.lang.ref.WeakReference
 import java.security.Signature
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -25,9 +24,9 @@ class Asker(val questions: OwnQuestions = OwnQuestions()) {
     private var activity = WeakReference<Activity>(null)
     /** Behind the app's lock nothing is asked, and so nothing is opened or approved. */
     var untilUnlocked: suspend () -> Unit = {}
-    /** Android's own page for the device's PIN. Only before Android 11. */
-    var openPasscodePage: ((Intent) -> Unit)? = null
-    private var passcode: CompletableDeferred<Boolean>? = null
+    /** Only before Android 11. The answer has to come back with the same name. */
+    var openPasscodePage: ((name: String, page: Intent) -> Unit)? = null
+    val passcode = PasscodePage()
 
     /** The prompt needs a screen to appear on. */
     fun attach(activity: Activity) { this.activity = WeakReference(activity) }
@@ -112,11 +111,8 @@ class Asker(val questions: OwnQuestions = OwnQuestions()) {
         val open = openPasscodePage ?: return AppLock.Answer.Failed
         @Suppress("DEPRECATION")   // the only way before Android 11
         val page = screen.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Unlock Tiptop", null) ?: return AppLock.Answer.Impossible
-        val waiting = CompletableDeferred<Boolean>().also { passcode = it }
-        open(page)
-        return try { if (waiting.await()) AppLock.Answer.Yes else AppLock.Answer.Cancelled } finally { passcode = null }
+        return if (passcode.ask { open(it, page) }) AppLock.Answer.Yes else AppLock.Answer.Cancelled
     }
-    fun passcodeAnswered(isRight: Boolean) { passcode?.complete(isRight) }
 
     companion object {
         /** Null: a fingerprint or face can't be used now, so the device's PIN is next. */
