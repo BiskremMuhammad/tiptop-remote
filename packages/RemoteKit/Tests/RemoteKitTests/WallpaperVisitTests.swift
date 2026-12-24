@@ -177,7 +177,7 @@ import Testing
         #expect(try await offers() == true)
 
         // Never ready: a failed visit, and no answer.
-        let never = try await waits { time.add(.seconds(9.9)); #expect(time.sleepers == 1, "Not yet"); time.add(.seconds(0.1)) }
+        let never = try await waits { time.add(.milliseconds(9900)); #expect(time.sleepers == 1, "Not yet"); time.add(.milliseconds(100)) }
         #expect({ if case AuthError.timedOut = never.host { true } else { false } }(), "\(never.host)")
         #expect(throws: (any Error).self) { try never.news.get() }
 

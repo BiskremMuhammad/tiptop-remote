@@ -273,7 +273,9 @@ public struct ViewerAuthenticator: Sendable {
                 }
                 try pin.adopt(theirs)
                 channel.allowLargeFrames()
-                return (channel, try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }, system: host.system))
+                let peer = try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }, system: host.system)
+                wallpapers?.opened(peer.id, offersWallpaper: host.wallpaper == true)
+                return (channel, peer)
             }
         }
     }
