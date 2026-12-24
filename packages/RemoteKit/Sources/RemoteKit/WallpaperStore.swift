@@ -14,11 +14,16 @@ public final class WallpaperStore: @unchecked Sendable {
         var picture: Data?
     }
 
-    /// How soon to ask again: without a picture, and with one.
+    /// How soon to ask again: while there is no picture, and when one came. Also when that one was refused, or a computer that was taken over
+    /// could crash the app again and again with pictures that differ a little.
     static let soon: TimeInterval = 15 * 60, daily: TimeInterval = 24 * 60 * 60
 
     private let folder: URL, sealingKey: SymmetricKey, hosts: PeerStore
     private let lock = NSLock()
+    /// The last visits since the app started, also when they couldn't be written down.
+    private var asked: [String: Date] = [:]
+    /// Fingerprints of the pictures that are being looked at right now. Deleting ends that too.
+    private var trying: [String: Data] = [:]
     /// Steps 4 and 5. Tests put a crash in its place.
     private let remake: @Sendable (WallpaperFile) -> WallpaperFile?
 
@@ -42,16 +47,19 @@ public final class WallpaperStore: @unchecked Sendable {
         lock.withLock {
             reachable.first { id in
                 guard isListed(id) else { return false }
-                guard let record = read(id) else { return true }
+                let record = read(id) ?? Record()
                 /// A time in the future means that the clock was wrong.
                 func isOver(_ time: Date?, _ pause: TimeInterval) -> Bool { time.map { $0 > now || now.timeIntervalSince($0) >= pause } ?? true }
-                return isOver(record.asked, Self.soon) && (record.picture == nil || isOver(record.answered, Self.daily))
+                return isOver(asked[id], Self.soon) && isOver(record.asked, Self.soon) && (record.fingerprint == nil || isOver(record.answered, Self.daily))
             }
         }
     }
 
     /// Before each visit, so that a computer that can't be reached isn't tried all the time.
-    public func isAsking(_ id: String, now: Date = .now) { change(id) { $0.asked = now } }
+    public func isAsking(_ id: String, now: Date = .now) {
+        lock.withLock { if isListed(id) { asked[id] = now } }
+        change(id) { $0.asked = now }
+    }
 
     /// What the visit brought. Returns whether the picture changed.
     @discardableResult public func take(_ news: WallpaperNews, from id: String, now: Date = .now) -> Bool {
@@ -60,15 +68,28 @@ public final class WallpaperStore: @unchecked Sendable {
         case .same: change(id) { $0.answered = now }; return false
         case .nothing, .unknownHere:
             let had = picture(of: id) != nil
-            change(id) { $0 = Record(asked: $0.asked, answered: now) }
+            // One that was refused stays refused.
+            change(id) { $0 = Record(asked: $0.asked, answered: now, fingerprint: $0.picture == nil ? $0.fingerprint : nil) }
             return had
         case .picture(let new):
             let had = picture(of: id) != nil, fingerprint = new.parcel.fingerprint
             // Written down before anything looks at it. If the app crashes on the way, this is what stays: known, and without a picture.
-            guard change(id, { $0 = Record(asked: $0.asked, answered: now, fingerprint: fingerprint) }) else { return false }
-            guard let file = new.parcel.opened(), let ours = remake(file) else { return had }
+            guard change(id, { $0 = Record(asked: $0.asked, answered: now, fingerprint: fingerprint) }, then: { trying[id] = fingerprint }) else { return false }
+            guard let file = new.parcel.opened(), let ours = remake(file) else { lock.withLock { trying[id] = nil }; return had }
+            return keep(ours, fingerprint, for: id, now) || had
+        }
+    }
+
+    private func keep(_ ours: WallpaperFile, _ fingerprint: Data, for id: String, _ now: Date) -> Bool {
+        lock.withLock {
             // The computer may have been removed meanwhile.
-            return change(id, onlyIf: { $0.fingerprint == fingerprint }) { $0.picture = ours.data } || had
+            guard isListed(id), trying[id] == fingerprint else { return false }
+            trying[id] = nil
+            do { try write(Record(asked: asked[id], answered: now, fingerprint: fingerprint, picture: ours.data), id); return true } catch {
+                // The phone was just locked, or the disk is full. The note would say that the picture was refused, and it is a good one.
+                try? FileManager.default.removeItem(at: file(id))
+                return false
+            }
         }
     }
 
@@ -77,12 +98,14 @@ public final class WallpaperStore: @unchecked Sendable {
     public func remove(_ id: String) { lock.withLock { delete(id) } }
 
     /// When this device was removed from the account or signed out.
-    public func removeAll() { lock.withLock { try? FileManager.default.removeItem(at: folder) } }
+    public func removeAll() { lock.withLock { asked = [:]; trying = [:]; try? FileManager.default.removeItem(at: folder) } }
 
     /// Whenever the list of computers changes.
     public func removeUnlisted() {
         lock.withLock {
             let listed = Set(hosts.all.map(\.id))
+            asked = asked.filter { listed.contains($0.key) }
+            trying = trying.filter { listed.contains($0.key) }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !listed.contains(name) { delete(name) }
         }
     }
@@ -92,7 +115,7 @@ public final class WallpaperStore: @unchecked Sendable {
     /// Ids are ours, made from the computer's key.
     private func isListed(_ id: String) -> Bool { hosts.all.contains { $0.id == id } }
     private func file(_ id: String) -> URL { folder.appending(path: id) }
-    private func delete(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
+    private func delete(_ id: String) { asked[id] = nil; trying[id] = nil; try? FileManager.default.removeItem(at: file(id)) }
     private static func bound(_ id: String) -> Data { Data("tiptop wallpaper store v1|\(id)".utf8) }
 
     private func read(_ id: String) -> Record? {
@@ -102,19 +125,21 @@ public final class WallpaperStore: @unchecked Sendable {
     }
 
     /// Nothing is written for a computer that isn't on the list. False when nothing was saved.
-    @discardableResult private func change(_ id: String, onlyIf fits: (Record) -> Bool = { _ in true }, _ change: (inout Record) -> Void) -> Bool {
+    @discardableResult private func change(_ id: String, _ change: (inout Record) -> Void, then: () -> Void = {}) -> Bool {
         lock.withLock {
             guard isListed(id) else { return false }
             var record = read(id) ?? Record()
-            guard fits(record) else { return false }
             change(&record)
-            do {
-                try makeFolder()
-                let sealed = try ChaChaPoly.seal(JSONEncoder().encode(record), using: sealingKey, authenticating: Self.bound(id)).combined
-                try sealed.writePrivately(to: file(id), whileUnlocked: true)
-                return true
-            } catch { return false }
+            do { try write(record, id) } catch { return false }
+            then()
+            return true
         }
+    }
+
+    private func write(_ record: Record, _ id: String) throws {
+        try makeFolder()
+        let sealed = try ChaChaPoly.seal(JSONEncoder().encode(record), using: sealingKey, authenticating: Self.bound(id)).combined
+        try sealed.writePrivately(to: file(id), whileUnlocked: true)
     }
 
     private func makeFolder() throws {

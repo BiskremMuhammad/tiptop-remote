@@ -95,13 +95,47 @@ import Testing
 
     /// Removed, or turned off, while the picture is being decoded.
     @Test func aPictureThatComesTooLateIsNotKept() throws {
-        let hosts = hosts, studio = studio, folder = folder
+        final class Later: @unchecked Sendable { var store: WallpaperStore? }
+        let hosts = hosts, studio = studio, later = Later()
         let removed = store { try? hosts.remove(key: studio.key); return $0.remade() }
         #expect(!removed.take(arrived(try file()), from: studio.id))
         #expect(removed.picture(of: studio.id) == nil)
-        let id = air.id, off = store { try? FileManager.default.removeItem(at: folder.appending(path: id)); return $0.remade() }
+        let id = air.id, off = store { later.store?.remove(id); return $0.remade() }
+        later.store = off
+        defer { later.store = nil }
         #expect(!off.take(arrived(try file()), from: id))
         #expect(off.picture(of: id) == nil)
+    }
+
+    /// The phone is locked, or the disk is full, exactly while the picture is being decoded.
+    @Test func aGoodPictureThatCannotBeSavedIsNotRefused() throws {
+        let folder = folder, file = try file(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = store { [folder, id = studio.id] file in
+            // Something is in the way: it can be neither read nor written, but deleted, as on a locked phone.
+            try? FileManager.default.removeItem(at: folder.appending(path: id))
+            try? FileManager.default.createDirectory(at: folder.appending(path: id + "/in the way"), withIntermediateDirectories: true)
+            return file.remade()
+        }
+        store.isAsking(studio.id, now: start)
+        #expect(!store.take(arrived(file), from: studio.id, now: start))
+        #expect(store.fingerprint(of: studio.id) == nil && files.isEmpty)
+        #expect(store.next(of: [studio.id], now: start.addingTimeInterval(899)) == nil, "But not all the time")
+        #expect(store.next(of: [studio.id], now: start.addingTimeInterval(900)) == studio.id)
+        #expect(self.store().take(arrived(file), from: studio.id))
+    }
+
+    /// Pictures that differ a little and all crash the app: one a day.
+    @Test func afterARefusedPictureItWaitsADayAndNothingMakesItForget() throws {
+        let store = store { _ in nil }, start = Date(timeIntervalSince1970: 1_800_000_000), file = try file(), id = studio.id
+        store.isAsking(id, now: start)
+        store.take(arrived(file), from: id, now: start)
+        #expect(store.next(of: [id], now: start.addingTimeInterval(86_399)) == nil)
+        #expect(store.next(of: [id], now: start.addingTimeInterval(86_400)) == id)
+        for news in [WallpaperNews.nothing, .unknownHere, .same, .notOffered] {
+            store.take(news, from: id, now: start)
+            #expect(store.fingerprint(of: id) == file.fingerprint && store.picture(of: id) == nil)
+            #expect(store.next(of: [id], now: start.addingTimeInterval(86_399)) == nil)
+        }
     }
 
     @Test func whenToAskAgain() throws {
