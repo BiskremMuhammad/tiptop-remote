@@ -777,7 +777,10 @@ async fn signing_out_right_after_a_start_deletes_the_wallpapers() {
     drop(laptop);
     let id = name.trim_start_matches("wallpaper-");
     let list = serde_json::json!({ "is_off": false, "off": [], "kept": [id] });
-    for (name, content) in [("wallpapers", &list), (name.as_str(), &serde_json::json!({}))] {
+    for (name, content) in [
+        ("wallpapers", &list),
+        (name.as_str(), &serde_json::json!({})),
+    ] {
         let bytes = serde_json::to_vec(content).unwrap();
         storage.0.lock().unwrap().insert(name.into(), bytes);
     }

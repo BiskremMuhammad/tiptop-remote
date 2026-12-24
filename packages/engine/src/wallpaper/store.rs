@@ -812,7 +812,10 @@ mod tests {
         assert!(store.take(bad, id, START), "the old one is gone");
         assert!(store.wallpaper(id).is_none());
         assert_eq!(store.fingerprint(id), fingerprint(&picture(61)));
-        assert_eq!(store.next(std::slice::from_ref(id), START + DAILY - 1), None);
+        assert_eq!(
+            store.next(std::slice::from_ref(id), START + DAILY - 1),
+            None
+        );
     }
 
     #[test]
