@@ -170,7 +170,7 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgain() {
         start(["TIPTOP_DEMO": "forgotten"])
         press("Open")
-        XCTAssert(app.staticTexts["That computer no longer trusts this device. Pair them again."].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["No longer paired. Pair again."].waitForExistence(timeout: 30))
         picture("forgotten")
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 10))
         press("Pair")
