@@ -69,6 +69,20 @@ impl Provider {
 
     /// The provider's own, unchanging id for this person.
     pub async fn subject(&self, token: &str, nonce: &str) -> Result<String> {
+        let claims = self.claims(token).await?;
+        if claims.nonce == nonce {
+            Ok(claims.sub)
+        } else {
+            Err(REFUSED)
+        }
+    }
+
+    /// The nonce a token was made for. Everything else about the token is right.
+    pub async fn nonce(&self, token: &str) -> Result<String> {
+        Ok(self.claims(token).await?.nonce)
+    }
+
+    async fn claims(&self, token: &str) -> Result<Claims> {
         let header = decode_header(token).map_err(|_| REFUSED)?;
         if !ALGORITHMS.contains(&header.alg) {
             return Err(REFUSED);
@@ -82,8 +96,8 @@ impl Provider {
         let claims = decode::<Claims>(token, &key, &validation)
             .map_err(|_| REFUSED)?
             .claims;
-        let right = claims.nonce == nonce && !claims.sub.is_empty() && claims.sub.len() <= 255;
-        if right { Ok(claims.sub) } else { Err(REFUSED) }
+        let right = !claims.sub.is_empty() && claims.sub.len() <= 255;
+        if right { Ok(claims) } else { Err(REFUSED) }
     }
 
     async fn key(&self, id: &str) -> Result<DecodingKey> {
