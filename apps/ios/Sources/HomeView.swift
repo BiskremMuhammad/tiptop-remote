@@ -113,11 +113,10 @@ struct HomeView: View {
             let top = safe.top + (onSide ? 10 : 44), bottom = size.height - safe.bottom
             let screen = CGRect(x: safe.leading, y: onSide ? 0 : safe.top + 48, width: size.width - safe.leading - safe.trailing, height: size.height - (onSide ? 0 : safe.top + 48))
             picture = AVMakeRect(aspectRatio: CGSize(width: 16, height: 10), insideRect: screen)
-            dots = size.height - min(safe.bottom, home) - 31.3
+            dots = size.height - min(safe.bottom, home) - 31.1
 
             if isUpright {
                 let gap: CGFloat = 30, words: CGFloat = 128   // from the computer to the line of its name, and from there to the end of the button
-                largest = CGSize(width: size.width * 0.76, height: size.width * 0.66)
                 // In the middle for a computer of usual height, a little higher because of the round air below it.
                 let free = dots - top - size.width * 0.6 - gap - words
                 let middle = top + max(0, free) * 0.45 + size.width * 0.6
@@ -128,6 +127,10 @@ struct HomeView: View {
                 case .name, .opening: safe.bottom > home ? gap + 76 : 0   // the keyboard, for a new name
                 }
                 ground = min(middle, bottom - needs)
+                // On a small phone it then also gets smaller, or it would reach the top row, or the status bar when that row is gone.
+                // Turned to the front, a laptop is up to 15% taller.
+                let room = shows == .pin ? (ground - safe.top - 8) / 1.15 : ground - top - 6
+                largest = CGSize(width: size.width * 0.76, height: min(size.width * 0.66, room))
                 panel = shows == .look ? CGRect(x: 0, y: bottom - 330, width: size.width, height: 330) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
                 step = size.width * 0.56
                 box = .zero; center = .zero
