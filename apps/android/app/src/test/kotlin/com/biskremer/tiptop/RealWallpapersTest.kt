@@ -89,6 +89,12 @@ class RealWallpapersTest {
         assertArrayEquals(byteArrayOf(1), on("pc", HostSystem.WINDOWS)!!.wallpaper)
     }
 
+    /** Here the main thread hears of it at once, in the middle of making it. */
+    @Test fun `the engine may call before it is ready`() {
+        val made = RealWallpapers(true, scope, { listOf("pc") }) { events -> events.changed(); Engine(events).also { it.files["pc"] = byteArrayOf(1) } }
+        assertArrayEquals(byteArrayOf(1), made.on("pc", HostSystem.WINDOWS)!!.wallpaper)
+    }
+
     @Test fun `one that arrives shows, and stays the same until it is another one`() = test {
         engine.arrives("pc", 1)
         soon("It arrived") { on("pc", HostSystem.WINDOWS) != null }

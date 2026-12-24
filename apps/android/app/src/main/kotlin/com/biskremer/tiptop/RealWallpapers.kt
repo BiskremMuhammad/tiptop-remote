@@ -27,13 +27,14 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
     /** One thing after the other, so that the last tap on a switch is the one that counts. */
     private val work: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var latest = 0
+    /** One may have come or gone, or a computer said for the first time which system it runs. */
+    var whenChanged: () -> Unit = {}
+    private var now by mutableStateOf(Now(true, emptySet(), emptyMap()))
+    // Only after those, because the engine may call before it is even here.
     private val events = object : WallpaperEvents { override fun changed() { scope.launch { whenChanged(); look() } } }
     private val engine = try { make?.invoke(events) } catch (_: EngineException) { null }
     // Before anything is on the screen, so that a wallpaper that is here already doesn't have to fade in.
-    private var now by mutableStateOf(engine?.let { read(it, emptyMap()) } ?: Now(true, emptySet(), emptyMap()))
-
-    /** One may have come or gone, or a computer said for the first time which system it runs. */
-    var whenChanged: () -> Unit = {}
+    init { if (engine != null) now = read(engine, emptyMap()) }
 
     val hasSwitches get() = engine != null
     val isOn get() = now.isOn
