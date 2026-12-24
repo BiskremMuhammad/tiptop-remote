@@ -53,3 +53,18 @@ jobs:
         run: cd apps/android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: Tiptop Remote for Android, path: "**/app-debug.apk", retention-days: 14 }
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f server/Dockerfile -t tiptop-server .
+      - name: The server starts, makes a backup, and starts again with its data
+        run: |
+          docker run -d --name server -p 127.0.0.1:8080:8080 -v tiptop:/data -e TIPTOP_HOST=api.example.com -e TIPTOP_BEHIND_PROXY=1 -e TIPTOP_APPLE_CLIENT_IDS=com.example.app tiptop-server
+          answers() { for i in $(seq 20); do curl -sf -X POST -H "X-Forwarded-For: 203.0.113.5" http://127.0.0.1:8080/v1/challenge && return; sleep 1; done; docker logs server; exit 1; }
+          answers
+          docker exec server /tiptop-server --backup /data/copy.db
+          docker restart server
+          answers
