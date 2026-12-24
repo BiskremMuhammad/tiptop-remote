@@ -44,7 +44,7 @@ class PretendAccount(scene: Scene) : Account {
     }
 
     override suspend fun signIn(provider: Account.Provider) = signIn()
-    override suspend fun signInWithApple(browser: AppleInBrowser, open: suspend (String) -> Unit) = signIn()
+    override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) = signIn()
     private suspend fun signIn() { phase = Phase.Working; delay(1200); phase = Phase.Waiting(null); delay(3000); if (phase is Phase.Waiting) phase = Phase.Waiting(CODE) }
     override suspend fun codesMatch() = true
     override fun cancelJoining() { phase = Phase.SignedOut }

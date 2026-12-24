@@ -73,7 +73,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override suspend fun signIn(provider: Account.Provider) = service.signIn(provider.id, object : IdTokens {
         override suspend fun ask(nonce: String) = answer { provider.ask(nonce) }
     })
-    override suspend fun signInWithApple(browser: AppleInBrowser, open: suspend (String) -> Unit) = service.signInWithApple(AppleWay.Android, object : AppleBrowser {
+    override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) = service.signInWithApple(AppleWay.Android, object : AppleBrowser {
         override suspend fun ask(page: String, state: String) = answer { browser.ask(page, state, open) }
     })
     /** In the words of the engine. */

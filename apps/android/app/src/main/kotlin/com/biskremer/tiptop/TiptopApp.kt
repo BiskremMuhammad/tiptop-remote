@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.LockKeeper
 import com.biskremer.tiptop.security.ViewerKey
@@ -33,7 +34,7 @@ class TiptopApp : Application() {
             override val computerIsOpen get() = model?.viewer?.session != null
             override val isOff get() = Demo.isUnlocked
             override suspend fun ask(offersPin: Boolean, ownPage: () -> Boolean) = Demo.ownerAnswers() ?: asker.unlock(offersPin, ownPage)
-        }, SystemClock::elapsedRealtime).also { asker.untilUnlocked = it::untilUnlocked }
+        }, SystemClock::elapsedRealtime).also { asker.untilUnlocked = it::untilUnlocked; SignIn.apple?.untilUnlocked = it::untilUnlocked }
     }
     private var isStarting = false
     var start by mutableStateOf<Start>(Start.Waiting); private set

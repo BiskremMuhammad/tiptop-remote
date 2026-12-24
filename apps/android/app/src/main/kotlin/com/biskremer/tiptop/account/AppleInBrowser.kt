@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -15,18 +16,23 @@ import kotlinx.coroutines.withTimeout
  */
 class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAnswer: (address: String, state: String) -> Boolean) {
     private class Waiting(val state: String) { val answer = CompletableDeferred<String>() }
+    /** The browser never opens from behind the app's lock. */
+    var untilUnlocked: suspend () -> Unit = {}
     private var waiting by mutableStateOf<Waiting?>(null)
     /** The browser has the question. */
     val isAsking get() = waiting != null
 
     /** The address that led back here. It has no code when the person said no. Cancelled when they changed their mind here, or took too long. */
-    suspend fun ask(page: String, state: String, open: suspend (String) -> Unit): String {
+    suspend fun ask(page: String, state: String, open: (String) -> Unit): String {
         require(page.startsWith("https://")) { "Only web pages" }
         stop()
         val mine = Waiting(state)
         waiting = mine
         try {
             return withTimeout(patience) {
+                untilUnlocked()
+                // Stopped meanwhile: then no page may open any more.
+                mine.answer.ensureActive()
                 open(page)
                 mine.answer.await()
             }

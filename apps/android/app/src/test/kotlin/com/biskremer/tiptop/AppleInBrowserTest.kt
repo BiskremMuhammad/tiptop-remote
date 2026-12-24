@@ -88,8 +88,8 @@ class AppleInBrowserTest {
     @Test fun `behind the lock the page waits for the owner, but not for ever`() = runBlocking {
         supervisorScope {
             val unlocked = CompletableDeferred<Unit>()
-            val apple = browser()
-            val asking = async { apple.ask(PAGE, "ours") { unlocked.await(); opened.set(it) } }
+            val apple = browser().apply { untilUnlocked = { unlocked.await() } }
+            val asking = async { apple.ask(PAGE, "ours", opened::set) }
             yield()
             assertTrue(apple.isAsking && opened.get() == null)
             unlocked.complete(Unit)
@@ -97,8 +97,21 @@ class AppleInBrowserTest {
             assertEquals(PAGE, opened.get())
             apple.came("$BACK?code=1&state=ours")
             assertEquals("$BACK?code=1&state=ours", asking.await())
-            val never = browser(patience = 20)
-            assertTrue(isCancelled(async { never.ask(PAGE, "never") { awaitCancellation() } }) && !never.isAsking)
+            opened.set(null)
+            val never = browser(patience = 20).apply { untilUnlocked = { awaitCancellation() } }
+            assertTrue(isCancelled(async { never.ask(PAGE, "never", opened::set) }) && !never.isAsking && opened.get() == null)
+        }
+    }
+
+    @Test fun `stopped behind the lock, the page doesn't open later`() = runBlocking {
+        supervisorScope {
+            val unlocked = CompletableDeferred<Unit>()
+            val apple = browser().apply { untilUnlocked = { unlocked.await() } }
+            val asking = async { apple.ask(PAGE, "ours", opened::set) }
+            yield()
+            apple.stop()
+            unlocked.complete(Unit)
+            assertTrue(isCancelled(asking) && !apple.isAsking && opened.get() == null)
         }
     }
 

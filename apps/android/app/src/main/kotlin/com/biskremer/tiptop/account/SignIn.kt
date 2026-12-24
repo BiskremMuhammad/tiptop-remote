@@ -24,13 +24,10 @@ object SignIn {
     /** Null when this copy was built without it. The server must know it too. */
     val apple: AppleInBrowser? = if (BuildConfig.APPLE) AppleInBrowser(isAnswer = ::isAppleAnswer) else null
 
-    /** In the person's own browser and in a task of its own, never in an app that claims Apple's address. Not from behind the app's lock. */
-    suspend fun openPage(activity: Activity, page: String) {
-        (activity.application as TiptopApp).asker.untilUnlocked()
-        activity.startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
-            selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
-        })
-    }
+    /** In the person's own browser and in a task of its own, never in an app that claims Apple's address. */
+    fun openPage(activity: Activity, page: String) = activity.startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
+        selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+    })
 
     /** A development server on this device or this network, and a debug build without Google. Never in a copy anyone else gets. */
     val test: Boolean get() = BuildConfig.DEBUG && google == null && isLocalServer(BuildConfig.SERVER)
