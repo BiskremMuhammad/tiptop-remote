@@ -11,6 +11,8 @@ The owner talks to the CTO. The CTO is the main session. Everyone else is an age
 5. **Owner.** Gives the final OK. Only then it is merged.
 6. **Seen working** on a real device. Only then the task is Done.
 
+**Never give this Mac's real Secure Enclave damaged, shortened, foreign or made-up key data**, in no test, script or probe, reviewers included. It crashed the owner's Mac twice. Use a pretend chip.
+
 When the CTO wrote the code, an engineer reads it too. Nobody approves their own work, the CTO included. Nobody skips a step because a change is small. A small change gets a small review.
 
 ## Who reviews what
