@@ -12,7 +12,9 @@ adb shell am start -S -n com.biskremer.tiptop/.MainActivity --es demo 1   # ever
 
 It needs Rust with `rustup target add aarch64-linux-android x86_64-linux-android`, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
 
-In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.build` the `versionCode`.
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.apple=YES` adds Apple, `tiptop.build` the `versionCode`.
+
+Apple asks in the person's own browser. Its answer goes to our server, whose page leads back to `https://<server>/v1/apple/app`. Android gives that address to the app only when the server has `TIPTOP_APPLE_SERVICES_ID` and, in `TIPTOP_ANDROID_FINGERPRINTS`, the SHA-256 of the key that signed this copy. To see what Android thinks: `adb shell pm get-app-links com.biskremer.tiptop`.
 
 `make android-trial` builds a copy for your own phone that signs in to this Mac's `make server`, with the web client id from `google.local.mk`.
 
@@ -24,12 +26,13 @@ In `gradle.properties` or with `-P`: `tiptop.server` is the account server's add
 | `security/` | The two Keystore keys, the system's prompt, sealed storage |
 | `screen/` | The open computer: decoder, touch, keyboard, clipboard, files |
 | `ui/` | What you see. No Material: the look is the Mac app's |
-| `account/` | What the account screens need, and Google sign-in |
+| `account/` | What the account screens need, and signing in with Apple and Google |
 | `src/debug` | The demo. The release build has an empty one |
 
 ## Keep these true
 
 - `ViewerKey` asks for every signature, with no time window. On Android 9 and 10 the chip can't take the device PIN for this, so there it is the fingerprint or the app's PIN.
+- Any app can send the link that ends Apple's sign-in. `AppleInBrowser` ignores every one without the random value of the sign-in that waits, also a no, and goes on waiting.
 - `PinField` is not a text field, so nothing can pre-fill it.
 - When the app leaves the screen, the open computer closes. Android's list of files is another app, so picking files closes it too: coming back asks for the fingerprint again, and then sends them.
 - `EngineComputer` takes a picture only when the decoder has room. Don't add a queue.

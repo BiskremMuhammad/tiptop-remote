@@ -24,6 +24,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.asker.attach(this)
+        isLink(intent)
         setContent {
             val start = app.start
             val dark = isDark((start as? TiptopApp.Start.Ready)?.model?.settings?.appearance ?: "auto")
@@ -73,7 +75,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); app.begin(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isLink(intent)) return
+        setIntent(intent)
+        app.begin(intent)
+    }
+
+    /** The way back from Apple's page. It only ever answers a sign-in that waits for it. */
+    private fun isLink(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        intent.dataString?.let { SignIn.apple?.came(it) }
+        return true
+    }
 
     override fun onStart() {
         super.onStart()

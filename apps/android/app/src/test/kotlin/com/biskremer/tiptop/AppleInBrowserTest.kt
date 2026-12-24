@@ -1,0 +1,94 @@
+package com.biskremer.tiptop
+
+import com.biskremer.tiptop.account.AppleInBrowser
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What counts as an answer is decided and tested in Rust. Here: what happens with it. */
+class AppleInBrowserTest {
+    private fun browser(patience: Long = 60_000) = AppleInBrowser(patience) { address, state -> address.endsWith("state=$state") }
+    private val opened = AtomicReference<String>()
+    private suspend fun isCancelled(asking: Deferred<String>) = try { asking.await(); false } catch (_: CancellationException) { true }
+
+    @Test fun `only its own answer counts, and it goes on waiting for that`() = runBlocking {
+        val apple = browser()
+        val asking = async { apple.ask(PAGE, "ours", opened::set) }
+        yield()
+        assertEquals(PAGE, opened.get())
+        assertTrue(apple.isAsking)
+        for (other in listOf("", "$BACK?state=theirs", "$BACK?code=1&state=theirs", BACK)) apple.came(other)
+        yield()
+        assertTrue(apple.isAsking && !asking.isCompleted)
+        apple.came("$BACK?code=1&state=ours")
+        assertEquals("$BACK?code=1&state=ours", asking.await())
+        assertFalse(apple.isAsking)
+    }
+
+    @Test fun `a no is an answer too`() = runBlocking {
+        val apple = browser()
+        val asking = async { apple.ask(PAGE, "ours") {} }
+        yield()
+        apple.came("$BACK?state=ours")
+        assertEquals("$BACK?state=ours", asking.await())
+    }
+
+    @Test fun `without a sign-in a link does nothing, also one that was used`() = runBlocking {
+        val apple = browser()
+        apple.came("$BACK?code=1&state=ours")
+        assertFalse(apple.isAsking)
+        val asking = async { apple.ask(PAGE, "new") {} }
+        yield()
+        apple.came("$BACK?code=1&state=ours")
+        yield()
+        assertFalse(asking.isCompleted)
+        apple.stop()
+        apple.came("$BACK?code=1&state=new")
+        assertTrue(isCancelled(asking))
+    }
+
+    @Test fun `cancelling, waiting too long and starting again all end it`() = runBlocking {
+        supervisorScope {
+            val apple = browser()
+            val first = async { apple.ask(PAGE, "first") {} }
+            yield()
+            val second = async { apple.ask(PAGE, "second") {} }
+            assertTrue(isCancelled(first))
+            assertTrue("The first one's end leaves the second alone", apple.isAsking)
+            apple.stop()
+            assertTrue(isCancelled(second) && !apple.isAsking)
+            val short = browser(patience = 20)
+            val late = async { short.ask(PAGE, "late") {} }
+            delay(100)
+            assertTrue(isCancelled(late) && !short.isAsking)
+        }
+    }
+
+    @Test fun `without a browser, or for another kind of address, nothing waits`() {
+        val apple = browser()
+        assertThrows(IllegalStateException::class.java) { runBlocking { apple.ask(PAGE, "ours") { error("No browser") } } }
+        assertFalse(apple.isAsking)
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { apple.ask("intent://x", "ours", opened::set) } }
+        assertTrue(!apple.isAsking && opened.get() == null)
+    }
+
+    /** With a wider path the browser would stay on our server's page. */
+    @Test fun `the app takes one address, and only when it was built for it`() {
+        val alias = File("src/main/AndroidManifest.xml").readText().substringAfter("<activity-alias").substringBefore("</activity-alias>")
+        assertTrue("android:enabled=\"\${appleSignIn}\"" in alias && "android:autoVerify=\"true\"" in alias)
+        assertEquals(listOf("<data android:scheme=\"https\" android:host=\"\${serverHost}\" android:path=\"/v1/apple/app\" />"), Regex("<data [^>]*>").findAll(alias).map { it.value }.toList())
+    }
+
+    private companion object { const val PAGE = "https://appleid.apple.com/auth/authorize?x=1"; const val BACK = "https://api.example.com/v1/apple/app" }
+}
