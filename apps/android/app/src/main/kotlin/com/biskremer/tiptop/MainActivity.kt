@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isOnScreen = true
+        // Before the page, which may lock.
+        if (!app.page.isIt(this)) app.lock.show = cover
         app.page.visible(this)
         app.asker.attach(this)
         app.lock.visible()
@@ -134,7 +136,7 @@ class MainActivity : ComponentActivity() {
 
     private fun ready(model: AppModel) { if (isOnScreen) model.cameBack(this) }
 
-    override fun onResume() { super.onResume(); app.lock.toFront() }
+    override fun onResume() { super.onResume(); if (app.page.isIt(this)) app.lock.toFront() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
     override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
 

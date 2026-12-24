@@ -14,7 +14,11 @@ class CurrentPage(private val left: () -> Unit) {
         this.page = page
         isVisible = false
     }
-    fun visible(page: Any) { if (isIt(page)) isVisible = true }
+    /** An old one can also come back, once the new one is gone. Then it counts again. */
+    fun visible(page: Any) {
+        if (!isIt(page)) begins(page)
+        isVisible = true
+    }
     fun stopped(page: Any) {
         if (!isIt(page) || !isVisible) return
         isVisible = false

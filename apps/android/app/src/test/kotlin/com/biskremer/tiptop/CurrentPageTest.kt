@@ -31,6 +31,26 @@ class CurrentPageTest {
         assertEquals(2, left)
     }
 
+    @Test fun `an old one that comes back counts again`() {
+        open(old)
+        open(new)
+        current.stopped(new); current.ended(new)
+        assertEquals(2, left)
+        current.visible(old)
+        assertTrue(current.isIt(old) && left == 2)
+        current.stopped(old)
+        assertEquals(3, left)
+    }
+
+    @Test fun `an old one that comes back over the new one takes over, and that is left once`() {
+        open(old)
+        open(new)
+        current.visible(old)
+        assertTrue(current.isIt(old) && left == 2)
+        current.stopped(new)
+        assertEquals(2, left)
+    }
+
     @Test fun `one after the other counts once`() {
         open(old); current.stopped(old); current.ended(old)
         open(new)
