@@ -29,8 +29,8 @@ struct AppleSignInTests {
         }
         deinit { process.terminate() }
 
-        /// The person signs in, and the browser is led back.
-        func signIn(_ address: URL) async throws -> URL {
+        /// The person signs in or says no, and the browser is led back.
+        func signIn(_ address: URL, saysNo: Bool = false) async throws -> URL {
             #expect(address.scheme == "https" && address.host() == "appleid.apple.com" && address.path() == "/auth/authorize")
             var asked = URLComponents(url: page, resolvingAgainstBaseURL: false)!
             asked.percentEncodedQuery = address.query(percentEncoded: true)
@@ -38,7 +38,7 @@ struct AppleSignInTests {
             try #require((answer as? HTTPURLResponse)?.statusCode == 200, "\(String(decoding: form, as: UTF8.self))")
             var request = URLRequest(url: server.appending(path: "v1/apple/return"))
             request.httpMethod = "POST"
-            request.httpBody = form
+            request.httpBody = saysNo ? form.prefix { $0 != UInt8(ascii: "&") } + Data("&error=user_cancelled_authorize".utf8) : form
             let (_, back) = try await URLSession.shared.data(for: request, delegate: Stay())
             let led = try #require(back as? HTTPURLResponse)
             #expect(led.statusCode == 303)
@@ -83,11 +83,7 @@ struct AppleSignInTests {
         let apple = try Apple(), mac = try machine(apple)
         await mac.account.signIn(SignIn.appleInBrowser { _ in throw IdentityError.cancelled })
         #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
-        await mac.account.signIn(SignIn.appleInBrowser { address in
-            var back = URLComponents(url: try await apple.signIn(address), resolvingAgainstBaseURL: false)!
-            back.queryItems!.removeAll { $0.name == "code" }
-            return back.url!
-        })
+        await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0, saysNo: true) })
         #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
         await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) })
         #expect(mac.account.phase == .active, "and then it still works")
