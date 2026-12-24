@@ -51,6 +51,7 @@ sealed class AppModel
             Pc = new(Environment.MachineName, folder);
         }
         Core = Pc.Tiptop();
+        if (Inbox.Folder is { } inbox) Core.SetInbox(inbox);
         Pc.SetWindow(window);
         Viewer = new(queue, Pc, Core, Settings);
         Host = new(queue, this);

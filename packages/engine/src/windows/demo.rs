@@ -1,7 +1,8 @@
 //! Three computers that don't exist, for looking at every screen of the app on one PC, and for its tests.
 
 use std::{
-    sync::{Arc, Mutex, OnceLock},
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 
@@ -13,8 +14,8 @@ use super::{
     AskingKey, Told, capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media,
 };
 use crate::{
-    Error, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened, PairingAnswer,
-    PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
+    Error, FileTransfers, HostAuthenticator, HostPrompts, HostSession, OPEN_TIMEOUT, Opened,
+    PairingAnswer, PeerStore, PinStore, PlatformError, SignReason, SigningKey, VideoSender,
     bindings::{Tiptop, runtime},
     message::{Button, Key, Pointer, Scroll, modifier},
     peers::Storage,
@@ -101,7 +102,13 @@ impl Demo {
 async fn show_bands(opened: Opened) -> windows::core::Result<()> {
     const SIZE: (u32, u32) = (1600, 1000);
     start_media()?;
-    let session = HostSession::new(opened);
+    let mut session = HostSession::new(opened);
+    let _ = std::fs::create_dir_all(there());
+    let files = FileTransfers::start(session.sender(), true, there(), |_| {});
+    session.files = files.ok().map(Arc::new);
+    if let (Some(files), Ok(mut open)) = (&session.files, FILES.lock()) {
+        *open = Arc::downgrade(files);
+    }
     let gpu = Arc::new(Gpu::new(None)?);
     let encoder = ScreenEncoder::new(gpu.clone(), "h264");
     let Ok(video) = VideoSender::start(encoder, session.sender()) else {
@@ -142,6 +149,22 @@ async fn show_bands(opened: Opened) -> windows::core::Result<()> {
     drop(video);
     let _ = tokio::task::spawn_blocking(move || painter.join()).await;
     Ok(())
+}
+
+static FILES: Mutex<Weak<FileTransfers>> = Mutex::new(Weak::new());
+
+/// The Downloads folder of the pretend computers.
+fn there() -> PathBuf {
+    std::env::temp_dir().join("Tiptop demo, over there")
+}
+
+/// Copies these files on the open pretend computer. Returns its Downloads folder.
+#[uniffi::export]
+pub fn demo_copy(paths: Vec<String>) -> String {
+    if let Some(files) = FILES.lock().ok().and_then(|files| files.upgrade()) {
+        files.copied(paths.into_iter().map(PathBuf::from).collect());
+    }
+    there().to_string_lossy().into_owned()
 }
 
 /// What the pretend computers were told to do.

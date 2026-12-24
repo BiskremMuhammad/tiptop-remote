@@ -46,6 +46,40 @@ static partial class Demo
         };
     }
 
+    // MARK: Files
+
+    /// Never the real Downloads folder.
+    public static string Inbox => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Tiptop demo, over here")).FullName;
+
+    static string Sample(string name, int size)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Tiptop demo, samples")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, name), Enumerable.Range(0, size).Select(i => (byte)(i * 7)).ToArray());
+        return Path.Combine(folder, name);
+    }
+
+    static async Task Send(AppModel model)
+    {
+        var there = EngineTools.DemoCopy([]);
+        model.Viewer.Session!.Files.Send([Sample("Summer.mov", 30_000_000)]);
+        await Saved("Summer.mov", 30_000_000, there);
+    }
+
+    static async Task Saved(string name, int size, string folder)
+    {
+        var file = Path.Combine(folder, name);
+        for (var i = 0; !File.Exists(file); i++)
+        {
+            if (i > 200) throw new TimeoutException($"{name} never arrived");
+            await Task.Delay(50);
+        }
+        Must(File.ReadAllBytes(file).SequenceEqual(Enumerable.Range(0, size).Select(i => (byte)(i * 7))), $"{name} arrived whole");
+        Must(File.ReadAllText(file + ":Zone.Identifier").Contains("ZoneId=3"), "Windows knows that it came from another computer");
+        Must(Directory.GetDirectories(folder).Length == 0, "nothing hidden stays behind");
+        File.Delete(file);
+        await Task.Delay(400);
+    }
+
     // MARK: Steps
 
     public static async void Act(MainWindow window, AppModel model)
@@ -73,6 +107,9 @@ static partial class Demo
                         Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
                         break;
                     case "check": Check(model); break;
+                    case "send": await Send(model); break;
+                    case "copy": EngineTools.DemoCopy([Sample("Notes from there.txt", 3)]); await Task.Delay(700); break;
+                    case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
                     case "full": window.ToggleFullScreen(); break;

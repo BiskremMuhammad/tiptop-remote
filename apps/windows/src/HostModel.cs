@@ -47,7 +47,7 @@ sealed class HostModel : Observable, HostEvents
         var isNew = now.Request != null && State.Request == null;
         State = now;
         // Only what is copied from now on goes to whoever is viewing.
-        if (now.Viewer != null) clipboard ??= new(Queue, sendsCurrent: false, () => app.Settings.ShareClipboard, text => host?.SendClipboard(text));
+        if (now.Viewer != null) clipboard ??= new(Queue, sendsCurrent: false, () => app.Settings.ShareClipboard, text => host?.SendClipboard(text), paths => host?.FilesCopied(paths));
         else { clipboard?.Stop(); clipboard = null; }
         if (now.IsOn) power.Start(); else power.Stop();
         StayAwake();

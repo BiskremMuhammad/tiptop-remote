@@ -115,7 +115,7 @@ pub struct Tiptop {
     devices: Arc<PeerStore>,
     pin: Arc<PinStore>,
     codecs: Mutex<Vec<String>>,
-    pub(crate) inbox: Mutex<Option<PathBuf>>,
+    pub(crate) inbox: Arc<Mutex<Option<PathBuf>>>,
     link: Arc<Link>,
 }
 
@@ -216,7 +216,7 @@ impl Tiptop {
             devices: Arc::new(PeerStore::devices(storage.clone())?),
             pin: Arc::new(PinStore::open(storage.clone())?),
             codecs: Mutex::new(vec![HEVC.into(), H264.into()]),
-            inbox: Mutex::default(),
+            inbox: Arc::default(),
             link: Arc::default(),
             storage,
         })

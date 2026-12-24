@@ -3,22 +3,24 @@ using Microsoft.UI.Dispatching;
 
 namespace Tiptop;
 
-/// Copy on one side, paste on the other. Text only for now. Used by both ends of a session.
+/// Copy text on one side, paste it on the other. Used by both ends of a session.
 sealed class ClipboardSync
 {
     /// The engine sends no more than this many bytes either.
     const int Limit = 1_000_000;
     readonly Func<bool> isOn;
     readonly Action<string> send;
+    readonly Action<string[]>? copied;
     readonly DispatcherQueueTimer timer;
     uint seen;
-    bool stopped;
+    bool stopped, wasOn;
 
     /// `sendsCurrent`: the person opening a computer expects what they just copied to be there; the other side only sends what is
-    /// copied from now on.
-    public ClipboardSync(DispatcherQueue queue, bool sendsCurrent, Func<bool> isOn, Action<string> send)
+    /// copied from now on. `copied`: these files were copied here, or with an empty list, something else was.
+    public ClipboardSync(DispatcherQueue queue, bool sendsCurrent, Func<bool> isOn, Action<string> send, Action<string[]>? copied = null)
     {
-        (this.isOn, this.send) = (isOn, send);
+        (this.isOn, this.send, this.copied) = (isOn, send, copied);
+        wasOn = isOn();
         seen = Native.GetClipboardSequenceNumber() - (sendsCurrent ? 1u : 0);
         timer = queue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(400);
@@ -31,38 +33,49 @@ sealed class ClipboardSync
 
     void Check()
     {
-        var now = Native.GetClipboardSequenceNumber();
+        var (now, on) = (Native.GetClipboardSequenceNumber(), isOn());
+        // Turned off: what was copied before isn't shared any more either.
+        if (wasOn && !on) copied?.Invoke([]);
+        wasOn = on;
         if (now == seen) return;
-        if (!isOn()) { seen = now; return; }
+        if (!on) { seen = now; return; }
         // Another app may have it open. The next tick tries again.
-        if (!ClipboardText.TryRead(out var text)) return;
+        if (!ClipboardText.TryRead(out var text, out var files)) return;
         seen = now;
+        copied?.Invoke(files);
+        if (files.Length > 0) return;
         if (!string.IsNullOrEmpty(text) && System.Text.Encoding.UTF8.GetByteCount(text) <= Limit) send(text);
     }
 
     public void Receive(string text)
     {
         if (stopped || !isOn()) return;
-        if (ClipboardText.Write(text, isSecret: false)) seen = Native.GetClipboardSequenceNumber();
+        if (!ClipboardText.Write(text, isSecret: false)) return;
+        seen = Native.GetClipboardSequenceNumber();
+        // It took the place of files that were copied here.
+        copied?.Invoke([]);
     }
 }
 
 static class ClipboardText
 {
-    const uint Unicode = 13, Movable = 2;
+    const uint Unicode = 13, Files = 15, Movable = 2;
     /// Password managers mark what must not be shared: the first by being there, the others by holding a zero.
     static readonly uint hidden = Native.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"),
         inHistory = Native.RegisterClipboardFormat("CanIncludeInClipboardHistory"), inCloud = Native.RegisterClipboardFormat("CanUploadToCloudClipboard"),
         ignore = Native.RegisterClipboardFormat("Clipboard Viewer Ignore");
 
     /// `false` if the clipboard is busy. `text` is null when there is none, or when it is marked as secret.
-    public static unsafe bool TryRead(out string? text)
+    public static bool TryRead(out string? text) => TryRead(out text, out _);
+
+    public static unsafe bool TryRead(out string? text, out string[] files)
     {
-        text = null;
+        (text, files) = (null, []);
         if (!Native.OpenClipboard(0)) return false;
         try
         {
             if (Native.IsClipboardFormatAvailable(hidden) || Native.IsClipboardFormatAvailable(ignore) || IsZero(inHistory) || IsZero(inCloud)) return true;
+            if (Native.GetClipboardData(Files) is not 0 and var dropped) files = Paths(dropped);
             var data = Native.GetClipboardData(Unicode);
             var start = data == 0 ? 0 : Native.GlobalLock(data);
             if (start == 0) return true;
@@ -74,6 +87,17 @@ static class ClipboardText
             return true;
         }
         finally { Native.CloseClipboard(); }
+    }
+
+    static string[] Paths(nint dropped)
+    {
+        var paths = new string[Native.DragQueryFile(dropped, uint.MaxValue, null, 0)];
+        for (var i = 0u; i < paths.Length; i++)
+        {
+            var path = new char[Native.DragQueryFile(dropped, i, null, 0) + 1];
+            paths[i] = new(path, 0, (int)Native.DragQueryFile(dropped, i, path, (uint)path.Length));
+        }
+        return paths;
     }
 
     /// Unreadable counts as a zero.

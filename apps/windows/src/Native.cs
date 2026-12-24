@@ -66,6 +66,7 @@ static partial class Native
     [LibraryImport("user32.dll")] public static partial nint SetClipboardData(uint format, nint data);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsClipboardFormatAvailable(uint format);
     [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)] public static partial uint RegisterClipboardFormat(string name);
+    [LibraryImport("shell32.dll", EntryPoint = "DragQueryFileW", StringMarshalling = StringMarshalling.Utf16)] public static partial uint DragQueryFile(nint dropped, uint index, [Out] char[]? path, uint length);
     [LibraryImport("kernel32.dll")] public static partial nint GlobalAlloc(uint flags, nuint size);
     [LibraryImport("kernel32.dll")] public static partial nint GlobalFree(nint memory);
     [LibraryImport("kernel32.dll")] public static partial nint GlobalLock(nint memory);

@@ -1,6 +1,9 @@
 //! Lets the owner's devices open this PC: what Windows does its own way. Everything else is in `hosting.rs`.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+};
 
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
@@ -20,8 +23,8 @@ use super::{
     start_media,
 };
 use crate::{
-    Error, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer, PlatformError,
-    Sender, VideoSender, bindings::Tiptop,
+    Error, FileTransfers, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer,
+    PlatformError, Sender, VideoSender, bindings::Tiptop,
 };
 
 #[uniffi::export(foreign)]
@@ -53,7 +56,7 @@ pub struct PairingRequest {
 }
 
 #[derive(uniffi::Object)]
-pub struct Host(Hosting);
+pub struct Host(Hosting, Arc<Pc>);
 
 #[uniffi::export]
 impl Host {
@@ -70,8 +73,10 @@ impl Host {
             look: look.clone(),
             events,
             announcement: Mutex::default(),
+            inbox: tiptop.inbox.clone(),
+            files: Mutex::default(),
         });
-        Ok(Self(tiptop.hosting(Some(look), pc)?))
+        Ok(Self(tiptop.hosting(Some(look), pc.clone())?, pc))
     }
 
     pub fn state(&self) -> HostState {
@@ -135,6 +140,13 @@ impl Host {
     pub fn send_clipboard(&self, text: String) {
         self.0.send_clipboard(text);
     }
+
+    /// These files were just copied on this PC. Whoever is viewing it can fetch them. An empty list takes that back.
+    pub fn files_copied(&self, paths: Vec<String>) {
+        if let Some(files) = self.1.files().upgrade() {
+            files.copied(paths.into_iter().map(PathBuf::from).collect());
+        }
+    }
 }
 
 struct Pc {
@@ -143,6 +155,23 @@ struct Pc {
     look: String,
     events: Arc<dyn HostEvents>,
     announcement: Mutex<Option<Announcement>>,
+    inbox: Arc<Mutex<Option<PathBuf>>>,
+    /// Of whoever is viewing this PC.
+    files: Mutex<Weak<FileTransfers>>,
+}
+
+impl Pc {
+    fn files(&self) -> MutexGuard<'_, Weak<FileTransfers>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start_files(&self, sender: Sender) -> Option<Arc<FileTransfers>> {
+        let inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        let files = FileTransfers::start(sender, true, inbox.clone()?, |_| {});
+        let files = Arc::new(files.ok()?);
+        *self.files() = Arc::downgrade(&files);
+        Some(files)
+    }
 }
 
 #[async_trait::async_trait]
@@ -159,13 +188,14 @@ impl HostPlatform for Pc {
         *own = port.and_then(|port| Announcement::start(&self.name, port, &self.id, &self.look));
     }
 
-    async fn show(&self, session: HostSession) {
+    async fn show(&self, mut session: HostSession) {
         let sender = session.sender();
         let started = tokio::task::spawn_blocking(move || start_screen(sender)).await;
         let Ok(Ok((video, capture))) = started else {
             return;
         };
         let _awake = Awake::new(true);
+        session.files = self.start_files(session.sender());
         let events = self.events.clone();
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
@@ -267,6 +297,12 @@ mod tests {
 
     impl SessionEvents for Person {
         fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn files_copied(&self, _: u32, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn files_moved(&self, _: crate::FileProgress) -> Result<(), PlatformError> {
             Ok(())
         }
         fn round_trip(&self, _: f64) -> Result<(), PlatformError> {
