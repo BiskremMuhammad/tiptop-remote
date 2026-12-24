@@ -51,9 +51,14 @@ object SignIn {
     @RequiresApi(Build.VERSION_CODES.S)
     internal fun getsLinks(isAllowed: Boolean, state: Int?) = isAllowed && (state == DomainVerificationUserState.DOMAIN_STATE_VERIFIED || state == DomainVerificationUserState.DOMAIN_STATE_SELECTED)
 
-    /** Where the person can change that. */
+    /** Where the person can change that. Not every device has that page. The app's own leads there too. */
     @RequiresApi(Build.VERSION_CODES.S)
-    fun openLinkSettings(activity: Activity) = activity.startActivity(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, "package:${activity.packageName}".toUri()))
+    fun openLinkSettings(activity: Activity) = openFirst(listOf(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) {
+        activity.startActivity(Intent(it, "package:${activity.packageName}".toUri()))
+    }
+
+    /** The first of these pages that the device has, or none. */
+    internal fun openFirst(pages: List<String>, open: (String) -> Unit) = pages.any { try { open(it); true } catch (_: ActivityNotFoundException) { false } }
 
     /** A development server on this device or this network, and a debug build without Google. Never in a copy anyone else gets. */
     val test: Boolean get() = BuildConfig.DEBUG && google == null && isLocalServer(BuildConfig.SERVER)

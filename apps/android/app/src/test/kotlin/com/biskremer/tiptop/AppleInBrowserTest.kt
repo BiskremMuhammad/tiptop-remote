@@ -1,5 +1,6 @@
 package com.biskremer.tiptop
 
+import android.content.ActivityNotFoundException
 import android.content.pm.verify.domain.DomainVerificationUserState
 import com.biskremer.tiptop.account.AppleInBrowser
 import com.biskremer.tiptop.account.SignIn
@@ -135,6 +136,15 @@ class AppleInBrowserTest {
         assertFalse(SignIn.getsLinks(true, DomainVerificationUserState.DOMAIN_STATE_NONE))
         assertFalse("Turned off in Android's settings", SignIn.getsLinks(false, DomainVerificationUserState.DOMAIN_STATE_VERIFIED))
         assertFalse(SignIn.getsLinks(true, null))
+    }
+
+    @Test fun `without the page for links the app's own settings open`() {
+        val tried = mutableListOf<String>()
+        fun open(vararg missing: String) = SignIn.openFirst(listOf("links", "app")) { tried += it; if (it in missing) throw ActivityNotFoundException() }
+        assertTrue(open() && tried == listOf("links"))
+        tried.clear()
+        assertTrue(open("links") && tried == listOf("links", "app"))
+        assertFalse("Not even that one, and no crash", open("links", "app"))
     }
 
     @Test fun `without a browser, or for another kind of address, nothing waits`() {
