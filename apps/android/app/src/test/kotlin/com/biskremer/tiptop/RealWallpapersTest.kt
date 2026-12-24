@@ -39,13 +39,15 @@ class RealWallpapersTest {
         @Volatile var isAllOn = true
         @Volatile var isFull = false
         val uses = mutableListOf<Boolean>()
+        /** Just before what was read is handed over. */
+        @Volatile var whileReading: () -> Unit = {}
         /** As in the engine: it begins when somebody uses the app, and ends the moment nobody does. */
         var isVisiting = false
         override fun setInUse(isInUse: Boolean) { uses += isInUse; isVisiting = isInUse }
         override fun setNear(computers: List<NearHost>) {}
         // Read from the disk again each time, so never the same object.
         override fun wallpaper(id: String) = files[id]?.takeIf { isAllOn && id !in off }?.let { KeptWallpaper(it.copyOf(), null, true) }
-        override fun isOn() = isAllOn
+        override fun isOn(): Boolean { whileReading(); return isAllOn }
         override fun setOn(on: Boolean) { isAllOn = on; saved() }
         override fun isOnFor(id: String) = id !in off
         override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; saved() }
@@ -93,6 +95,16 @@ class RealWallpapersTest {
     @Test fun `the engine may call before it is ready`() {
         val made = RealWallpapers(true, scope, { listOf("pc") }) { events -> events.changed(); Engine(events).also { it.files["pc"] = byteArrayOf(1) } }
         assertArrayEquals(byteArrayOf(1), made.on("pc", HostSystem.WINDOWS)!!.wallpaper)
+    }
+
+    @Test fun `one that arrives during the first look isn't lost`() {
+        val made = RealWallpapers(true, scope, { listOf("pc") }) { events ->
+            Engine(events).also {
+                it.files["pc"] = byteArrayOf(1)
+                it.whileReading = { it.whileReading = {}; it.arrives("pc", 2); Thread.sleep(200) }
+            }
+        }
+        runBlocking { soon("The older one stayed") { made.on("pc", HostSystem.WINDOWS)?.wallpaper.contentEquals(byteArrayOf(2)) } }
     }
 
     @Test fun `one that arrives shows, and stays the same until it is another one`() = test {

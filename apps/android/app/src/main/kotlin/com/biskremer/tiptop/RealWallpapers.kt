@@ -34,7 +34,7 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
     private val events = object : WallpaperEvents { override fun changed() { scope.launch { whenChanged(); look() } } }
     private val engine = try { make?.invoke(events) } catch (_: EngineException) { null }
     // Before anything is on the screen, so that a wallpaper that is here already doesn't have to fade in.
-    init { if (engine != null) now = read(engine, emptyMap()) }
+    init { if (engine != null) { now = read(engine, emptyMap()); scope.launch { look() } } }   // again, for what changed meanwhile
 
     val hasSwitches get() = engine != null
     val isOn get() = now.isOn
