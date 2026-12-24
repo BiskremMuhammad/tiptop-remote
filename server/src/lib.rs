@@ -53,8 +53,6 @@ const LARGEST_BODY: usize = 16 * 1024;
 const LARGEST_PROFILE: usize = 176 * 1024;
 const CONNECTIONS: usize = 20_000;
 const LIVE_SOCKETS: usize = 20_000;
-/// Messages that nobody takes wait in memory. With all of these stuck, the server stays within the 512 MB it has.
-const RELAYS: usize = 300;
 
 struct App {
     config: Config,
@@ -99,6 +97,7 @@ pub async fn serve(
             config.database.display()
         )
     })?;
+    let relays = config.relays;
     let app = Arc::new(App {
         providers: config
             .providers
@@ -117,7 +116,7 @@ pub async fn serve(
         challenges: challenge::Challenges::new(),
         hub: Default::default(),
         live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
-        relay_slots: Arc::new(Semaphore::new(RELAYS)),
+        relay_slots: Arc::new(Semaphore::new(relays as usize)),
     });
     let cleaning = tokio::spawn(clean(app.clone()));
     let router = router(app.clone());
@@ -156,7 +155,7 @@ pub async fn serve(
     app.hub.close_all();
     let sockets = async {
         let _ = app.live_slots.acquire_many(LIVE_SOCKETS as u32).await;
-        let _ = app.relay_slots.acquire_many(RELAYS as u32).await;
+        let _ = app.relay_slots.acquire_many(relays).await;
     };
     let _ = timeout(Duration::from_secs(5), sockets).await;
     app.store.finish();

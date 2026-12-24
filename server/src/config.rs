@@ -25,6 +25,9 @@ pub struct Config {
     /// Someone who deletes the account and starts again goes on with the same share.
     pub relay_per_account: u64,
     pub relay_in_all: Option<u64>,
+    /// The most relays at once. Messages that nobody takes wait in memory. With 300 of them stuck, the server stays within
+    /// the 512 MB ours has.
+    pub relays: u32,
     /// Which build this is, for `/v1/health`.
     pub build: String,
 }
@@ -77,6 +80,7 @@ impl Config {
             relay_speed: 2_500_000,
             relay_per_account: 25 * GB,
             relay_in_all: None,
+            relays: 300,
             build: String::new(),
         }
     }

@@ -304,6 +304,29 @@ async fn the_relays_of_an_account_share_one_speed() {
 
 /// Whoever lost the network a few times has old relays that nobody noticed are dead.
 #[tokio::test]
+async fn the_server_has_a_limit_of_relays_for_everyone_together() {
+    let server = Server::start_with(|config| {
+        assert_eq!(config.relays, 300);
+        config.relays = 2;
+    })
+    .await;
+    let (phone, pc, mut pc_live) = pair(&server).await;
+    let (viewer, host) = relay(&server, &phone, &pc, &mut pc_live).await;
+    let _second = relay(&server, &phone, &pc, &mut pc_live).await;
+    let to = format!("relay?to={}", pc.id());
+    assert_eq!(phone.socket(&server, &to).await.err(), Some(503));
+    drop((viewer, host));
+    // One that ended makes room, a moment later.
+    timeout(Duration::from_secs(5), async {
+        while phone.socket(&server, &to).await.is_err() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn an_account_has_four_relays_and_opening_the_same_computer_again_ends_the_oldest() {
     let server = Server::start().await;
     let (mut phone, pc, mut pc_live) = pair(&server).await;
