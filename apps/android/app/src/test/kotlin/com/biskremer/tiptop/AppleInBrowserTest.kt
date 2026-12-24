@@ -4,8 +4,10 @@ import com.biskremer.tiptop.account.AppleInBrowser
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -81,6 +83,23 @@ class AppleInBrowserTest {
         assertFalse(apple.isAsking)
         assertThrows(IllegalArgumentException::class.java) { runBlocking { apple.ask("intent://x", "ours", opened::set) } }
         assertTrue(!apple.isAsking && opened.get() == null)
+    }
+
+    @Test fun `behind the lock the page waits for the owner, but not for ever`() = runBlocking {
+        supervisorScope {
+            val unlocked = CompletableDeferred<Unit>()
+            val apple = browser()
+            val asking = async { apple.ask(PAGE, "ours") { unlocked.await(); opened.set(it) } }
+            yield()
+            assertTrue(apple.isAsking && opened.get() == null)
+            unlocked.complete(Unit)
+            yield()
+            assertEquals(PAGE, opened.get())
+            apple.came("$BACK?code=1&state=ours")
+            assertEquals("$BACK?code=1&state=ours", asking.await())
+            val never = browser(patience = 20)
+            assertTrue(isCancelled(async { never.ask(PAGE, "never") { awaitCancellation() } }) && !never.isAsking)
+        }
     }
 
     /** With a wider path the browser would stay on our server's page. */

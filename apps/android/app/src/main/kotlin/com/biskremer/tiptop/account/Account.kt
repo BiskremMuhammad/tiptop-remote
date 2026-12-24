@@ -49,7 +49,7 @@ interface Account {
 
     suspend fun signIn(provider: Provider)
     /** `open` shows a page in the browser. */
-    suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit)
+    suspend fun signInWithApple(browser: AppleInBrowser, open: suspend (String) -> Unit)
     /** The person says the other device shows the same code. */
     /** Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
     suspend fun codesMatch(): Boolean

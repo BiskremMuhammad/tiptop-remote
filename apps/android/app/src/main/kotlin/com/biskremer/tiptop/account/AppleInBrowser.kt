@@ -20,14 +20,16 @@ class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAns
     val isAsking get() = waiting != null
 
     /** The address that led back here. It has no code when the person said no. Cancelled when they changed their mind here, or took too long. */
-    suspend fun ask(page: String, state: String, open: (String) -> Unit): String {
+    suspend fun ask(page: String, state: String, open: suspend (String) -> Unit): String {
         require(page.startsWith("https://")) { "Only web pages" }
         stop()
         val mine = Waiting(state)
         waiting = mine
         try {
-            open(page)
-            return withTimeout(patience) { mine.answer.await() }
+            return withTimeout(patience) {
+                open(page)
+                mine.answer.await()
+            }
         } finally { if (waiting === mine) waiting = null }
     }
 
