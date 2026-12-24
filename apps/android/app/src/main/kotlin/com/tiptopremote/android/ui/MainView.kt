@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.tiptopremote.android.AppModel
 import com.tiptopremote.android.ViewerService
 import com.tiptopremote.android.account.Account
@@ -50,6 +51,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
 
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || (account?.phase as? Account.Phase.Waiting)?.code != null
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
+    /** A card is in front of everything. */
+    val asks = viewer.codeCheck != null || (account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || (signingIn && account.phase != Account.Phase.Active)))
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
 
@@ -62,13 +65,15 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
 
         // In front of the picture until the camera is inside the screen, because the picture itself can't fade.
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
-        if (cover > 0) Backdrop(Modifier.fillMaxSize().graphicsLayer { alpha = cover }.then(if (page == Page.Settings) Modifier.semantics { hideFromAccessibility() } else Modifier)) {
+        // Afterwards behind it, still where it was, so that coming out goes back the same way.
+        val hidden = Modifier.semantics { hideFromAccessibility() }
+        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || asks) hidden else Modifier)) {
             HomeView(viewer, account, model.art, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }) { uncovered = it }
         }
-        AnimatedVisibility(page == Page.Settings, enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             SettingsView(model, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }
         }
-        AnimatedVisibility(viewer.codeCheck != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility
             Card("Does ${check.host} show this code?") {
@@ -78,7 +83,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, secret: (Boolean) -> Un
                 LinkButton("No") { viewer.answerCode(false) }
             }
         }
-        if (account != null) AccountCards(account, signingIn) { signingIn = false }
+        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signingIn) { signingIn = false } }
     }
 }
 
