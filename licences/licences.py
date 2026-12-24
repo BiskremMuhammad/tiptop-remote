@@ -8,7 +8,8 @@ a licence that nobody here has said yes to, stops it with the package's name.
     licences.py apple                               only the second
     licences.py windows <published app> [folder]    on Windows, after build.ps1: windows.txt
 
-With a folder, the page goes there instead, and it fails when the one in this folder says something else.
+With a folder, the page goes there instead, and it fails when the one in this folder says something else. When something is missing,
+the page goes there without it.
 
 The file: paragraphs with an empty line between them. "@@ " starts a part, with what it is about. The next line is its licence.
 """
@@ -229,6 +230,10 @@ def standard_library(targets):
             yield f"{crate} {version}".strip(), texts(crate, html.unescape(licence), {file: html.unescape(text) for file, text in files}), ""
 
 
+# DLLs that the app's list names by themselves, and the packages that they come in.
+INSIDE = {"Microsoft.Web.WebView2.Core.Projection": "Microsoft.Web.WebView2"}
+
+
 def nuget(app):
     """What `dotnet publish` put next to the app: Microsoft's packages, and .NET itself."""
     about = json.loads((app / "Tiptop Remote.deps.json").read_text(encoding="utf-8-sig"))["libraries"]
@@ -238,6 +243,10 @@ def nuget(app):
         name, version = key.removeprefix("runtimepack.").split("/")
         # The first is this app. The others only help to build it.
         if one["type"] == "project" or "BuildTools" in name:
+            continue
+        name = INSIDE.get(name, name)
+        # Tiptop.csproj leaves it out, but it can still be on the list.
+        if name == "Microsoft.Web.WebView2" and not any(app.glob("**/*WebView2*.dll")):
             continue
         folder = kept / name.lower() / version
         if not folder.is_dir():
@@ -349,13 +358,25 @@ def page(packages):
     return "\n\n".join(lines) + "\n"
 
 
-def write(name, packages, folder=None):
+def write(name, sources, folder=None):
+    """`sources`: lists of packages. One that breaks off doesn't keep the others from the page, so that one try shows everything."""
+    packages, problems = [], []
+    for source in sources:
+        try:
+            for package in source:
+                packages.append(package)
+        except Missing as problem:
+            problems.append(str(problem))
     text, kept = page(packages), HERE / f"{name}.txt"
     if folder is None:
+        if problems:
+            raise Missing("\n".join(problems))
         kept.write_text(text, encoding="utf-8", newline="\n")
         return
     folder.mkdir(parents=True, exist_ok=True)
     (folder / kept.name).write_text(text, encoding="utf-8", newline="\n")
+    if problems:
+        raise Missing("\n".join([*problems, f"The page without these is in {folder}."]))
     if not kept.exists() or kept.read_text(encoding="utf-8") != text:
         raise Missing(f"licences/{kept.name} doesn't say what is in the app now. The right one is in {folder}.")
 
@@ -364,12 +385,12 @@ def main(platform="", *folders):
     folders = [Path(folder) for folder in folders]
     if platform == "windows":
         app, *out = folders
-        write("windows", [*engine(["x86_64-pc-windows-msvc"]), *csharp_generator(), *nuget(app)], *out)
+        write("windows", [engine(["x86_64-pc-windows-msvc"]), csharp_generator(), nuget(app)], *out)
         return
     swift()
     if platform != "apple":
         # The Kotlin and Java libraries are still missing here.
-        write("android", engine(["aarch64-linux-android", "x86_64-linux-android"]), *folders)
+        write("android", [engine(["aarch64-linux-android", "x86_64-linux-android"])], *folders)
 
 
 if __name__ == "__main__":

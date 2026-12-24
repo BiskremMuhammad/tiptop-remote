@@ -125,19 +125,34 @@ class Licences(unittest.TestCase):
         [(_, found, _)] = published("Microsoft.Own", in_file, license="MICROSOFT SOFTWARE LICENSE TERMS\n" + MIT.format("M"))
         self.assertEqual([kind for kind, _ in found], ["Microsoft’s terms"])
         self.assertEqual(published("Microsoft.Windows.SDK.BuildTools", in_file, license="No"), [])
+        dll = "Microsoft.Web.WebView2.Core.Projection"
+        self.assertEqual(published(dll, in_file, "reference", license="No"), [], "Its DLLs aren't in the app")
         for name, licence in [("Somebody.Else", in_file), ("Microsoft.Old", "<licenseUrl>https://a</licenseUrl>")]:
             with self.assertRaisesRegex(Missing, name):
                 published(name, licence, license="Theirs")
 
     def test_a_page_that_is_out_of_date_stops_it(self):
         with mock.patch("licences.HERE", self.folder()):
-            old, new = [("a 1", [("MIT", "text")], "")], [("a 2", [("MIT", "text")], "")]
+            old, new = [[("a 1", [("MIT", "text")], "")]], [[("a 2", [("MIT", "text")], "")]]
             write("windows", old)
             write("windows", old, self.folder())
             fresh = self.folder()
             with self.assertRaisesRegex(Missing, "windows.txt"):
                 write("windows", new, fresh)
             self.assertIn("a 2", (fresh / "windows.txt").read_text())
+
+    def test_what_is_missing_does_not_hide_the_rest(self):
+        def broken(name):
+            yield f"{name} 1", [("MIT", f"text of {name}")], ""
+            raise Missing(f"no licence next to {name}")
+
+        with mock.patch("licences.HERE", self.folder()) as here:
+            for folder in [self.folder(), None]:
+                with self.assertRaisesRegex(Missing, "next to a\n.*next to b"):
+                    write("windows", [broken("a"), broken("b")], folder)
+                if folder:
+                    self.assertRegex((folder / "windows.txt").read_text(), "(?s)text of a.*text of b")
+            self.assertEqual(list(here.iterdir()), [], "Never kept like that")
 
 
 if __name__ == "__main__":
