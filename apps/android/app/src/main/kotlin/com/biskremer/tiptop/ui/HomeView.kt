@@ -43,7 +43,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,7 +55,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,14 +86,15 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Where a picture stands. The computer itself ends at `floor`. */
 private class Spot(val box: Size, val center: Offset, val floor: Float)
 
-/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. */
-private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float) {
+/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. */
+private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float) {
     private val width = size.width.value
     private val height = size.height.value
     private val onSide = height < 500 && width > height
@@ -105,8 +107,18 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
     /** The lower edge of the dots on a phone, and the upper edge of what opens from below. */
     private val dots = height - bottom - DOTS
     private val shelf = height - bottom - below
+    /** A high phone has more air between the computer, its name, its state and the button. */
+    private val air = ((height - 640) / 274).coerceIn(0f, 1f)
+    private val toName = lerp(35f, 52f, air)
+    val toState = if (isPhone) lerp(2f, 5f, air) else 2f
+    val toButton = if (isPhone) lerp(29f, 36f, air) else 20f
+    private val state = max(48f, 38.3f * fonts) + toState + 21.1f * fonts
     /** From the computer to the end of the button. Only larger letters change it. */
-    private val words = NAME + max(48f, 38.3f * fonts) + 2 + 21.1f * fonts + 20 + max(50f, 24 + 21.1f * fonts)
+    private val words = toName + state + toButton + max(50f, 24 + 21.1f * fonts)
+    /** Where the name begins at the lowest: its state stays above the keyboard. */
+    private val lowest = free - 5 - state
+    /** 0 on the home page, 1 when the PIN or the looks have opened. */
+    private val opened = (below / LOOKS).coerceAtMost(1f)
     /** From one computer to the next. */
     val step: Float
     /** Where the live picture will be, so that going into the screen ends exactly there. */
@@ -127,28 +139,38 @@ private class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, rig
     }
 
     /** `edges`: where the computer itself is in its picture. On a phone that is what counts: every one is as wide, and none is higher than that. */
-    fun spot(edges: Rect): Spot {
+    fun spot(all: DeviceArt.Edges, turned: Float): Spot {
+        val edges = all.rest
         if (!isPhone) return Spot(box, center, 0f)
         val room = dots - 7 - above
         val most = min(width * 0.76f, room - words - 16)
         var wide = min(width * 0.76f / edges.width, most / (edges.height * 0.8f))
         var high = edges.height * 0.8f * wide
-        var floor = above + (room - high - words) / 2 + high
+        // A little under the middle, which looks like the middle.
+        var floor = above + (room - high - words) / 2 + high + lerp(5f, 6f, air)
+        // Those two leave less under the computer.
+        floor += lerp(0f, 9f, air) * opened
+        // Above what is being typed.
+        if (floor > lowest - 14) {
+            floor = lowest - 14
+            val fits = min(1f, max(60f, floor - above - 6) / high)
+            wide *= fits; high *= fits
+        }
         // It only makes way for what opens from below when there is no other room for that.
         if (floor > shelf - 10) {
             floor = shelf - 10
             val fits = min(1f, max(60f, floor - above) / high)
             wide *= fits; high *= fits
         }
-        return Spot(Size(wide, wide * 0.8f), Offset(width / 2 - (edges.center.x - 0.5f) * wide, floor - high / 2 - (edges.center.y - 0.5f) * wide * 0.8f), floor)
+        // Facing you, it is somewhere else in its picture. So that it stays where it is, the picture moves.
+        val foot = lerp(edges.bottomCenter, all.foot, turned)
+        return Spot(Size(wide, wide * 0.8f), Offset(width / 2 - (foot.x - 0.5f) * wide, floor - (foot.y - 0.5f) * wide * 0.8f), floor)
     }
 
-    /** How far down the panel something `high` begins on a phone: under the computer, but never on the dots. `free`: where the keyboard begins. */
-    fun begin(floor: Float, high: Float, free: Float) = max(0f, min(min(floor + NAME, dots - 7 - 8 - high), free - 56) - above)
+    /** How far down the panel something `high` begins on a phone: under the computer, but never on the dots. */
+    fun begin(floor: Float, high: Float, isOpening: Boolean) = max(0f, min(min(floor + if (isOpening) 26f else toName, dots - 7 - 8 - high), lowest) - above)
 }
 
-/** From a computer's lower edge to the line with its name, which has some air of its own. */
-private const val NAME = 26f
 /** From the lower edge of the screen, or the system's bar there, to the dots. */
 private const val DOTS = 27f
 /** Under a computer that asks for the PIN, or for a new look. */
@@ -166,7 +188,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val turn = remember { TurnPlayer(art, scope) }
+    val turn = remember { TurnPlayer(scope, art::step) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     /** How far the camera has gone into the screen. */
     val inside = remember { Animatable(0f) }
@@ -203,15 +225,16 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().endsTyping()) {
-        // On an upright phone the keyboard moves only the name, and that only if it has to.
+        // On an upright phone only typing a new name makes room for the keyboard.
         val isPhone = maxWidth < 500.dp && (maxHeight >= 500.dp || maxWidth <= maxHeight)
         val insets = (if (isPhone) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing).asPaddingValues()
-        val keyboard = WindowInsets.ime
+        val typing by animateFloatAsState(if (renaming && isPhone) 1f else 0f, Theme.settle(), label = "typing")
+        val free = maxHeight.value - if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
         val direction = LocalLayoutDirection.current
         val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) LOOKS else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
-            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale,
+            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free,
         )
 
         // MARK: Computers on stage
@@ -223,12 +246,19 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val unit = LocalDensity.current.density
 
         val screen = art.screen(device?.look ?: DeviceLook.fallback)
-        val front = plan.spot(art.edges(device?.look ?: DeviceLook.empty))
+        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(it)) }
+        LaunchedEffect(device?.look, busy) {
+            val look = device?.look ?: return@LaunchedEffect
+            if (busy || still) return@LaunchedEffect
+            // Not while somebody is swiping.
+            delay(1000)
+            turn.prepare(look)
+        }
         val target = Offset(front.center.x + (screen.center.x - 0.5f) * front.box.width, front.center.y + (screen.center.y - 0.5f) * front.box.height)
         val zoom = max(plan.picture.width / (screen.width * front.box.width), plan.picture.height / (screen.height * front.box.height))
 
         // MARK: Tapping the computer itself
-        val outline by produceState<Bitmap?>(null, device?.look) { value = null; value = device?.look?.let { art.outline(it) } }
+        val outline by rememberUpdatedState(device?.look?.let { art.small(it) }?.asAndroidBitmap())
         val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && !renaming })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
@@ -265,7 +295,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     onDragStart = { speed.resetTracking(); at = row.value },
                     onDragEnd = {
                         val far = at - speed.calculateVelocity().x / unit / plan.step * 0.12f
-                        val next = if (!canSwipe) currentIndex else far.roundToInt().coerceIn(currentIndex - 1, currentIndex + 1).coerceIn(devices.indices)
+                        val next = if (!canSwipe) currentIndex else far.roundToInt().coerceIn(currentIndex - 1, currentIndex + 1).coerceIn(viewer.devices.indices)
                         chosen = viewer.devices.getOrNull(next)?.id
                         scope.launch { row.animateTo(next.toFloat(), Theme.settle()) }
                     },
@@ -299,7 +329,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             devices.forEachIndexed { i, item ->
                 if (abs(i - index) > 2) return@forEachIndexed
                 val image = stillOf(art, item.look)
-                val spot = plan.spot(art.edges(item.look))
+                val spot = plan.spot(art.edges(item.look), turn.turned(item.look))
                 DevicePicture(turn.image(item.look) ?: image, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
@@ -310,20 +340,19 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     translationY = spot.box.height * 0.1f * (1 - near) * unit
                     val shown = 0.62f * (2 - abs(at)).coerceIn(0f, 1f) + 0.38f * near
                     alpha = if (i == index) lerp(1f, shown, alone) else shown * alone
-                }.then(if (i == index) taps else Modifier), ring.takeIf { i == index })
+                }.then(if (i == index && image != null) taps else Modifier), ring.takeIf { i == index })
             }
             if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty), place(front).alpha(0.45f))
         }
 
         // MARK: Below it
         // On a phone the words stand under the computer and go along with a swipe.
-        val floors = devices.map { plan.spot(art.edges(it.look)).floor }
-        val words = if (!plan.isPhone) Modifier else Modifier.layout { content, room ->
+        val floors = devices.map { plan.spot(art.edges(it.look), 0f).floor }
+        fun words(isOpening: Boolean = false) = if (!plan.isPhone) Modifier else Modifier.layout { content, room ->
             val placed = content.measure(room.copy(minWidth = 0, minHeight = 0))
             val at = row.value.coerceIn(0f, max(0, floors.lastIndex).toFloat())
             val floor = if (floors.isEmpty()) front.floor else lerp(floors[at.toInt()], floors[min(at.toInt() + 1, floors.lastIndex)], at % 1)
-            val free = plan.size.height.value - keyboard.getBottom(this) / unit
-            layout(room.maxWidth, room.maxHeight) { placed.place((room.maxWidth - placed.width) / 2, (plan.begin(floor, placed.height / unit, free) * unit).roundToInt()) }
+            layout(room.maxWidth, room.maxHeight) { placed.place((room.maxWidth - placed.width) / 2, (plan.begin(floor, placed.height / unit, isOpening) * unit).roundToInt()) }
         }
         val panel = Modifier.offset(plan.panel.left.dp, plan.panel.top.dp).size(plan.panel.width.dp, plan.panel.height.dp).graphicsLayer { alpha = 1 - (inside.value * 4).coerceAtMost(1f) }
         AnimatedContent(
@@ -335,16 +364,16 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         ) { showing ->
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
-                    "opening" -> Box(if (asksPin) Modifier else words) { OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty()) }
+                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty()) }
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(LOOKS.dp) else Modifier, Alignment.Center) { LookPicker(device, art, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     else -> if (device != null && main != null) {
-                        Box(words) {
-                            Info(viewer, account, device, main, plan.isPhone, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {
+                        Box(words()) {
+                            Info(viewer, account, device, main, plan, typing, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {
                                 if (!plan.isPhone) Dots(devices.size, index, Modifier.padding(top = 26.dp))
                             }
                         }
                         if (plan.isPhone) Dots(devices.size, index, Modifier.padding(bottom = DOTS.dp))
-                    } else Box(words) { Empty(viewer, account, isBlocked, askForNetwork, signIn) }
+                    } else Box(words()) { Empty(viewer, account, isBlocked, askForNetwork, signIn) }
                 }
             }
         }
@@ -361,8 +390,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
 @Composable
 private fun Info(
-    viewer: ViewerService, account: Account?, device: ViewerService.Device, main: MainAction, isPhone: Boolean, step: (Int) -> Unit, renaming: (Boolean) -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit, dots: @Composable () -> Unit,
+    viewer: ViewerService, account: Account?, device: ViewerService.Device, main: MainAction, plan: Plan, typing: Float, step: (Int) -> Unit, renaming: (Boolean) -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit, dots: @Composable () -> Unit,
 ) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val isPhone = plan.isPhone
     // On a phone it comes last, so that it moves nothing.
     if (!isPhone) Problem(viewer, Modifier.padding(bottom = 12.dp))
     Column(
@@ -378,10 +408,10 @@ private fun Info(
                 device.nearby == null -> "Ready, over the internet"
                 else -> "Ready"
             },
-            Modifier.padding(top = 2.dp), color = Theme.colors.soft,
+            Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft,
         )
     }
-    MainButton(main.name, Modifier.padding(top = 20.dp), enabled = main.isOn, action = main.run)
+    MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(1 - typing), enabled = main.isOn && typing == 0f, action = main.run)
     if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
     // For one that is gone.
     if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
