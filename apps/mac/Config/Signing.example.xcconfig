@@ -1,1 +1,9 @@
 DEVELOPMENT_TEAM = YOURTEAMID
+// The app keeps its keys in a place in the keychain that only this app of this team can open. macOS starts such an app only
+// with a provisioning profile inside. Make one on developer.apple.com for the identifier com.biskremer.tiptop, open the
+// downloaded file with Xcode, and write its name here. There are two kinds:
+// - "Developer ID", with the identity "Developer ID Application". Starts on every Mac. `make release` needs this one.
+// - "macOS App Development", with the identity "Apple Development". Starts only on Macs registered with the team, for a year.
+// `make demo`, `make test` and `make ios` need no profile.
+TIPTOP_IDENTITY = Developer ID Application
+TIPTOP_PROFILE = Tiptop Remote Developer ID

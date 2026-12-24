@@ -5,11 +5,17 @@ SWIFT_VERSION = 5.0
 ENABLE_HARDENED_RUNTIME = YES
 ENABLE_APP_SANDBOX = NO
 CODE_SIGN_STYLE = Manual
+// Debug copies are a device of their own and keep nothing in the keychain, so they need no profile.
 CODE_SIGN_IDENTITY = Apple Development
 PROVISIONING_PROFILE_SPECIFIER =
+// The real app does. macOS only starts it with a provisioning profile that allows it: Signing.example.xcconfig says which.
+TIPTOP_IDENTITY = Apple Development
+TIPTOP_PROFILE =
+CODE_SIGN_IDENTITY[config=Release] = $(TIPTOP_IDENTITY)
+PROVISIONING_PROFILE_SPECIFIER[config=Release] = $(TIPTOP_PROFILE)
 
 // DEVELOPMENT_TEAM lives in Signing.local.xcconfig, which git ignores. Copy Signing.example.xcconfig to create it.
-// Always sign with the same team: macOS ties the screen and keyboard permissions to the signature.
+// Always sign with the same team: macOS ties the keys, and the screen and keyboard permissions, to the signature.
 #include? "Signing.local.xcconfig"
 
 // Release copies go to other Macs, which may be Intel.

@@ -20,13 +20,15 @@ make ios       # check that the iPhone and iPad app builds, unsigned
 make android   # build the Android app; apps/android/README.md says what it needs. Windows is built on GitHub, see apps/windows/README.md
 cargo test --workspace   # server, account list and engine
 make install   # build and copy to ~/Applications
+make test-keychain   # move keys and lists of its own into the real keychain, signed like the app. Run it before a changed key storage or signature meets real keys
 make package   # dist/Tiptop-mac.zip, to copy to another Mac. Not scanned by Apple
 make release   # dist/Tiptop-mac-release.zip, for people: Developer ID, scanned by Apple, opens without a warning. Only from main as it is at GitHub
 make version   # stamp today's date as the version; read VERSIONING.md before any release
 cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swiftpm --filter AuthenticationTests
 ```
 
-- First time: copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team. Keep the same team: macOS ties the screen and control permissions to the signature.
+- First time: copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team, certificate and provisioning profile. `make mac` and everything built on it need the profile, because the app's place in the keychain does. `make test`, `make demo` and `make ios` don't. Keep the same team: macOS ties the keys, and the screen and control permissions, to the signature.
+- Debug copies are a device of their own: their keys are software keys (`SoftwareChip`) in files in `~/Library/Application Support/Tiptop Debug` and never touch the real app's keys.
 - The `.xcodeproj` is generated from `apps/mac/project.yml`. Edit the yml, never the project.
 - Build products go to `~/Library/Caches/Tiptop`, not here: this folder is under Desktop, and iCloud sync breaks code signing.
 - `make mac` may print "failed with exit code 0 but produced no further output". It is Xcode noise; trust make's exit status.
@@ -62,8 +64,11 @@ The fallback: when the prompt is dismissed, `ViewerAuthenticator` asks for the o
 
 Keep these true:
 
+- **Never give the real Secure Enclave damaged, shortened, foreign or made-up key data**, not in a test, a script or a copy started by hand: it has crashed a whole Mac, twice. Use `PretendChip`. Tests reach the real one only through `FreshKeysOnly`.
 - `HostAuthenticator.authenticate` is the only way to a `HostSession`.
 - `EnclaveKey.sign` makes a new `LAContext` every time. Reusing one would skip the prompt.
+- The real Mac app keeps its keys in the keychain (`KeychainStorage`) and never writes one to a file. When the keychain fails, the app doesn't start; it never uses files instead. Only `OldFiles.swift` reads files of older versions, and it goes before the first public release. A key that was there and is gone is an error, never a reason to make a new one: the owner's other devices would no longer know this Mac.
+- What decides who is trusted is read and written through `Lists`, never as a file directly. On the Mac a list that doesn't fit its fingerprint in the keychain is refused; it never turns into an empty one without the owner. A new list goes into `ListName.all`.
 - The biometric prompt always comes first. The PIN is asked every time, needs the trusted device's key too, and turns off after 5 wrong tries.
 - A PIN record is only sent or accepted next to a biometric signature.
 - Every signature has its own purpose label (`Proof`) and covers the transcript.

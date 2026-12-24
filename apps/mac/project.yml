@@ -23,8 +23,12 @@ targets:
     dependencies: [{ package: RemoteKit }]
     settings:
       base: { ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
-      # Its own name to macOS, so trying things out never touches the settings of the real app.
-      configs: { Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.debug } }
+      configs:
+        # Its own name to macOS, so trying things out never touches the settings of the real app.
+        Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.debug }
+        # Its keys are in the keychain, where only this app gets in. Without the second line Xcode signs builds
+        # so that any program of the same user can attach to the app and read them from its memory.
+        Release: { CODE_SIGN_ENTITLEMENTS: Config/App.entitlements, CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist

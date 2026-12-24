@@ -9,13 +9,22 @@ public protocol SigningKey: Sendable {
     func sign(_ message: Data, reason: String) async throws -> Data
 }
 
-public enum IdentityError: LocalizedError {
+public enum IdentityError: LocalizedError, Equatable {
     case noSecureEnclave, cancelled
+    /// The system keychain refused.
+    case keychain(OSStatus)
+    /// This Mac had keys, and they are gone.
+    case keysLost
+    /// A key that must ask for its owner signs without. Tiptop never makes one like that.
+    case unguarded
 
     public var errorDescription: String? {
         switch self {
         case .noSecureEnclave: "This device has no Secure Enclave, so Tiptop can't protect its key."
         case .cancelled: "Not unlocked, so nothing was opened."
+        case .keychain(let status): "macOS didn't let Tiptop use its keys (\(status)). Install the newest Tiptop Remote or restart this Mac, then open Tiptop again."
+        case .keysLost: "The keys of this Mac are gone. That happens on a new Mac, or one restored from a backup. To start over, move the folder “Tiptop” from “Application Support” in your Library to the Trash. Then open Tiptop and add this Mac like a new one."
+        case .unguarded: "The key that opens your other devices doesn't ask for you, so Tiptop won't use it. Other software may have put it there."
         }
     }
 }
@@ -34,7 +43,7 @@ public enum Biometric {
     }
 }
 
-/// A key that never leaves this device's Secure Enclave. The file only holds a blob this one chip can use.
+/// A key that never leaves this device's Secure Enclave. What is stored is only a blob this one chip can use.
 public struct EnclaveKey: SigningKey {
     public enum Protection: Sendable {
         /// Face ID / Touch ID, falling back to the device passcode or password, for every signature. Enforced by the chip, not by our code.
@@ -46,17 +55,23 @@ public struct EnclaveKey: SigningKey {
     public let publicKey: Data
     private let blob: Data
     private let protection: Protection
+    private let chip: any Chip
 
-    public init(file: URL, protection: Protection) throws {
-        guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
-        self.protection = protection
-        if FileManager.default.fileExists(atPath: file.path) {
-            blob = try Data(contentsOf: file)
-        } else {
-            blob = try SecureEnclave.P256.Signing.PrivateKey(accessControl: Self.accessControl(protection)).dataRepresentation
-            try blob.writePrivately(to: file)
-        }
-        publicKey = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob).publicKey.x963Representation
+    public init(_ name: String, in storage: any KeyStorage, protection: Protection, chip: any Chip) throws {
+        self.protection = protection; self.chip = chip
+        blob = try storage.blob(name, check: { try Self.check($0, protection, chip) }) { try chip.newSigningKey(protection) }
+        publicKey = try chip.publicKey(of: blob)
+    }
+
+    /// Fails when the chip can't use the key. Never prompts, and gets no signature from a key that needs a person:
+    /// the chip then only says that it needs one, which it doesn't say about a key it can't use.
+    private static func check(_ blob: Data, _ protection: Protection, _ chip: any Chip) throws {
+        let nobody = LAContext()
+        nobody.interactionNotAllowed = true
+        defer { nobody.invalidate() }
+        do { _ = try chip.sign(Data("tiptop key check v1".utf8), with: blob, nobody) }
+        catch let error as LAError where protection == .userPresence && error.code == .notInteractive { return }
+        if protection == .userPresence { throw IdentityError.unguarded }
     }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {
@@ -69,7 +84,7 @@ public struct EnclaveKey: SigningKey {
             do {
                 // Cancelling the task takes the prompt off the screen, for "Use PIN instead".
                 _ = try await withTaskCancellationHandler {
-                    try await context.evaluateAccessControl(Self.accessControl(protection), operation: .useKeySign, localizedReason: reason)
+                    try await context.evaluateAccessControl(protection.accessControl(), operation: .useKeySign, localizedReason: reason)
                 } onCancel: { dismiss.context.invalidate() }
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed, .invalidContext, .userFallback].contains(error.code) {
                 throw IdentityError.cancelled
@@ -78,14 +93,13 @@ public struct EnclaveKey: SigningKey {
         return try sign(message, context: context)
     }
 
-    func sign(_ message: Data, context: LAContext) throws -> Data {
-        try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
-            .signature(for: message).rawRepresentation
-    }
+    func sign(_ message: Data, context: LAContext) throws -> Data { try chip.sign(message, with: blob, context) }
+}
 
-    private static func accessControl(_ protection: Protection) throws -> SecAccessControl {
+extension EnclaveKey.Protection {
+    func accessControl() throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
-        let (accessible, flags): (CFString, SecAccessControlCreateFlags) = switch protection {
+        let (accessible, flags): (CFString, SecAccessControlCreateFlags) = switch self {
         case .userPresence: (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence])
         case .deviceOnly: (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage)
         }

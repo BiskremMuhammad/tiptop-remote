@@ -17,6 +17,8 @@ final class Counter: @unchecked Sendable {
     func increment() { lock.withLock { n += 1 } }
 }
 
+func keyFolder() -> URL { URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)", directoryHint: .isDirectory) }
+
 func temporaryStore() throws -> PeerStore {
     try PeerStore(file: FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).json"))
 }

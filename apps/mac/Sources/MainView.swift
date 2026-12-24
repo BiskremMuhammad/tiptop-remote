@@ -4,7 +4,6 @@ import SwiftUI
 struct MainView: View {
     enum Page { case home, look, settings }
     @Environment(AppModel.self) private var model
-    @AppStorage("appearance") private var appearance = "auto"
     @State private var page = Page.home
     @State private var signingIn = false
 
@@ -22,8 +21,6 @@ struct MainView: View {
         .animation(.easeOut(duration: 0.3), value: page)
         .foregroundStyle(Theme.text)
         .font(.system(size: 15))
-        .frame(minWidth: 820, minHeight: 600)
-        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .onAppear { [weak model] in model?.host.needsWindow = { [weak model] in model?.showWindow?() } }
     }
 }

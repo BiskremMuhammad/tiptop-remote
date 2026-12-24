@@ -7,7 +7,7 @@ import Testing
 
 /// Swift against the Rust engine (`packages/engine`) over TCP, each as host and as viewer.
 /// Needs `cargo build -p tiptop-engine --example peer`, and is skipped without it.
-@Suite(.enabled(if: RustPeer.program != nil, "Build the Rust side first: cargo build -p tiptop-engine --example peer"))
+@Suite(.enabled(if: RustPeer.program != nil, "Build the Rust side first: cargo build -p tiptop-engine --example peer"), .timeLimit(.minutes(1)))
 struct RustInteropTests {
     let mine = SoftwareKey(), myDevice = SoftwareKey(), theirs = SoftwareKey(), theirDevice = SoftwareKey()
 
@@ -204,7 +204,7 @@ struct RustInteropTests {
             try await wait { copies.all.first == "Été 🏝️ 1" }
             files.fetch(shown.withLock { $0 })
         }
-        try await wait { ended.all.count == 2 }
+        try await wait { Set(ended.all).count == 2 }
         #expect(Set(ended.all) == ["got Été 🏝️", "sent one.bin"])
         #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
         #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)
@@ -339,7 +339,10 @@ final class RustPeer: @unchecked Sendable {
 
     /// Starts it as a viewer, and returns the connection it makes.
     static func connecting(_ scenario: Scenario) async throws -> (RustPeer, NetworkStream) {
-        let listener = try NWListener(using: NetworkStream.parameters, on: .any)
+        // Only this address: on all of them, macOS can give it the port of a Rust host that listens on 127.0.0.1, which then gets the connection.
+        let parameters = NetworkStream.parameters
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { feed.yield($0) }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
@@ -365,13 +368,16 @@ final class RustPeer: @unchecked Sendable {
     /// What happened, once it is over.
     func report() async throws -> Report { try await line().decoded() }
 
+    /// Reading can't be cancelled, but it ends with the process.
     private func line() async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global().async { [output] in
-                var line = Data()
-                while let byte = try? output.fileHandleForReading.read(upToCount: 1), byte != Data("\n".utf8), !byte.isEmpty { line += byte }
-                continuation.resume(returning: line)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global().async { [output] in
+                    var line = Data()
+                    while let byte = try? output.fileHandleForReading.read(upToCount: 1), byte != Data("\n".utf8), !byte.isEmpty { line += byte }
+                    continuation.resume(returning: line)
+                }
             }
-        }
+        } onCancel: { process.terminate() }
     }
 }

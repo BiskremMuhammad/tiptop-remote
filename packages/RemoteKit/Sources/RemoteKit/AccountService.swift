@@ -65,7 +65,7 @@ public final class AccountService {
     private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String?; var unsavedCodes: [Data]?; var profile: Profile?; var profileVersion: Int? }
     private struct Joining { var id: String; var nonce: Data; var commit: Data; var head: Data?; var agreed = false; let started = Date.now }
 
-    @ObservationIgnored private let file: URL
+    @ObservationIgnored private let lists: any Lists
     @ObservationIgnored private let server: AccountServer
     @ObservationIgnored private let viewerKey: any SigningKey
     @ObservationIgnored private let deviceKey: any SigningKey
@@ -96,13 +96,15 @@ public final class AccountService {
     @ObservationIgnored private var isBehind = false
 
     /// Nil when `server` isn't a safe address.
-    public init?(server: URL, file: URL, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform, look: String?) throws {
+    public init?(server: URL, lists: any Lists, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform, look: String?) throws {
         guard let api = AccountServer(url: server) else { return nil }
-        self.server = api; self.file = file; self.viewerKey = viewerKey; self.deviceKey = deviceKey
+        self.server = api; self.lists = lists; self.viewerKey = viewerKey; self.deviceKey = deviceKey
         id = Peer.id(of: deviceKey.publicKey)
         record = try JSONEncoder().encode(DeviceRecord(viewerKey: viewerKey.publicKey, deviceKey: deviceKey.publicKey, name: name, platform: platform, look: look))
         // The saved list is checked again from its first signature.
-        if FileManager.default.fileExists(atPath: file.path), let saved: Saved = try? Data(contentsOf: file).decoded(), saved.server == server,
+        let kept: Data?
+        do { kept = try lists.read(ListName.account) } catch let error as ListError { throw error } catch { kept = nil }
+        if let saved: Saved = try? kept?.decoded(), saved.server == server,
            let log = try? AccountLog(account: saved.account, entries: saved.entries), log.devices.contains(where: { $0.id == id }) {
             self.log = log; account = saved.account; person = saved.person; phase = .active
             unsavedCodes = saved.unsavedCodes ?? []
@@ -129,6 +131,8 @@ public final class AccountService {
 
     public func signIn(_ provider: Provider) async {
         guard phase == .signedOut else { return }
+        // A sign-out that is still waiting could be saved later, and take the new sign-in away.
+        guard !lists.isUnsaved else { problem = ListError.notYet.localizedDescription; return }
         phase = .working
         problem = nil
         do {
@@ -657,26 +661,27 @@ public final class AccountService {
 
     /// Believes a list. A removal must count at once, so this can't fail, even with a full disk.
     private func adopt(_ log: AccountLog) {
-        let isNew = phase != .active
+        let isNew = phase != .active, left = Set(log.devices.map(\.id)), takesAway = self.log?.devices.contains { !left.contains($0.id) } ?? false
         self.log = log
         account = log.account
         phase = .active
         problem = nil
         if let newCode, newCode.key.publicKey == log.recoveryKey { recoveryCode = newCode; self.newCode = nil }
-        save()
+        save(takesAway: takesAway)
         publish()
         connect()
         // Who is online, and who is asking.
         if isNew { Task { await sync() } }
     }
 
-    private func save() {
+    private func save(takesAway: Bool = false) {
         needsRecoveryCode = recoveryCode == nil && log.map { unsavedCodes.contains($0.recoveryKey) } ?? false
         guard let log else { return }
         do {
-            try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes,
-                                         profile: profileVersion >= 0 ? profile : nil, profileVersion: profileVersion)).writePrivately(to: file)
-        } catch { problem = error.localizedDescription }
+            let saved = try JSONEncoder().encode(Saved(server: server.url, account: log.account, entries: log.entries, person: person, unsavedCodes: unsavedCodes.isEmpty ? nil : unsavedCodes,
+                                         profile: profileVersion >= 0 ? profile : nil, profileVersion: profileVersion))
+            try lists.write(ListName.account, saved, takesAway: takesAway)
+        } catch ListError.notYet {} catch { problem = error.localizedDescription }
     }
 
     private func publish() {
@@ -699,7 +704,7 @@ public final class AccountService {
         era += 1
         disconnect()
         server.use(nil)
-        try? FileManager.default.removeItem(at: file)
+        try? lists.remove(ListName.account)
         log = nil; account = nil; person = nil; joining = nil; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
@@ -753,7 +758,7 @@ public extension AccountService {
     enum Scene: String, CaseIterable { case signin, waiting, code, request, approve, recovery, unsaved, devices }
 
     static func pretend(_ scene: Scene, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform) throws -> AccountService {
-        let service = try AccountService(server: URL(string: "http://127.0.0.1:9")!, file: .temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)/account.json"),
+        let service = try AccountService(server: URL(string: "http://127.0.0.1:9")!, lists: PlainLists(.temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)")),
                                          viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil)!
         service.show(scene, name: name, platform: platform)
         return service
