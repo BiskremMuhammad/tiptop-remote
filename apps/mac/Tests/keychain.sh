@@ -6,7 +6,7 @@ app=$1; work=$2; kit=$(dirname "$0")/../../../packages/RemoteKit/Sources/RemoteK
 bundle="$work/Rehearsal.app/Contents"; me="$bundle/MacOS/rehearsal"
 mkdir -p "$bundle/MacOS"
 cp "$(dirname "$0")/keychain.swift" "$work/main.swift"
-swiftc -swift-version 6 "$work/main.swift" "$kit/KeyStorage.swift" "$kit/Identity.swift" -o "$work/other"
+swiftc -swift-version 6 "$work/main.swift" "$kit"/*.swift -o "$work/other"
 cp "$work/other" "$me"
 cp "$app/Contents/embedded.provisionprofile" "$bundle/"
 plutil -create xml1 "$bundle/Info.plist"

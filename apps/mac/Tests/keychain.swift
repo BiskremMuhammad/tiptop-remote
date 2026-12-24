@@ -4,7 +4,7 @@ import Security
 
 // Moves keys into the real keychain with the app's real signature, but never the app's own keys: these are made here, in a
 // temporary folder, and have names of their own. `make test-keychain` runs it, first as the app and then as another program.
-let names = ["rehearsal.host.key", "rehearsal.viewer.key"], arguments = CommandLine.arguments
+let names = ["rehearsal.host.key", "rehearsal.viewer.key", "rehearsal.lists"], arguments = CommandLine.arguments
 var failed = false
 @MainActor func check(_ what: String, _ isTrue: Bool) { print(isTrue ? "ok    " : "FAILED", what); if !isTrue { failed = true } }
 
@@ -13,16 +13,33 @@ var failed = false
     for name in names { try keychain.remove(name) }
     let before = KeyFolder(folder)
     let host = try EnclaveKey(names[0], in: before, protection: .deviceOnly), viewer = try EnclaveKey(names[1], in: before, protection: .userPresence)
-    let blobs = try names.map { try Data(contentsOf: folder.appending(path: $0)) }
+    let keys = names.prefix(2), blobs = try keys.map { try Data(contentsOf: folder.appending(path: $0)) }
     for start in 1...2 {
         let storage = KeychainStorage(folder: folder)
         let sameHost = try EnclaveKey(names[0], in: storage, protection: .deviceOnly).publicKey == host.publicKey
         let sameViewer = try EnclaveKey(names[1], in: storage, protection: .userPresence).publicKey == viewer.publicKey
         check("start \(start): the same keys, and nothing went wrong \(storage.problem.map { "\($0)" } ?? "")", sameHost && sameViewer && storage.problem == nil)
     }
-    check("the keychain holds exactly the old keys", try names.map { try keychain.read($0) } == blobs)
-    check("the files hold no key any more", try names.allSatisfy { try Data(contentsOf: folder.appending(path: $0)) == KeychainStorage.mark })
+    check("the keychain holds exactly the old keys", try keys.map { try keychain.read($0) } == blobs)
+    check("the files hold no key any more", try keys.allSatisfy { try Data(contentsOf: folder.appending(path: $0)) == KeychainStorage.mark })
     check("adding again replaces nothing", try !keychain.add(names[0], Data([1])) && keychain.read(names[0]) == blobs[0])
+    try listsAsTheApp(folder)
+}
+
+/// Its fingerprints are in an item of their own, not in the app's.
+@MainActor func listsAsTheApp(_ folder: URL) throws {
+    let list = "devices.json", one = Data("one device".utf8), two = Data("two devices".utf8), slots = [list, list + ".2"].map { folder.appending(path: $0) }
+    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: SystemKeychain(), names: [list], believesFiles: true, item: names[2]) }
+    try two.write(to: slots[0])
+    for _ in 1...2 { check("lists: the update keeps what was there", try start().read(list) == two) }
+    try start().write(list, one, takesAway: true)
+    check("lists: a change counts at the next start", try start().read(list) == one)
+    for slot in slots { try two.write(to: slot) }
+    check("lists: an older one put back is refused", try start().refused == [list])
+    for slot in slots { try? FileManager.default.removeItem(at: slot) }
+    check("lists: a missing one is refused", try start().refused == [list])
+    try start().remove(list)
+    check("lists: starting over works", try start().refused.isEmpty && start().read(list) == nil)
 }
 
 /// Asks the keychain directly, because SystemKeychain gives up by itself in a program without the app's signature.
