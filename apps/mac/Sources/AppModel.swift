@@ -17,7 +17,7 @@ final class AppModel {
     init(startsOver: Bool = false) throws {
         UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, StayAwake.setting: true, IdleClose.setting: 15])
         FileTransfers.removeLeftovers(in: Inbox.folder)
-        let name = Host.current().localizedName ?? "Mac"
+        let macName = Host.current().localizedName ?? "Mac"
         #if DEBUG
         if let demo = try Demo.ifAsked() {
             (host, viewer, pin, account) = (demo.host, demo.viewer, demo.pin, demo.account)
@@ -26,13 +26,13 @@ final class AppModel {
         #endif
         #if DEBUG
         // A device of its own, with its keys in files: trying things out must never touch the keys of the real app.
-        var folder = URL.applicationSupportDirectory.appending(path: "Tiptop Debug"), port = LocalService.port, name = name
+        var folder = URL.applicationSupportDirectory.appending(path: "Tiptop Debug"), port = LocalService.port, name = macName
         if let second = SecondCopy.ifAsked { (folder, port, name) = (second.folder, .any, second.name) }
         let keys = KeyFolder(folder)
         let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly)
         let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence)
         #else
-        let folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port
+        let folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port, name = macName
         let keys = KeychainStorage(folder: folder)
         let hostKey = try EnclaveKey("host.key", in: keys, protection: .deviceOnly)
         let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence)
