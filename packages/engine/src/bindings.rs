@@ -308,10 +308,15 @@ impl Tiptop {
                 }
             }),
         })?);
-        news.was_active.store(is_active(&account), Ordering::SeqCst);
-        let mut current = self.link.account();
-        account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
-        *current = Arc::downgrade(&account);
+        {
+            let mut current = self.link.account();
+            account.set_hosting(self.link.is_hosting.load(Ordering::SeqCst));
+            *current = Arc::downgrade(&account);
+        }
+        // Only now, because news before that finds no account and would count as signed out.
+        if is_active(&account) {
+            news.was_active.store(true, Ordering::SeqCst);
+        }
         Ok(account)
     }
 

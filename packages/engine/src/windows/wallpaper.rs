@@ -27,7 +27,7 @@ use windows::{
         },
         UI::Shell::*,
     },
-    core::{HSTRING, PWSTR, w},
+    core::{GUID, HSTRING, PWSTR, w},
 };
 
 use crate::{
@@ -79,6 +79,9 @@ impl Sharing {
                     // While it is locked, the last one stays.
                     if !is_locked() {
                         let now = look();
+                        if now.is_some() && now == shown {
+                            failures = 0; // only those in a row count
+                        }
                         if now.is_none() || now != shown {
                             match now.as_ref().and_then(Look::make) {
                                 Some(file) => {
@@ -317,8 +320,19 @@ impl Look {
     }
 }
 
-/// Red, green and blue of a picture in any format that Windows knows, in the size that `fit` makes of its own.
+/// The formats that Windows keeps its copy in. Others would reach whatever decoders happen to be installed.
+fn format(bytes: &[u8]) -> Option<&'static GUID> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some(&GUID_ContainerFormatJpeg),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some(&GUID_ContainerFormatPng),
+        [b'B', b'M', ..] => Some(&GUID_ContainerFormatBmp),
+        _ => None,
+    }
+}
+
+/// Red, green and blue of a picture, in the size that `fit` makes of its own.
 fn read(bytes: &[u8], fit: impl FnOnce((u32, u32)) -> Option<(u32, u32)>) -> Option<Vec<u8>> {
+    let format = format(bytes)?;
     let read = || -> windows::core::Result<Option<Vec<u8>>> {
         unsafe {
             let factory: IWICImagingFactory =
@@ -326,7 +340,8 @@ fn read(bytes: &[u8], fit: impl FnOnce((u32, u32)) -> Option<(u32, u32)>) -> Opt
             let stream = factory.CreateStream()?;
             stream.InitializeFromMemory(bytes)?;
             let on_demand = WICDecodeMetadataCacheOnDemand;
-            let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), on_demand)?;
+            let decoder = factory.CreateDecoder(format, &GUID_VendorMicrosoftBuiltIn)?;
+            decoder.Initialize(&stream, on_demand)?;
             let frame = decoder.GetFrame(0)?;
             let (mut width, mut height) = (0, 0);
             frame.GetSize(&mut width, &mut height)?;
@@ -390,6 +405,29 @@ mod tests {
         assert!(look.drawn(b"not a picture").is_none());
         let plain = look.make().unwrap();
         assert!(plain != WallpaperFile::new(&made));
+    }
+
+    /// Decoded without a file extension or anything else that could say another format.
+    #[test]
+    fn only_the_formats_that_windows_keeps_are_read() {
+        let _com = Com::start();
+        // One red dot in 24 bits, upside down as usual.
+        let mut bmp = b"BM".to_vec();
+        for number in [58u32, 0, 54, 40, 1, 1, 1 | 24 << 16, 0, 4, 0, 0, 0, 0] {
+            bmp.extend(number.to_le_bytes());
+        }
+        bmp.extend([20, 10, 250, 0]);
+        assert_eq!(read(&bmp, Some), Some(vec![250, 10, 20]));
+        for other in [
+            &b"GIF89a"[..],
+            b"II*\0",
+            b"RIFF\0\0\0\0WEBP",
+            b"\0\0\0\x18ftypheic",
+            b"",
+        ] {
+            assert!(format(other).is_none());
+        }
+        assert!(format(b"\x89PNG\r\n\x1a\n").is_some());
     }
 
     /// Whatever this machine has. It must never fail in another way than saying so.

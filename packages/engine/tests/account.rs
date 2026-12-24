@@ -756,9 +756,12 @@ async fn a_restart_keeps_the_account_and_deleting_forgets_it() {
 }
 
 /// The first news after the app started. A computer that was paired by hand stays on the list, but its wallpaper goes.
+#[cfg(feature = "uniffi")]
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_right_after_a_start_deletes_the_wallpapers() {
-    impl WallpaperEvents for News {
+    use tiptop_engine::bindings::{Tiptop, WallpaperEvents};
+    struct Quiet;
+    impl WallpaperEvents for Quiet {
         fn changed(&self) -> Result<(), PlatformError> {
             Ok(())
         }
@@ -786,7 +789,7 @@ async fn signing_out_right_after_a_start_deletes_the_wallpapers() {
     }
 
     let tiptop = Tiptop::new("Laptop".into(), keys.0, keys.1, storage.clone()).unwrap();
-    let _wallpapers = tiptop.wallpapers(Arc::new(News::default())).unwrap();
+    let _wallpapers = tiptop.wallpapers(Arc::new(Quiet)).unwrap();
     let news = Arc::new(News::default());
     let account = tiptop.account(server.url.clone(), DevicePlatform::Windows, None, news);
     let account = account.unwrap();
