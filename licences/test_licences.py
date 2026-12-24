@@ -120,6 +120,10 @@ class Licences(unittest.TestCase):
         self.assertEqual((name, [kind for kind, _ in found]), ("Microsoft.NETCore.App 1.2", ["MIT", "Notice"]))
         [(_, found, _)] = published("Microsoft.WinUI", in_file, license="You may hand it out", NOTICE="Y")
         self.assertIn(("Microsoft’s terms", "You may hand it out"), found)
+        [(_, found, _)] = published("Microsoft.Usual", in_file, license=MIT.format("M"))
+        self.assertEqual([kind for kind, _ in found], ["MIT"])
+        [(_, found, _)] = published("Microsoft.Own", in_file, license="MICROSOFT SOFTWARE LICENSE TERMS\n" + MIT.format("M"))
+        self.assertEqual([kind for kind, _ in found], ["Microsoft’s terms"])
         self.assertEqual(published("Microsoft.Windows.SDK.BuildTools", in_file, license="No"), [])
         for name, licence in [("Somebody.Else", in_file), ("Microsoft.Old", "<licenseUrl>https://a</licenseUrl>")]:
             with self.assertRaisesRegex(Missing, name):

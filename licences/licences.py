@@ -233,6 +233,7 @@ def nuget(app):
     """What `dotnet publish` put next to the app: Microsoft's packages, and .NET itself."""
     about = json.loads((app / "Tiptop Remote.deps.json").read_text(encoding="utf-8-sig"))["libraries"]
     kept = Path(os.environ.get("NUGET_PACKAGES") or Path.home() / ".nuget/packages")
+    problems = []
     for key, one in sorted(about.items()):
         name, version = key.removeprefix("runtimepack.").split("/")
         # The first is this app. The others only help to build it.
@@ -240,7 +241,8 @@ def nuget(app):
             continue
         folder = kept / name.lower() / version
         if not folder.is_dir():
-            raise Missing(f"{name} {version}: it is in the app, but not in {kept}.")
+            problems.append(f"{name} {version}: it is in the app, but not in {kept}.")
+            continue
         said = xml.parse(next(folder.glob("*.nuspec")))
         field = lambda name: next((element for element in said.iter() if element.tag.endswith("}" + name)), None)
         licence, link = field("license"), field("projectUrl")
@@ -248,36 +250,42 @@ def nuget(app):
         if licence is not None and licence.get("type") == "expression":
             found = texts(name, licence.text, files_in(folder))
         elif licence is not None and name.startswith("Microsoft."):
-            # Not open source. Microsoft allows handing them out with an app, under its own terms.
-            files = {**files_in(folder), licence.text: (folder / licence.text).read_text(encoding="utf-8-sig", errors="replace")}
-            found = [("Microsoft’s terms" if file == licence.text else "Notice", text) for file, text in files.items()]
+            # Its own terms, unless it is one of the usual licences. The page shows both, but whether they fit is for a person to read.
+            terms = (folder / licence.text).read_text(encoding="utf-8-sig", errors="replace")
+            kinds = {kind for kind in FINE if kind in SIGNS and SIGNS[kind] in plain(terms)}
+            # Its own terms can have a usual licence of somebody else inside. And every BSD-3 has the words of BSD-2.
+            usual = [] if "softwarelicenseterms" in plain(terms) else sorted(kinds - ({"BSD-2-Clause"} if "BSD-3-Clause" in kinds else set()))
+            files = {**files_in(folder), licence.text: terms}
+            found = [(" AND ".join(usual) or "Microsoft’s terms" if file == licence.text else "Notice", text) for file, text in files.items()]
         else:
-            raise Missing(f"{name} {version}: its licence isn't in the package. Somebody has to decide whether it fits.")
+            problems.append(f"{name} {version}: its licence isn't in the package. Somebody has to decide whether it fits.")
+            continue
         yield f"{name} {version}", found, link
+    # All of them at once, because each try is a whole run at GitHub.
+    if problems:
+        raise Missing("\n".join(problems))
 
 
 def csharp_generator():
     """Like uniffi_bindgen, for the C# side."""
-    script = (ROOT / "apps/windows/build.ps1").read_text()
+    script = (ROOT / "apps/windows/build.ps1").read_text(encoding="utf-8")
     version = re.search(r"\$generator = '([^']+)'", script)[1]
     yield f"uniffi-bindgen-cs {version}", [("MPL-2.0", STANDARD["MPL-2.0"].read_text(encoding="utf-8"))], f"https://github.com/NordSecurity/uniffi-bindgen-cs/tree/{version}"
 
 
 def swift():
     """The Apple apps use only what belongs to the system. Whoever adds a package has to add it here too."""
-    package = (ROOT / "packages/RemoteKit/Package.swift").read_text()
+    package = (ROOT / "packages/RemoteKit/Package.swift").read_text(encoding="utf-8")
     if ".package(" in package:
         raise Missing("packages/RemoteKit/Package.swift: it uses another package now, and this script doesn't read those yet.")
     for app in ("mac", "ios"):
-        block = re.search(r"^packages:\n((?:  .*\n)+)", (ROOT / f"apps/{app}/project.yml").read_text(), re.M)
+        block = re.search(r"^packages:\n((?:  .*\n)+)", (ROOT / f"apps/{app}/project.yml").read_text(encoding="utf-8"), re.M)
         others = [line.strip() for line in block[1].splitlines() if not line.strip().startswith("RemoteKit:")]
         if others:
             raise Missing(f"apps/{app}/project.yml: {others[0]}: this script doesn't read Swift packages yet.")
 
 
 AUTHOR = re.compile(r"^\W*(Portions )?Copyright\b|\([cC]\)|©|All rights reserved")
-
-
 MARK = re.compile(r"\s*([-*•#>]|\(?[0-9a-zA-Z]{1,3}[.)]|\d+(\.\d+)+\.?)\s")
 
 
@@ -311,6 +319,10 @@ def joined(text):
     return result
 
 
+# These ask for a link, or are read best at their makers'.
+LINKED = {"MPL-2.0": "Used unchanged. The source:", "Microsoft’s terms": "Not open source. More about it:"}
+
+
 def page(packages):
     """`packages`: the name, its texts, and where its source is."""
     parts, sources = {}, {}
@@ -321,17 +333,17 @@ def page(packages):
             names, _ = parts.setdefault(key, ([], text))
             if name not in names:
                 names.append(name)
-            if licence == "MPL-2.0":
+            if licence in LINKED and source not in sources.get(key, []):
                 sources.setdefault(key, []).append(source)
     if not parts:
         return ""
-    lines = ["This app contains open source software by others."]
+    lines = ["This app contains software by others."]
     if any(name.startswith("jpeg-encoder ") for names, _ in parts.values() for name in names):
         lines.append(IJG_LINE)
     for key, (names, text) in parts.items():
         lines.append(f"@@ {', '.join(names)}\n{key[0]}")
         if key in sources:
-            lines.append("Used unchanged. The source:\n" + "\n".join(sources[key]))
+            lines.append(LINKED[key[0]] + "\n" + "\n".join(sources[key]))
         lines.append(joined(text))
         assert "\n@@" not in lines[-1] and not lines[-1].startswith("@@")
     return "\n\n".join(lines) + "\n"
