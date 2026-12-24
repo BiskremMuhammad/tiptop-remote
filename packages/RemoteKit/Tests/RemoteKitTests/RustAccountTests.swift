@@ -86,6 +86,7 @@ struct RustAccountTests {
 
     @Test func swiftJoinsRustAndOpensIt() async throws {
         let pc = try Rust(person: person, name: "Office", "computer"), mac = try AccountServerTests.Machine("Studio")
+        try pc.tell("turnOn")
         try pc.tell("signIn")
         try await until("the PC is on the account") { pc.state.phase == "active" }
         await mac.account.signIn(SignIn.test(name: person))
@@ -98,8 +99,6 @@ struct RustAccountTests {
         try await until("the Mac is on the account") { mac.account.phase == .active }
         #expect(mac.hosts.all.map(\.name) == ["Office"])
 
-        // Only now: a Mac that has just joined doesn't ask who is already on, and would see it up to a minute later.
-        try pc.tell("turnOn")
         try await until("the Mac sees that the PC is on") { mac.account.devices.contains { $0.name == "Office" && $0.isOnline && $0.isHosting } }
         let key = try #require(mac.hosts.all.first).key, stream = try await mac.account.relay(to: Peer.id(of: key))
         let viewer = ViewerAuthenticator(key: mac.viewerKey, deviceKey: mac.deviceKey, name: "Studio", hosts: mac.hosts, pin: try temporaryPINs(), timeout: .seconds(30), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
