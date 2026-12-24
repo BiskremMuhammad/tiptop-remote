@@ -155,7 +155,7 @@ final class LockKeeper {
             policy = .deviceOwnerAuthenticationWithBiometrics
             context.localizedFallbackTitle = "Use PIN"
         }
-        do { return try await context.evaluatePolicy(policy, localizedReason: "unlock Tiptop") ? .yes : .failed }
+        do { return try await context.evaluatePolicy(policy, localizedReason: "Unlock Tiptop") ? .yes : .failed }
         catch let error as LAError {
             return switch error.code {
             case .userCancel: .cancelled

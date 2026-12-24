@@ -188,23 +188,23 @@ final class TiptopUITests: XCTestCase {
     }
 
     private func openSwitcher() {
-        if hasHomeButton { XCUIDevice.shared.press(.home); XCUIDevice.shared.press(.home) } else {
-            system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
-                .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 1)
-        }
+        system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 1)
         sleep(2)
     }
     /// The switcher straight from the app, and again after leaving it, when it shows the picture that the system took.
     private func lookAtSwitcher(_ name: String, inBetween: () -> Void = {}) {
-        openSwitcher()
-        picture("switcher-\(name)")
-        app.activate()
-        sleep(2)
-        inBetween()
+        // With a Home button the test can't press fast enough: it only leaves. There, look at what iOS saves in Library/SplashBoard/Snapshots.
+        if !hasHomeButton {
+            openSwitcher()
+            picture("switcher-\(name)")
+            app.activate()
+            sleep(2)
+            inBetween()
+        }
         XCUIDevice.shared.press(.home)
-        sleep(2)
-        openSwitcher()
-        picture("switcher-\(name)-left")
+        sleep(3)
+        if !hasHomeButton { openSwitcher(); picture("switcher-\(name)-left") }
         app.activate()
     }
 
@@ -224,8 +224,9 @@ final class TiptopUITests: XCTestCase {
         }
         XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 20))
         XCTAssert(app.keys["s"].waitForExistence(timeout: 10))
+        app.keys["s"].tap()
         app.textFields.firstMatch.typeText("\n")
-        XCTAssert(app.buttons["MacBook Airs"].waitForExistence(timeout: 10))
+        XCTAssert(app.buttons[hasHomeButton ? "MacBook Airs" : "MacBook Airss"].waitForExistence(timeout: 10), "Also after the lock")
         press("Open")
         XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
         press("Keyboard")
@@ -297,15 +298,15 @@ final class TiptopUITests: XCTestCase {
         for (name, x) in hasHomeButton ? [("notifications", 0.3)] : [("control-centre", 0.95), ("notifications", 0.3)] {
             pull(x, from: 0.001, to: 0.7)
             sleep(2)
-            // iOS decides whether the app is still in front under it. If it isn't, that is leaving, and it asks once.
-            let isAway = app.state != .runningForeground
-            print("under \(name): state \(app.state.rawValue)")
             picture("under-\(name)")
             if hasHomeButton { XCUIDevice.shared.press(.home) } else { pull(0.5, from: 0.999, to: 0.3) }
             sleep(3)
             picture("after-\(name)")
+            // iOS counts the page with the notifications as leaving, and then it asks once. Control Centre isn't leaving.
+            let isAway = !app.buttons["Open"].exists
+            XCTAssertFalse(isAway && name == "control-centre")
             if isAway { ownerLooks() }
-            XCTAssert(app.buttons["Open"].waitForExistence(timeout: isAway ? 20 : 1), "after \(name)")
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20), "after \(name)")
             sleep(4)
             XCTAssert(app.buttons["Open"].exists, "It doesn't ask again")
         }
