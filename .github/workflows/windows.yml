@@ -70,6 +70,12 @@ jobs:
           retention-days: 7
       - name: The app
         run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - name: Nothing is missing on a new PC, which has no C++ runtime
+        run: |
+          $latin = [Text.Encoding]::Latin1
+          $need = Get-ChildItem dist\app -Recurse -Include *.dll, *.exe | Where-Object { $latin.GetString([IO.File]::ReadAllBytes($_)) -match '(?i)\b(vcruntime|msvcp)140\w*\.dll' }
+          "$([int]((Get-ChildItem dist\app -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          if ($need) { throw "These need the C++ runtime: $($need.Name -join ', ')" }
       - name: Without a security chip it says so, and makes no weaker key
         run: |
           $app = Start-Process "dist\app\Tiptop Remote\Tiptop Remote.exe" -PassThru

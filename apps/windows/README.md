@@ -31,6 +31,8 @@ Turning on "Let my devices open this PC", adding a device and setting the PIN as
 - Windows shows its lock screen, its administrator questions and Ctrl+Alt+Del only to itself. A viewer sees nothing there and can't click it. That needs a Windows service.
 - Windows Hello's window can't be closed by the app. To use the Tiptop PIN, close that window.
 - While the PIN is typed, other programs of the same person could read the keyboard. Windows has nothing like macOS' secure keyboard entry.
+- The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
+- The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
 - Windows Firewall asks once, the first time this PC is made openable.
 - Signing in with Apple or Google isn't there yet, only the test account of a development server.
