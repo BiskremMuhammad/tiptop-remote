@@ -3,8 +3,8 @@ import Security
 
 /// Keeps the blobs of this device's keys. A blob only works in this one chip, but there it works for every program that can read it.
 public protocol KeyStorage {
-    /// The blob kept under `name`. `make` is only called when this device never had one. `works` says whether this chip can use a blob.
-    func blob(_ name: String, works: (Data) throws -> Bool, make: () throws -> Data) throws -> Data
+    /// The blob kept under `name`. `make` is only called when this device never had one. `check` fails when this chip can't use a blob.
+    func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data
 }
 
 /// Files in the app's own folder. Right on an iPhone, where no other app can read them.
@@ -13,7 +13,7 @@ public struct KeyFolder: KeyStorage {
     private let folder: URL
     public init(_ folder: URL) { self.folder = folder }
 
-    public func blob(_ name: String, works: (Data) throws -> Bool, make: () throws -> Data) throws -> Data {
+    public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
         let file = folder.appending(path: name)
         if let kept = try Data(ifExists: file) { return kept }
         let new = try make()
@@ -91,36 +91,48 @@ public struct SystemKeychain: Keychain {
     }
 }
 
+public enum KeyName {
+    public static let host = "host.key", viewer = "viewer.key", storage = "storage.key"
+    public static let all = [host, viewer, storage]
+}
+
 /// Keeps the keys in the keychain. When the keychain fails, so does this: a file is never used in its place.
 public final class KeychainStorage: KeyStorage {
-    /// What the key's file holds instead of the key. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read this as a
-    /// key, while without any file it would quietly make a new one, and the owner's other devices wouldn't know this Mac any more.
-    static let mark = Data("Tiptop Remote keeps this key in the keychain now. Please leave this file here.\n".utf8)
-
     let folder: URL
     let keychain: any Keychain
+    let listsItem: String
     let old: OldFiles
-    /// Why a key is still in a file of an older version. Nil when all is well.
-    public var problem: Error? { old.problem }
 
-    /// `folder` is where the marks are, and where older versions had the keys.
-    public init(folder: URL, keychain: any Keychain = SystemKeychain()) {
-        self.folder = folder; self.keychain = keychain
-        old = OldFiles(folder: folder, keychain: keychain)
+    /// `folder` is where the marks and the lists are, and where older versions had the keys. `wasHosting` is the setting of an older version.
+    public init(folder: URL, keychain: any Keychain = SystemKeychain(), listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false) {
+        self.folder = folder; self.keychain = keychain; self.listsItem = listsItem
+        old = OldFiles(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting)
     }
 
-    public func blob(_ name: String, works: (Data) throws -> Bool, make: () throws -> Data) throws -> Data {
-        let file = folder.appending(path: name), found = try Data(ifExists: file)
+    public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
+        try old.settle()
         if let kept = try keychain.read(name) {
-            old.isKept(kept, name, file: found)
+            try old.isKept(kept, name)
+            leaveMark(name)
             return kept
         }
         // Never make a new key for a Mac that had one. Its owner has to know.
-        if found == Self.mark { throw IdentityError.keysLost }
-        if let found { return try old.move(found, name, works: works) }
-        let new = try keychain.keep(make(), name)
-        try? Self.mark.writePrivately(to: file)
-        return new
+        if Self.isMark(folder.appending(path: name)) { throw IdentityError.keysLost }
+        let key = try old.move(name, check: check) ?? keychain.keep(make(), name)
+        leaveMark(name)
+        return key
+    }
+
+    /// An empty folder where the key's file was. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read a folder, so it
+    /// stops before it hands anything to the chip. Without anything there it would quietly make a new key, and the owner's other devices
+    /// wouldn't know this Mac any more.
+    static func isMark(_ file: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder) && isFolder.boolValue
+    }
+    /// Does nothing when a file is in its place.
+    private func leaveMark(_ name: String) {
+        try? FileManager.default.createDirectory(at: folder.appending(path: name), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 }
 #endif

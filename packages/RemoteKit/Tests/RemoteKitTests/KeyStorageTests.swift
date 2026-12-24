@@ -1,7 +1,6 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import Testing
 @testable import RemoteKit
 
@@ -11,21 +10,29 @@ final class PretendKeychain: Keychain {
     var refusesToRead = false, refusesToAdd = false, refusesToReplace = false, replacesLeft = Int.max, forgets = false, damages = false
     /// Another copy of the app puts this in just before our own add.
     var faster: Data?
+    /// The next adds that still work, and the next changes of any kind.
+    var addsLeft = Int.max, stepsLeft = Int.max
+    private func step() throws { if stepsLeft == 0 { throw IdentityError.keychain(errSecInteractionNotAllowed) }; stepsLeft -= 1 }
+    /// Without the fingerprints.
+    var keys: [String: Data] { items.filter { $0.key != GuardedLists.item } }
 
     func read(_ name: String) throws -> Data? {
         if refusesToRead { throw IdentityError.keychain(errSecInteractionNotAllowed) }
         return damages ? items[name].map { $0 + [0] } : items[name]
     }
     func add(_ name: String, _ data: Data) throws -> Bool {
-        if refusesToAdd { throw IdentityError.keychain(errSecMissingEntitlement) }
-        if let faster { items[name] = faster }
+        if refusesToAdd || addsLeft == 0 { throw IdentityError.keychain(errSecMissingEntitlement) }
+        try step()
+        addsLeft -= 1
+        if let faster, name != GuardedLists.item { items[name] = faster }
         guard items[name] == nil else { return false }
         if !forgets { items[name] = data }
         return true
     }
-    func remove(_ name: String) throws { items[name] = nil }
+    func remove(_ name: String) throws { try step(); items[name] = nil }
     func replace(_ name: String, _ data: Data) throws {
         if refusesToReplace || replacesLeft == 0 || items[name] == nil { throw IdentityError.keychain(errSecItemNotFound) }
+        try step()
         replacesLeft -= 1
         items[name] = data
     }
@@ -37,12 +44,9 @@ final class PretendKeychain: Keychain {
     var file: URL { folder.appending(path: "host.key") }
 
     /// One start of the app. Every start makes a new storage, like the app does.
-    func start(works: Bool = true) throws -> (key: Data, problem: Error?) {
-        let storage = KeychainStorage(folder: folder, keychain: keychain)
-        let key = try storage.blob("host.key", works: { _ in works }) { made.increment(); return Data("new key \(made.value)".utf8) }
-        return (key, storage.problem)
+    func start() throws -> Data {
+        try KeychainStorage(folder: folder, keychain: keychain).blob("host.key", check: { _ in }) { made.increment(); return Data("new key \(made.value)".utf8) }
     }
-    func onDisk() throws -> Data { try Data(contentsOf: file) }
     func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }
 
     // MARK: A new Mac
@@ -50,9 +54,9 @@ final class PretendKeychain: Keychain {
     @Test func aNewMacMakesOneKeyAndNeverWritesItToAFile() throws {
         defer { cleanUp() }
         let first = try start()
-        #expect(keychain.items == ["host.key": first.key] && first.problem == nil)
-        #expect(try onDisk() == KeychainStorage.mark)
-        for _ in 1...3 { #expect(try start().key == first.key) }
+        #expect(keychain.keys == ["host.key": first])
+        #expect(KeychainStorage.isMark(file))
+        for _ in 1...3 { #expect(try start() == first) }
         #expect(made.value == 1)
     }
 
@@ -75,8 +79,8 @@ final class PretendKeychain: Keychain {
     @Test func twoCopiesStartedAtOnceUseTheSameKey() throws {
         defer { cleanUp() }
         keychain.faster = Data("the other copy's".utf8)
-        #expect(try start().key == keychain.faster)
-        #expect(try start().key == keychain.faster)
+        #expect(try start() == keychain.faster)
+        #expect(try start() == keychain.faster)
     }
 
     // MARK: Never a new identity by accident
@@ -89,7 +93,7 @@ final class PretendKeychain: Keychain {
         #expect(throws: IdentityError.keysLost) { try start() }
         keychain.refusesToRead = true
         #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try start() }
-        #expect(made.value == 1 && keychain.items.isEmpty)
+        #expect(made.value == 1 && keychain.keys.isEmpty)
     }
 
     @Test func aFileThatCannotBeReadIsNoReasonForANewKey() throws {
@@ -97,16 +101,17 @@ final class PretendKeychain: Keychain {
         try old.writePrivately(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
         #expect(throws: CocoaError.self) { try start() }
-        #expect(throws: CocoaError.self) { try KeyFolder(folder).blob("host.key", works: { _ in true }) { made.increment(); return Data() } }
+        #expect(throws: CocoaError.self) { try KeyFolder(folder).blob("host.key", check: { _ in }) { made.increment(); return Data() } }
         #expect(made.value == 0 && keychain.items.isEmpty)
     }
 
     @Test func aKeyPutInTheFileLaterIsIgnored() throws {
         defer { cleanUp() }
-        let mine = try start().key, planted = Data("planted".utf8)
+        let mine = try start(), planted = Data("planted".utf8)
+        try FileManager.default.removeItem(at: file)
         try planted.writePrivately(to: file)
-        #expect(try start().key == mine)
-        #expect(try onDisk() == planted && keychain.items["host.key"] == mine)
+        #expect(try start() == mine)
+        #expect(try Data(contentsOf: file) == planted && keychain.items["host.key"] == mine)
     }
 
     /// A program without the app's signature hears "not allowed", never "nothing there".
@@ -122,11 +127,11 @@ final class PretendKeychain: Keychain {
     /// One start of the app, up to who is on the list.
     func start() throws -> [String] {
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        for name in names { _ = try keys.blob(name, works: { _ in true }) { Data("new".utf8) } }
+        for name in names { _ = try keys.blob(name, check: { _ in }) { Data("new".utf8) } }
         return try PeerStore(ListName.devices, in: keys.lists()).all.map(\.name)
     }
     func plant(_ keys: [String]) throws {
-        for name in keys { try Data("planted".utf8).writePrivately(to: file(name)) }
+        for name in keys { try FileManager.default.removeItem(at: file(name)); try Data("planted".utf8).writePrivately(to: file(name)) }
         try JSONEncoder().encode([Peer(key: evil.publicKey, name: "Evil")]).writePrivately(to: file(ListName.devices))
     }
 
@@ -146,13 +151,13 @@ final class PretendKeychain: Keychain {
 
     func files() throws -> [String: Data] {
         guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
-        return try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path).map { ($0, try Data(contentsOf: file($0))) })
+        return try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path).map { ($0, KeychainStorage.isMark(file($0)) ? Data("a folder".utf8) : try Data(contentsOf: file($0))) })
     }
     /// A Mac in use with one device, whose keychain stops answering.
     func inUseThenFailing() throws {
         _ = try start()
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        for name in names { _ = try keys.blob(name, works: { _ in true }) { Data() } }
+        for name in names { _ = try keys.blob(name, check: { _ in }) { Data() } }
         _ = try PeerStore(ListName.devices, in: keys.lists()).trust(key: SoftwareKey().publicKey, name: "Phone")
         keychain.refusesToRead = true
     }

@@ -31,16 +31,16 @@ final class AppModel {
         try folder.setResourceValues(values)
 
         // No other app can read this folder. In the keychain the keys would even outlive the app when it is deleted.
-        let keys = KeyFolder(folder)
+        let keys = KeyFolder(folder), chip = try SecureEnclaveChip()
         #if DEBUG
-        let deviceKey: any SigningKey = try SoftCopy.key("device.key") ?? EnclaveKey("device.key", in: keys, protection: .deviceOnly)
-        let viewerKey: any SigningKey = try SoftCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence)
+        let deviceKey: any SigningKey = try SoftCopy.key("device.key") ?? EnclaveKey("device.key", in: keys, protection: .deviceOnly, chip: chip)
+        let viewerKey: any SigningKey = try SoftCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #else
-        let deviceKey = try EnclaveKey("device.key", in: keys, protection: .deviceOnly)
-        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence)
+        let deviceKey = try EnclaveKey("device.key", in: keys, protection: .deviceOnly, chip: chip)
+        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #endif
         let name = UIDevice.current.name
-        pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: EnclaveSealer.key("storage.key", in: keys))
+        pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: EnclaveSealer.key("storage.key", in: keys, chip: chip))
         viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: try PeerStore(file: folder.appending(path: "hosts.json")),
                                pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey))
         account = try AccountSetup.server.flatMap {

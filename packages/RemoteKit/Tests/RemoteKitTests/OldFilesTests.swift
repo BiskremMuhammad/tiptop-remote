@@ -1,195 +1,309 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import Testing
 @testable import RemoteKit
 
-/// Goes together with OldFiles.swift, before the first public release.
-@Suite struct OldFilesTests {
-    let folder = keyFolder(), keychain = PretendKeychain(), made = Counter()
-    let old = Data("the key of an older version".utf8)
-    var file: URL { folder.appending(path: "host.key") }
-
-    /// One start of the app. Every start makes a new storage, like the app does.
-    func start(works: Bool = true) throws -> (key: Data, problem: Error?) {
-        let storage = KeychainStorage(folder: folder, keychain: keychain)
-        let key = try storage.blob("host.key", works: { _ in works }) { made.increment(); return Data("new key \(made.value)".utf8) }
-        return (key, storage.problem)
-    }
-    func onDisk() throws -> Data { try Data(contentsOf: file) }
-    func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }
-
-    // MARK: A Mac that had its keys in files
-
-    @Test func anOldKeyMovesAndStaysTheSame() throws {
-        defer { cleanUp() }
-        try old.writePrivately(to: file)
-        for _ in 1...3 {
-            let now = try start()
-            #expect(now.key == old && now.problem == nil)
-            #expect(keychain.items == ["host.key": old])
-            #expect(try onDisk() == KeychainStorage.mark)
+/// How the versions before the keychain read their keys, line by line.
+enum OldTiptop {
+    static func signingKey(file: URL, _ protection: EnclaveKey.Protection, _ chip: any Chip) throws -> Data {
+        let blob: Data
+        if FileManager.default.fileExists(atPath: file.path) {
+            blob = try Data(contentsOf: file)
+        } else {
+            blob = try chip.newSigningKey(protection)
+            try blob.writePrivately(to: file)
         }
-        #expect(made.value == 0)
+        return try chip.publicKey(of: blob)
     }
-
-    /// Cut off after each step: nothing done yet, the keychain has it, the file is cleared.
-    @Test(arguments: 0...2) func aMoveThatWasCutOffGoesOn(after steps: Int) throws {
-        defer { cleanUp() }
-        try (steps < 2 ? old : KeychainStorage.mark).writePrivately(to: file)
-        if steps > 0 { keychain.items["host.key"] = old }
-        #expect(try start().key == old)
-        #expect(try onDisk() == KeychainStorage.mark && keychain.items["host.key"] == old && made.value == 0)
-    }
-
-    @Test(arguments: ["read", "add", "forgets", "damages"]) func whenTheKeychainRefusesNothingChangesUntilItWorks(why: String) throws {
-        defer { cleanUp() }
-        try old.writePrivately(to: file)
-        keychain.refusesToRead = why == "read"; keychain.refusesToAdd = why == "add"; keychain.forgets = why == "forgets"; keychain.damages = why == "damages"
-        for _ in 1...3 {
-            #expect(throws: IdentityError.self) { try start() }
-            #expect(try onDisk() == old && made.value == 0 && keychain.items.isEmpty)
-        }
-        (keychain.refusesToRead, keychain.refusesToAdd, keychain.forgets, keychain.damages) = (false, false, false, false)
-        let later = try start()
-        #expect(later.key == old && later.problem == nil)
-        #expect(try onDisk() == KeychainStorage.mark)
-    }
-
-    @Test func aFileThatCannotBeClearedIsReportedAndClearedLater() throws {
-        defer { cleanUp() }
-        try old.writePrivately(to: file)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
-        for _ in 1...2 {
-            let now = try start()
-            #expect(now.key == old && now.problem != nil && keychain.items["host.key"] == old)
-        }
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        #expect(try start().problem == nil)
-        #expect(try onDisk() == KeychainStorage.mark)
-    }
-
-    @Test func aKeyThisChipCannotUseIsNotMoved() throws {
-        defer { cleanUp() }
-        try old.writePrivately(to: file)
-        let now = try start(works: false)
-        #expect(now.key == old && now.problem != nil)
-        #expect(try onDisk() == old && keychain.items.isEmpty && made.value == 0)
-    }
-
-    // MARK: With the real chip
-
-    /// A Mac as an older version left it: keys in files, a PIN with a wrong try, a trusted device. Then the update, twice.
-    @Test(.enabled(if: SecureEnclave.isAvailable)) func theUpdateKeepsTheIdentityTheDevicesAndThePIN() async throws {
-        defer { cleanUp() }
-        func pins(_ keys: any KeyStorage) throws -> PINStore { try PINStore(file: folder.appending(path: "pin"), sealingKey: EnclaveSealer.key("storage.key", in: keys)) }
-        func trusted() throws -> PeerStore { try PeerStore(file: folder.appending(path: "devices.json")) }
-        let before = KeyFolder(folder), message = Data("open".utf8), names = ["host.key", "viewer.key", "storage.key"]
-        let host = try EnclaveKey("host.key", in: before, protection: .deviceOnly), viewer = try EnclaveKey("viewer.key", in: before, protection: .userPresence)
-        let pin = try pins(before), phone = SoftwareKey()
-        try pin.adopt(PINRecord(pin: "246810", rounds: 1000))
-        #expect(try pin.check(Data(count: 32), for: message) == .wrong(left: 4))
-        _ = try trusted().trust(key: phone.publicKey, name: "Phone")
-        let blobs = try names.map { try Data(contentsOf: folder.appending(path: $0)) }
-
-        for _ in 1...2 {
-            let now = KeychainStorage(folder: folder, keychain: keychain)
-            let newHost = try EnclaveKey("host.key", in: now, protection: .deviceOnly), newViewer = try EnclaveKey("viewer.key", in: now, protection: .userPresence)
-            let newPIN = try pins(now)
-            #expect(newHost.publicKey == host.publicKey && newViewer.publicKey == viewer.publicKey && now.problem == nil)
-            #expect(isValid(try await newHost.sign(message, reason: ""), of: message, by: host.publicKey))
-            #expect(try newPIN.record == pin.record && trusted().all.map(\.name) == ["Phone"])
-            // The chip still wants a person for this one.
-            let nobody = LAContext()
-            nobody.interactionNotAllowed = true
-            #expect(throws: (any Error).self) { try newViewer.sign(message, context: nobody) }
-        }
-        #expect(names.map { keychain.items[$0] } == blobs)
-        #expect(try names.allSatisfy { try Data(contentsOf: folder.appending(path: $0)) == KeychainStorage.mark })
-        // The wrong try still counts, and the PIN is still the PIN.
-        #expect(try pins(KeychainStorage(folder: folder, keychain: keychain)).check(Data(count: 32), for: message) == .wrong(left: 3))
-        #expect(try pins(KeychainStorage(folder: folder, keychain: keychain)).check(pin.record!.proof("246810", for: message), for: message) == .right)
-
-        // An older Tiptop started by mistake stops. It must not make a new key, or change anything.
-        #expect(throws: (any Error).self) { try EnclaveKey("host.key", in: before, protection: .deviceOnly) }
-        #expect(throws: (any Error).self) { try EnclaveKey("viewer.key", in: before, protection: .userPresence) }
-        #expect(throws: (any Error).self) { try EnclaveSealer.key("storage.key", in: before) }
-        #expect(try EnclaveKey("host.key", in: KeychainStorage(folder: folder, keychain: keychain), protection: .deviceOnly).publicKey == host.publicKey)
-    }
-
-    /// As if the files came from another Mac: the chip takes the blob but can't use it.
-    @Test(.enabled(if: SecureEnclave.isAvailable), arguments: [EnclaveKey.Protection.deviceOnly, .userPresence]) func aBlobOfAnotherChipStaysOutOfTheKeychain(_ protection: EnclaveKey.Protection) throws {
-        defer { cleanUp() }
-        _ = try EnclaveKey("host.key", in: KeyFolder(folder), protection: protection)
-        var blob = try onDisk()
-        blob[blob.count - 40] ^= 1
+    static func sealingKey(file: URL, _ chip: any Chip) throws -> SymmetricKey {
+        if FileManager.default.fileExists(atPath: file.path) { return try chip.secret(of: Data(contentsOf: file)) }
+        let blob = try chip.newSealingKey()
         try blob.writePrivately(to: file)
-        _ = try? EnclaveKey("host.key", in: KeychainStorage(folder: folder, keychain: keychain), protection: protection)
-        #expect(try keychain.items.isEmpty && onDisk() == blob)
+        return try chip.secret(of: blob)
     }
-
-    /// Other software could have put its own key there before the first start, one that signs without asking anybody.
-    @Test(.enabled(if: SecureEnclave.isAvailable)) func aViewerKeyThatAsksNobodyIsRefused() throws {
-        defer { cleanUp() }
-        let planted = try EnclaveKey("host.key", in: KeyFolder(folder), protection: .deviceOnly)
-        #expect(planted.publicKey.count == 65)
-        #expect(throws: IdentityError.unguarded) { try EnclaveKey("host.key", in: KeychainStorage(folder: folder, keychain: keychain), protection: .userPresence) }
-        #expect(keychain.items.isEmpty)
-    }
-
 }
 
-@Suite struct OldListsTests {
-    let folder = keyFolder(), keychain = PretendKeychain(), names = ["host.key", "viewer.key", "storage.key"], phone = SoftwareKey(), evil = SoftwareKey(), secret = SymmetricKey(size: .bits256)
+/// Goes together with OldFiles.swift, before the first public release. Only ever uses the pretend chip.
+@Suite struct OldFilesTests {
+    let folder = keyFolder(), keychain = PretendKeychain(), chip = PretendChip(), phone = SoftwareKey(), evil = SoftwareKey()
     func file(_ name: String) -> URL { folder.appending(path: name) }
-    /// One start of the app, up to who is on the list.
-    func start() throws -> [String] {
-        let keys = KeychainStorage(folder: folder, keychain: keychain)
-        for name in names { _ = try keys.blob(name, works: { _ in true }) { Data("new".utf8) } }
-        return try PeerStore(ListName.devices, in: keys.lists()).all.map(\.name)
-    }
-    @Test(arguments: ["read", "add"]) func beforeTheKeychainWasUsedTheAppWaitsAndChangesNothing(_ why: String) throws {
-        defer { try? FileManager.default.removeItem(at: folder) }
-        for name in names { try Data("old \(name)".utf8).writePrivately(to: file(name)) }
-        try JSONEncoder().encode([Peer(key: evil.publicKey, name: "Phone")]).writePrivately(to: file(ListName.devices))
-        (keychain.refusesToRead, keychain.refusesToAdd) = (why == "read", why == "add")
-        for _ in 1...2 { #expect(throws: IdentityError.self) { try start() } }
-        #expect(try names.allSatisfy { try Data(contentsOf: file($0)) == Data("old \($0)".utf8) } && keychain.items.isEmpty)
-        (keychain.refusesToRead, keychain.refusesToAdd) = (false, false)
-        #expect(try start() == ["Phone"])
-        #expect(names.allSatisfy { keychain.items[$0] == Data("old \($0)".utf8) })
-    }
+    func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }
 
-    func cleanUp() { try? FileManager.default.removeItem(at: folder) }
-    func lists() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: keychain, names: ListName.all) { try Data(ifExists: file($0)) } }
-    func names(_ lists: any Lists, _ name: String = ListName.devices) throws -> [String] { try PeerStore(name, in: lists).all.map(\.name) }
-    func bytes(_ peers: [(SoftwareKey, String)]) throws -> Data { try JSONEncoder().encode(peers.map { Peer(key: $0.0.publicKey, name: $0.1) }) }
-    func copy() throws -> [String: Data] {
-        try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path).map { ($0, try Data(contentsOf: file($0))) })
+    struct Started { var host: Data, viewer: Data, pin: PINRecord?, devices: [String], isHosting: Bool }
+    /// One start of the app, in its order.
+    func start(newKeys: Bool = false, onceMore: Bool = false, wasHosting: Bool = false) throws -> Started {
+        let keys = KeychainStorage(folder: folder, keychain: keychain, wasHosting: wasHosting)
+        if newKeys { try keys.forgetOldFiles() }
+        if onceMore { try keys.tryOldKeyOnceMore() }
+        let host = try EnclaveKey(KeyName.host, in: keys, protection: .deviceOnly, chip: chip), viewer = try EnclaveKey(KeyName.viewer, in: keys, protection: .userPresence, chip: chip)
+        let secret = try EnclaveSealer.key(KeyName.storage, in: keys, chip: chip), lists = try keys.lists()
+        guard lists.refused.isEmpty else { throw ListError.refused }
+        return Started(host: host.publicKey, viewer: viewer.publicKey, pin: try PINStore(ListName.pin, in: lists, sealingKey: secret).record,
+                       devices: try PeerStore(ListName.devices, in: lists).all.map(\.name), isHosting: HostingSwitch(in: lists).isOn)
     }
-
-    @Test func theUpdateKeepsEverythingAndBelievesFilesOnlyOnce() throws {
-        defer { cleanUp() }
-        let plain = PlainLists(folder), pin = try PINStore(ListName.pin, in: plain, sealingKey: secret)
-        _ = try PeerStore(ListName.devices, in: plain).trust(key: phone.publicKey, name: "Phone")
+    /// A Mac as an older version left it.
+    @discardableResult func oldMac() throws -> Started {
+        let host = try OldTiptop.signingKey(file: file(KeyName.host), .deviceOnly, chip), viewer = try OldTiptop.signingKey(file: file(KeyName.viewer), .userPresence, chip)
+        let pin = try PINStore(file: file(ListName.pin), sealingKey: OldTiptop.sealingKey(file: file(KeyName.storage), chip))
         try pin.adopt(PINRecord(pin: "246810", rounds: 1000))
         #expect(try pin.check(Data(count: 32), for: Data()) == .wrong(left: 4))
-        let before = try copy()
-        // Cut off before the keychain has them: nothing has changed, and the next start does it.
-        keychain.refusesToAdd = true
-        #expect(throws: IdentityError.self) { try lists() }
-        keychain.refusesToAdd = false
-        for _ in 1...2 {
-            let lists = try lists()
-            #expect(try names(lists) == ["Phone"] && lists.refused.isEmpty)
-            #expect(try PINStore(ListName.pin, in: lists, sealingKey: secret).record == pin.record)
+        _ = try PeerStore(file: file(ListName.devices)).trust(key: phone.publicKey, name: "Phone")
+        return Started(host: host, viewer: viewer, pin: pin.record, devices: ["Phone"], isHosting: false)
+    }
+    func replace(_ name: String, _ data: Data) throws { try? FileManager.default.removeItem(at: file(name)); try data.writePrivately(to: file(name)) }
+    func isSame(_ a: Started, _ b: Started) -> Bool { a.host == b.host && a.viewer == b.viewer && a.pin == b.pin && a.devices == b.devices }
+    func copy() throws -> URL { let to = keyFolder(); try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true); try FileManager.default.copyItem(at: folder, to: to); return to }
+
+    // MARK: The update
+
+    @Test(arguments: [true, false]) func theUpdateKeepsEverything(wasHosting: Bool) throws {
+        defer { cleanUp() }
+        let before = try oldMac(), blobs = try KeyName.all.map { try Data(contentsOf: file($0)) }
+        // The setting counts once. Later it is only a leftover that any program can change.
+        for setting in [wasHosting, !wasHosting, !wasHosting] {
+            let now = try start(wasHosting: setting)
+            #expect(isSame(now, before) && now.isHosting == wasHosting)
         }
-        #expect(try copy() == before)
-        // Lists that didn't exist then don't get believed when they turn up later.
-        try bytes([(evil, "Evil")]).write(to: file(ListName.hosts))
-        #expect(try names(lists(), ListName.hosts).isEmpty)
-        #expect(try PINStore(ListName.pin, in: lists(), sealingKey: secret).check(Data(count: 32), for: Data()) == .wrong(left: 3))
+        #expect(KeyName.all.map { keychain.items[$0] } == blobs && KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) })
+        #expect(!FileManager.default.fileExists(atPath: file(OldFiles.note).path))
+        let keys = KeychainStorage(folder: folder, keychain: keychain)
+        #expect(try PINStore(ListName.pin, in: keys.lists(), sealingKey: EnclaveSealer.key(KeyName.storage, in: keys, chip: chip)).check(Data(count: 32), for: Data()) == .wrong(left: 3))
+    }
+
+    /// The keychain says no at every step of the first starts. Each time, the next start goes on.
+    @Test(arguments: ["read", "add", "forgets", "damages"]) func whenTheKeychainRefusesTheFilesStay(why: String) throws {
+        defer { cleanUp() }
+        let before = try oldMac(), blobs = try KeyName.all.map { try Data(contentsOf: file($0)) }
+        keychain.refusesToRead = why == "read"; keychain.refusesToAdd = why == "add"; keychain.forgets = why == "forgets"; keychain.damages = why == "damages"
+        for _ in 1...3 { #expect(throws: IdentityError.self) { try start() } }
+        #expect(try KeyName.all.map { try Data(contentsOf: file($0)) } == blobs && keychain.items.isEmpty)
+        (keychain.refusesToRead, keychain.refusesToAdd, keychain.forgets, keychain.damages) = (false, false, false, false)
+        #expect(isSame(try start(), before))
+    }
+
+    @Test(arguments: 0...3) func aMoveThatWasCutOffGoesOn(after adds: Int) throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        keychain.addsLeft = adds
+        #expect(throws: IdentityError.self) { try start() }
+        keychain.addsLeft = .max
+        #expect(isSame(try start(), before))
+    }
+
+    /// The keychain has the key, and the start was cut off before the file went.
+    @Test func aFileThatIsStillThereGoesLater() throws {
+        defer { cleanUp() }
+        let before = try oldMac(), blob = try Data(contentsOf: file(KeyName.host))
+        _ = try start()
+        try replace(KeyName.host, blob)
+        #expect(isSame(try start(), before) && KeychainStorage.isMark(file(KeyName.host)))
+    }
+
+    @Test func aFolderThatCannotBeChangedStopsTheAppUntilItCan() throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        #expect(throws: (any Error).self) { try start() }
+        #expect(KeyName.all.allSatisfy { keychain.items[$0] == nil })
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        #expect(isSame(try start(), before))
+    }
+
+    @Test func anOlderTiptopStopsBeforeTheChipAndMakesNoKey() throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        _ = try start()
+        let given = chip.given.count, kept = keychain.items
+        #expect(throws: (any Error).self) { try OldTiptop.signingKey(file: file(KeyName.host), .deviceOnly, chip) }
+        #expect(throws: (any Error).self) { try OldTiptop.signingKey(file: file(KeyName.viewer), .userPresence, chip) }
+        #expect(throws: (any Error).self) { try OldTiptop.sealingKey(file: file(KeyName.storage), chip) }
+        #expect(chip.given.count == given && keychain.items == kept && KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) })
+        #expect(isSame(try start(), before))
+    }
+
+    // MARK: A key that can't be used, and then another one in its file
+
+    @Test(arguments: KeyName.all) func aKeyThatNeverWorksStopsTheAppAndNoOtherTakesItsPlace(_ name: String) throws {
+        defer { cleanUp() }
+        try oldMac()
+        // From another Mac.
+        try replace(name, name == KeyName.storage ? PretendChip().newSealingKey() : PretendChip().newSigningKey(.deviceOnly))
+        #expect(throws: OldFileError.unusable) { try start() }
+        #expect(keychain.items[name] == nil)
+        // Not even handed to the chip again.
+        chip.whenGiven = { #expect(self.chip.given.last != (try? Data(contentsOf: self.file(name)))) }
+        #expect(throws: OldFileError.unusable) { try start() }
+        chip.whenGiven = {}
+        // Now one that works, from another program.
+        let theirs = try name == KeyName.storage ? chip.newSealingKey() : chip.newSigningKey(name == KeyName.viewer ? .userPresence : .deviceOnly)
+        try replace(name, theirs)
+        for more in [false, true, false] { #expect(throws: OldFileError.unusable) { try start(onceMore: more) } }
+        #expect(!chip.given.contains(theirs) && keychain.items[name] == nil)
+    }
+
+    /// The chip only says no once. The owner's key goes on, another one doesn't.
+    @Test(arguments: [true, false], [PretendChip.locked, NSError(domain: "somewhere", code: 7)]) func aKeyThatDoesNotWorkOnce(isSwapped: Bool, _ answer: NSError) throws {
+        defer { cleanUp() }
+        let before = try oldMac(), theirs = try chip.newSigningKey(.deviceOnly)
+        chip.answers = answer
+        #expect(throws: (any Error).self) { try start() }
+        chip.answers = nil
+        guard isSwapped else { return #expect(isSame(try start(), before)) }
+        try replace(KeyName.host, theirs)
+        #expect(throws: OldFileError.unusable) { try start() }
+        #expect(!chip.given.contains(theirs) && keychain.items[KeyName.host] == nil)
+    }
+
+    @Test func aListSwappedWhileTheMoveIsUnfinishedIsRefused() throws {
+        defer { cleanUp() }
+        try oldMac()
+        chip.answers = PretendChip.locked
+        #expect(throws: IdentityError.self) { try start() }
+        chip.answers = nil
+        try JSONEncoder().encode([Peer(key: evil.publicKey, name: "Evil")]).writePrivately(to: file(ListName.devices))
+        #expect(throws: ListError.refused) { try start() }
+    }
+
+    /// On a locked Mac the timer tries again, and the update finishes once it is unlocked.
+    @Test @MainActor func onALockedMacTheUpdateWaitsForTheUnlock() async throws {
+        defer { cleanUp() }
+        let before = try oldMac(), clock = PretendClock()
+        chip.isLocked = true
+        let starting = Starting(sleep: clock.sleep) { try start() }
+        for _ in 1...3 { await clock.isWaiting(); await clock.ring() }
+        #expect(throws: IdentityError.keychain(errSecInteractionNotAllowed)) { try starting.result.get() }
+        chip.isLocked = false
+        starting.keychainMayWork()
+        #expect(isSame(try starting.result.get(), before))
+    }
+
+    @Test @MainActor func aKeyThatNeverWorksIsNotTriedByTheTimer() async throws {
+        defer { cleanUp() }
+        try oldMac()
+        chip.answers = PretendChip.damaged
+        let clock = PretendClock(), starting = Starting(sleep: clock.sleep) { try start() }
+        for _ in 1...20 { await Task.yield() }
+        #expect(clock.waits.isEmpty)
+        #expect(throws: OldFileError.unusable) { try starting.result.get() }
+    }
+
+    @Test func aViewerKeyThatAsksNobodyIsRefused() throws {
+        defer { cleanUp() }
+        try oldMac()
+        try replace(KeyName.viewer, chip.newSigningKey(.deviceOnly))
+        #expect(throws: OldFileError.unusable) { try start() }
+        #expect(keychain.items[KeyName.viewer] == nil)
+    }
+
+    // MARK: What gets to the chip
+
+    @Test func whatIsClearlyNoKeyNeverGetsToTheChip() throws {
+        defer { cleanUp() }
+        for bad in [Data(), Data(count: 324), Data(String(repeating: "Keep this file. ", count: 21).utf8), try chip.newSigningKey(.deviceOnly).prefix(150), Data((0..<5000).map { UInt8($0 % 256) })] {
+            cleanUp(); keychain.items = [:]
+            try oldMac()
+            try replace(KeyName.host, bad)
+            let given = chip.given.count
+            #expect(throws: OldFileError.unusable) { try start() }
+            #expect(chip.given.count == given)
+        }
+        // Right size, wrong bytes: that can't be told, so the chip does get it.
+        var changed = try chip.newSigningKey(.deviceOnly); changed[100] ^= 1
+        #expect(OldFiles.looksLikeAKey(changed))
+    }
+
+    /// The Mac goes down while the chip has the key. The files are then as they were at that moment.
+    @Test(arguments: ["blocked", "once more", "set up again", "another key", "note deleted"]) func theMacGoesDownWithTheKeyInTheChip(_ then: String) throws {
+        defer { cleanUp() }
+        let before = try oldMac(), blob = try Data(contentsOf: file(KeyName.host))
+        var atThatMoment: (files: URL, items: [String: Data])?
+        chip.whenGiven = { if atThatMoment == nil { atThatMoment = (try? self.copy()).map { ($0, self.keychain.items) } } }
+        _ = try start()
+        chip.whenGiven = {}
+        let down = try #require(atThatMoment)
+        cleanUp()
+        try FileManager.default.moveItem(at: down.files, to: folder)
+        keychain.items = down.items
+        let given = chip.given.count
+        for _ in 1...3 { #expect(throws: OldFileError.cutOff) { try start() } }
+        #expect(chip.given.count == given && keychain.items[KeyName.host] == nil)
+        #expect(try Data(contentsOf: file(KeyName.host)) == blob)
+        switch then {
+        case "once more": #expect(isSame(try start(onceMore: true), before))
+        case "set up again":
+            let new = try start(newKeys: true)
+            #expect(new.host != before.host && new.viewer != before.viewer && new.pin == nil && new.devices.isEmpty)
+        case "another key":
+            let theirs = try chip.newSigningKey(.deviceOnly)
+            try replace(KeyName.host, theirs)
+            #expect(throws: OldFileError.unusable) { try start() }
+            #expect(!chip.given.contains(theirs))
+        case "note deleted":
+            // A known limit: other software can delete the note, and then the chip gets the key again.
+            try FileManager.default.removeItem(at: file(OldFiles.note))
+            #expect(isSame(try start(), before))
+        default: break
+        }
+    }
+
+    // MARK: Setting up again
+
+    /// Cut off after each step, the next start believes nothing old.
+    @Test func settingUpAgainMakesANewMacWhereverItIsCutOff() throws {
+        defer { cleanUp() }
+        for steps in 0...12 {
+            cleanUp(); keychain.items = [:]
+            let before = try oldMac(), foreign = try PretendChip().newSigningKey(.userPresence)
+            try replace(KeyName.viewer, foreign)
+            #expect(throws: OldFileError.unusable) { try start(wasHosting: true) }
+            keychain.stepsLeft = steps
+            let direct = try? start(newKeys: true, wasHosting: true)
+            keychain.stepsLeft = .max
+            guard let now = direct ?? (try? start(wasHosting: true)) else {
+                // Nothing had happened yet.
+                #expect(throws: OldFileError.unusable) { try start() }
+                continue
+            }
+            #expect(now.viewer != before.viewer && now.pin == nil && now.devices.isEmpty && !now.isHosting, "after \(steps) steps")
+            #expect(keychain.items[KeyName.viewer] != foreign)
+            if direct != nil { #expect(now.host != before.host) }
+            #expect(try isSame(start(), now))
+        }
+    }
+
+    /// The marks are folders. Setting up the lists again leaves them and the keys alone, and so does asking to forget old files on a Mac in use.
+    @Test func aMacInUseKeepsItsKeys() throws {
+        defer { cleanUp() }
+        let before = try oldMac()
+        _ = try start()
+        #expect(isSame(try start(newKeys: true), before))
+        try Data("changed".utf8).write(to: file(ListName.devices))
+        #expect(throws: ListError.refused) { try start() }
+        try KeychainStorage(folder: folder, keychain: keychain).lists().startOver()
+        let now = try start()
+        #expect(now.host == before.host && now.pin == before.pin && now.devices.isEmpty)
+        // The owner moves the whole folder to the Trash: the keys are still this Mac's.
+        try FileManager.default.removeItem(at: folder)
+        #expect(throws: ListError.refused) { try start() }
+        #expect(KeyName.all.allSatisfy { KeychainStorage.isMark(file($0)) })
+    }
+
+    // MARK: A new Mac
+
+    /// Cut off at any step of its first start, a new Mac believes nothing that turns up in between.
+    @Test(arguments: 0...4) func aNewMacBelievesNothingThatComesLater(after adds: Int) throws {
+        defer { cleanUp() }
+        keychain.addsLeft = adds
+        let direct = try? start()
+        keychain.addsLeft = .max
+        #expect((direct != nil) == (adds == 4))
+        // Before the first step nothing is decided yet. That is the known limit, so there only the list is planted.
+        try JSONEncoder().encode([Peer(key: evil.publicKey, name: "Evil")]).writePrivately(to: file(ListName.devices))
+        let theirs = try chip.newSigningKey(.deviceOnly)
+        if adds > 0 { try replace(KeyName.host, theirs) }
+        let now = try start(wasHosting: true)
+        #expect(now.devices.isEmpty && !now.isHosting && !chip.given.contains(theirs))
     }
 }
 #endif

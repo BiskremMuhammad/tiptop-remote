@@ -50,10 +50,6 @@ struct SettingsView: View {
 private extension SettingsView {
     var security: some View {
         Panel {
-            if model.hasExposedKeys {
-                Row("Tiptop isn’t fully protected on this Mac", "Another app here could pretend to be Tiptop. Install the newest Tiptop Remote, then open it again.") {}
-                Line()
-            }
             PINRow(pin: model.pin)
             if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
             Line()

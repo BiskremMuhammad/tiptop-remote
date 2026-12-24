@@ -37,8 +37,8 @@ public struct PlainLists: Lists {
 /// A new version goes into a second file, and counts from the moment its fingerprint replaces the old one. Cut off before that, the old
 /// file still fits; after that, the new one does. Never both, or an old list could be put back in between.
 public final class GuardedLists: Lists, @unchecked Sendable {
-    static let item = "lists"
-    private let item: String
+    public static let item = "lists"
+    private let item: String, names: [String]
     /// What is written down for a list that doesn't exist.
     private static let none = Data()
 
@@ -49,17 +49,18 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     private let log = Logger(subsystem: "com.biskremer.tiptop", category: "lists")
 
     /// `old` gives the files of an older version. It is asked the first time ever, for all lists at once, and never again after that.
-    init(folder: URL, keychain: any Keychain, names: [String], old: (String) throws -> Data? = { _ in nil }, item: String = GuardedLists.item) throws {
-        self.folder = folder; self.keychain = keychain; self.item = item
+    /// `also` is written down in the same step.
+    init(folder: URL, keychain: any Keychain, names: [String], old: (String) throws -> Data? = { _ in nil }, also: [String: Data] = [:], item: String = GuardedLists.item) throws {
+        self.folder = folder; self.keychain = keychain; self.item = item; self.names = names
         if let kept = try keychain.read(item) { prints = try kept.decoded(); return }
         let found = try Dictionary(uniqueKeysWithValues: names.map { name in
             (name, try old(name).map { Self.print(name, $0) } ?? Self.none)
         })
-        prints = try keychain.keep(JSONEncoder().encode(found), item).decoded()
+        prints = try keychain.keep(JSONEncoder().encode(found.merging(also) { list, _ in list }), item).decoded()
     }
 
-    /// The lists that exist but can't be believed.
-    public var refused: [String] { lock.withLock { prints.keys.filter { (try? find($0)) == nil }.sorted() } }
+    /// The lists that exist but can't be believed. Whether this Mac can be opened isn't one of them: when that can't be believed, it can't.
+    public var refused: [String] { lock.withLock { names.filter { $0 != ListName.hosting && (try? find($0)) == nil }.sorted() } }
 
     /// Only after the owner said so with their biometric. The refused lists start empty.
     public func startOver() throws {
@@ -92,6 +93,8 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 
     public func remove(_ name: String) throws {
         try lock.withLock {
+            // Without its file, hosting is off after a restart even when the keychain fails right here. The others would be refused then.
+            if name == ListName.hosting { for file in files(name) { try? FileManager.default.removeItem(at: file) } }
             try checkOnlyCopy()
             try commit(name, Self.none)
             for file in files(name) { try? FileManager.default.removeItem(at: file) }
@@ -126,9 +129,9 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 }
 
 extension KeychainStorage {
-    /// Ask for this after the keys, because they tell whether this Mac had any.
     public func lists() throws -> GuardedLists {
-        try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, old: old.list)
+        try old.settle()
+        return try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, item: listsItem)
     }
 }
 #endif
@@ -140,7 +143,21 @@ public enum ListName {
     public static let hosts = "hosts.json"
     public static let account = "account.json"
     public static let pin = "pin"
-    static let all = [devices, hosts, account, pin]
+    /// Whether this Mac can be opened at all.
+    public static let hosting = "hosting"
+    static let all = [devices, hosts, account, pin, hosting]
+}
+
+/// Whether this device lets others open it. Kept with the lists, so that on a Mac no other program can turn it on.
+public struct HostingSwitch: Sendable {
+    static let on = Data("on".utf8)
+    private let lists: any Lists
+    public init(in lists: any Lists) { self.lists = lists }
+    /// Off when in doubt.
+    public var isOn: Bool { (try? lists.read(ListName.hosting)) == Self.on }
+    /// Only after the owner said so with their biometric.
+    public func turnOn() throws { try lists.write(ListName.hosting, Self.on, takesAway: false) }
+    public func turnOff() throws { try lists.remove(ListName.hosting) }
 }
 
 private extension URL {

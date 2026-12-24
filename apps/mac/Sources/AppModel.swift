@@ -9,12 +9,19 @@ final class AppModel {
     let pin: PINStore
     /// Nil when this copy was built without a server.
     let account: AccountService?
-    /// A key of an older version is still in its file, so other programs on this Mac can use it.
-    private(set) var hasExposedKeys = false
     @ObservationIgnored var showWindow: (() -> Void)?
 
-    /// `startsOver`: the owner was just asked, and wants to set up again the lists that can't be believed.
-    init(startsOver: Bool = false) throws {
+    enum Way {
+        case normal
+        /// The owner was just asked, and wants to set up again the lists that can't be believed.
+        case newLists
+        /// The same for a Mac whose old keys can't be used. It becomes a new one.
+        case newKeys
+        /// Somebody read what may happen.
+        case oldKeyOnceMore
+    }
+
+    init(_ way: Way = .normal) throws {
         UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, StayAwake.setting: true, IdleClose.setting: 15])
         FileTransfers.removeLeftovers(in: Inbox.folder)
         let macName = Host.current().localizedName ?? "Mac"
@@ -28,35 +35,34 @@ final class AppModel {
         // A device of its own, with its keys in files: trying things out must never touch the keys of the real app.
         var folder = URL.applicationSupportDirectory.appending(path: "Tiptop Debug"), port = LocalService.port, name = macName
         if let second = SecondCopy.ifAsked { (folder, port, name) = (second.folder, .any, second.name) }
-        let keys = KeyFolder(folder)
-        let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly)
-        let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence)
+        let keys = KeyFolder(folder), chip = try SecureEnclaveChip()
+        let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
+        let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #else
         let folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port, name = macName
-        let keys = KeychainStorage(folder: folder)
-        let hostKey = try EnclaveKey("host.key", in: keys, protection: .deviceOnly)
-        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence)
+        let keys = KeychainStorage(folder: folder, wasHosting: UserDefaults.standard.bool(forKey: "hostEnabled")), chip = try SecureEnclaveChip()
+        if way == .newKeys { try keys.forgetOldFiles() }
+        if way == .oldKeyOnceMore { try keys.tryOldKeyOnceMore() }
+        let hostKey = try EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
+        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #endif
-        let sealingKey = try EnclaveSealer.key("storage.key", in: keys)
+        let sealingKey = try EnclaveSealer.key("storage.key", in: keys, chip: chip)
         #if DEBUG
         let lists = PlainLists(folder)
         #else
         let lists = try keys.lists()
         if !lists.refused.isEmpty {
-            guard startsOver else { throw ListError.refused }
+            guard way == .newLists else { throw ListError.refused }
             try lists.startOver()
         }
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)
-        host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, port: port)
+        host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists), port: port)
         viewer = ViewerService(key: viewerKey, deviceKey: hostKey, name: name,
                                hosts: try PeerStore(ListName.hosts, in: lists), pin: pin, ownHostID: Peer.id(of: hostKey.publicKey))
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: lists, viewerKey: viewerKey, deviceKey: hostKey, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
-        #if !DEBUG
-        hasExposedKeys = keys.problem != nil
-        #endif
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()

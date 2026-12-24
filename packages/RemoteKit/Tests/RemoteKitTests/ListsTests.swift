@@ -85,7 +85,7 @@ import Testing
 
     // MARK: What is refused
 
-    @Test(arguments: ListName.all) func aChangedMissingOrSwappedListIsRefused(_ name: String) throws {
+    @Test(arguments: [ListName.devices, ListName.hosts, ListName.account, ListName.pin]) func aChangedMissingOrSwappedListIsRefused(_ name: String) throws {
         defer { cleanUp() }
         let lists = try inUse()
         if name == ListName.account { try lists.write(name, Data("an account".utf8), takesAway: false) }
@@ -182,13 +182,48 @@ import Testing
         #expect(try names(start()) == ["Phone"])
     }
 
+    // MARK: Hosting
+
+    /// Turned on by another program, put back, or damaged: hosting is off, and nothing else happens.
+    @Test func onlyTiptopTurnsHostingOn() throws {
+        defer { cleanUp() }
+        let on = Data("on".utf8), slots = [ListName.hosting, ListName.hosting + ".2"]
+        func plant() throws { for slot in slots { try on.writePrivately(to: file(slot)) } }
+        #expect(try !HostingSwitch(in: start()).isOn)
+        try plant()
+        #expect(try !HostingSwitch(in: start(false)).isOn)
+        try HostingSwitch(in: start()).turnOn()
+        #expect(try HostingSwitch(in: start()).isOn)
+        try HostingSwitch(in: start()).turnOff()
+        try plant()
+        #expect(try !HostingSwitch(in: start()).isOn && start().refused.isEmpty)
+        try HostingSwitch(in: start()).turnOn()
+        for slot in slots { try Data("no".utf8).writePrivately(to: file(slot)) }
+        #expect(try !HostingSwitch(in: start()).isOn && start().refused.isEmpty)
+        // And the owner can turn it on again.
+        try HostingSwitch(in: start()).turnOn()
+        #expect(try HostingSwitch(in: start()).isOn)
+    }
+
+    /// Off has to work without the owner, and stay off, even when the keychain fails.
+    @Test func turningHostingOffHoldsWhenTheKeychainFails() throws {
+        defer { cleanUp() }
+        let hosting = try HostingSwitch(in: start())
+        try hosting.turnOn()
+        keychain.refusesToReplace = true
+        #expect(throws: IdentityError.self) { try hosting.turnOff() }
+        #expect(!hosting.isOn)
+        keychain.refusesToReplace = false
+        #expect(try !HostingSwitch(in: start()).isOn)
+    }
+
     // MARK: Starting over
 
     @Test func aNewMacBelievesNoFiles() throws {
         defer { cleanUp() }
         try bytes([(evil, "Evil")]).writePrivately(to: file(ListName.devices))
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        _ = try keys.blob("host.key", works: { _ in true }) { Data("new".utf8) }
+        _ = try keys.blob("host.key", check: { _ in }) { Data("new".utf8) }
         #expect(try names(keys.lists()).isEmpty)
     }
 

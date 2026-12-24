@@ -55,27 +55,23 @@ public struct EnclaveKey: SigningKey {
     public let publicKey: Data
     private let blob: Data
     private let protection: Protection
+    private let chip: any Chip
 
-    public init(_ name: String, in storage: any KeyStorage, protection: Protection) throws {
-        guard SecureEnclave.isAvailable else { throw IdentityError.noSecureEnclave }
-        self.protection = protection
-        blob = try storage.blob(name, works: { try Self.works($0, protection) }) {
-            try SecureEnclave.P256.Signing.PrivateKey(accessControl: Self.accessControl(protection)).dataRepresentation
-        }
-        publicKey = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob).publicKey.x963Representation
+    public init(_ name: String, in storage: any KeyStorage, protection: Protection, chip: any Chip) throws {
+        self.protection = protection; self.chip = chip
+        blob = try storage.blob(name, check: { try Self.check($0, protection, chip) }) { try chip.newSigningKey(protection) }
+        publicKey = try chip.publicKey(of: blob)
     }
 
-    /// Whether this chip can use the key. Never prompts, and gets no signature from a key that needs a person:
+    /// Fails when the chip can't use the key. Never prompts, and gets no signature from a key that needs a person:
     /// the chip then only says that it needs one, which it doesn't say about a key it can't use.
-    private static func works(_ blob: Data, _ protection: Protection) throws -> Bool {
+    private static func check(_ blob: Data, _ protection: Protection, _ chip: any Chip) throws {
         let nobody = LAContext()
         nobody.interactionNotAllowed = true
         defer { nobody.invalidate() }
-        do {
-            _ = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: nobody).signature(for: Data("tiptop key check v1".utf8))
-        } catch { return protection == .userPresence && (error as? LAError)?.code == .notInteractive }
+        do { _ = try chip.sign(Data("tiptop key check v1".utf8), with: blob, nobody) }
+        catch let error as LAError where protection == .userPresence && error.code == .notInteractive { return }
         if protection == .userPresence { throw IdentityError.unguarded }
-        return true
     }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {
@@ -88,7 +84,7 @@ public struct EnclaveKey: SigningKey {
             do {
                 // Cancelling the task takes the prompt off the screen, for "Use PIN instead".
                 _ = try await withTaskCancellationHandler {
-                    try await context.evaluateAccessControl(Self.accessControl(protection), operation: .useKeySign, localizedReason: reason)
+                    try await context.evaluateAccessControl(protection.accessControl(), operation: .useKeySign, localizedReason: reason)
                 } onCancel: { dismiss.context.invalidate() }
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed, .invalidContext, .userFallback].contains(error.code) {
                 throw IdentityError.cancelled
@@ -97,14 +93,13 @@ public struct EnclaveKey: SigningKey {
         return try sign(message, context: context)
     }
 
-    func sign(_ message: Data, context: LAContext) throws -> Data {
-        try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
-            .signature(for: message).rawRepresentation
-    }
+    func sign(_ message: Data, context: LAContext) throws -> Data { try chip.sign(message, with: blob, context) }
+}
 
-    private static func accessControl(_ protection: Protection) throws -> SecAccessControl {
+extension EnclaveKey.Protection {
+    func accessControl() throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
-        let (accessible, flags): (CFString, SecAccessControlCreateFlags) = switch protection {
+        let (accessible, flags): (CFString, SecAccessControlCreateFlags) = switch self {
         case .userPresence: (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence])
         case .deviceOnly: (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage)
         }
