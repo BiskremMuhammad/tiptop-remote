@@ -18,7 +18,6 @@ struct RustAccountTests {
     @MainActor final class Rust {
         private(set) var state = Said(), opened: [String] = []
         private let process = Process(), input = Pipe()
-        private var reading: Task<Void, any Error>?
 
         init(person: String, name: String, _ kind: String) throws {
             let output = Pipe()
@@ -27,9 +26,19 @@ struct RustAccountTests {
             process.standardInput = input
             process.standardOutput = output
             try process.run()
-            reading = Task { [weak self] in
-                for try await line in output.fileHandleForReading.bytes.lines {
-                    let said = try JSONDecoder().decode(Said.self, from: Data(line.utf8))
+            // A thread of its own: `bytes.lines` reads every pipe on the same one, so a quiet device would hold up the others.
+            let (lines, feed) = AsyncStream.makeStream(of: Data.self), file = output.fileHandleForReading
+            Thread.detachNewThread {
+                var rest = Data()
+                while case let part = file.availableData, !part.isEmpty {
+                    rest += part
+                    while let end = rest.firstIndex(of: 10) { feed.yield(Data(rest[..<end])); rest = Data(rest[(end + 1)...]) }
+                }
+                feed.finish()
+            }
+            Task { [weak self] in
+                for await line in lines {
+                    guard let said = try? JSONDecoder().decode(Said.self, from: line) else { Issue.record("not JSON: \(String(decoding: line, as: UTF8.self))"); continue }
                     if said.phase != nil { self?.state = said }
                     if let opened = said.opened ?? said.error { self?.opened.append(opened) }
                 }
@@ -77,7 +86,6 @@ struct RustAccountTests {
 
     @Test func swiftJoinsRustAndOpensIt() async throws {
         let pc = try Rust(person: person, name: "Office", "computer"), mac = try AccountServerTests.Machine("Studio")
-        try pc.tell("turnOn")
         try pc.tell("signIn")
         try await until("the PC is on the account") { pc.state.phase == "active" }
         await mac.account.signIn(SignIn.test(name: person))
@@ -90,6 +98,8 @@ struct RustAccountTests {
         try await until("the Mac is on the account") { mac.account.phase == .active }
         #expect(mac.hosts.all.map(\.name) == ["Office"])
 
+        // Only now: a Mac that has just joined doesn't ask who is already on, and would see it up to a minute later.
+        try pc.tell("turnOn")
         try await until("the Mac sees that the PC is on") { mac.account.devices.contains { $0.name == "Office" && $0.isOnline && $0.isHosting } }
         let key = try #require(mac.hosts.all.first).key, stream = try await mac.account.relay(to: Peer.id(of: key))
         let viewer = ViewerAuthenticator(key: mac.viewerKey, deviceKey: mac.deviceKey, name: "Studio", hosts: mac.hosts, pin: try temporaryPINs(), timeout: .seconds(30), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
