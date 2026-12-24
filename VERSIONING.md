@@ -56,3 +56,5 @@ Devices update at different times, so an old app must keep working with a new on
 Security fixes are the exception: if an old version is unsafe, refuse it and tell the person to update.
 
 Stored data follows *expand, migrate, contract*: add the new shape, move to it, and remove the old one at least one release later.
+
+Keys are the exception, because the old copy is what has to go. Once a Mac's keys are in the keychain, the versions that kept them in files no longer start there. They stop instead of making a new key, so nothing is lost.

@@ -72,7 +72,10 @@ The fallback when the biometric prompt is dismissed or can't be used. Six digits
 
 **Why not a PAKE:** the viewer proves who the host is, and that it holds this same PIN's record, before sending a proof. So a proof only reaches a computer that could already check guesses. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
 
-**Known limit:** other software running as the same user on a trusted device can read what this app stores, use the device key, and guess the six digits from the record. That is slow, but possible. Moving the keys to the system keychain under the app's own access group closes it, and must happen before release.
+**Known limit:** other software running as the same user on a trusted computer can read what this app stores, use the device key, and guess the six digits from the record. That is slow, but possible, and it must be closed before release. Phones keep apps apart by themselves. On computers:
+
+- **Mac:** the keys are in the data-protection keychain, under the app's own access group. Older versions kept them in files; the first start after the update moves them. This is built, but not yet proven with a signed copy on a real Mac (`make test-keychain`), so the limit stands until then. Even after that, a copy of the old files, made before the update or in a backup, keeps working on that Mac. And the list of trusted devices is still a plain file: other software can put itself on it, and is then sent the PIN record like any device of the owner.
+- **Windows:** not closed.
 
 Adding a device, turning on hosting, and setting the PIN each need the owner's biometric or system password on that computer.
 

@@ -75,13 +75,18 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Attack | What stops it |
 |---|---|
 | Use the key that opens your computers | It is in the secure chip, and the system asks for the owner |
-| Use the device key, and guess the PIN from the stored record | **Not stopped yet.** Moving the keys into the system keychain closes it, and has to happen before release |
+| Read the device key, and guess the PIN from the stored record | On a phone the system keeps apps apart. On the Mac the keys are in the system keychain, where macOS lets only this app in. **Not proven yet** with a signed copy on a real Mac. **Not stopped yet** on Windows |
+| Use a copy of the Mac's old key files, made before the update that moved them, or found in a backup | **Not stopped.** It only works on that same Mac, but there it works for good, also after the PIN is changed: moving the keys doesn't change them |
+| Put itself on the Mac's list of trusted devices, or swap a computer on it | **Not stopped yet.** The lists are plain files. Whoever is on the list opens the Mac without a person, and gets the PIN record. Has to be closed before release |
+| Read the keys from the memory of the running Mac app | macOS lets no other program attach to it. `make` refuses to finish a copy where that isn't so |
+| Sign itself as Tiptop, on the Mac where Tiptop is built | **Not stopped.** Whoever can use the team's certificate there can make a program that macOS takes for Tiptop |
 | Read the shared clipboard | **Not stopped.** Any app can read the clipboard. What password managers mark as secret is never shared |
 
 ## Before the public can use it
 
 - [ ] An outside expert reviews the handshake and the account rules, or a proven one (Noise, TLS 1.3) replaces ours
-- [ ] Keys move into the system keychain
+- [ ] Keys move into the system keychain. Mac: built, and has to be seen working in a signed copy. Windows: open
+- [ ] The Mac's lists of trusted devices and its account can't be changed by other software
 - [ ] Real Google and Apple sign-in is tested, including a token meant for another app
 - [ ] The relay has a limit on traffic, and its server runs behind TLS
 - [ ] A decision: what happens to an account when every device and the recovery code are lost. Today it stays locked for good

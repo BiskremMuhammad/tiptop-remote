@@ -72,7 +72,7 @@ public struct SystemKeychain: Keychain {
     }
 }
 
-/// Keeps the keys in the keychain, and moves them there from the files where Tiptop kept them until 0.26.1224.
+/// Keeps the keys in the keychain, and moves them there from the files where older versions kept them.
 /// Each key moves by itself: into the keychain, read back, and only then out of the file. It can stop anywhere and go on at the next start.
 public final class KeychainStorage: KeyStorage {
     /// Takes the key's place in its file. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read this as a key,

@@ -32,7 +32,7 @@ And nothing else. No chat, no meetings, no dashboards.
 
 Needs macOS 14 or later, Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
-1. Copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team ID.
+1. Copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team ID, certificate and provisioning profile. The file says which.
 2. `make run`
 
 The other apps say in their own README how to build them: [`apps/ios`](apps/ios/README.md), [`apps/android`](apps/android/README.md), [`apps/windows`](apps/windows/README.md).

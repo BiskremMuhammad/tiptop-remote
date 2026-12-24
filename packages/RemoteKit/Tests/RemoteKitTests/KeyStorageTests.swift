@@ -28,7 +28,7 @@ final class PretendKeychain: Keychain {
 
 @Suite struct KeyStorageTests {
     let folder = keyFolder(), keychain = PretendKeychain(), made = Counter()
-    let old = Data("the key of 0.26.1224".utf8)
+    let old = Data("the key of an older version".utf8)
     var file: URL { folder.appending(path: "host.key") }
 
     /// One start of the app. Every start makes a new storage, like the app does.
@@ -166,7 +166,7 @@ final class PretendKeychain: Keychain {
 
     // MARK: With the real chip
 
-    /// A Mac as 0.26.1224 left it: keys in files, a PIN with a wrong try, a trusted device. Then the update, twice.
+    /// A Mac as an older version left it: keys in files, a PIN with a wrong try, a trusted device. Then the update, twice.
     @Test(.enabled(if: SecureEnclave.isAvailable)) func theUpdateKeepsTheIdentityTheDevicesAndThePIN() async throws {
         defer { cleanUp() }
         func pins(_ keys: any KeyStorage) throws -> PINStore { try PINStore(file: folder.appending(path: "pin"), sealingKey: EnclaveSealer.key("storage.key", in: keys)) }
