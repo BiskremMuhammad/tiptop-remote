@@ -38,7 +38,7 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 
 | Type | From | Payload |
 |---|---|---|
-| 1 hostAuth | host | `name`, `key`, optional `look`, optional `wallpaper` (true when this host answers visits, see [Wallpaper](#wallpaper)), `signature` over `"tiptop host v1"` `\|` transcript |
+| 1 hostAuth | host | `name`, `key`, optional `look`, optional `wallpaper` (true when this host answers visits, see [Wallpaper](#wallpaper)), optional `system` (`mac`, `windows` or `linux`), `signature` over `"tiptop host v1"` `\|` transcript |
 | 2 pairRequest | viewer | `name`, `key` |
 | 3 pairConfirm | viewer | optional `deviceKey`, `pin`; `signature` over `"tiptop pair v1"` `\|` transcript `\|` host key |
 | 4 unlock | viewer | `key`, optional `deviceKey`, `pin`; `signature` over `"tiptop unlock v1"` `\|` transcript `\|` host key |
@@ -50,6 +50,8 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 10 pinWrong | host | `left`, tries left, never 0: the last wrong try gets `denied`. The viewer may send another `pinProof`, or `unlock` |
 
 Names from the other side lose control and format characters and are cut to 48 characters before anyone sees them.
+
+`system` is exactly `mac`, `windows` or `linux`, and any other value counts as missing; once the signature and the key are checked, the viewer notes what the host says, or that it says nothing, at every opening and every visit, but for a device of the account the `platform` in the account's list wins. It only decides how the computer is drawn, never anything about trust or rights, and without it the drawn screen stays dark and has no bar.
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
 2. Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
@@ -161,7 +163,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 
 **The visit**
 
-1. Same port or relay, same handshake, and the host sends `hostAuth`, as always. The viewer checks the signature, and that the key is the one it stored for this computer. If `wallpaper` isn't true, it closes. A visit never pairs and never changes what is stored about the host.
+1. Same port or relay, same handshake, and the host sends `hostAuth`, as always. The viewer checks the signature, and that the key is the one it stored for this computer. If `wallpaper` isn't true, it closes. A visit never pairs, and of what is stored about the host it changes only `system`.
 2. The viewer's first message is `wallpaperRequest`. No biometric, no PIN, no question on either side.
 3. The host looks up `key` on its list, takes the **device key it stored** for it, and checks the signature. If the device isn't on the list: `denied` with `unknownDevice`. If it has no device key for it, or the signature is wrong: `denied` with `badSignature`. Then it closes.
 4. The host answers with `wallpaper`, sends the pieces if there are any, and closes after the last confirmation.
