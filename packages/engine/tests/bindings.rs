@@ -9,7 +9,11 @@ use std::{
 };
 
 use support::*;
-use tiptop_engine::{bindings::Tiptop, message::*, *};
+use tiptop_engine::{
+    bindings::{NearHost, Tiptop, WallpaperEvents},
+    message::*,
+    *,
+};
 use tokio::net::TcpListener;
 
 #[derive(Default)]
@@ -191,4 +195,111 @@ async fn nobody_there_is_said_plainly() {
         )
         .await;
     assert!(matches!(result.err(), Some(Error::Unreachable { .. })));
+}
+
+impl WallpaperEvents for Log {
+    fn changed(&self) -> Result<(), PlatformError> {
+        self.0.lock().unwrap().push("changed".into());
+        Ok(())
+    }
+}
+
+/// The whole way, over TCP: the computer from its app, the phone from its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_shows_its_wallpaper_on_the_phone() {
+    struct Screen;
+    #[async_trait::async_trait]
+    impl HostPlatform for Screen {
+        fn changed(&self) {}
+        fn listening(&self, _: Option<u16>) {}
+        async fn show(&self, session: HostSession) {
+            show_numbers(session).await;
+        }
+    }
+    let (studio_key, key, device_key) =
+        (SoftwareKey::new(), SoftwareKey::new(), SoftwareKey::new());
+    let devices = no_devices();
+    let known = |device_key: &SoftwareKey| {
+        let device_key = Some(device_key.public());
+        let phone = devices.trust(&key.public(), "Pixel".into(), device_key, None);
+        phone.unwrap();
+    };
+    known(&device_key);
+    let hosting = Hosting::new(HostSetup {
+        key: studio_key.clone(),
+        name: "Studio".into(),
+        look: None,
+        devices: devices.clone(),
+        pin: no_pin(),
+        platform: Arc::new(Screen),
+    });
+    hosting.start(0);
+    let show = |colour| {
+        let picture = PlainJpeg::from_pixels(Pixels::plain(colour)).unwrap();
+        hosting.show_wallpaper(Some(WallpaperFile::new(&picture)));
+    };
+    show([10, 200, 30]);
+
+    let storage = Arc::new(Memory::default());
+    let hosts = PeerStore::hosts(storage.clone()).unwrap();
+    let studio = hosts.trust(&studio_key.public(), "Studio".into(), None, None);
+    let (studio, port) = (studio.unwrap(), hosting.port().unwrap());
+    let tiptop = Tiptop::new("Pixel".into(), key.clone(), device_key, storage).unwrap();
+    let log = Arc::new(Log::default());
+    let wallpapers = tiptop.wallpapers(log.clone()).unwrap();
+    let near = |port| {
+        vec![NearHost {
+            id: studio.id(),
+            address: "127.0.0.1".into(),
+            port,
+        }]
+    };
+    wallpapers.set_near(near(port));
+    let has_it = || wallpapers.wallpaper(studio.id()).is_some();
+    let open = || {
+        let address = Some("127.0.0.1".into());
+        let quiet = Arc::new(Log::default());
+        tiptop.open_host(
+            studio.key.clone(),
+            address,
+            port,
+            Person::new(None, []),
+            quiet,
+        )
+    };
+    let session = open().await.unwrap();
+    wallpapers.set_in_use(true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!has_it(), "a computer is open");
+    session.leave();
+    for _ in 0..1000 {
+        if has_it() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(has_it() && log.0.lock().unwrap().contains(&"changed".into()));
+    assert_eq!(key.used(), 1, "only for opening it");
+
+    assert!(wallpapers.is_on() && wallpapers.is_on_for(studio.id()));
+    wallpapers.set_on_for(studio.id(), false).unwrap();
+    assert!(!has_it() && wallpapers.is_on());
+
+    // The computer doesn't know the phone any more, and says so while it is being opened.
+    wallpapers.set_on_for(studio.id(), true).unwrap();
+    for _ in 0..1000 {
+        if has_it() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(has_it());
+    devices.remove(&key.public()).unwrap();
+    let reason = DenialReason::UnknownDevice;
+    assert_eq!(open().await.err(), Some(Error::Denied { reason }));
+    assert!(!has_it() && tiptop.hosts().len() == 1);
+
+    wallpapers.set_on_for(studio.id(), false).unwrap();
+    tiptop.forget(studio.key.clone()).unwrap();
+    assert!(wallpapers.is_on_for(studio.id()), "it would start new");
 }

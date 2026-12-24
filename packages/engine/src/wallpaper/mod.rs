@@ -4,9 +4,16 @@
 //! It travels on a visit: a connection of its own that carries this and nothing else, and never becomes an opened one.
 
 mod jpeg;
+mod rounds;
+mod store;
+mod visitor;
 mod visits;
 
 pub use jpeg::{Pixels, PlainJpeg};
+pub(crate) use rounds::now;
+pub use rounds::{Busy, WallpaperRounds, WallpaperWays};
+pub use store::{KeptWallpaper, WallpaperStore};
+pub use visitor::{Arrived, WallpaperNews, WallpaperVisitor};
 pub use visits::{WallpaperFile, WallpaperVisits};
 
 /// Bytes in a `wallpaperData`, and what the file is filled up to, so that somebody on the line learns only the rough size.

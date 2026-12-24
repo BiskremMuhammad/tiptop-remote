@@ -447,7 +447,8 @@ async fn a_signature_fits_one_connection_one_host_and_one_purpose() {
     let studio = Studio::new();
     let host = studio.key.public();
     let other = studio.call().await.0;
-    let messages: [&dyn Fn(&Channel) -> Vec<u8>; 3] = [
+    type Message<'a> = &'a dyn Fn(&Channel) -> Vec<u8>;
+    let messages: [Message; 3] = [
         &|_| proof::wallpaper(&other, &host),
         &|channel| proof::wallpaper(channel, &SoftwareKey::new().public()),
         &|channel| proof::pin_request(channel, &host),
@@ -605,5 +606,377 @@ async fn confirmations_have_to_fit() {
             .send_json(MessageType::WallpaperRequest, &request)
             .unwrap();
         assert_eq!(error(ended).await, malformed());
+    }
+}
+
+// MARK: The device that shows it
+
+/// A computer that was taken over: says these after a proper hostAuth and the request.
+async fn visited(says: Vec<(MessageType, Vec<u8>)>, have: Vec<u8>) -> Result<WallpaperNews, Error> {
+    let key = SoftwareKey::new();
+    let device_key = SoftwareKey::new();
+    let (near, far) = duplex(1 << 20);
+    let fake = async {
+        let mut channel = Channel::accept(far).await.unwrap();
+        let auth = HostAuth {
+            name: "Studio".into(),
+            key: key.public(),
+            signature: key.signature(&proof::host(&channel)),
+            look: None,
+            wallpaper: Some(true),
+        };
+        channel
+            .sender
+            .send_json(MessageType::HostAuth, &auth)
+            .unwrap();
+        let first = next(&mut channel).await;
+        assert_eq!(first, Some(MessageType::WallpaperRequest));
+        for (kind, payload) in says {
+            channel.sender.send(kind, &payload).unwrap();
+        }
+        channel
+    };
+    let visitor = visitor(&SoftwareKey::new(), &device_key);
+    let host = key.public();
+    let (news, _channel) = tokio::join!(visitor.visit(near, &host, Some(have)), fake);
+    news
+}
+
+fn visitor(key: &SoftwareKey, device_key: &Arc<SoftwareKey>) -> WallpaperVisitor {
+    WallpaperVisitor {
+        viewer_key: key.public(),
+        device_key: device_key.clone(),
+        timeout: Duration::from_secs(5),
+    }
+}
+
+impl Studio {
+    async fn visit_as(
+        &self,
+        host: HostAuthenticator,
+        visitor: WallpaperVisitor,
+        have: Option<Vec<u8>>,
+    ) -> Result<WallpaperNews, Error> {
+        let (near, far) = duplex(1 << 20);
+        let key = self.key.public();
+        let (news, ended) = tokio::join!(visitor.visit(near, &key, have), host.authenticate(far));
+        assert!(ended.is_err(), "IT WAS OPENED");
+        news
+    }
+}
+
+#[tokio::test]
+async fn both_sides_understand_each_other() {
+    let studio = Studio::new();
+    let me = || visitor(&studio.phone, &studio.phone_device);
+    let news = studio.visit_as(studio.host(), me(), None).await;
+    assert!(matches!(news, Ok(WallpaperNews::Picture(_))));
+    // Nobody is asked, and the device key signs once.
+    assert_eq!((studio.phone.used(), studio.phone_device.used()), (0, 1));
+    let have = Some(wallpaper().fingerprint().to_vec());
+    let news = studio.visit_as(studio.host(), me(), have).await;
+    assert_eq!(news, Ok(WallpaperNews::Same));
+    studio.visits.show(None);
+    let news = studio.visit_as(studio.host(), me(), None).await;
+    assert_eq!(news, Ok(WallpaperNews::Nothing));
+
+    let stranger = visitor(&SoftwareKey::new(), &studio.phone_device);
+    let news = studio.visit_as(studio.host(), stranger, None).await;
+    assert_eq!(news, Ok(WallpaperNews::UnknownHere));
+    let other = visitor(&studio.phone, &SoftwareKey::new());
+    let news = studio.visit_as(studio.host(), other, None).await;
+    let reason = DenialReason::BadSignature;
+    assert_eq!(news, Err(Error::Denied { reason }));
+
+    // An older version, which gets no signature either.
+    let used = studio.phone_device.used();
+    let mut older = studio.host();
+    older.visits = None;
+    let news = studio.visit_as(older, me(), None).await;
+    assert_eq!(news, Ok(WallpaperNews::NotOffered));
+    // Another computer in its place.
+    let mut other = studio.host();
+    other.key = SoftwareKey::new();
+    let news = studio.visit_as(other, me(), None).await;
+    assert_eq!(news, Err(Error::HostChanged));
+    let mut fake = studio.host();
+    fake.key = Arc::new(FakeKey(studio.key.public(), |_| Ok(vec![1; 64])));
+    let news = studio.visit_as(fake, me(), None).await;
+    assert_eq!(news, Err(Error::HostNotGenuine));
+    assert_eq!(studio.phone_device.used(), used);
+}
+
+#[tokio::test]
+async fn the_viewer_closes_on_an_answer_that_does_not_fit() {
+    use MessageType::{Wallpaper, WallpaperData};
+    let (have, new) = (vec![7; 32], vec![9; 32]);
+    let said = |fingerprint: Option<&Vec<u8>>, more: Value| {
+        let answer = WallpaperAnswer {
+            fingerprint: fingerprint.cloned(),
+            ..Default::default()
+        };
+        let mut answer = json!(answer);
+        let more = more.as_object().unwrap().clone();
+        answer.as_object_mut().unwrap().extend(more);
+        (Wallpaper, serde_json::to_vec(&answer).unwrap())
+    };
+    let piece = |size| (WallpaperData, vec![0; size]);
+    let five = || said(Some(&new), json!({ "size": 5 }));
+    let short = vec![9; 31];
+    let bad = [
+        ("no size", vec![said(Some(&new), json!({}))]),
+        ("size 0", vec![said(Some(&new), json!({ "size": 0 }))]),
+        ("below 0", vec![said(Some(&new), json!({ "size": -1 }))]),
+        (
+            "too big",
+            vec![said(Some(&new), json!({ "size": 524_289 }))],
+        ),
+        (
+            "a size without a picture",
+            vec![said(None, json!({ "size": 5 }))],
+        ),
+        (
+            "a size for the same one",
+            vec![said(Some(&have), json!({ "size": 5 }))],
+        ),
+        (
+            "a big sign",
+            vec![said(Some(&new), json!({ "size": 20_000, "sign": 16_385 }))],
+        ),
+        (
+            "a sign of 0",
+            vec![said(Some(&new), json!({ "size": 500, "sign": 0 }))],
+        ),
+        (
+            "nothing but a sign",
+            vec![said(Some(&new), json!({ "size": 500, "sign": 500 }))],
+        ),
+        (
+            "a sign without a picture",
+            vec![said(None, json!({ "sign": 5 }))],
+        ),
+        (
+            "a sign for the same one",
+            vec![said(Some(&have), json!({ "sign": 5 }))],
+        ),
+        (
+            "a bar without a sign",
+            vec![said(Some(&new), json!({ "size": 500, "lightBar": true }))],
+        ),
+        (
+            "a bar for the same one",
+            vec![said(Some(&have), json!({ "lightBar": true }))],
+        ),
+        (
+            "a bar without anything",
+            vec![said(None, json!({ "lightBar": false }))],
+        ),
+        (
+            "a short fingerprint",
+            vec![said(Some(&short), json!({ "size": 5 }))],
+        ),
+        ("a piece before the answer", vec![piece(16_384)]),
+        ("answered twice", vec![five(), five()]),
+        ("a short piece", vec![five(), piece(16_383)]),
+        ("a long piece", vec![five(), piece(16_385)]),
+    ];
+    for (name, says) in bad {
+        let news = visited(says, have.clone()).await;
+        assert!(
+            matches!(news, Err(Error::Broken { .. })),
+            "{name}: {news:?}"
+        );
+    }
+    let whole = [vec![five()], vec![piece(16_384); 4]].concat();
+    let news = visited(whole, have.clone()).await;
+    assert!(matches!(news, Ok(WallpaperNews::Picture(_))));
+
+    for kind in (0..=255).filter_map(MessageType::from_byte) {
+        if !matches!(kind, Wallpaper | MessageType::Denied) {
+            let news = visited(vec![(kind, b"{}".to_vec())], have.clone()).await;
+            assert!(is_unexpected(&news.unwrap_err(), kind), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn the_signature_matches_the_published_example() {
+    let text = include_str!("../../protocol/vectors/wallpaper-v1.json");
+    let request = &serde_json::from_str::<Value>(text).unwrap()["request"];
+    let bytes = |name: &str| {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        STANDARD.decode(request[name].as_str().unwrap()).unwrap()
+    };
+    let transcript = bytes("transcript");
+    let message = [b"tiptop wallpaper v1", &transcript[..], &bytes("hostKey")].concat();
+    assert_eq!(message, bytes("message"));
+    assert!(is_valid(&bytes("signature"), &message, &bytes("deviceKey")));
+}
+
+// MARK: When it asks
+
+/// Connects straight to the computer.
+struct Ways {
+    studio: Arc<Studio>,
+    is_stuck: bool,
+    reachable: std::sync::Mutex<Vec<String>>,
+    reached: std::sync::atomic::AtomicUsize,
+    changes: std::sync::atomic::AtomicUsize,
+    /// Every connection that was made, from the computer's side.
+    hosts: std::sync::Mutex<Vec<JoinHandle<Result<Opened, Error>>>>,
+}
+
+const SEQ: std::sync::atomic::Ordering = std::sync::atomic::Ordering::SeqCst;
+
+#[async_trait::async_trait]
+impl WallpaperWays for Ways {
+    fn reachable(&self) -> Vec<String> {
+        self.reachable.lock().unwrap().clone()
+    }
+    async fn reach(&self, _: &str) -> Result<Box<dyn Stream>, Error> {
+        self.reached.fetch_add(1, SEQ);
+        let (near, far) = duplex(1 << 20);
+        let host = self.studio.host();
+        let is_stuck = self.is_stuck;
+        let task = tokio::spawn(async move {
+            if !is_stuck {
+                return host.authenticate(far).await;
+            }
+            // Offers it, gets the request, and then says nothing any more.
+            let mut channel = Channel::accept(far).await?;
+            let message = proof::host(&channel);
+            let auth = HostAuth {
+                name: host.name.clone(),
+                key: host.key.public_key()?,
+                signature: host.key.sign(message, SignReason::Unattended).await?,
+                look: None,
+                wallpaper: Some(true),
+            };
+            channel.sender.send_json(MessageType::HostAuth, &auth)?;
+            loop {
+                channel.receiver.receive().await?;
+            }
+        });
+        self.hosts.lock().unwrap().push(task);
+        Ok(Box::new(near))
+    }
+    fn changed(&self) {
+        self.changes.fetch_add(1, SEQ);
+    }
+}
+
+struct Phone {
+    ways: Arc<Ways>,
+    hosts: Arc<PeerStore>,
+    rounds: WallpaperRounds,
+    id: String,
+}
+
+impl Phone {
+    fn new(is_stuck: bool) -> Self {
+        let studio = Studio::new();
+        let files = Arc::new(Memory::default());
+        let hosts = Arc::new(PeerStore::hosts(files.clone()).unwrap());
+        let host = hosts.trust(&studio.key.public(), "Studio".into(), None, None);
+        let id = host.unwrap().id();
+        let visitor = visitor(&studio.phone, &studio.phone_device);
+        let ways = Arc::new(Ways {
+            studio: Arc::new(studio),
+            is_stuck,
+            reachable: vec![id.clone()].into(),
+            reached: Default::default(),
+            changes: Default::default(),
+            hosts: Default::default(),
+        });
+        let store = Arc::new(WallpaperStore::open(files, hosts.clone()));
+        let rounds = WallpaperRounds::new(store, hosts.clone(), visitor, ways.clone());
+        Self {
+            ways,
+            hosts,
+            rounds,
+            id,
+        }
+    }
+
+    fn has_picture(&self) -> bool {
+        self.rounds.store().wallpaper(&self.id).is_some()
+    }
+
+    fn reached(&self) -> usize {
+        self.ways.reached.load(SEQ)
+    }
+
+    /// The first one.
+    fn visit_is_over(&self) -> bool {
+        self.ways.hosts.lock().unwrap()[0].is_finished()
+    }
+}
+
+async fn until(what: &str, check: impl Fn() -> bool) {
+    let waiting = async {
+        while !check() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let result = timeout(Duration::from_secs(30), waiting).await;
+    assert!(result.is_ok(), "never happened: {what}");
+}
+
+async fn a_moment() {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_asks_only_in_front_and_while_nothing_is_open() {
+    let phone = Phone::new(false);
+    a_moment().await;
+    assert_eq!(phone.reached(), 0, "not before the app says so");
+    let busy = phone.rounds.busy().await;
+    phone.rounds.set_in_use(true);
+    a_moment().await;
+    assert_eq!(phone.reached(), 0, "a computer is open");
+    drop(busy);
+    until("the picture is there", || phone.has_picture()).await;
+    until("the app hears", || phone.ways.changes.load(SEQ) == 1).await;
+    phone.rounds.look();
+    a_moment().await;
+    assert_eq!(phone.reached(), 1, "not again");
+
+    // Turned off, it is gone; turned on, it comes at once.
+    let store = phone.rounds.store();
+    store.set_on_for(&phone.id, false).unwrap();
+    assert!(!phone.has_picture());
+    store.set_on_for(&phone.id, true).unwrap();
+    phone.rounds.look();
+    until("it is back", || phone.has_picture()).await;
+
+    // Removed: deleted, also in the background.
+    phone.rounds.set_in_use(false);
+    let changes = phone.ways.changes.load(SEQ);
+    phone.hosts.remove(&phone.ways.studio.key.public()).unwrap();
+    until("the app hears", || phone.ways.changes.load(SEQ) > changes).await;
+    assert!(store.fingerprint(&phone.id).is_none());
+}
+
+/// Every way to end a visit that is going on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visit_ends_when_it_has_to() {
+    for way in 0..5 {
+        let phone = Phone::new(true);
+        let studio = &phone.ways.studio;
+        phone.rounds.set_in_use(true);
+        until("it is asked", || studio.phone_device.used() > 0).await;
+        a_moment().await;
+        assert!(!phone.visit_is_over());
+        let mut busy = None;
+        match way {
+            0 => phone.rounds.set_in_use(false),
+            1 => busy = Some(phone.rounds.busy().await),
+            2 => phone.rounds.store().set_on(false).unwrap(),
+            3 => phone.hosts.remove(&studio.key.public()).unwrap(),
+            _ => phone.rounds.signed_out(),
+        }
+        until("the visit is over", || phone.visit_is_over()).await;
+        drop(busy);
     }
 }

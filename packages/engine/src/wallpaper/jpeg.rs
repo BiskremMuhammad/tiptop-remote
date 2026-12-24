@@ -215,8 +215,8 @@ struct Frame {
 
 impl Reader {
     fn quantisation(&mut self, body: &[u8]) -> Option<()> {
-        let tables = body.chunks_exact(65);
-        if body.is_empty() || !tables.remainder().is_empty() {
+        let (tables, rest) = body.as_chunks::<65>();
+        if tables.is_empty() || !rest.is_empty() {
             return None;
         }
         for table in tables {
@@ -275,8 +275,7 @@ impl Reader {
             return None;
         }
         let mut components: Vec<(u8, u8)> = vec![];
-        for one in rest.chunks_exact(3) {
-            let (id, sampling, table) = (one[0], one[1], one[2]);
+        for &[id, sampling, table] in rest.as_chunks().0 {
             let is_plain = match components.is_empty() {
                 true => matches!(sampling, 0x11 | 0x12 | 0x21 | 0x22),
                 false => sampling == 0x11,
@@ -302,9 +301,8 @@ impl Reader {
         let Some((named, [0, 63, 0])) = rest.split_last_chunk::<3>() else {
             return false;
         };
-        let is_there = |(one, (id, table)): (&[u8], &(u8, u8))| {
-            let (own, tables) = (one[0], one[1]);
-            own == *id
+        let is_there = |([own, tables], (id, table)): (&[u8; 2], &(u8, u8))| {
+            own == id
                 && self.quantisation.contains(table)
                 && tables >> 4 <= 1
                 && tables & 15 <= 1
@@ -313,7 +311,7 @@ impl Reader {
         };
         usize::from(*count) == components.len()
             && named.len() == 2 * components.len()
-            && named.chunks_exact(2).zip(components).all(is_there)
+            && named.as_chunks().0.iter().zip(components).all(is_there)
     }
 }
 
