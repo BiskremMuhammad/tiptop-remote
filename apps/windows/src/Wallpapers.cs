@@ -52,10 +52,16 @@ sealed class WallpaperModel : Observable, WallpaperEvents
     public void Set(bool on) => Switch(() => engine?.SetOn(on));
     public void Set(string id, bool on) => Switch(() => engine?.SetOnFor(id, on));
 
-    /// Null: the screen is dark.
-    public RealWallpaper? Of(string id) => kept.GetValueOrDefault(id);
+    /// Null: the screen is dark. So it is for every computer whose system isn't known, because then its bar isn't either.
+    public Lit? On(string id, HostSystem? system)
+    {
+        if (system is not { } known) return null;
+        var wallpaper = kept.GetValueOrDefault(id) ?? (known == HostSystem.Mac ? DeviceArt.Copper : null);
+        return wallpaper == null ? null : new(wallpaper, known);
+    }
 
-    void WallpaperEvents.Changed() => Queue.TryEnqueue(Look);
+    /// The computer may also have said for the first time which system it runs.
+    void WallpaperEvents.Changed() => Queue.TryEnqueue(() => { viewer.Refresh(); Look(); });
 
     void Switch(Action change)
     {

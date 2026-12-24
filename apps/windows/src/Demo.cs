@@ -233,6 +233,8 @@ static partial class Demo
         Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
         File.Delete(file);
         Must(DeviceLook.Read("laptop-pro")?.Id == "laptop-pro-sand" && DeviceLook.Read("laptop-../x") == null && DeviceLook.Read(null) == null, "only looks that exist are accepted");
+        Must(model.Viewer.Devices is [{ Runs: HostSystem.Mac }, .., { IsPaired: false, Runs: null }], "the system of a paired computer is known, and a stranger's isn't");
+        Must(DeviceLook.Kinds.All(kind => DeviceLook.Shapes(kind).Length > 0) && DeviceLook.Shapes("desktop")[0].Id == DeviceLook.Fallback.Shape, "the shapes come from the list of the pictures");
         var (wallpapers, id) = (model.Wallpapers, model.Viewer.Devices[0].Id);
         Must(wallpapers.HasSwitches && wallpapers.IsOn && wallpapers.IsOnFor(id), "real wallpapers are on from the start");
         wallpapers.Set(id, false);

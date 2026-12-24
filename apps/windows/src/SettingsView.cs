@@ -22,7 +22,7 @@ sealed partial class SettingsView : UserControl
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
-        if (model.Account is { } mine) account = new(mine, model.Viewer, window, Fill);
+        if (model.Account is { } mine) account = new(mine, model.Viewer, model.Wallpapers, window, Fill);
         tab = account == null ? Tab.ThisPc : Tab.Account;
         (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
         var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; Fill(); }).With(across: HorizontalAlignment.Center);

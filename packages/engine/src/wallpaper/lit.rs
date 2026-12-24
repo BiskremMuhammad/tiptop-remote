@@ -14,6 +14,46 @@ pub struct ScreenPlace {
     pub points: Vec<f32>,
 }
 
+/// What the system of a computer always shows, such as its dock. It lies over a whole screen and is empty everywhere else.
+pub struct Bar {
+    /// Already dimmed by how much it covers.
+    colour: Pixels,
+    /// How much of what is below it hides, the same in all three parts.
+    cover: Pixels,
+}
+
+impl Bar {
+    /// `rgba`: red, green, blue and opacity for each pixel. `None` when that isn't a picture.
+    pub fn new(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
+        let (pixels, rest) = rgba.as_chunks::<4>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let dimmed = |colour: u8, cover: u8| (u16::from(colour) * u16::from(cover) + 127) / 255;
+        let colour = pixels.iter().flat_map(|[red, green, blue, cover]| {
+            [red, green, blue].map(|colour| dimmed(*colour, *cover) as u8)
+        });
+        let cover = pixels.iter().flat_map(|pixel| [pixel[3]; 3]);
+        Some(Self {
+            colour: Pixels::new(width, height, colour.collect())?,
+            cover: Pixels::new(width, height, cover.collect())?,
+        })
+    }
+
+    /// `None` if it is small enough already.
+    fn within(&self, most: u32) -> Option<Self> {
+        Some(Self {
+            colour: self.colour.within(most)?,
+            cover: self.cover.within(most)?,
+        })
+    }
+
+    fn over(&self, below: [f64; 3], u: f64, v: f64) -> [f64; 3] {
+        let (colour, cover) = (self.colour.at(u, v), self.cover.at(u, v));
+        std::array::from_fn(|part| colour[part] + below[part] * (1.0 - cover[part] / 255.0))
+    }
+}
+
 /// Behind glass, no screen is as bright as its picture.
 const BRIGHTNESS: f64 = 0.94;
 /// Looks at so many places in each pixel, across and down.
@@ -21,18 +61,20 @@ const SAMPLES: usize = 3;
 
 type Point = (f64, f64);
 
-/// Without a `wallpaper` a screen looks switched off. `picture`: blue, green, red and opacity, dimmed by the opacity.
+/// Without a `wallpaper` a screen looks switched off, and has no bar either. `bars`: one for each screen, or `None` where
+/// none belongs. `picture`: blue, green, red and opacity, dimmed by the opacity.
 pub fn light(
     picture: &mut [u8],
     size: (usize, usize),
     screens: &[ScreenPlace],
     wallpaper: Option<&Pixels>,
+    bars: &[Option<&Bar>],
 ) {
     let (width, height) = size;
     if picture.len() != width * height * 4 {
         return;
     }
-    for screen in screens {
+    for (number, screen) in screens.iter().enumerate() {
         let points: Vec<Point> = (screen.points.as_chunks::<2>().0.iter())
             .map(|[x, y]| (f64::from(*x) * width as f64, f64::from(*y) * height as f64))
             .collect();
@@ -43,12 +85,20 @@ pub fn light(
         if !is_whole || left == right || top == bottom || !has_ratio {
             continue;
         }
-        // Twice as many as there is room for: enough to stay sharp, and few enough not to flicker while it turns.
-        let small = wallpaper.and_then(|full| full.within(2 * (right - left) as u32));
+        // Twice as many as there is room for: enough to stay sharp, and few enough not to flicker while it turns. A picture
+        // of another shape is bigger than the screen, because it fills it.
+        let most = |ratio: f64| {
+            let wide = ((right - left) as f64).max((bottom - top) as f64 * ratio);
+            (2.0 * wide.max(wide / ratio)).ceil() as u32
+        };
+        let small = wallpaper.and_then(|full| full.within(most(full.ratio())));
+        let bar = bars.get(number).copied().flatten();
+        let small_bar = bar.and_then(|full| full.within(most(full.colour.ratio())));
         let shown = Shown {
             ratio: f64::from(screen.ratio),
             corner: f64::from(screen.corner),
             wallpaper: small.as_ref().or(wallpaper),
+            bar: small_bar.as_ref().or(bar),
         };
         let columns = points.as_chunks::<2>().0;
         let mut light = vec![[0.0; 3]; (right - left) * (bottom - top)];
@@ -106,6 +156,7 @@ struct Shown<'a> {
     ratio: f64,
     corner: f64,
     wallpaper: Option<&'a Pixels>,
+    bar: Option<&'a Bar>,
 }
 
 impl Shown<'_> {
@@ -125,7 +176,8 @@ impl Shown<'_> {
         // It fills the screen, and what doesn't fit is cut off on both sides.
         let own = wallpaper.ratio();
         let cut = |place: f64, share: f64| 0.5 + (place - 0.5) * share.min(1.0);
-        Some(wallpaper.at(cut(u, self.ratio / own), cut(v, own / self.ratio)))
+        let below = wallpaper.at(cut(u, self.ratio / own), cut(v, own / self.ratio));
+        Some(self.bar.map_or(below, |bar| bar.over(below, u, v)))
     }
 }
 
@@ -223,6 +275,7 @@ mod tests {
             SIZE,
             &[flat(1.5, 0.0)],
             Some(&stripes(300, 200)),
+            &[],
         );
         assert_eq!(colour(&picture, 25, 50), [188, 0, 0]);
         assert_eq!(colour(&picture, 50, 50), [0, 188, 0]);
@@ -249,6 +302,7 @@ mod tests {
             SIZE,
             &[flat(1.5, 0.0)],
             Some(&stripes(900, 200)),
+            &[],
         );
         for x in [24, 50, 76] {
             assert_eq!(colour(&picture, x, 50), [0, 188, 0], "{x}");
@@ -260,6 +314,7 @@ mod tests {
             SIZE,
             &[flat(1.5, 0.0)],
             Some(&stripes(300, 900)),
+            &[],
         );
         assert_eq!(colour(&picture, 25, 50), [188, 0, 0]);
         assert_eq!(colour(&picture, 75, 50), [0, 0, 188]);
@@ -273,6 +328,7 @@ mod tests {
             SIZE,
             &[flat(1.5, 0.25)],
             Some(&stripes(300, 200)),
+            &[],
         );
         assert_eq!(colour(&picture, 20, 30), [0; 3]);
         assert_eq!(colour(&picture, 79, 69), [0; 3]);
@@ -283,7 +339,7 @@ mod tests {
     #[test]
     fn switched_off_it_is_brightest_above_the_middle() {
         let mut picture = black();
-        light(&mut picture, SIZE, &[flat(1.5, 0.0)], None);
+        light(&mut picture, SIZE, &[flat(1.5, 0.0)], None, &[]);
         let middle = colour(&picture, 50, 46);
         assert!(
             middle[0].abs_diff(39) <= 1 && middle[2].abs_diff(29) <= 1,
@@ -297,11 +353,11 @@ mod tests {
     fn reflections_stay_and_nothing_gets_lighter_than_white() {
         let mut picture = [100, 100, 100, 255].repeat(SIZE.0 * SIZE.1);
         let white = Pixels::plain([255; 3]);
-        light(&mut picture, SIZE, &[flat(1.6, 0.0)], Some(&white));
+        light(&mut picture, SIZE, &[flat(1.6, 0.0)], Some(&white), &[]);
         assert_eq!(colour(&picture, 50, 50), [246; 3]);
         // See-through stays see-through.
         let mut picture = [0; 4].repeat(SIZE.0 * SIZE.1);
-        light(&mut picture, SIZE, &[flat(1.6, 0.0)], Some(&white));
+        light(&mut picture, SIZE, &[flat(1.6, 0.0)], Some(&white), &[]);
         assert!(picture.iter().all(|part| *part == 0));
     }
 
@@ -317,7 +373,7 @@ mod tests {
         let mut picture = black();
         let halves = [[200, 0, 0].repeat(150), [0, 0, 200].repeat(150)].concat();
         let halves = Pixels::new(300, 200, halves.repeat(200)).unwrap();
-        light(&mut picture, SIZE, &[screen], Some(&halves));
+        light(&mut picture, SIZE, &[screen], Some(&halves), &[]);
         // Three times as high on the right, so the middle is at a quarter of the way.
         assert_eq!(colour(&picture, 32, 50), [188, 0, 0]);
         assert_eq!(colour(&picture, 38, 50), [0, 0, 188]);
@@ -336,8 +392,14 @@ mod tests {
             ..flat(1.5, 0.1)
         };
         let (mut one, mut other) = (black(), black());
-        light(&mut one, SIZE, &[flat(1.5, 0.1)], Some(&stripes(300, 200)));
-        light(&mut other, SIZE, &[bent], Some(&stripes(300, 200)));
+        light(
+            &mut one,
+            SIZE,
+            &[flat(1.5, 0.1)],
+            Some(&stripes(300, 200)),
+            &[],
+        );
+        light(&mut other, SIZE, &[bent], Some(&stripes(300, 200)), &[]);
         let is_near = |(one, other): (&u8, &u8)| one.abs_diff(*other) <= 2;
         assert!(one.iter().zip(&other).all(is_near));
     }
@@ -363,9 +425,61 @@ mod tests {
             },
         ] {
             let mut picture = black();
-            light(&mut picture, SIZE, &[screen], None);
+            light(&mut picture, SIZE, &[screen], None, &[]);
             assert!(picture == black());
         }
-        light(&mut [0; 7], SIZE, &[flat], None);
+        light(&mut [0; 7], SIZE, &[flat], None, &[]);
+    }
+
+    /// Along the bottom: solid yellow over the lowest quarter, and half see-through white over the one above it.
+    fn bar() -> Bar {
+        let rows = [[0; 4], [0; 4], [255, 255, 255, 128], [200, 200, 0, 255]];
+        let rgba: Vec<u8> = (0..200).flat_map(|y| rows[y / 50].repeat(300)).collect();
+        Bar::new(300, 200, &rgba).unwrap()
+    }
+
+    #[test]
+    fn the_bar_lies_over_the_wallpaper() {
+        let mut picture = black();
+        let (blue, bar) = (Pixels::plain([0, 0, 200]), bar());
+        let screens = [
+            flat(1.5, 0.0),
+            ScreenPlace {
+                points: vec![0.2, 0.75, 0.2, 0.95, 0.8, 0.75, 0.8, 0.95],
+                ..flat(4.5, 0.0)
+            },
+        ];
+        light(
+            &mut picture,
+            SIZE,
+            &screens,
+            Some(&blue),
+            &[Some(&bar), None],
+        );
+        assert_eq!(colour(&picture, 50, 40), [0, 0, 188]);
+        let half = colour(&picture, 50, 55);
+        assert!(
+            half[0].abs_diff(120) <= 1 && half[2].abs_diff(214) <= 1,
+            "{half:?}"
+        );
+        assert_eq!(colour(&picture, 50, 66), [188, 188, 0]);
+        // The other screen has none.
+        assert_eq!(colour(&picture, 50, 93), [0, 0, 188]);
+    }
+
+    #[test]
+    fn a_screen_that_is_off_has_no_bar() {
+        let (mut with, mut without) = (black(), black());
+        light(&mut with, SIZE, &[flat(1.5, 0.0)], None, &[Some(&bar())]);
+        light(&mut without, SIZE, &[flat(1.5, 0.0)], None, &[]);
+        assert!(with == without);
+    }
+
+    #[test]
+    fn a_broken_bar_is_none() {
+        assert!(Bar::new(2, 1, &[0; 8]).is_some());
+        for (width, height, count) in [(2, 1, 7), (2, 1, 4), (0, 1, 0), (u32::MAX, u32::MAX, 8)] {
+            assert!(Bar::new(width, height, &vec![0; count]).is_none());
+        }
     }
 }

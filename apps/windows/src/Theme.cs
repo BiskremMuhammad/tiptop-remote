@@ -79,12 +79,13 @@ static class Motion
         return (CompositeTransform)(element.RenderTransform = new CompositeTransform());
     }
 
-    /// Moves `path` of `target` to a value. Returns when it is there.
-    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false)
+    /// Moves `path` of `target` to a value, from where it is now or from `start`.
+    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false, double? start = null)
     {
         var (x1, y1, x2, y2, ms) = curve;
         var move = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = false };
         var time = TimeSpan.FromMilliseconds(still || Theme.IsStill ? 0 : ms);
+        if (start is { } first && time > TimeSpan.Zero) move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = first });
         move.KeyFrames.Add(new SplineDoubleKeyFrame
         {
             KeyTime = time, Value = value, KeySpline = new KeySpline { ControlPoint1 = new Point(x1, y1), ControlPoint2 = new Point(x2, y2) },
