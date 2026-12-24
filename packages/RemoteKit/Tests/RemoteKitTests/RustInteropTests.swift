@@ -204,7 +204,7 @@ struct RustInteropTests {
             try await wait { copies.all.first == "Été 🏝️ 1" }
             files.fetch(shown.withLock { $0 })
         }
-        try await wait { ended.all.count == 2 }
+        try await wait { Set(ended.all).count == 2 }
         #expect(Set(ended.all) == ["got Été 🏝️", "sent one.bin"])
         #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
         #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)

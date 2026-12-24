@@ -27,7 +27,8 @@ enum OldTiptop {
 final class PretendMac { var boot = "first", isLocked = false }
 
 /// Goes together with OldFiles.swift, before the first public release. Only ever uses the pretend chip.
-@Suite struct OldFilesTests {
+/// One at a time: all their waiting for the disk at once slows other tests past their time limits.
+@Suite(.serialized) struct OldFilesTests {
     let folder = keyFolder(), keychain = PretendKeychain(), chip = PretendChip(), phone = SoftwareKey(), evil = SoftwareKey(), mac = PretendMac()
     func file(_ name: String) -> URL { folder.appending(path: name) }
     func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }

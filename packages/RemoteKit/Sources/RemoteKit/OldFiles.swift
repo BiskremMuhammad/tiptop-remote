@@ -23,7 +23,7 @@ public enum OldFileError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unusable: "One of Tiptop’s saved keys is damaged or comes from another Mac. Set Tiptop up again to go on."
-        case .cutOff: "This Mac stopped while Tiptop was checking one of its saved keys. If the power went out, the key is probably fine. If not, the key may be damaged, and trying it again could restart this Mac."
+        case .cutOff: "This Mac or Tiptop stopped while Tiptop was checking one of its saved keys. If you closed Tiptop or the power went out, the key is probably fine. If this Mac restarted by itself, the key may be damaged, and trying it again could restart this Mac."
         case .unclear: "This Mac couldn’t check one of Tiptop’s saved keys. The key may be damaged, and trying it again could restart this Mac."
         }
     }
