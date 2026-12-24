@@ -40,6 +40,12 @@ SIGNS = {
 # These name no author, so the same text is right for every package that left it out.
 STANDARD = {"Apache-2.0": ROOT / "LICENSE", "MPL-2.0": TEXTS / "MPL-2.0.txt"}
 
+# The advice at the end of Apache's own file.
+USUAL = (
+    r"(APPENDIX: How to apply the Apache License to your work\. .* identification within third-party archives\.)? ?"
+    r"(Licensed under the Apache License, Version 2\.0 .* limitations under the License\.)?"
+)
+
 IJG_LINE = "This software is based in part on the work of the Independent JPEG Group."
 
 
@@ -99,6 +105,10 @@ def apache(text):
     if not start or not end or terms(text).replace("https", "http") != terms(standard).replace("https", "http"):
         return None
     around = text[: start.start()] + text[end.end() :]
+    # Another licence in the same file would be lost. What usually comes after the terms is only how to use them.
+    rest = re.sub(r"\s+", " ", re.sub(r"(?m)^\s*Copyright\b.*$", "", around))
+    if not re.fullmatch(USUAL, rest.strip()):
+        return None
     authors = [line.strip() for line in around.splitlines() if re.match(r"\s*Copyright\b", line) and not re.search(r"yyyy", line)]
     return standard[: standard.index("END OF TERMS AND CONDITIONS")].strip("\n") + "\n\n   END OF TERMS AND CONDITIONS", authors
 

@@ -7,6 +7,8 @@ from licences import Missing, STANDARD, chosen, page, texts
 
 MIT = "Copyright (c) {}\n\nPermission is hereby granted, free of charge, to any person obtaining a copy"
 
+ISC = "Permission to use, copy, modify, and/or distribute this software for any purpose is granted. (c) F"
+
 
 class Licences(unittest.TestCase):
     def folder(self, **files):
@@ -55,6 +57,11 @@ class Licences(unittest.TestCase):
         for text in ["2020 Somebody", "Thanks to C", "(c) D", "(c) E", "a, b"]:
             self.assertIn(text, result)
         self.assertNotIn("(c) A", result, "Apache was chosen")
+
+    def test_a_second_licence_in_the_same_file_stays(self):
+        both = STANDARD["Apache-2.0"].read_text() + "\n\n" + ISC
+        for expression in ["ISC AND (Apache-2.0 OR ISC)", "Apache-2.0"]:
+            self.assertIn(ISC, "".join(texts("one", expression, self.folder(LICENSE=both))[1]))
 
     def test_the_jpeg_line(self):
         line = "This software is based in part on the work of the Independent JPEG Group"
