@@ -86,7 +86,7 @@ sealed partial class SettingsView : UserControl
         return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
             Ui.Row("Share the clipboard", "Copy on one computer, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
-            Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));
+            Ui.Across(10, Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft), new LicencesLink(() => window.Go(Page.Licences))).With(across: HorizontalAlignment.Center));
     }
 
     // MARK: PIN

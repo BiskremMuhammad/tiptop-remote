@@ -63,6 +63,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.WrongRecoveryCode -> "That recovery code isn’t right. Check it and try again."
         AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
         AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
+        AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
         is AccountProblem.Device -> problem.why
     }

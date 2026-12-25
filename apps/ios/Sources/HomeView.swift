@@ -14,6 +14,7 @@ struct HomeView: View {
     @State private var inside = false        // the camera has gone into the screen
     @State private var uncovered = false     // the live picture is showing
     @State private var renaming = false
+    @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
@@ -23,16 +24,18 @@ struct HomeView: View {
 
     var body: some View {
         GeometryReader { space in
-            let plan = Plan(space.size, space.safeAreaInsets, below: asksPIN ? 390 : page == .look ? 330 : 214)
+            let plan = Plan(space.size, space.safeAreaInsets, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
             ZStack {
                 stage(plan)
                 Group {
                     if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
-                    else if page == .home { info.transition(.opacity.combined(with: .offset(y: -8))) }
+                    else if page == .home { info(plan).transition(.opacity.combined(with: .offset(y: -8))) }
                     else if page == .look, let device { LookPicker(device: device) { viewer.setLook($0, for: device) } done: { page = .home }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
-                .frame(width: plan.panel.width, height: plan.panel.height).position(x: plan.panel.midX, y: plan.panel.midY)
+                .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
                 .opacity(inside ? 0 : 1)
+
+                if plan.isUpright, !busy, page == .home { dots.position(x: plan.size.width / 2, y: plan.dots) }
 
                 if !busy {
                     HStack(spacing: 0) {
@@ -52,7 +55,12 @@ struct HomeView: View {
             .animation(Theme.settle, value: viewer.opening)
             .animation(Theme.settle, value: asksPIN)
         }
-        .overlay { if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) } }
+        .overlay {
+            if let session = viewer.session {
+                SessionView(session: session).opacity(uncovered ? 1 : 0)
+                if !uncovered { WayOut(session: session).padding(.bottom, 24).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+            }
+        }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
@@ -84,53 +92,118 @@ struct HomeView: View {
 
     // MARK: Computers on stage
 
+    /// The home indicator alone, also while the keyboard is open. Nil before there is a key window, and then there is no keyboard either.
+    private var home: CGFloat? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom }
+
     /// Where things go: the computer above its name, or beside it on a phone that lies on its side.
-    private struct Plan {
-        let size: CGSize, panel: CGRect, box: CGSize, center: CGPoint
+    @MainActor private struct Plan {
+        enum Shows { case name, look, opening, pin }
+        let size: CGSize, panel: CGRect
         /// From one computer to the next.
         let step: CGFloat
         /// Where the live picture will be, so that going into the screen ends exactly there.
         let picture: CGRect
         let onSide: Bool
+        /// An upright phone: the computer, its name and the button are one group in the middle, and the dots stay at the bottom.
+        let isUpright: Bool
+        let dots: CGFloat
+        /// Between the name and the state, and from there to the button.
+        let underName: CGFloat, underState: CGFloat
+        /// For all other screens: one place for every computer.
+        private let box: CGSize, center: CGPoint
+        /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
+        private let ground: CGFloat, largest: CGSize
 
-        init(_ space: CGSize, _ safe: EdgeInsets, below: CGFloat) {
+        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, shows: Shows) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
             onSide = size.height < 500 && size.width > size.height
-            let top = safe.top + (onSide ? 10 : 44)
-            panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
-                : CGRect(x: 0, y: size.height - safe.bottom - below, width: size.width, height: below)
-            let room = onSide ? CGRect(x: safe.leading, y: top, width: panel.minX - safe.leading, height: size.height - top - safe.bottom)
-                : CGRect(x: 0, y: top, width: size.width, height: panel.minY - top)
-            // The pictures have air around the computer, so on a phone they may be wider than the screen.
-            let share: CGFloat = onSide ? 1.05 : size.width < 500 ? 1.16 : size.width > size.height ? 0.62 : 0.86
-            let width = min(room.width * share, room.height * 1.28)
-            box = CGSize(width: width, height: width * 0.8)
-            center = CGPoint(x: room.midX, y: room.midY + box.height * 0.04)
-            step = onSide ? room.width * 0.62 : size.width < 500 ? size.width * 0.56 : width * 0.6
+            isUpright = !onSide && size.width < 500
+            let top = safe.top + (onSide ? 10 : 44), bottom = size.height - safe.bottom
             let screen = CGRect(x: safe.leading, y: onSide ? 0 : safe.top + 48, width: size.width - safe.leading - safe.trailing, height: size.height - (onSide ? 0 : safe.top + 48))
             picture = AVMakeRect(aspectRatio: CGSize(width: 16, height: 10), insideRect: screen)
+            let home = min(safe.bottom, home ?? safe.bottom)
+            // Where they always were, to the pixel. They used to stand in the middle of a panel, which gave this number.
+            dots = size.height - home - 31.1
+
+            if isUpright {
+                let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name
+                underName = isSmall ? 7 : 8; underState = isSmall ? 28 : 31
+                // From the computer to the line of its name, and from there to the end of the button. Where room is needed below, everything is closer.
+                let wide: CGFloat = isSmall ? 42 : 49, words: CGFloat = isSmall ? 140 : 144
+                let gap: CGFloat = switch shows {
+                case .pin, .look: 30
+                case .name, .opening: typing ? 30 : wide
+                }
+                // In the middle for a computer of usual height, a little higher because of the round air below it.
+                let free = dots - top - size.width * 0.6 - wide - words
+                let middle = top + max(0, free) * 0.48 + size.width * 0.6
+                // Only what wouldn't fit below moves the computer up, and only as far as it needs.
+                let needs: CGFloat = switch shows {
+                case .pin: gap + 376
+                case .look: gap + 316
+                case .name, .opening: typing ? gap + 73 + underName : 0
+                }
+                // The same for a link or a long message below the button, which would run into the dots.
+                ground = min(middle, bottom - needs, shows == .name && !typing ? dots - 16 - info - gap : .infinity)
+                // On a small phone it then also gets smaller, or it would reach the top row, or the status bar when that row is gone.
+                // Turned to the front, a laptop is up to 15% taller.
+                let room = shows == .pin ? (ground - safe.top - 12) / 1.15 : ground - top - 6
+                // In a very low window there may be no room at all.
+                largest = CGSize(width: size.width * 0.76, height: max(1, min(size.width * 0.66, room)))
+                panel = shows == .look ? CGRect(x: 0, y: bottom - 330, width: size.width, height: 330) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
+                step = size.width * 0.56
+                box = .zero; center = .zero
+            } else {
+                let below: CGFloat = switch shows { case .pin: 390; case .look: 330; case .name, .opening: 214 }
+                panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
+                    : CGRect(x: 0, y: bottom - below, width: size.width, height: below)
+                let room = onSide ? CGRect(x: safe.leading, y: top, width: panel.minX - safe.leading, height: size.height - top - safe.bottom)
+                    : CGRect(x: 0, y: top, width: size.width, height: panel.minY - top)
+                let width = min(room.width * (onSide ? 1.05 : size.width > size.height ? 0.62 : 0.86), room.height * 1.28)
+                box = CGSize(width: width, height: width * 0.8)
+                center = CGPoint(x: room.midX, y: room.midY + box.height * 0.04)
+                step = onSide ? room.width * 0.62 : width * 0.6
+                ground = 0; largest = .zero; underName = 3; underState = 20
+            }
+        }
+
+        /// The size of its whole picture.
+        func box(_ look: DeviceLook) -> CGSize {
+            guard isUpright else { return box }
+            return DeviceShape.of(look).picture(within: largest)
+        }
+        /// The middle of its picture, `place` computers away from the front, where it is `scale` as large.
+        /// `turned`: at rest the device isn't in the middle of its picture, and facing you it is.
+        func center(_ look: DeviceLook, place: CGFloat = 0, scale: CGFloat = 1, turned: CGFloat = 0) -> CGPoint {
+            let box = box(look), away = min(1, abs(place))
+            guard isUpright else { return CGPoint(x: center.x + place * step, y: center.y + box.height * 0.1 * away) }
+            let device = DeviceShape.of(look).bounds
+            return CGPoint(x: size.width / 2 + place * step - (device.midX - 0.5) * (1 - turned) * box.width * scale, y: ground - away * size.width * 0.14 - (device.maxY - 0.5) * box.height * scale)
         }
     }
 
     private func stage(_ plan: Plan) -> some View {
-        let box = plan.box, center = plan.center, size = plan.size
-        let screen = DeviceArt.screen(device?.look ?? .fallback)
+        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(for: look))
+        let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(plan.picture.width / (screen.width * box.width), plan.picture.height / (screen.height * box.height)) : 1
 
         return ZStack {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
+                let box = plan.box(item.look), scale = 0.36 + 0.64 * near
                 DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
                     .frame(width: box.width, height: box.height)
-                    .scaleEffect(0.36 + 0.64 * near)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !renaming && page == .home ? main(item).run : nil)
+                    .scaleEffect(scale)
                     .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(x: center.x + place * plan.step, y: center.y + box.height * 0.1 * (1 - near))
+                    .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(for: item.look) : 0))
                     .zIndex(near)
                     .accessibilityHidden(true)
             }
             if viewer.devices.isEmpty {
-                DevicePicture(image: DeviceArt.still(DeviceLook("desktop-studio-ceramic")!)).frame(width: box.width, height: box.height).position(center).opacity(0.45).accessibilityHidden(true)
+                let look = DeviceLook("desktop-studio-ceramic")!, box = plan.box(look)
+                DevicePicture(image: DeviceArt.still(look)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -157,47 +230,64 @@ struct HomeView: View {
 
     private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id } }
 
+    /// What a press on the button or on the device in front does.
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { chosen = device.id; viewer.open(device) } }
+
     // MARK: Name and button
 
-    @ViewBuilder private var info: some View {
+    @ViewBuilder private func info(_ plan: Plan) -> some View {
         VStack(spacing: 0) {
-            if let problem = viewer.problem {
-                Text(problem).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
-            }
+            if !plan.isUpright { problem.padding(.bottom, 10) }
             if let device {
-                VStack(spacing: 3) {
+                VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
                     Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
-                .padding(.bottom, 20)
-                if !device.isPaired, let account, account.phase != .active {
-                    // Signing in on both is the easy way. Pairing stays for whoever wants no account.
-                    Button("Sign in", action: signIn).buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
-                    Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4)
-                } else {
-                    Button(device.isPaired ? "Open" : "Pair") { chosen = device.id; viewer.open(device) }
-                        .buttonStyle(MainButton()).disabled(!device.isReachable).keyboardShortcut(.defaultAction)
-                    RemoveLink(viewer: viewer, device: device)
+                .padding(.bottom, plan.underState)
+                VStack(spacing: 0) {
+                    let main = main(device)
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
+                    if main.isSignIn { Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
+                    else { RemoveLink(viewer: viewer, device: device) }
                 }
-                HStack(spacing: 8) {
-                    ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
-                }
-                .opacity(viewer.devices.count > 1 ? 1 : 0).padding(.top, 24).accessibilityHidden(true)
+                // It would shine through the keyboard. It keeps its place, so nothing jumps.
+                .opacity(renaming ? 0 : 1).animation(.easeOut(duration: 0.2), value: renaming)
+                .disabled(renaming).accessibilityHidden(renaming)
+                if !plan.isUpright { dots.padding(.top, 24) }
             } else {
                 Text("No computers yet").font(.system(size: 28, weight: .semibold))
                 Text(emptyHelp).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 6).padding(.bottom, 20)
                 if viewer.isBlocked { Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(MainButton()) }
                 else if let account, account.phase != .active { Button("Sign in", action: signIn).buttonStyle(MainButton()) }
             }
+            // Below, so that it doesn't push the name and the button away from the computer.
+            if plan.isUpright { problem.padding(.top, 14) }
         }
         .padding(.horizontal, 28)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
+            // The first time it is simply there.
+            withAnimation(infoHeight == 0 ? nil : Theme.settle) { infoHeight = new }
+        }
         .animation(nil, value: device?.id)
     }
 
+    @ViewBuilder private var problem: some View {
+        if let problem = viewer.problem {
+            Text(problem).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var dots: some View {
+        HStack(spacing: 8) {
+            ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device?.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
+        }
+        .opacity(viewer.devices.count > 1 ? 1 : 0).accessibilityHidden(true)
+    }
+
     private var emptyHelp: String {
-        if viewer.isBlocked { return "Tiptop may not look for computers on this network. Turn on Local Network for it." }
+        if viewer.isBlocked { return "Tiptop Remote may not look for computers on this network. Turn on Local Network for it." }
         return switch account?.phase {
         case nil: "On the computer you want to open, turn on “Let my devices open this Mac” in Settings, then add a device there."
         case .active: "On the computer you want to open, sign in and turn on “Let my devices open this Mac” in Settings."
@@ -234,7 +324,7 @@ private struct OpeningPanel: View {
         }
         .buttonStyle(LinkButton())
         .padding(.horizontal, 24)
-        .opacity(viewer.session == nil ? 1 : 0)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 
     private func title(_ question: PINQuestion) -> String {

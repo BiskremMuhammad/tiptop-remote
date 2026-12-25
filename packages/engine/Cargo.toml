@@ -91,6 +91,8 @@ windows = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 rusqlite = "0.44"
 tiptop-server = { path = "../../server" }
 tokio = { version = "1", features = ["io-std", "test-util"] }

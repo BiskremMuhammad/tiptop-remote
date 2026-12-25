@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Tiptop;
 
-// A pretend Google and a pretend browser on this computer. No account and no internet.
+// Signing in through the browser, with a pretend Google and a pretend browser on this computer. No account and no internet.
 var google = new HttpListener();
 var free = new TcpListener(IPAddress.Loopback, 0);
 free.Start();
@@ -30,7 +30,7 @@ _ = Task.Run(async () =>
 });
 
 var browser = new HttpClient();
-async Task<string> SignIn(Func<string, string, Task> person, CancellationToken stop = default)
+async Task<string> SignIn(Func<string, string, Task> person, CancellationToken stop = default, TimeSpan? patience = null)
 {
     var acting = Task.CompletedTask;
     var signIn = new GoogleSignIn("me", "sesame", page =>
@@ -38,6 +38,7 @@ async Task<string> SignIn(Func<string, string, Task> person, CancellationToken s
         asked = Read(page.Query[1..]);
         acting = person(asked["redirect_uri"], asked["state"]);
     }) { Page = new("https://accounts.google.com/o/oauth2/v2/auth"), Exchange = new(home + "token") };
+    if (patience is { } time) signIn.Patience = time;
     try { return await signIn.Ask("n+1/2=", stop); } finally { await acting; }
 }
 string Yes(string back, string state) => $"{back}?state={state}&iss=https%3A%2F%2Faccounts.google.com&code={Uri.EscapeDataString("4/0Ab+c d&é")}&scope=email+openid&authuser=0";
@@ -77,11 +78,64 @@ await Test("the person goes back to the app", async () =>
     await Cancelled(SignIn((address, _) => { back = address; stop.CancelAfter(100); return Task.CompletedTask; }, stop.Token));
     try { await browser.GetAsync(back); Same("closed", "still listening"); } catch (HttpRequestException) { }
 });
+await Test("it doesn't wait forever, and says so", () => TooLate(SignIn((_, _) => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
 await Test("Google has a problem", async () =>
 {
     try { await SignIn((back, state) => browser.GetAsync($"{back}?error=server_error&state={state}")); Same("an error", "none"); } catch (InvalidDataException) { }
     refuses = true;
     try { await SignIn((back, state) => browser.GetAsync(Yes(back, state))); Same("an error", "none"); } catch (HttpRequestException) { }
+});
+
+// Apple. The engine makes the address of the page and reads the answer, so here is only the way through the browser.
+async Task<string> Apple(Func<string, Task> person, CancellationToken stop = default, TimeSpan? patience = null)
+{
+    var (acting, opened) = (Task.CompletedTask, "");
+    using var signIn = new AppleSignIn(shown =>
+    {
+        opened = shown.AbsoluteUri;
+        acting = Task.Run(() => person(Read(shown.Query[1..])["redirect_uri"]));
+    });
+    if (patience is { } time) signIn.Patience = time;
+    var page = $"https://appleid.apple.com/auth/authorize?scope=name&nonce=a%2B%2F%3D&state=windows.{signIn.Port}.ours&redirect_uri={Uri.EscapeDataString($"http://127.0.0.1:{signIn.Port}/")}";
+    Same(true, signIn.Port >= 1024);
+    try { return await signIn.Ask(page, "ours", stop); }
+    finally { if (opened != "") Same(page, opened); await acting; }
+}
+await Test("Apple: signs in", async () =>
+{
+    var page = "";
+    Same("/?code=0f1e&state=ours", await Apple(async back => page = await browser.GetStringAsync(back + "?code=0f1e&state=ours")));
+    Same(true, page.Contains("Now go back to Tiptop."));
+});
+await Test("Apple: goes on waiting after anything that isn't ours", async () => Same("/?code=0f1e&state=ours", await Apple(async back =>
+{
+    foreach (var path in new[] { "", "?code=evil", "?state=wrong", "?code=evil&state=wrong", "?state=ours&state=ours&code=evil", "apple?code=evil&state=ours" })
+        Same(HttpStatusCode.NotFound, (await browser.GetAsync(back + path)).StatusCode);
+    await browser.GetStringAsync(back + "?code=0f1e&state=ours");
+})));
+await Test("Apple: the person says no", async () =>
+{
+    var page = "";
+    Same("/?state=ours", await Apple(async back => page = await browser.GetStringAsync(back + "?state=ours")));
+    Same(true, page.Contains("You’re not signed in."));
+});
+await Test("Apple: the person goes back to the app", async () =>
+{
+    using var stop = new CancellationTokenSource();
+    var back = "";
+    await Cancelled(Apple(address => { back = address; stop.CancelAfter(100); return Task.CompletedTask; }, stop.Token));
+    try { await browser.GetAsync(back + "?code=0f1e&state=ours"); Same("closed", "still listening"); } catch (HttpRequestException) { }
+});
+await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
+await Test("Apple: it doesn't wait forever, and says so", () => TooLate(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
+await Test("Licences: names, licences and paragraphs, with either line ends", () =>
+{
+    foreach (var end in (string[])["\n", "\r\n"])
+    {
+        var pieces = LicenceText.Read("Hello.\n\n@@ a 1, b 2\nMIT\n\n(c) A\n(c) B\n\nWords.\n".Replace("\n", end));
+        Same("Text Hello. 0|Name a 1, b 2 36|Licence MIT 4|Text (c) A\n(c) B 12|Text Words. 10", string.Join('|', pieces.Select(piece => $"{piece.Kind} {piece.Text} {piece.Above}")));
+    }
+    return Task.CompletedTask;
 });
 return 0;
 
@@ -95,5 +149,10 @@ static async Task Cancelled(Task<string> work)
 {
     try { await work; } catch (OperationCanceledException) { return; }
     throw new Exception("It should have been cancelled");
+}
+static async Task TooLate(Task<string> work)
+{
+    try { await work; } catch (TimeoutException) { return; }
+    throw new Exception("It should have taken too long");
 }
 static void Same<T>(T wanted, T got) { if (!Equals(wanted, got)) throw new Exception($"wanted {wanted}, got {got}"); }

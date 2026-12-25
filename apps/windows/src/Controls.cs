@@ -74,14 +74,13 @@ static class Ui
     public static ControlTemplate PlainTemplate => plain.Value;
 
     /// Nothing but what is inside, with a radius for the background and the focus ring.
-    public static Button Bare(object content, Action pressed, double radius = 0)
+    public static Button Bare(object content, Action pressed, double radius = 0) => Bare(new Button(), content, pressed, radius);
+
+    public static Button Bare(Button button, object content, Action pressed, double radius)
     {
-        var button = new Button
-        {
-            Template = plain.Value, Content = content, Background = Theme.Clear, Foreground = Theme.Text, CornerRadius = new CornerRadius(radius), Padding = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3), MinWidth = 0, MinHeight = 0,
-        };
+        (button.Template, button.Content, button.Background, button.Foreground, button.CornerRadius, button.Padding) = (plain.Value, content, Theme.Clear, Theme.Text, new CornerRadius(radius), new Thickness(0));
+        (button.HorizontalContentAlignment, button.VerticalContentAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
+        (button.FocusVisualPrimaryBrush, button.FocusVisualSecondaryBrush, button.FocusVisualMargin, button.MinWidth, button.MinHeight) = (Theme.Accent, Theme.Clear, new Thickness(-3), 0, 0);
         button.Click += (_, _) => pressed();
         return button;
     }
@@ -120,8 +119,26 @@ static class Ui
           <Path Fill="#34A853" Data="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
         </Canvas></Viewbox>
         """);
-        var inside = Across(10, logo, Line("Continue with Google", 15, Theme.GoogleText, FontWeights.Medium)).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
-        var button = Bare(new Border { Background = Theme.White, BorderBrush = Theme.GoogleLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Child = inside }, pressed, 22).Named("Continue with Google");
+        return SignIn("Continue with Google", logo, Theme.GoogleText, Theme.White, Theme.GoogleLine, pressed);
+    }
+
+    /// Black on light and white on dark, which Apple asks for.
+    public static Button Apple(Action pressed)
+    {
+        var logo = (Microsoft.UI.Xaml.Shapes.Path)XamlReader.Load($"""
+        <Path {Namespaces} Data="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+        """);
+        logo.Fill = Theme.AppleText;
+        var sheet = new Canvas { Width = 24, Height = 24 };
+        sheet.Children.Add(logo);
+        return SignIn("Continue with Apple", new Viewbox { Width = 18, Height = 18, Margin = new Thickness(0, 0, 0, 2), Child = sheet }, Theme.AppleText, Theme.AppleFill, Theme.Clear, pressed);
+    }
+
+    /// The same shape for each.
+    static Button SignIn(string text, UIElement logo, SolidColorBrush ink, SolidColorBrush fill, SolidColorBrush line, Action pressed)
+    {
+        var inside = Across(10, logo, Line(text, 15, ink, FontWeights.Medium)).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
+        var button = Bare(new Border { Background = fill, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), Child = inside }, pressed, 22).Named(text);
         (button.HorizontalContentAlignment, button.VerticalContentAlignment, button.HorizontalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Center);
         (button.Width, button.Height) = (260, 44);
         Sinks(button);

@@ -20,6 +20,8 @@ function See($name, $options, $steps) {
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look press:Leave wait:1800 shot:left-$look"
+    # The second time shows that Done went back to the same page of Settings.
+    See "licences-$look" @('--look', $look) "press:Settings wait:700 press:Experience wait:700 press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look press:Done wait:900 shot:licences-left-$look press:Licences wait:700 press:Done wait:500 press:Done wait:700 press:Settings wait:500"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'

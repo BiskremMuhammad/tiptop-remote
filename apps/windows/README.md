@@ -4,9 +4,9 @@ Opens your other computers with Windows Hello, and can be opened by them. Window
 
 ## Build
 
-`apps\windows\build.ps1` needs Rust, the .NET 10 SDK and the C++ build tools. It makes a folder that runs anywhere: no store, no certificate, nothing to install first. `-Demo` adds pretend computers: start it with `--demo`. GitHub builds both on every push (`.github/workflows/windows.yml`), and `look.ps1` takes a picture of every screen there.
+`apps\windows\build.ps1` needs Rust, the .NET SDK of the version in `global.json` and the C++ build tools. It makes a folder that runs anywhere: no store, no certificate, nothing to install first. `-Demo` adds pretend computers: start it with `--demo`. GitHub builds both on every push (`.github/workflows/windows.yml`), and `look.ps1` takes a picture of every screen there.
 
-Accounts need `$env:TiptopServer`, the account server's address, set before the build. Google sign-in also needs `$env:TiptopGoogleClient` and `$env:TiptopGoogleSecret`, from a Google OAuth client of the type "Desktop app". Google opens in the person's own browser. `dotnet run --project apps\windows\tests` tries that with a pretend Google.
+Accounts need `$env:TiptopServer`, the account server's address, set before the build. Google sign-in also needs `$env:TiptopGoogleClient` and `$env:TiptopGoogleSecret`, from a Google OAuth client of the type "Desktop app". `$env:TiptopAppleSignIn = 'YES'` adds Apple, for a server with `TIPTOP_APPLE_SERVICES_ID`. Both open in the person's own browser. `dotnet run --project apps\windows\tests` tries that with a pretend Google and a pretend browser.
 
 An installer package (MSIX) would need a certificate that the person has to trust first, or the Microsoft Store. That is why this is a plain folder. Windows warns about programs without a known signature, so before a release the files need a code signing certificate.
 

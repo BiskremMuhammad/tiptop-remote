@@ -8,7 +8,7 @@ using Windows.System;
 
 namespace Tiptop;
 
-enum Page { Home, Look, Settings }
+enum Page { Home, Look, Settings, Licences }
 
 sealed partial class MainWindow : Window
 {
@@ -20,7 +20,7 @@ sealed partial class MainWindow : Window
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
-    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), cards = new();
+    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), licences = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
     UIElement? drag;
     AppModel? model;
@@ -69,6 +69,7 @@ sealed partial class MainWindow : Window
         home = new(model, this);
         root.Children.Add(home);
         root.Children.Add(settings);
+        root.Children.Add(licences);
         root.Children.Add(bar);
         root.Children.Add(cards);
         void Follow()
@@ -109,14 +110,22 @@ sealed partial class MainWindow : Window
     public void Layout()
     {
         if (model == null || home == null) return;
-        var (isHome, isInside) = (Page != Page.Settings, home.IsInside);
+        var (isHome, isInside) = (Page is Page.Home or Page.Look, home.IsInside);
         if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
-        settings.Show(isHome ? null : Page, () => new SettingsView(model, this), from: 0);
+        settings.Show(isHome ? null : Page.Settings, () => new SettingsView(model, this), from: 0);
+        licences.Show(Page == Page.Licences ? Page : null, () => new LicencesView(), from: 0);
+        // Settings stay as they were behind the licences: the same page, at the same place.
+        var isSeen = Page == Page.Licences ? Visibility.Collapsed : Visibility.Visible;
+        if (settings.Visibility != isSeen)
+        {
+            settings.Visibility = isSeen;
+            if (isSeen == Visibility.Visible) Motion.Arrive(settings, from: 0);
+        }
 
         captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
-        buttons.Show(home.IsBusy ? null : (Page, home.Device != null, Theme.IsDark), () => Page == Page.Settings
-            ? Ui.Quiet("Done", () => Go(Page.Home)).On(VirtualKey.Escape)
+        buttons.Show(home.IsBusy ? null : (Page, home.Device != null, Theme.IsDark), () => !isHome
+            ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Settings : Page.Home)).On(VirtualKey.Escape)
             : Ui.Across(4, Page == Page.Home ? ThemeSwitch(model) : null, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
 
         var (viewer, host) = (model.Viewer, model.Host);
@@ -126,7 +135,7 @@ sealed partial class MainWindow : Window
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
-            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }, comeForward: ComeForward), from: 0);
+            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }, comeForward: ComeForward), from: 0);
         else cards.Show(null, () => null);
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
     }

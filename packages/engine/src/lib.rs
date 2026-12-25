@@ -42,8 +42,8 @@ pub mod windows;
 
 pub use account::{
     AccountDevice, AccountEvents, AccountPhase, AccountProblem, AccountService, AccountSetup,
-    AccountState, DevicePlatform, IdTokens, JoinRequest, RelayStream, is_local_server,
-    is_recovery_code, test_id_token,
+    AccountState, AppleBrowser, AppleWay, DevicePlatform, IdTokens, JoinRequest, RelayStream,
+    is_apple_answer, is_local_server, is_recovery_code, test_id_token,
 };
 pub use channel::{Channel, Receiver, Sender};
 pub use error::{EngineError, Error, PlatformError};
@@ -68,6 +68,9 @@ pub const PORT: u16 = 47110;
 
 /// How long opening may take in all, people included.
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long another computer may stay silent where it answers by itself, and how long its first picture may take.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(15);
 
 /// Proof that the other side was let in. Only [`ViewerAuthenticator`] and [`HostAuthenticator`] make one.
 pub struct Opened {

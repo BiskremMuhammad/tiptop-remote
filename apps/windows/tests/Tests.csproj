@@ -8,6 +8,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/AppleSignIn.cs" />
     <Compile Include="../src/GoogleSignIn.cs" />
+    <Compile Include="../src/LicenceText.cs" />
+    <Compile Include="../src/Loopback.cs" />
   </ItemGroup>
 </Project>

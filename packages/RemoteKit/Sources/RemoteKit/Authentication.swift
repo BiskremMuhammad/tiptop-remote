@@ -9,7 +9,7 @@ public enum AuthError: LocalizedError {
         case .hostChanged: "This isn't the computer you paired with, so it was not opened."
         case .codeRejected: "Pairing cancelled."
         case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
-        case .denied(.unknownDevice): "That computer no longer trusts this device. Pair them again."
+        case .denied(.unknownDevice): "No longer paired. Pair again."
         case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
         case .denied(.declined): "The other device declined."
         case .denied(.badSignature): "The other device rejected this one's key."
@@ -45,18 +45,20 @@ public struct HostAuthenticator: Sendable {
     let devices: PeerStore
     let pin: PINStore
     let timeout: Duration
+    /// For what the other side answers by itself. People have the whole `timeout`.
+    let patience: Duration
     /// Returns nil when pairing isn't open. Must return promptly if its task is cancelled.
     let approve: @Sendable (PairingPrompt) async -> Bool?
 
-    public init(key: any SigningKey, name: String, look: String? = nil, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120),
+    public init(key: any SigningKey, name: String, look: String? = nil, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120), patience: Duration = .seconds(15),
                 approve: @escaping @Sendable (PairingPrompt) async -> Bool?) {
-        self.key = key; self.name = name; self.look = look; self.devices = devices; self.pin = pin; self.timeout = timeout; self.approve = approve
+        self.key = key; self.name = name; self.look = look; self.devices = devices; self.pin = pin; self.timeout = timeout; self.patience = patience; self.approve = approve
     }
 
     public func authenticate(_ stream: ByteStream) async throws -> (SecureChannel, Peer) {
         let deadline = ContinuousClock.now + timeout
         return try await closing(stream, after: timeout) {
-            let channel = try await SecureChannel.accept(over: stream)
+            let channel = try await closing(stream, after: patience) { try await SecureChannel.accept(over: stream) }
             let proof = try await key.sign(Proof.host(channel), reason: "prove this is \(name)")
             try channel.send(.hostAuth, json: HostAuth(name: name, key: key.publicKey, signature: proof, look: look))
 
@@ -183,22 +185,24 @@ public struct ViewerAuthenticator: Sendable {
     /// Asked only after the biometric prompt went away without a yes. Must return promptly if its task is cancelled.
     let askPIN: @Sendable (_ hostName: String, PINQuestion) async -> PINAnswer
     let timeout: Duration
+    /// For what the other side answers by itself. People have the whole `timeout`.
+    let patience: Duration
     /// Shows the code and returns whether the user says it matches the other screen. Must return promptly if its task is cancelled.
     let confirmCode: @Sendable (_ hostName: String, _ code: String) async -> Bool
 
     /// `key` must need a person for every signature. `deviceKey` signs without asking and only proves which device this is.
     public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(),
-                timeout: Duration = .seconds(120), askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
+                timeout: Duration = .seconds(120), patience: Duration = .seconds(15), askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
                 confirmCode: @escaping @Sendable (String, String) async -> Bool) {
         self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.pin = pin; self.prompt = prompt
-        self.askPIN = askPIN; self.timeout = timeout; self.confirmCode = confirmCode
+        self.askPIN = askPIN; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode
     }
 
     /// `expected` pins the host: pass the stored key whenever the user picked a device they already paired.
     public func authenticate(_ stream: ByteStream, expected: Data?) async throws -> (SecureChannel, Peer) {
         try await closing(stream, after: timeout) {
-            let channel = try await SecureChannel.connect(over: stream)
-            let (type, payload) = try await channel.receive()
+            let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
+            let (type, payload) = try await answer(channel, stream)
             guard type == .hostAuth else { throw ChannelError.unexpected(type) }
             let host: HostAuth = try payload.decoded()
             // Settle who the host is before asking for a fingerprint.
@@ -210,7 +214,7 @@ public struct ViewerAuthenticator: Sendable {
                 // Its first picture may arrive before we get to read that it said yes.
                 stream.allowLargeFrames()
                 // By the name its owner knows it by.
-                try await unlock(channel, known, known.name)
+                try await unlock(channel, stream, known, known.name)
                 channel.allowLargeFrames()
                 return (channel, known)
             } else {
@@ -243,7 +247,7 @@ public struct ViewerAuthenticator: Sendable {
     }
 
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.
-    private func unlock(_ channel: SecureChannel, _ host: Peer, _ hostName: String) async throws {
+    private func unlock(_ channel: SecureChannel, _ stream: ByteStream, _ host: Peer, _ hostName: String) async throws {
         var record: PINRecord?
         var question = PINQuestion.first
         var tryBiometric = true
@@ -253,7 +257,7 @@ public struct ViewerAuthenticator: Sendable {
                 do {
                     let signature = try await prompt.sign(Proof.unlock(channel, host: host.key), with: key, reason: "open \(hostName)")
                     try channel.send(.unlock, json: Unlock(key: key.publicKey, signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
-                    return try pin.adopt(checkAccepted(await channel.receive()))
+                    return try pin.adopt(checkAccepted(await answer(channel, stream)))
                 } catch IdentityError.cancelled { try Task.checkCancellation() }
             }
             // No PIN to fall back on: dismissing the prompt simply means no.
@@ -262,7 +266,7 @@ public struct ViewerAuthenticator: Sendable {
                 // Settled before asking, so nobody types a PIN that can't work.
                 let signature = try await deviceKey.sign(Proof.pinRequest(channel, host: host.key), reason: "")
                 try channel.send(.pinRequest, json: PINRequest(key: key.publicKey, signature: signature))
-                let message = try await channel.receive()
+                let message = try await answer(channel, stream)
                 guard message.type == .pinChallenge else { _ = try checkAccepted(message); throw ChannelError.unexpected(message.type) }
                 let challenge: PINChallenge = try message.payload.decoded()
                 // A proof only goes to a computer that already holds this same PIN's record, so it teaches it nothing new.
@@ -276,11 +280,16 @@ public struct ViewerAuthenticator: Sendable {
             case .pin(let pin): typed = pin
             }
             try channel.send(.pinProof, json: PINProof(proof: record!.proof(typed, for: Proof.pin(channel, host: host.key))))
-            let message = try await channel.receive()
+            let message = try await answer(channel, stream)
             // A PIN that came along with a PIN open is ignored.
             guard message.type == .pinWrong else { _ = try checkAccepted(message); return }
             question = .wrong(left: try message.payload.decoded(as: PINWrong.self).left)
         }
+    }
+
+    /// For what the other computer answers by itself. The person's fingerprint and PIN, and the owner there who compares a code, have the whole time.
+    private func answer(_ channel: SecureChannel, _ stream: ByteStream) async throws -> (type: MessageType, payload: Data) {
+        try await closing(stream, after: patience) { try await channel.receive() }
     }
 
     /// The PIN record the host sent along, if any. Adopt it only after a biometric signature.
@@ -295,28 +304,35 @@ public struct ViewerAuthenticator: Sendable {
 
 /// Closes the stream if `work` fails or overruns. Closing is what unblocks a pending receive.
 private func closing<T: Sendable>(_ stream: ByteStream, after timeout: Duration, _ work: () async throws -> T) async throws -> T {
-    let expired = Flag()
+    let race = Race()
     let timer = Task {
         try await Task.sleep(for: timeout)
-        expired.set()
-        stream.close()
+        // Not when the work was done a moment earlier: then the stream goes on.
+        if race.isWon(by: .timer) { stream.close() }
     }
     defer { timer.cancel() }
     do {
-        let result = try await work()
-        if expired.isSet { throw AuthError.timedOut }
+        // Also when the person calls it off while the other side is silent.
+        let result = try await withTaskCancellationHandler { try await work() } onCancel: { stream.close() }
+        guard race.isWon(by: .work) else { throw AuthError.timedOut }
         return result
     } catch {
         stream.close()
-        throw expired.isSet ? AuthError.timedOut : error
+        throw race.isWon(by: .work) ? error : AuthError.timedOut
     }
 }
 
-private final class Flag: @unchecked Sendable {
+/// The first one wins, and whoever asks later hears who it was.
+private final class Race: @unchecked Sendable {
+    enum Runner { case work, timer }
     private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
+    private var winner: Runner?
+    func isWon(by runner: Runner) -> Bool {
+        lock.withLock {
+            if winner == nil { winner = runner }
+            return winner == runner
+        }
+    }
 }
 
 extension String {

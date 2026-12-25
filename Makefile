@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: chip-guard profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: licences chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -12,13 +12,25 @@ version:
 	sed -i '' -E "s/(MARKETING_VERSION: )\"[^\"]*\"/\1\"$$v\"/" apps/mac/project.yml apps/ios/project.yml; \
 	echo "Version $$v"
 
+# Writes licences/android.txt: what that app has to say about the open source inside it. Fails when a licence is missing or doesn't fit.
+# GitHub's Windows run makes licences/windows.txt, because only there is everything that is inside. Mac and iPhone have nothing to show.
+licences:
+	python3 licences/test_licences.py
+	python3 licences/licences.py
+
 # Before anything that runs tests, in GitHub's checks too.
 chip-guard:
 	@! grep -rn "SecureEnclave" packages/RemoteKit/Tests apps/mac/Tests --include='*.swift' --exclude=FreshKeysOnly.swift \
 		|| { echo "Tests only reach the real chip through FreshKeysOnly. Damaged key data in it has crashed a whole Mac."; exit 1; }
 
-test: chip-guard
+test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
+
+# Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
+test-looks:
+	mkdir -p $(CACHE)/looks && ln -sfn $(CURDIR)/apps/mac/Resources/Devices $(CACHE)/looks/Devices
+	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
+	$(CACHE)/looks/looks
 
 # Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
 -include google.local.mk
@@ -35,10 +47,10 @@ server:
 
 # The app's account code against a real server, on this Mac only.
 test-accounts: chip-guard
-	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server --bins --example apple
 	@rm -f $(CACHE)/test-server.db*; \
 	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
-	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter AccountServerTests
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter 'AccountServerTests|AppleSignInTests'
 
 # The team, certificate and profile that sign the Mac app, from Signing.local.xcconfig.
 signing = $(shell sed -nE 's/^$(1) *= *(.*[^ ]) *$$/\1/p' apps/mac/Config/Signing.local.xcconfig 2>/dev/null)
@@ -90,7 +102,7 @@ package: mac
 trial: profile
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE),TIPTOP_TEST_SIGN_IN=YES) -quiet build
+		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	$(call check-signature,$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app)
 	mkdir -p dist
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
@@ -106,7 +118,7 @@ release: profile
 	cd apps/mac && xcodegen generate --quiet
 	rm -rf $(RELEASE) && mkdir -p $(RELEASE) dist
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) -quiet archive
+		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
 	plutil -create xml1 $(RELEASE)/export.plist
 	plutil -insert method -string developer-id $(RELEASE)/export.plist
 	plutil -insert destination -string upload $(RELEASE)/export.plist
