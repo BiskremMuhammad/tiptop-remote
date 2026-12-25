@@ -19,7 +19,8 @@ sealed partial class SessionView : Grid
     readonly nint handle;
     readonly SwapChainPanel panel = new();
     readonly Grid bar = new() { Height = BarHeight, VerticalAlignment = VerticalAlignment.Top, Background = Theme.Base };
-    readonly TextBlock status = Ui.Line("", 12, Theme.Soft);
+    /// Nothing while all is well.
+    readonly TextBlock status = Ui.Line("", 13, Theme.Soft);
     readonly Button full;
     readonly ColumnDefinition captions = new();
     /// About files: in the bar, or over the picture while there is no bar.
@@ -58,6 +59,8 @@ sealed partial class SessionView : Grid
             panel.CompositionScaleChanged += (_, _) => Fit();
             Place();
             Fit();
+            // It may have been slow already before there was a picture.
+            ShowStatus();
         };
         Unloaded += (_, _) =>
         {
@@ -66,10 +69,20 @@ sealed partial class SessionView : Grid
             window.DragBy(null);
         };
         panel.SizeChanged += (_, _) => Fit();
-        session.Changed += () => status.Text = session.Status;
+        session.Changed += ShowStatus;
         session.Files.Changed += ShowFiles;
         Listen();
         TakeFiles();
+    }
+
+    void ShowStatus()
+    {
+        var words = session.IsSlow ? "Slow connection" : "";
+        if (status.Text == words) return;
+        status.Text = words;
+        if (words == "") return;
+        Motion.To(status, "Opacity", 1, Motion.Quick, start: 0);
+        Ui.Say(status, words);
     }
 
     // MARK: Files

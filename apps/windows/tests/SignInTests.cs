@@ -301,6 +301,22 @@ await Test("Pairing: the card says when a computer gives another name than the o
     Same("", NameWords.Picked("Mac\uFFFE", "Mac\uFFFE"));
     return Task.CompletedTask;
 });
+await Test("Slow connection: it comes and goes after three looks, and no answer is slow too", () =>
+{
+    // What it says after each look, a second apart.
+    static string Says(params (int? Trip, int Silence)[] looks)
+    {
+        var slowness = new Slowness();
+        return string.Concat(looks.Select(look => slowness.Look(look.Trip is { } trip ? TimeSpan.FromMilliseconds(trip) : null, TimeSpan.FromMilliseconds(look.Silence)) ? 'S' : '-'));
+    }
+    Same("--SSS-", Says((250, 0), (250, 0), (200, 0), (10, 0), (10, 0), (10, 0)));
+    // One slow answer now and then says nothing, and one quick one doesn't end it.
+    Same("-----", Says((250, 0), (250, 0), (199, 0), (250, 0), (250, 0)));
+    Same("--SSSSS", Says((250, 0), (250, 0), (250, 0), (10, 0), (250, 0), (10, 0), (10, 0)));
+    Same("----S", Says((null, 1000), (null, 2000), (null, 3000), (null, 4000), (null, 5000)));
+    Same("--S", Says((10, 3000), (10, 4000), (10, 5000)));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;

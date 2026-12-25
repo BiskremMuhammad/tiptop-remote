@@ -16,5 +16,6 @@
     <Compile Include="../src/Loopback.cs" />
     <Compile Include="../src/NameWords.cs" />
     <Compile Include="../src/Row.cs" />
+    <Compile Include="../src/Slowness.cs" />
   </ItemGroup>
 </Project>

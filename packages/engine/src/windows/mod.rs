@@ -524,11 +524,6 @@ impl RemoteScreen {
         KeyboardHook::quiet().as_secs_f64()
     }
 
-    /// Pictures shown since the last call.
-    pub fn count(&self) -> u32 {
-        self.glass.count()
-    }
-
     /// Gives this PC its keyboard back and ends the session.
     pub fn close(&self) {
         self.is_over.store(true, Relaxed);

@@ -103,13 +103,19 @@ static partial class Demo
                     case "wait": await Task.Delay(int.Parse(value)); break;
                     // Until the other computer's picture has been on the screen for a while.
                     case "open":
-                        for (var i = 0; model.Viewer.Session is not { HasPicture: true, Status: not "" }; i++)
+                        for (var i = 0; model.Viewer.Session is not { HasPicture: true }; i++)
                         {
                             if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem}");
                             await Task.Delay(100);
                         }
                         await Task.Delay(2500);
-                        Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
+                        Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}{(model.Viewer.Session.IsSlow ? ", slow" : "")}");
+                        break;
+                    // Every answer comes that many milliseconds later. The bar says so after three looks, a second apart.
+                    case "late":
+                        model.Viewer.Session!.Late = double.Parse(value);
+                        await Task.Delay(5000);
+                        Must(model.Viewer.Session is { IsSlow: true }, "a slow connection is noticed");
                         break;
                     case "check": await Check(model); break;
                     case "send": await Send(model); break;
