@@ -175,7 +175,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The signature has its own label. It is useless for the PIN, for opening and for another connection.
 - A visit reads nothing from the PIN and changes nothing: not its tries, not its record, not the stored keys.
 - It doesn't end or disturb an opened connection, doesn't count as use, doesn't keep the computer awake, and shows no window or message.
-- The host checks its list once more before each piece. Removing a device ends its visit at once.
+- The host checks its list once more before each piece. Removing a device ends its visit at once. When the owner stops sharing the wallpaper, all visits end at once.
 
 **Limits**
 

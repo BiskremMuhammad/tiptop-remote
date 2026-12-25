@@ -54,7 +54,9 @@ import UniformTypeIdentifiers
         for path in ["/Users/me/Desktop/a.jpg", "/Users/me/Documents/a.jpg", "/Users/me/Downloads/a.jpg", "/Users/me/a.jpg", "/Users/you/Pictures/a.jpg",
                      "/Users/me/Pictures/Photos Library.photoslibrary/originals/a.heic", "/Users/me/Pictures/../Documents/a.jpg", "/Users/me/Pictures/./a.jpg", "/Users/me/Pictures//a.jpg",
                      "/Users/me/Library/Containers/com.example/a.jpg", "/Users/me/Library/Mobile Documents/a.jpg", "/Users/me/Library/CloudStorage/a.jpg",
-                     "/Volumes/Server/a.jpg", "/System/Volumes/Data/Users/me/Documents/a.jpg", "/Users/me/Pictures", "/Users/me/Pictures2/a.jpg", "Pictures/a.jpg", ""] {
+                     "/Volumes/Server/a.jpg", "/System/Volumes/Data/Users/me/Documents/a.jpg", "/Users/me/Pictures", "/Users/me/Pictures2/a.jpg", "Pictures/a.jpg", "",
+                     // An accent right after a slash, and a zero.
+                     "/Users/me/Pictures/../\u{301}/../Documents/a.jpg", "/Users/me/Pictures/Photos Library.photoslibrary/\u{301}a/a.heic", "/Users/me/Pictures/..\0/a.jpg"] {
             #expect(OwnWallpaper.folder(of: path, home: home) == nil, "\(path)")
         }
     }
@@ -105,6 +107,21 @@ import UniformTypeIdentifiers
             let one = wallpaper(home + "/" + path)
             #expect(one.look(home: home) == nil && one.make(home: home) == nil, "\(path)")
         }
+
+        // The same file under a second name, until the first one is gone.
+        let second = wallpaper(home + "/Pictures/d.png")
+        try FileManager.default.linkItem(atPath: home + "/Documents/b.png", toPath: second.path)
+        #expect(second.look(home: home) == nil && second.make(home: home) == nil)
+        try FileManager.default.removeItem(atPath: home + "/Documents/b.png")
+        #expect(second.look(home: home) != nil && second.make(home: home) != nil)
+    }
+
+    @Test func anotherDiskInTheMiddleIsNoticed() throws {
+        let home = try home()
+        #expect(OwnWallpaper.isLocal(home + "/Pictures", onDiskOf: home))
+        // macOS always has one mounted there.
+        #expect(!OwnWallpaper.isLocal("/dev/null", onDiskOf: "/"))
+        #expect(!OwnWallpaper.isLocal(home + "/nothing", onDiskOf: home))
     }
 
     // MARK: The picture
@@ -134,6 +151,39 @@ import UniformTypeIdentifiers
         let large = try #require(wallpaper("", screen: CGSize(width: 2560, height: 1440)).drawn(try picture(3000, 2000, .jpeg)))
         #expect(large.width == 1280 && large.height == 720)
         #expect(wallpaper("").drawn(Data("not a picture".utf8)) == nil && wallpaper("", screen: .zero).drawn(try picture(4, 4)) == nil)
+    }
+
+    /// Black, with one bit for each point, so that even a huge one is a small file.
+    func huge(_ width: Int, _ height: Int) throws -> Data {
+        let row = (width + 7) / 8, points = try #require(CGDataProvider(data: Data(count: row * height) as CFData))
+        let image = try #require(CGImage(width: width, height: height, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: row, space: CGColorSpaceCreateDeviceGray(),
+                                         bitmapInfo: [], provider: points, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let file = NSMutableData(), writer = try #require(CGImageDestinationCreateWithData(file, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, image, nil)
+        #expect(CGImageDestinationFinalize(writer))
+        return file as Data
+    }
+
+    @Test func aHugePictureInASmallFileIsNotOpened() throws {
+        #expect(OwnWallpaper.isSmallEnough(10_000, 10_000) && !OwnWallpaper.isSmallEnough(10_001, 10_000) && !OwnWallpaper.isSmallEnough(60_000, 60_000) && !OwnWallpaper.isSmallEnough(0, 10))
+        let large = try huge(10_001, 10_000)
+        #expect(large.count < 1_000_000 && wallpaper("").drawn(large) == nil)
+        #expect(try wallpaper("").drawn(huge(2000, 1000)) != nil)
+    }
+
+    @Test func otherFormatsNeverReachTheirReaders() throws {
+        for type in [UTType.png, .jpeg, .tiff, .gif, .bmp] {
+            let file = try picture(64, 64, type)
+            #expect(OwnWallpaper.isKnown(file) && wallpaper("").drawn(file) != nil, "\(type)")
+        }
+        // As Apple's own begin. Not every Mac at GitHub can write one.
+        #expect(OwnWallpaper.isKnown(Data("\0\0\0$ftypheic\0\0\0\0".utf8)))
+        for start in ["%PDF-1.7 and more", "<svg xmlns=\"x\">", "RIFF1234WEBPVP8 ", "8BPS and more..", "1234ftypavif1234", "1234ftypqt  1234", "\u{1}2", ""] {
+            #expect(!OwnWallpaper.isKnown(Data(start.utf8)), "\(start)")
+        }
+        // ImageIO can read this one, and it isn't on the list.
+        let other = try picture(64, 64, .ico)
+        #expect(!OwnWallpaper.isKnown(other) && wallpaper("").drawn(other) == nil)
     }
 
     // MARK: On and off

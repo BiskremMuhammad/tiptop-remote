@@ -365,7 +365,7 @@ import Testing
         near.close()
     }
 
-    @Test func removedItEndsAtOnceAndSoDoesTurningHostingOff() async throws {
+    @Test func removedItEndsAtOnceAndSoDoesTurningOff() async throws {
         for turnedOff in [false, true] {
             let (near, far) = try await connectedPair()
             async let ended = answer(far)
@@ -378,6 +378,23 @@ import Testing
             _ = try devices.trust(key: viewerKey.publicKey, name: "Phone", deviceKey: deviceKey.publicKey)
             near.close()
         }
+        #if os(macOS)
+            // The owner stops sharing the wallpaper, and the computer can still be opened.
+            let sharing = await WallpaperSharing(visits) { .sameAsBefore }
+            await MainActor.run { sharing.isOn = true }
+            visits.show(wallpaper)
+            let (phone, door) = try await connectedPair()
+            async let over = answer(door)
+            let (half, _) = try await call(phone)
+            try await half.send(.wallpaperRequest, json: request(half))
+            _ = try await half.receive(); _ = try await half.receive()
+            await MainActor.run { sharing.isOn = false }
+            let why = await over
+            #expect(!isWasVisit(why))
+            phone.close()
+            guard case .nothing = try await visit().news.get() else { Issue.record("Something came"); return }
+            visits.show(wallpaper)
+        #endif
         let (near, far) = try await connectedPair()
         async let ended = answer(far, host { false })
         await #expect(throws: (any Error).self) { try await WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey).visit(near, host: me, have: nil) }

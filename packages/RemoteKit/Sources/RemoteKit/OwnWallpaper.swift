@@ -62,13 +62,17 @@ public struct OwnWallpaper: Sendable, Equatable {
     struct Mark: Sendable, Equatable { let inode: UInt64, size: Int64, seconds: Int, nanoseconds: Int }
 
     static let largest: Int64 = 200 * 1024 * 1024
+    /// Of the picture itself. A small file can hold one of 60,000 by 60,000, which takes more memory than a Mac has. Also in `layout.rs`.
+    static func isSmallEnough(_ wide: Double, _ tall: Double) -> Bool { wide >= 1 && tall >= 1 && wide * tall <= 100_000_000 }
 
     // MARK: Which files
 
     /// macOS asks the person before an app may read the desktop, documents, downloads, cloud folders, other disks or the photo library.
     /// Because of a wallpaper that question must never come up. So nothing outside these folders is even touched.
     static func folder(of path: String, home: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+        // By bytes, as macOS does it: for Swift a slash and an accent after it are one character, and no slash. A zero would end the path early.
+        guard !path.utf8.contains(0) else { return nil }
+        let parts = path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).dropFirst().map { String(decoding: $0, as: UTF8.self) }
         // "Photos Library.photoslibrary" and the like belong to other apps.
         guard path.hasPrefix("/"), !parts.contains(where: { ["", ".", ".."].contains($0) || $0.lowercased().hasSuffix("library") && $0 != "Library" }) else { return nil }
         return [system, "/Library/Desktop Pictures", "/Users/Shared", home + "/Pictures"].first { path.hasPrefix($0 + "/") }
@@ -76,19 +80,30 @@ public struct OwnWallpaper: Sendable, Equatable {
     /// The system's own, which nobody else can write to.
     private static let system = "/System/Library"
 
-    /// Only a real file on a disk in this Mac, and all of it. Opening one reads nothing of it yet.
+    /// Whether `path` is on a disk that is no server, and on the same one as `other`. Another one, also a USB stick, may be mounted in the
+    /// middle of a folder, and macOS could ask about it.
+    static func isLocal(_ path: String, onDiskOf other: String) -> Bool {
+        var disk = statfs(), its = statfs()
+        return statfs(path, &disk) == 0 && disk.f_flags & UInt32(MNT_LOCAL) != 0 && statfs(other, &its) == 0 && disk.f_fsid.val == its.f_fsid.val
+    }
+
+    /// Only a real file, and all of it. Everything is found out before it is opened, because opening is what macOS asks about.
     static func open(_ path: String, home: String) -> (file: FileHandle, mark: Mark)? {
         guard let folder = Self.folder(of: path, home: home) else { return nil }
-        var disk = statfs(), about = stat()
-        // Somebody's home folder may be on a server.
-        guard statfs(folder, &disk) == 0, disk.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
-        // A link could lead anywhere. macOS links its default wallpaper itself.
-        let number = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (folder == system ? 0 : O_NOFOLLOW_ANY))
+        // macOS links its default wallpaper itself. Everywhere else a link could lead anywhere, also one in the middle of the way.
+        let isSystem = folder == system
+        var before = stat(), about = stat()
+        guard fstatat(AT_FDCWD, path, &before, isSystem ? 0 : AT_SYMLINK_NOFOLLOW_ANY) == 0, before.st_mode & S_IFMT == S_IFREG,
+              // Still in a cloud: reading it would download it.
+              before.st_flags & UInt32(SF_DATALESS) == 0,
+              // With a second name, a hard link, it could be a file from a folder that macOS asks about. The disk is compared with the folder
+              // around it, because somebody may have mounted one right there. The system's own files are on two, and nobody else can write there.
+              isSystem || before.st_nlink == 1 && isLocal(path, onDiskOf: String(folder[..<folder.lastIndex(of: "/")!])) else { return nil }
+        let number = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (isSystem ? 0 : O_NOFOLLOW_ANY))
         guard number >= 0 else { return nil }
         let file = FileHandle(fileDescriptor: number, closeOnDealloc: true)
-        guard fstatfs(number, &disk) == 0, disk.f_flags & UInt32(MNT_LOCAL) != 0, fstat(number, &about) == 0, about.st_mode & S_IFMT == S_IFREG,
-              // Still in a cloud: reading it would download it.
-              about.st_flags & UInt32(SF_DATALESS) == 0, (1...largest).contains(about.st_size) else { return nil }
+        // Still the same one.
+        guard fstat(number, &about) == 0, about.st_dev == before.st_dev, about.st_ino == before.st_ino, (1...largest).contains(about.st_size) else { return nil }
         return (file, Mark(inode: about.st_ino, size: about.st_size, seconds: about.st_mtimespec.tv_sec, nanoseconds: about.st_mtimespec.tv_nsec))
     }
 
@@ -101,6 +116,21 @@ public struct OwnWallpaper: Sendable, Equatable {
 
     /// The formats that people have wallpapers in. Of one that changes with the day, the picture that stands for it.
     private static let formats = [UTType.heic, .heif, .jpeg, .png, .tiff, .gif, .bmp].map(\.identifier)
+    /// `kCGImageSourceAllowableTypes`, which came with macOS 27 and is written out here because GitHub's Xcode doesn't have it. Older ones
+    /// ignore it.
+    private static var only: CFDictionary { ["kCGImageSourceAllowableTypes": formats] as CFDictionary }
+    private static let beginnings: [[UInt8]] = [[0xFF, 0xD8, 0xFF], [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], Array("GIF8".utf8), Array("BM".utf8),
+                                                [0x49, 0x49, 0x2A, 0], [0x4D, 0x4D, 0, 0x2A]]   // the last two: TIFF
+    private static let kindsOfHEIF = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"]
+
+    /// By how the file begins, for those older ones: the readers of all other formats never see it.
+    static func isKnown(_ bytes: Data) -> Bool {
+        let start = Array(bytes.prefix(12))
+        if start.count == 12, start[4..<8].elementsEqual("ftyp".utf8) {
+            return kindsOfHEIF.contains { start[8...].elementsEqual($0.utf8) }
+        }
+        return beginnings.contains { start.starts(with: $0) }
+    }
 
     func make(home: String = NSHomeDirectory()) -> WallpaperFile? {
         guard let opened = Self.open(path, home: home), let bytes = try? opened.file.read(upToCount: Int(Self.largest)) else { return nil }
@@ -115,13 +145,13 @@ public struct OwnWallpaper: Sendable, Equatable {
 
     /// As it lies on the screen, no bigger than what travels.
     func drawn(_ bytes: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), let format = CGImageSourceGetType(source) as String?, Self.formats.contains(format),
+        guard Self.isKnown(bytes), let source = CGImageSourceCreateWithData(bytes as CFData, Self.only), let format = CGImageSourceGetType(source) as String?, Self.formats.contains(format),
               CGImageSourceGetCount(source) > 0, screen.width >= 1, screen.height >= 1, scale > 0, colour.count == 3 else { return nil }
         let small = min(1, CGFloat(WallpaperFile.longestSide) / max(screen.width, screen.height)), index = CGImageSourceGetPrimaryImageIndex(source)
         let area = CGSize(width: max(1, (screen.width * small).rounded()), height: max(1, (screen.height * small).rounded()))
         guard let about = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
               let wide = (about[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let tall = (about[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-              wide >= 1, tall >= 1 else { return nil }
+              Self.isSmallEnough(wide, tall) else { return nil }
         // Photos may lie on their side. The decoder turns them.
         let isTurned = (5...8).contains((about[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1)
         let rect = Self.rect(of: isTurned ? CGSize(width: tall, height: wide) : CGSize(width: wide, height: tall), place, in: area, pixel: small / scale)
@@ -153,6 +183,7 @@ public struct OwnWallpaper: Sendable, Equatable {
 }
 
 /// Keeps what the owner's devices get up to date, while it is on. While it is off nothing is looked at, and they hear that there is none.
+/// Turning it off also ends the visits that are going on.
 @MainActor public final class WallpaperSharing {
     /// What the app found out. `sameAsBefore`: nobody can tell right now, for example without a screen.
     public enum Answer: Sendable { case sameAsBefore, unknown, found(OwnWallpaper) }
@@ -176,7 +207,11 @@ public struct OwnWallpaper: Sendable, Equatable {
             guard isOn != oldValue else { return }
             going?.cancel()
             going = nil
-            guard isOn else { return visits.show(nil) }
+            guard isOn else {
+                visits.show(nil)
+                // Somebody may have half of it.
+                return visits.endAll()
+            }
             // Whoever asks before the first picture is made waits a little for it.
             visits.prepare()
             going = Task { [visits, pause, home, find] in
