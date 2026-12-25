@@ -9,7 +9,7 @@ a licence that nobody here has said yes to, stops it with the package's name.
     licences.py windows <published app> [folder]    on Windows, after build.ps1: windows.txt
 
 With a folder, the page goes there instead, and it fails when the one in this folder says something else. When something is missing,
-the page goes there without it.
+the page goes there without it. What has to change together with these pages is in VERSIONING.md.
 
 The file: paragraphs with an empty line between them. "@@ " starts a part, with what it is about. The next line is its licence.
 """
@@ -234,8 +234,11 @@ def standard_library(targets):
 INSIDE = {"Microsoft.Web.WebView2.Core.Projection": "Microsoft.Web.WebView2"}
 
 
-# Packages that only link to Microsoft's terms: the text behind that link, and where to read more. Somebody has read them and said yes.
-# The SDK's allow handing out what is on their list REDIST.TXT, and that has every file of this package.
+# Packages that only link to Microsoft's terms: the text behind that link, and where to read more.
+# Microsoft's list REDIST.TXT (of 21 October 2024) says that the files in this package may be shipped as part of a program. We ship two,
+# Microsoft.Windows.SDK.NET.dll and WinRT.Runtime.dll. The list has both names, but in the folders for .NET 6 and 8, and ours are from the one
+# for .NET 9. The terms also ask something of the people who use the program. What we have them agree to is still for the owner to decide,
+# before the first release for Windows.
 ELSEWHERE = {
     "Microsoft.Windows.SDK.NET.Ref": ("Microsoft-Windows-SDK.txt", "https://aka.ms/WinSDKLicenseURL\nhttps://learn.microsoft.com/en-us/legal/windows-sdk/redist"),
 }
