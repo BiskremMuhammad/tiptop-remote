@@ -125,37 +125,66 @@ import Testing
 
     // MARK: What the apps ship
 
+    /// As `DeviceArt.frames` in the apps.
+    private static let steps = 16
+
+    /// The shapes that have pictures, and which of their looks have more or fewer than a whole turn. `laptop-slim-sand-07.webp` is step 7 of the look `laptop-slim-sand`.
+    private func turns(_ files: Set<String>, _ steps: Int) -> (shapes: Set<String>, faults: [String]) {
+        var found: [String: Set<Int>] = [:]
+        for file in files where ["desktop-", "laptop-", "tower-"].contains(where: file.hasPrefix) {
+            let parts: [Substring] = file.split(separator: ".")[0].split(separator: "-")
+            if let step = Int(parts.last ?? "") { found[parts.dropLast().joined(separator: "-"), default: []].insert(step) }
+        }
+        let shapes: [String] = found.keys.map { $0.split(separator: "-").dropLast().joined(separator: "-") }
+        let wrong: [String] = found.keys.sorted().filter { found[$0] != Set(0..<steps) }
+        return (Set(shapes), wrong.map { "\($0) has no whole turn" })
+    }
+
     /// Everything that is wrong with a list and the files next to it, in words. Nothing is left out silently, as the app itself does.
     private func faults(_ data: Data, files: Set<String>, steps: Int) throws -> [String] {
-        let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]), read = DeviceScreens(data, steps: steps)
-        guard raw.values.contains(where: { $0 is [Any] }) else { return raw.keys.filter { read.shapes[$0] == nil }.map { "\($0) can't be read" } }
-        return raw.keys.sorted().flatMap { name -> [String] in
-            guard let shape = read.shapes[name] else { return ["\(name) can't be read"] }
-            guard !shape.screens.isEmpty else { return ["\(name) is still of the older kind"] }
-            let bars: [String] = shape.screens.compactMap(\.bar).flatMap { bar in ["mac", "windows", "windows-dark", "linux"].map { "bar-\($0)-\(bar).webp" } }
-            let missing: [String] = bars.filter { !files.contains($0) }
-            return missing.map { "\(name) needs \($0)" }
+        let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]), read = DeviceScreens(data, steps: steps), turns = turns(files, steps)
+        var faults: [String] = turns.faults
+        faults += raw.keys.sorted().filter { read.shapes[$0] == nil }.map { "\($0) can't be read" }
+        faults += raw.keys.sorted().filter { !turns.shapes.contains($0) }.map { "\($0) has no pictures" }
+        // The older pictures have no black screens, and towers weren't on their list.
+        guard raw.values.contains(where: { $0 is [Any] }) else { return faults }
+        faults += turns.shapes.subtracting(raw.keys).sorted().map { "\($0) isn't on the list" }
+        if !files.contains("wall-mac.webp") { faults.append("wall-mac.webp is missing") }
+        for (name, shape) in read.shapes.sorted(by: { $0.key < $1.key }) {
+            if shape.screens.isEmpty { faults.append("\(name) is still of the older kind") }
+            for bar in shape.screens.compactMap(\.bar) {
+                let bars: [String] = ["mac", "windows", "windows-dark", "linux"].map { "bar-\($0)-\(bar).webp" }
+                faults += bars.filter { !files.contains($0) }.map { "\(name) needs \($0)" }
+            }
         }
+        return faults
     }
 
     /// The day the new pictures come, this looks at every one of them. Until then nothing may switch itself on.
     @Test func thePicturesThatShipAreAllThere() throws {
         let folder = URL(filePath: #filePath).appending(path: "../../../../../apps/mac/Resources/Devices").standardized
         let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)), data = try Data(contentsOf: folder.appending(path: "screens.json"))
-        let steps = files.filter { $0.hasPrefix("laptop-classic-ceramic-") }.count
-        #expect(steps > 1)
-        let wrong = try faults(data, files: files, steps: steps)
+        let wrong = try faults(data, files: files, steps: Self.steps)
         #expect(wrong.isEmpty, "\(wrong.joined(separator: ", "))")
-        #expect(DeviceScreens(data, steps: steps).areBlack == files.contains { $0.hasPrefix("bar-") }, "Black screens and bars come together")
+        #expect(turns(files, Self.steps).shapes.count >= 15)
+        #expect(DeviceScreens(data, steps: Self.steps).areBlack == files.contains { $0.hasPrefix("bar-") }, "Black screens and bars come together")
     }
 
     @Test func aFaultInThePicturesIsFound() throws {
-        let good = #""a":[{"ratio":1.6,"corner":0,"bar":"1.60-0.00","points":[[0,0,0,1,1,0,1,1],[0,0,0,1,1,0,1,1]]}]"#
-        let all: Set = ["bar-mac-1.60-0.00.webp", "bar-windows-1.60-0.00.webp", "bar-windows-dark-1.60-0.00.webp", "bar-linux-1.60-0.00.webp"]
-        func faults(_ text: String, _ files: Set<String>) throws -> [String] { try self.faults(Data(text.utf8), files: files, steps: 2) }
-        #expect(try faults("{\(good)}", all) == [])
-        #expect(try faults("{\(good)}", all.subtracting(["bar-windows-dark-1.60-0.00.webp"])) == ["a needs bar-windows-dark-1.60-0.00.webp"])
-        #expect(try faults("{\(good),\"b\":[{\"ratio\":1}]}", all) == ["b can't be read"])
-        #expect(try faults("{\(good),\"b\":{\"x\":0.1,\"y\":0.1,\"w\":0.5,\"h\":0.5}}", all) == ["b is still of the older kind"])
+        let a = #""laptop-a":[{"ratio":1.6,"corner":0,"bar":"1.60-0.00","points":[[0,0,0,1,1,0,1,1],[0,0,0,1,1,0,1,1]]}]"#
+        let dark = "bar-windows-dark-1.60-0.00.webp", old = #"{"x":0.1,"y":0.1,"w":0.5,"h":0.5}"#
+        let all: Set = ["bar-mac-1.60-0.00.webp", "bar-windows-1.60-0.00.webp", dark, "bar-linux-1.60-0.00.webp", "wall-mac.webp", "s-laptop-a-sand.webp", "screens.json",
+                        "laptop-a-sand-00.webp", "laptop-a-sand-01.webp"]
+        let b: Set = ["laptop-b-sand-00.webp", "laptop-b-sand-01.webp"], late: Set = ["laptop-a-sand-02.webp"]
+        func faults(_ text: String, _ files: Set<String>) throws -> [String] { try self.faults(Data("{\(text)}".utf8), files: files, steps: 2) }
+        #expect(try faults(a, all) == [])
+        #expect(try faults(a, all.subtracting([dark])) == ["laptop-a needs \(dark)"])
+        #expect(try faults(a, all.subtracting(["wall-mac.webp"])) == ["wall-mac.webp is missing"])
+        #expect(try faults(a, all.union(b)) == ["laptop-b isn't on the list"])
+        #expect(try faults(a, all.union(late)) == ["laptop-a-sand has no whole turn"])
+        #expect(try faults(a, all.subtracting(["laptop-a-sand-01.webp"])) == ["laptop-a-sand has no whole turn"])
+        #expect(try faults(a + #","laptop-b":[{"ratio":1}]"#, all.union(b)) == ["laptop-b can't be read"])
+        #expect(try faults(a + #","laptop-b":"# + old, all.union(b)) == ["laptop-b is still of the older kind"])
+        #expect(try faults(a + #","laptop-b":"# + old, all) == ["laptop-b has no pictures", "laptop-b is still of the older kind"])
     }
 }

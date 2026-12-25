@@ -10,21 +10,12 @@ extension DeviceArt {
     static func screen(_ look: DeviceLook) -> CGRect { screens.shapes[look.hint]?.box ?? CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3) }
 }
 
-enum OnScreen: Hashable {
-    /// Only what the picture of the device has there itself.
-    case nothing
-    case off
-    case showing(Wallpaper)
-}
-
 /// The wallpapers for the pictures, and the switches for them.
 @MainActor @Observable
 final class RealWallpapers {
     private(set) var isOn = true
     private var off: Set<String> = []
-    private var kept: [String: Wallpaper] = [:]
-    /// The systems as they were when `kept` was read, so that both change together.
-    private var systems: [String: HostSystem] = [:]
+    private var shown = ShownWallpapers()
     private var isRead: Bool
     @ObservationIgnored private var computers: [String: HostSystem?] = [:]
     /// What is being read is only used if nothing changed meanwhile.
@@ -48,18 +39,16 @@ final class RealWallpapers {
     /// The app is in front, and where it has a lock, that is open. False ends a visit at once.
     func isInUse(_ now: Bool) { rounds?.isInUse = now }
 
-    /// Without a picture of its own only a Mac has something on its screen, and that is ours.
     func on(_ id: String, _ system: HostSystem?) -> OnScreen {
         guard DeviceArt.screens.areBlack, isRead else { return .nothing }
-        guard system != nil, let system = systems[id] else { return .off }
-        if isOn, isOn(for: id), let own = kept[id] { return .showing(own) }
-        return system == .mac ? .showing(.ours) : .off
+        return shown.on(id, system, isWanted: isOn && isOn(for: id))
     }
 
     /// The list of computers that may be opened, and which system each of them runs.
     func list(_ now: [String: HostSystem?]) {
         guard now != computers else { return }
         computers = now
+        shown.listed = Set(now.keys)
         look()
     }
 
@@ -69,7 +58,7 @@ final class RealWallpapers {
         latest += 1
         isOn = rounds.settings.isOn
         off = Set(computers.keys.filter { !rounds.settings.isOn(for: $0) })
-        let mine = latest, store = rounds.store, before = kept, known = computers.compactMapValues { $0 }
+        let mine = latest, store = rounds.store, before = shown, known = computers.compactMapValues { $0 }
         Task {
             let found = await Task.detached(priority: .userInitiated) {
                 var found: [String: Wallpaper] = [:]
@@ -80,9 +69,8 @@ final class RealWallpapers {
                 return found
             }.value
             guard mine == self.latest else { return }
-            self.kept = found
-            self.systems = known
-            for old in before.values where !found.values.contains(old) { ScreenFaces.forget(old) }
+            self.shown.read(found, known)
+            for old in before.all.values where !found.values.contains(old) { ScreenFaces.forget(old) }
             self.isRead = true
         }
     }
@@ -203,7 +191,10 @@ private struct Screens: View {
         guard let need else { layers = []; return }
         if layers.last?.drawn.need != need {
             let started = ContinuousClock.now
-            guard let drawn = await ScreenFaces.draw(need), !Task.isCancelled else { return }
+            let drawn = await ScreenFaces.draw(need)
+            guard !Task.isCancelled else { return }
+            // It can't be drawn. What was there before isn't true any more.
+            guard let drawn else { layers = []; return }
             // It comes softly when a wallpaper arrives. Another shape, or one that was here already, is simply there.
             let isNews = layers.last.map { $0.drawn.need.wallpaper != need.wallpaper } ?? (ContinuousClock.now - started > .milliseconds(400))
             let old = isNews ? layers.suffix(1) : []

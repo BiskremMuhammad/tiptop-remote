@@ -150,8 +150,8 @@ struct HomeView: View {
             // Where they always were, to the pixel. They used to stand in the middle of a panel, which gave this number.
             dots = size.height - home - 31.1
 
-            // It leaves 165 for the computer above, and then its shapes scroll. Only on the smallest phones a little less, for one whole row and the top of the next.
-            let looks = isUpright ? look(true, max(312, bottom - 8 - 30 - 165 - top)) : look(isNarrow, .infinity)
+            // It leaves 152 for the computer above, and then its shapes scroll. Only on the smallest phones a little less, for one whole row and the top of the next.
+            let looks = isUpright ? look(true, max(323, bottom - 8 - 30 - 152 - top)) : look(isNarrow, .infinity)
 
             if isUpright {
                 let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name

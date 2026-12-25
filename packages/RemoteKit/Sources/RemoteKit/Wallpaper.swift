@@ -22,3 +22,31 @@ public final class Wallpaper: Hashable, Sendable {
     public static func == (one: Wallpaper, other: Wallpaper) -> Bool { one === other }
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
+
+public enum OnScreen: Hashable, Sendable {
+    /// Only what the picture of the device has there itself.
+    case nothing
+    case off
+    case showing(Wallpaper)
+}
+
+/// Which screen shows what.
+public struct ShownWallpapers: Sendable {
+    /// The computers that may be opened.
+    public var listed: Set<String> = []
+    /// Of those: the wallpapers, and the systems as they were when these were read, so that both change together.
+    private var wallpapers: [String: Wallpaper] = [:], systems: [String: HostSystem] = [:]
+    public init() {}
+
+    public mutating func read(_ wallpapers: [String: Wallpaper], _ systems: [String: HostSystem]) { self.wallpapers = wallpapers; self.systems = systems }
+    public subscript(_ id: String) -> Wallpaper? { wallpapers[id] }
+    public var all: [String: Wallpaper] { wallpapers }
+
+    /// `system`: what is known about it now. This device itself is on no list, and then that is all there is to know.
+    /// Without a picture of its own only a Mac has something on its screen, and that is ours.
+    public func on(_ id: String, _ system: HostSystem?, isWanted: Bool) -> OnScreen {
+        guard let system, let now = listed.contains(id) ? systems[id] : system else { return .off }
+        if isWanted, let own = wallpapers[id] { return .showing(own) }
+        return now == .mac ? .showing(.ours) : .off
+    }
+}

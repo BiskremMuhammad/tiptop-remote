@@ -48,7 +48,7 @@ struct LookPicker: View {
         /// Where not all of them fit, the top of the next row shows that there are more. The list never ends between a picture and its name.
         static func list(_ all: CGFloat, room: CGFloat) -> CGFloat {
             guard room < all else { return all }
-            let peek: CGFloat = 22, rows = ((room - peek) / (shape + between)).rounded(.down)
+            let peek: CGFloat = 34, rows = ((room - peek) / (shape + between)).rounded(.down)
             return rows >= 1 ? rows * (shape + between) + peek : room >= shape ? shape : max(0, min(room, 45))
         }
         var all: CGFloat { top + kinds + underKinds + shapes + underShapes + Self.colours + bottom + (hasSwitch ? 53 : 0) }
