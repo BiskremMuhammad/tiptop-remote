@@ -45,6 +45,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
     public Action? Preparing;
     public Action<Peer>? Finished;
+    /// Just before a question is shown.
+    public Action? Asking;
     /// For the pictures of the code: as if the computer gave itself this name.
     public string? Called;
 #endif
@@ -237,6 +239,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var asked = viewer.Queue.TryEnqueue(() =>
             {
+#if DEMO
+                viewer.Asking?.Invoke();
+#endif
                 if (viewer.attempt != attempt || attempt == null || viewer.isGivenUp) { answer.TrySetResult(no); return; }
                 show(answer);
                 viewer.Notify();

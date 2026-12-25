@@ -119,6 +119,8 @@ static partial class Demo
                     case "keys": await Keys(window); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
+                    case "cancelled": await Cancelled(window, model); break;
+                    case "large": await Large(window, value); break;
                     // The new computer as it is announced, and as it calls itself when it answers. Nothing: as it really does.
                     case "picked": Announce(model.Viewer, value); break;
                     case "called": model.Viewer.Called = value == "" ? null : value; break;
@@ -281,6 +283,82 @@ static partial class Demo
         viewer.Session!.Leave();
         await Until(viewer, () => !home.IsBusy, "Never closed");
         Must(viewer.Devices.Single(device => device.Id == fresh.Id) is { IsPaired: true } saved && saved.Name == fresh.Name, "and so it is on the list");
+    }
+
+    /// Cancel is pressed when a question is already on its way to the screen. With `--pin`.
+    static async Task Cancelled(MainWindow window, AppModel model)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        bool IsAsked() => viewer.Question != null || viewer.CodeCheck != null;
+        foreach (var isPaired in (bool[])[false, true])
+        {
+            var (device, what) = (viewer.Devices.First(one => one.IsPaired == isPaired), isPaired ? "PIN" : "code");
+            var (stepped, looked, appeared) = (0, false, false);
+            viewer.Asking = () =>
+            {
+                stepped++;
+                // Its turn comes right after the question's, before anything else that Cancel leads to.
+                window.DispatcherQueue.TryEnqueue(() => (looked, appeared) = (true, IsAsked()));
+                viewer.Cancel();
+            };
+            viewer.Open(device);
+            await Until(viewer, () => looked && !home.IsBusy, $"Never cancelled before the {what}");
+            await Task.Delay(500);
+            Must(stepped == 1 && !appeared && !IsAsked(), $"cancelled just before the {what} is asked for, no question appears");
+            Must(viewer.Session == null && viewer.Opening == null && viewer.Pressed == null && viewer.Problem == null, "nothing opens, and nothing is said");
+            Must(viewer.Devices.Single(one => one.Id == device.Id).IsPaired == isPaired, "and nothing is paired by it");
+            viewer.Asking = null;
+            viewer.Open(viewer.Devices.Single(one => one.Id == device.Id));
+            await Until(viewer, () => isPaired ? viewer.Question != null && Find<PinField>(window).Any() : viewer.CodeCheck != null && Find<TextBlock>(window).Any(text => text.Text == NameWords.Code(device.Name)), $"The {what} isn't asked for");
+            Must(viewer.Opening == device.Id && viewer.Session == null, $"the next time it asks for the {what} as always");
+            viewer.Cancel();
+            await Until(viewer, () => !home.IsBusy, "Never cancelled");
+        }
+    }
+
+    [LibraryImport("user32.dll")] private static partial void keybd_event(byte key, byte code, uint flags, nuint extra);
+
+    static async Task Key(Windows.System.VirtualKey key)
+    {
+        keybd_event((byte)key, 0, 0, 0);
+        keybd_event((byte)key, 0, 2, 0);
+        await Task.Delay(300);
+    }
+
+    /// The card with the code in the smallest window with text at 200 %: from the top, and then to the end with the keyboard.
+    static async Task Large(MainWindow window, string name)
+    {
+        if (Theme.TextScale > 1.9) Log($"large text: from Windows, {Theme.TextScale:P0}");
+        else
+        {
+            Log($"large text: set by the demo as Windows would at 200 %, because Windows says {Theme.TextScale:P0}");
+            // Windows makes big letters grow less than small ones.
+            foreach (var text in Find<TextBlock>(window).ToArray()) text.FontSize += Math.Max(18 - Math.E * Math.Log(text.FontSize), 0);
+            await Task.Delay(700);
+        }
+        var root = (FrameworkElement)window.Content;
+        var scroll = Find<ScrollViewer>(window).FirstOrDefault(one => one.ScrollableHeight > 1) ?? throw new InvalidOperationException("nothing to scroll");
+        var refuse = Find<ButtonBase>(window).Single(button => NameOf(button) == "No");
+        var end = refuse.TransformToVisual(root).TransformPoint(new(0, refuse.ActualHeight)).Y;
+        Must(scroll.VerticalOffset == 0, "the card begins at the top");
+        Must(end < root.ActualHeight, "both buttons are in the window");
+        Must(scroll.Margin.Bottom >= 20 && Math.Abs(Ui.LastLine((Panel)scroll.Content, scroll.ViewportHeight + 1) - scroll.ViewportHeight) < 1.5, "the arrow has a place of its own, below a whole line");
+        await Picture(window, name);
+        await Key(Windows.System.VirtualKey.Tab);
+        Must(ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot), scroll), "the first Tab goes to the words");
+        for (var i = 0; i < 6; i++) await Key(Windows.System.VirtualKey.PageDown);
+        await Until(() => scroll.VerticalOffset >= scroll.ScrollableHeight - 1);
+        await Picture(window, name + "-end");
+
+        static async Task Until(Func<bool> isSo)
+        {
+            for (var i = 0; !isSo(); i++)
+            {
+                if (i > 60) throw new TimeoutException("The keyboard never reached the end of the words");
+                await Task.Delay(50);
+            }
+            Log("ok: the keyboard reaches the end of the words");
+        }
     }
 
     /// Whatever else happens after a computer was pressed, that one stays in front, and no other opens. With `--pin`, whose question waits.

@@ -54,6 +54,24 @@ foreach ($look in 'light', 'dark') {
         See "code$size-$look" @('--look', $look) $steps
     }
 }
+See 'cancelled' @('--look', 'light', '--pin') 'cancelled'
+# With the text of Windows at 200 %. Only on GitHub's machines, because it is a setting of the whole PC. Elsewhere the demo sets the size itself.
+$access = 'HKCU:\Software\Microsoft\Accessibility'
+if ($env:GITHUB_ACTIONS) {
+    if (-not (Test-Path $access)) { New-Item $access | Out-Null }
+    $before = (Get-ItemProperty $access).TextScaleFactor
+    Set-ItemProperty $access TextScaleFactor 200 -Type DWord
+}
+try {
+    foreach ($look in 'light', 'dark') {
+        See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
+    }
+}
+finally {
+    if ($env:GITHUB_ACTIONS) {
+        if ($before) { Set-ItemProperty $access TextScaleFactor $before -Type DWord } else { Remove-ItemProperty $access TextScaleFactor }
+    }
+}
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
 foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
