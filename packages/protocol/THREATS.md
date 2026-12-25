@@ -38,6 +38,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Add their own device | A device of yours must approve it. They can make the question appear on your screen, so **never approve one you didn't start** |
 | Use up the limits so that you can't remove a device | Limits count per device, never per account |
 | Delete the account | Needs the biometric on a device on the list |
+| Use an Apple id that was made with your Gmail address | It leads to your account, and there it can do no more than the rows above say. They needed your mailbox once for it, and learn that you have an account |
 
 ### The server, or whoever breaks into it
 | Attack | What stops it |
@@ -47,7 +48,8 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Swap the new device while it is being added | The six digits differ |
 | Hide that a device was removed | **Not stopped.** The app shows when the list was last checked. The removed device still needs your biometric to open anything |
 | Refuse to work | **Not stopped.** Devices on the same network still open each other |
-| Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept. It never gets the PIN, the recovery code, or anything they could be guessed from |
+| Join a sign-in that isn't yours to your account | It can, and gains nothing by it: a new device still needs a yes from one of yours, or the recovery code |
+| Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept, only a fingerprint of a Gmail address, so that Apple and Google open the same account. Whoever breaks in and gets the fingerprints' key too can try addresses against it. It never gets the PIN, the recovery code, or anything they could be guessed from |
 
 ### Someone holding a device of yours
 | Attack | What stops it |

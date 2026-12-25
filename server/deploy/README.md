@@ -69,7 +69,7 @@ The machine updates only the server, never the files of this folder. When they c
 
 1. `systemctl stop tiptop-update.timer tiptop-backup.timer`, and wait until `systemctl is-active tiptop-update tiptop-backup` says `inactive` twice.
 2. Copy this folder from `main` to the machine and run `./install.sh` in it, without an image. The server goes on meanwhile.
-3. Compare `/opt/tiptop/server.env` with the one here, because `install.sh` never changes it. Until the public launch it needs the line `TIPTOP_NO_NEW_ACCOUNTS=1`. Make sure first that your own account exists.
+3. Compare `/opt/tiptop/server.env` with the one here, because `install.sh` never changes it. Until the public launch it needs the line `TIPTOP_NO_NEW_ACCOUNTS=1`. Make sure first that your own account exists. `TIPTOP_ADDRESS_KEY` (see the server's README) is only on the machine and in the owner's password manager: never here, in a backup or in a message.
 4. `cd /opt/tiptop && IMAGE=tiptop-server:current docker compose up -d --pull never` makes the container again, with a few seconds' break. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line.
 5. `systemctl start tiptop-update`. After the first time, `/opt/tiptop/seen` is there. Without that file the machine doesn't know yet which build it has looked at, and the timer would undo going back by hand.
 6. `systemctl start tiptop-update.timer tiptop-backup.timer`.
