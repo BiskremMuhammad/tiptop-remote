@@ -5,6 +5,7 @@
 //! pc.Browse(finder);                                    // computers on this network
 //! pc.SetWindow(hwnd); await pc.Prepare();               // Windows Hello, once, to make the key
 //! var session = await pc.Open(key, address, port, attempt, prompts, events);   // asks every time
+//! var first = await pc.Pair(id, address, port, attempt, prompts, events);      // a new one
 //! var screen = new RemoteScreen(session, panel, hwnd, …);                      // pictures out, keys in
 //! ```
 #![allow(unsafe_code)]
@@ -264,6 +265,17 @@ impl SigningKey for AskingKey {
     }
 }
 
+async fn unless_given_up(
+    attempt: &Attempt,
+    session: impl Future<Output = Result<Session, Error>>,
+) -> Result<Arc<Session>, Error> {
+    let mut given_up = attempt.0.subscribe();
+    tokio::select! {
+        session = session => session.map(Arc::new),
+        _ = given_up.wait_for(|given_up| *given_up) => Err(Error::Cancelled),
+    }
+}
+
 /// This PC, with its keys. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct WindowsPc {
@@ -328,7 +340,7 @@ impl WindowsPc {
     }
 
     /// Makes the key that opens other computers if there is none yet, which asks for Windows Hello.
-    /// Call it before the first `open`, pairing or sign-in.
+    /// Call it before the first `open`, `pair` or sign-in.
     pub async fn prepare(&self) -> Result<(), Error> {
         let Some(key) = self.key.clone() else {
             return Ok(());
@@ -336,35 +348,37 @@ impl WindowsPc {
         blocking(move || Ok(key.prepare()?)).await
     }
 
-    /// Opens a computer, which asks for Windows Hello every time. `host`: the key of one in `Tiptop.hosts()`, which also works
-    /// through the account's relay. Without it, this pairs with the computer at `address`.
+    /// Opens a computer, which asks for Windows Hello every time, and never pairs. `host`: the key of one in `Tiptop.hosts()`.
+    /// Without an `address` it goes through the account's relay.
     pub async fn open(
         &self,
-        host: Option<Vec<u8>>,
+        host: Vec<u8>,
         address: Option<String>,
         port: u16,
         attempt: Arc<Attempt>,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Arc<Session>, Error> {
-        let open = async {
-            match (host, address) {
-                (Some(host), address) => {
-                    let tiptop = &self.tiptop;
-                    tiptop.open_host(host, address, port, prompts, events).await
-                }
-                (None, Some(address)) => {
-                    let tiptop = &self.tiptop;
-                    tiptop.open(address, port, None, prompts, events).await
-                }
-                (None, None) => Err(Error::Away),
-            }
-        };
-        let mut given_up = attempt.0.subscribe();
-        tokio::select! {
-            session = open => session.map(Arc::new),
-            _ = given_up.wait_for(|given_up| *given_up) => Err(Error::Cancelled),
-        }
+        let tiptop = &self.tiptop;
+        unless_given_up(
+            &attempt,
+            tiptop.open_host(host, address, port, prompts, events),
+        )
+        .await
+    }
+
+    /// Pairs with a new computer on this network, and never opens one of `Tiptop.hosts()`. `id`: as `Nearby.id` said it.
+    pub async fn pair(
+        &self,
+        id: String,
+        address: String,
+        port: u16,
+        attempt: Arc<Attempt>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Session>, Error> {
+        let tiptop = &self.tiptop;
+        unless_given_up(&attempt, tiptop.pair(id, address, port, prompts, events)).await
     }
 
     /// Tells about computers on this network, now and whenever that changes.

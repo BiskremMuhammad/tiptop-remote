@@ -8,7 +8,10 @@ use std::{
 
 use p256::ecdsa::{Signature, SigningKey as Secret, signature::Signer};
 use tokio::net::TcpListener;
-use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
+use windows::Win32::{
+    Graphics::{Direct3D11::*, Dxgi::Common::*},
+    UI::WindowsAndMessaging::GetForegroundWindow,
+};
 
 use super::{
     AskingKey, Told, capture::copy, discovery::Nearby, encode::ScreenEncoder, gpu::Gpu, start_media,
@@ -231,8 +234,9 @@ pub fn demo_forget() -> Result<(), Error> {
 
 /// Really presses keys on this PC, as if someone sat here: Alt+Tab, the Windows key, a Control-click at this place on the screen
 /// and one notch of the wheel. Blocks for half a second.
+/// Only while `window` is in front, or they would go to another app: false when it isn't any more, and then nothing stays pressed.
 #[uniffi::export]
-pub fn demo_press(x: f64, y: f64) {
+pub fn demo_press(window: i64, x: f64, y: f64) -> bool {
     let mut hands = super::input::Injector::new(|_| {});
     let key = |usage, down, modifiers| Key {
         usage,
@@ -248,9 +252,13 @@ pub fn demo_press(x: f64, y: f64) {
         clicks: 1,
         modifiers: modifier::CONTROL,
     };
+    let mut is_in_front = true;
     let mut act = |act: &dyn Fn(&mut super::input::Injector)| {
-        act(&mut hands);
-        std::thread::sleep(Duration::from_millis(40));
+        is_in_front = is_in_front && unsafe { GetForegroundWindow() }.0 as i64 == window;
+        if is_in_front {
+            act(&mut hands);
+            std::thread::sleep(Duration::from_millis(40));
+        }
     };
     act(&|hands| hands.key(key(0xE2, true, modifier::OPTION)));
     act(&|hands| hands.key(key(0x2B, true, modifier::OPTION)));
@@ -271,6 +279,9 @@ pub fn demo_press(x: f64, y: f64) {
             modifiers: 0,
         })
     });
+    // Stopped halfway, something may still be held.
+    hands.release_all();
+    is_in_front
 }
 
 struct AlwaysYes;

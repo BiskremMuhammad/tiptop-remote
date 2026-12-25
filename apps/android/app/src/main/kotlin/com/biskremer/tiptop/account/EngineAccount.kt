@@ -6,6 +6,7 @@ import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.NO_SERVER
 import com.biskremer.tiptop.engine.AccountEvents
 import com.biskremer.tiptop.engine.AccountPhase
 import com.biskremer.tiptop.engine.AccountProblem
@@ -69,9 +70,9 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.WrongRecoveryCode -> "That recovery code isn’t right. Check it and try again."
         AccountProblem.OnlyDevice -> "This is now your only device. Signing out deletes your account."
         AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
-        AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
+        AccountProblem.Offline -> NO_SERVER
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
-        AccountProblem.NoAccountHere -> "No account here with this sign-in. Try the one you used before."
+        AccountProblem.NoAccountHere -> "New accounts aren’t open yet. Have one? Sign in as you did before."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
         is AccountProblem.Device -> problem.why
     }

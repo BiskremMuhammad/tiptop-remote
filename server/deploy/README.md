@@ -77,5 +77,5 @@ The machine updates only the server, never the files of this folder. When they c
 ## Set it up again
 
 1. DNS: an `A` record for `api.tiptop.biskremer.com`, not proxied. A proxy in front would see less of the caller and slow the screen.
-2. Look over `server.env`: with `TIPTOP_NO_NEW_ACCOUNTS=1` an empty server lets nobody in. `./install.sh <image>` copies the files of this folder and starts the server. It never changes a `server.env` that is there already. Then `systemctl start tiptop-update`, so that it knows what `main` is, and `systemctl enable --now tiptop-backup.timer tiptop-update.timer`.
+2. Look over `server.env`: with `TIPTOP_NO_NEW_ACCOUNTS=1` an empty server lets nobody in. `./install.sh <image>` copies the files of this folder and starts the server. `<image>` is one that `./tiptop-verify` accepted, fetched with `docker pull` by the digest it printed: `install.sh` itself checks nothing. It never changes a `server.env` that is there already. Then `systemctl start tiptop-update`, so that it knows what `main` is, and `systemctl enable --now tiptop-backup.timer tiptop-update.timer`.
 3. The certificate: `certbot certonly --webroot -w /opt/tiptop/web -d api.tiptop.biskremer.com --deploy-hook "systemctl reload nginx"`. nginx needs the first half of `nginx.conf` for that; the second half comes after.

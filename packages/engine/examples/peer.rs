@@ -23,6 +23,8 @@ struct Scenario {
     port: Option<u16>,
     secret: String,
     device_secret: String,
+    /// What the other side announces, for pairing with it.
+    id: Option<String>,
     /// Who this side already trusts.
     peers: Vec<Peer>,
     pin: Option<PinRecord>,
@@ -126,6 +128,10 @@ async fn main() {
     let timeout = Duration::from_secs(10);
 
     let result = if let Some(port) = scenario.port {
+        let picked = match peers.all().pop() {
+            Some(known) => Picked::Known(known.key),
+            None => Picked::New(scenario.id.unwrap_or_default()),
+        };
         let viewer = ViewerAuthenticator {
             key: if scenario.typed.is_some() {
                 dismissed(&key)
@@ -140,7 +146,7 @@ async fn main() {
             timeout,
         };
         viewer
-            .authenticate(tcp::connect("127.0.0.1", port).await.unwrap(), None)
+            .authenticate(tcp::connect("127.0.0.1", port).await.unwrap(), &picked)
             .await
     } else {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -231,12 +237,17 @@ async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
         let session =
             ViewerSession::showing(opened, codecs, Some(files.inbox), Arc::new(Listening(news)));
         let transfers = session.files().unwrap();
+        // Whatever is fetched is offered again at once, under a new number. A person wouldn't press Save twice either.
+        let mut has_fetched = false;
         transfers.send(vec![Outgoing::Path(files.send)]);
         loop {
             tokio::select! {
                 new = told.recv() => match new.map(&mut note) {
-                    Some(Some(id)) => transfers.fetch(id),
-                    Some(None) => {}
+                    Some(Some(id)) if !has_fetched => {
+                        has_fetched = true;
+                        transfers.fetch(id);
+                    }
+                    Some(_) => {}
                     None => break,
                 },
                 // Or the session ends after 15 seconds, because nobody sees anything.
