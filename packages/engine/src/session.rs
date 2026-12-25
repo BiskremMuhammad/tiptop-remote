@@ -11,7 +11,7 @@ use bytes::BytesMut;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::{
-    Opened,
+    OPEN_TIMEOUT, Opened, PATIENCE,
     channel::{Receiver, Sender, decode},
     error::{Error, PlatformError},
     files::{FileNews, FileProgress, FileTransfers},
@@ -235,6 +235,11 @@ async fn keep_reading(
                 }
                 if pictures.is_useless() {
                     return Err(Error::NeedsUpdate);
+                }
+                // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
+                let nothing_new = started.max(receiver.arriving()).elapsed() > PATIENCE;
+                if (nothing_new || started.elapsed() > OPEN_TIMEOUT) && !pictures.has_begun() {
+                    return Err(Error::NoPicture { allowed: true });
                 }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
                 continue;

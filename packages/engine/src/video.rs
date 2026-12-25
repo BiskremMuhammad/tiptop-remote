@@ -119,6 +119,7 @@ struct Waiting {
     /// Nothing can be decoded until one arrives.
     needs_keyframe: bool,
     asked: bool,
+    has_begun: bool,
     over: bool,
 }
 
@@ -131,6 +132,7 @@ impl Pictures {
             current: None,
             needs_keyframe: true,
             asked: false,
+            has_begun: false,
             over: false,
         };
         Self {
@@ -161,6 +163,11 @@ impl Pictures {
             .is_some_and(|since| since.elapsed() > SWITCH)
     }
 
+    /// There was a picture the app can show.
+    pub fn has_begun(&self) -> bool {
+        self.lock().has_begun
+    }
+
     /// Waits while [`WINDOW`] pictures haven't been taken, which only happens if the host ignores the window. Nothing is read
     /// meanwhile, no matter what it is, and that pushes back on the host through the network.
     pub async fn put(&self, mut picture: Picture) {
@@ -187,6 +194,7 @@ impl Pictures {
                 }
                 if state.pictures.len() < WINDOW {
                     state.pictures.push_back(picture);
+                    state.has_begun = true;
                     self.arrived.notify_one();
                     return;
                 }

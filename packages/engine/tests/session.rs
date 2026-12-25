@@ -12,7 +12,11 @@ use std::{
 
 use support::*;
 use tiptop_engine::{message::*, *};
-use tokio::{io::DuplexStream, sync::mpsc, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+    sync::mpsc,
+    time::timeout,
+};
 
 /// Opens for real, over a pipe that holds `size` bytes.
 async fn opened(size: usize) -> (Opened, Opened) {
@@ -22,6 +26,14 @@ async fn opened(size: usize) -> (Opened, Opened) {
 
 /// The same, with the viewer's list of computers and the host's list of devices.
 async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
+    let (near, far) = tokio::io::duplex(size);
+    opened_over(near, far).await
+}
+
+async fn opened_over(
+    near: DuplexStream,
+    far: DuplexStream,
+) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
     let (host_key, viewer_key) = (SoftwareKey::new(), SoftwareKey::new());
     let (devices, hosts) = (no_devices(), no_devices());
     devices
@@ -48,7 +60,6 @@ async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<
         prompts: Person::typing(&[]),
         timeout: OPEN_TIMEOUT,
     };
-    let (near, far): (DuplexStream, DuplexStream) = tokio::io::duplex(size);
     let opening = tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far));
     let (viewer, host) = opening.unwrap();
     (viewer, host, hosts, devices)
@@ -110,9 +121,9 @@ impl Encoder for FakeEncoder {
     }
     fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
         self.encoded.lock().unwrap().push((*picture, keyframe));
-        let one_less = |left: usize| left.checked_sub(1);
-        let (set, get) = (Ordering::SeqCst, Ordering::SeqCst);
-        if self.drops.fetch_update(set, get, one_less).is_ok() {
+        let left = self.drops.load(Ordering::SeqCst);
+        if left > 0 {
+            self.drops.store(left - 1, Ordering::SeqCst);
             return None;
         }
         let nal = [&picture.to_be_bytes()[..], &vec![7; self.padding]].concat();
@@ -340,11 +351,21 @@ async fn whoever_goes_silent_is_gone() {
     let (events, mut heard) = Events::new();
     let started = tokio::time::Instant::now();
     let session = ViewerSession::start(viewer, events);
-    // A host that answers stays, however little it sends.
-    for _ in 0..60 {
+    let picture = [&1u32.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    assert!(session.next_picture().await.is_some());
+    // With a picture on the screen a host that answers stays, however little it sends.
+    let mut pings = 0;
+    while pings < 60 {
         let (kind, payload) = host.receiver.receive().await.unwrap();
-        assert_eq!(kind, MessageType::Ping);
-        host.sender.send(MessageType::Pong, &payload).unwrap();
+        if kind != MessageType::VideoAck {
+            assert_eq!(kind, MessageType::Ping);
+            host.sender.send(MessageType::Pong, &payload).unwrap();
+            pings += 1;
+        }
     }
     assert!(started.elapsed() >= Duration::from_secs(59));
     let silent = tokio::time::Instant::now();
@@ -364,6 +385,63 @@ async fn whoever_goes_silent_is_gone() {
     assert_eq!(why, Error::TimedOut);
     assert_eq!(*released.lock().unwrap(), ["release all"]);
     assert!((19..=22).contains(&silent.elapsed().as_secs()));
+}
+
+/// Whether it still answers or not, the person would look at nothing.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_never_sends_a_picture_is_given_up() {
+    for answers in [true, false] {
+        let (viewer, host) = opened(1 << 20).await;
+        let mut host = host.into_channel();
+        let (events, mut heard) = Events::new();
+        let started = tokio::time::Instant::now();
+        let session = ViewerSession::start(viewer, events);
+        let answering = async {
+            while let Ok((kind, payload)) = host.receiver.receive().await {
+                if answers && kind == MessageType::Ping {
+                    host.sender.send(MessageType::Pong, &payload).unwrap();
+                }
+            }
+        };
+        let both = async { tokio::join!(answering, session.next_picture()).1 };
+        let picture = timeout(Duration::from_secs(60), both).await;
+        assert!(picture.expect("it waits for ever").is_none());
+        assert!((15..=17).contains(&started.elapsed().as_secs()));
+        let allowed = true;
+        assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+        while heard.recv().await.unwrap() != Event::Ended {}
+    }
+}
+
+/// On a slow network the first picture may take longer than that, as long as more of it keeps coming.
+#[tokio::test(start_paused = true)]
+async fn a_first_picture_that_is_still_arriving_is_waited_for() {
+    let ((near, slow_near), (slow_far, far)) = (tokio::io::duplex(4096), tokio::io::duplex(4096));
+    let (mut from_viewer, mut to_viewer) = tokio::io::split(slow_near);
+    let (mut from_host, mut to_host) = tokio::io::split(slow_far);
+    tokio::spawn(async move { tokio::io::copy(&mut from_viewer, &mut to_host).await });
+    tokio::spawn(async move {
+        let mut piece = [0; 4096];
+        while let Ok(count @ 1..) = from_host.read(&mut piece).await {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if to_viewer.write_all(&piece[..count]).await.is_err() {
+                return;
+            }
+        }
+    });
+    let (viewer, host, ..) = opened_over(near, far).await;
+    let host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let started = tokio::time::Instant::now();
+    let nal = vec![7; 100_000];
+    let picture = [&[0, 0, 0, 1, 1][..], &100_000u32.to_be_bytes(), &nal].concat();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    let picture = timeout(Duration::from_secs(60), session.next_picture()).await;
+    assert!(picture.expect("it never came").is_some());
+    assert!(started.elapsed() > Duration::from_secs(20));
 }
 
 /// For example by the owner, from a third device. It must not take a new session for that to count.

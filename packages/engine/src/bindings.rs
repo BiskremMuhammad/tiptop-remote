@@ -408,7 +408,8 @@ impl Session {
         self.inner.host.clone()
     }
 
-    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate` and `NoPicture`.
+    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`,
+    /// `NoPicture`, also when none came for 15 seconds, and `TimedOut` when the other computer stopped answering.
     pub fn problem(&self) -> Option<Error> {
         self.inner.problem()
     }

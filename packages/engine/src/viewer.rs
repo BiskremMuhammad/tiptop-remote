@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use crate::{
-    Opened,
+    Opened, PATIENCE,
     channel::{Channel, decode},
     error::{Error, PlatformError},
     keys::{SignReason, SigningKey, is_valid, proof},
@@ -80,8 +80,12 @@ impl ViewerAuthenticator {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let mut channel = Channel::connect(stream).await?;
-        let (kind, payload) = channel.receiver.receive().await?;
+        let (mut channel, (kind, payload)) = soon(async {
+            let mut channel = Channel::connect(stream).await?;
+            let hello = channel.receiver.receive().await?;
+            Ok((channel, hello))
+        })
+        .await?;
         if kind != MessageType::HostAuth {
             return Err(Error::unexpected(kind));
         }
@@ -190,7 +194,7 @@ impl ViewerAuthenticator {
                             pin: self.pin.record(),
                         };
                         channel.sender.send_json(MessageType::Unlock, &unlock)?;
-                        let (kind, payload) = channel.receiver.receive().await?;
+                        let (kind, payload) = soon(channel.receiver.receive()).await?;
                         let theirs = check_accepted(kind, &payload)?;
                         self.check_trust(host)?;
                         return self.pin.adopt(theirs);
@@ -227,7 +231,7 @@ impl ViewerAuthenticator {
             channel
                 .sender
                 .send_json(MessageType::PinProof, &PinProof { proof })?;
-            let (kind, payload) = channel.receiver.receive().await?;
+            let (kind, payload) = soon(channel.receiver.receive()).await?;
             if kind != MessageType::PinWrong {
                 // A PIN that came along with a PIN open is ignored.
                 check_accepted(kind, &payload)?;
@@ -252,7 +256,7 @@ impl ViewerAuthenticator {
                 signature,
             },
         )?;
-        let (kind, payload) = channel.receiver.receive().await?;
+        let (kind, payload) = soon(channel.receiver.receive()).await?;
         if kind != MessageType::PinChallenge {
             check_accepted(kind, &payload)?;
             return Err(Error::unexpected(kind));
@@ -264,6 +268,12 @@ impl ViewerAuthenticator {
             .filter(|own| own.salt == challenge.salt && own.rounds == challenge.rounds)
             .ok_or(Error::PinDiffers)
     }
+}
+
+/// For what the other computer answers by itself. Where a person is asked, on either side, there is more time.
+async fn soon<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    let answer = tokio::time::timeout(PATIENCE, answer).await;
+    answer.unwrap_or(Err(Error::TimedOut))
 }
 
 /// The PIN record the host sent along, if any. Adopt it only after a biometric signature.
