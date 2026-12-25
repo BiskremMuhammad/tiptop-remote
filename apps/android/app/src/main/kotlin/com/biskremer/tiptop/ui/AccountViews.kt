@@ -130,7 +130,7 @@ private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> U
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
         SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) {
-            apple.problemSeen(); apple.lateSeen()
+            apple.problemSeen(); apple.lateSeen(); account.problemSeen()
             linksAreOff = !SignIn.getsLinks(activity)
             if (!linksAreOff) scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } }
         } }
