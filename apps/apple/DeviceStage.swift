@@ -38,6 +38,12 @@ struct MainAction {
 }
 
 extension View {
+    /// The pictures of the computers near this one are read before they are needed.
+    func preparing(_ devices: [ViewerService.Device], around index: Int) -> some View {
+        let looks = devices.indices.filter { abs($0 - index) <= 3 }.map { devices[$0].look }
+        return task(id: looks) { await DeviceArt.prepare(looks) }
+    }
+
     /// Makes the device in this picture something to press. VoiceOver has the button for it.
     func pressable(_ image: CGImage?, look: DeviceLook, action: (() -> Void)?) -> some View { modifier(Pressable(image: image, look: look, action: action)) }
 }
@@ -137,6 +143,8 @@ final class TurnPlayer {
     @ObservationIgnored private var playing: Task<Void, Never>?
 
     func image(of device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(device.look) }
+    /// Only those that can be seen or are about to be: the one in front, its neighbours, and one more on each side for while they move.
+    func image(of device: ViewerService.Device, away: Int) -> CGImage? { away == 0 ? image(of: device) : abs(away) <= 2 ? DeviceArt.still(device.look) : nil }
     /// Which picture that is.
     func step(of id: String?) -> Int { id == self.id && frames.indices.contains(frame) ? frame : 0 }
 

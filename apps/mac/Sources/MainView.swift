@@ -131,7 +131,7 @@ private struct HomeView: View {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = i - index, front = place == 0
                 Button { chosen = item.id } label: {
-                    DevicePicture(image: front ? turn.image(of: item) : DeviceArt.still(item.look), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
+                    DevicePicture(image: turn.image(of: item, away: place), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
                         .frame(width: box.width, height: box.height).contentShape(.rect)
                 }
                     .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home)
@@ -146,6 +146,7 @@ private struct HomeView: View {
                 DevicePicture(image: DeviceArt.still(DeviceLook("desktop-studio-ceramic")!), look: DeviceLook("desktop-studio-ceramic")!, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(center).opacity(0.45).accessibilityHidden(true)
             }
         }
+        .preparing(viewer.devices, around: index)
         .frame(width: size.width, height: size.height)
         .scaleEffect(zoom, anchor: UnitPoint(x: target.x / size.width, y: target.y / size.height))
         .offset(x: inside ? size.width / 2 - target.x : 0, y: inside ? size.height / 2 - target.y : 0)

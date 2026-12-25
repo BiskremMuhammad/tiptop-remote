@@ -220,7 +220,7 @@ struct HomeView: View {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
                 let box = plan.box(item.look), scale = 0.36 + 0.64 * near
-                DevicePicture(image: front ? turn.image(of: item) : DeviceArt.still(item.look), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
+                DevicePicture(image: turn.image(of: item, away: i - index), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
                     .frame(width: box.width, height: box.height)
                     .pressable(front ? turn.image(of: item) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
@@ -234,6 +234,7 @@ struct HomeView: View {
                 DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
             }
         }
+        .preparing(viewer.devices, around: index)
         .frame(width: size.width, height: size.height)
         .scaleEffect(zoom, anchor: UnitPoint(x: target.x / size.width, y: target.y / size.height))
         .offset(x: inside ? plan.picture.midX - target.x : 0, y: inside ? plan.picture.midY - target.y : 0)

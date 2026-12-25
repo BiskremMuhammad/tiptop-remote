@@ -137,7 +137,10 @@ import Testing
         }
         let shapes: [String] = found.keys.map { $0.split(separator: "-").dropLast().joined(separator: "-") }
         let wrong: [String] = found.keys.sorted().filter { found[$0] != Set(0..<steps) }
-        return (Set(shapes), wrong.map { "\($0) has no whole turn" })
+        // The small picture of each look, for the list.
+        let small = Set(files.filter { $0.hasPrefix("s-") && $0.hasSuffix(".webp") }.map { String($0.dropFirst(2).dropLast(5)) }), turning = Set(found.keys)
+        let alone: [String] = turning.subtracting(small).sorted().map { "\($0) has no small picture" } + small.subtracting(turning).sorted().map { "\($0) has only a small picture" }
+        return (Set(shapes), wrong.map { "\($0) has no whole turn" } + alone)
     }
 
     /// Everything that is wrong with a list and the files next to it, in words. Nothing is left out silently, as the app itself does.
@@ -175,12 +178,14 @@ import Testing
         let dark = "bar-windows-dark-1.60-0.00.webp", old = #"{"x":0.1,"y":0.1,"w":0.5,"h":0.5}"#
         let all: Set = ["bar-mac-1.60-0.00.webp", "bar-windows-1.60-0.00.webp", dark, "bar-linux-1.60-0.00.webp", "wall-mac.webp", "s-laptop-a-sand.webp", "screens.json",
                         "laptop-a-sand-00.webp", "laptop-a-sand-01.webp"]
-        let b: Set = ["laptop-b-sand-00.webp", "laptop-b-sand-01.webp"], late: Set = ["laptop-a-sand-02.webp"]
+        let b: Set = ["laptop-b-sand-00.webp", "laptop-b-sand-01.webp", "s-laptop-b-sand.webp"], late: Set = ["laptop-a-sand-02.webp"]
         func faults(_ text: String, _ files: Set<String>) throws -> [String] { try self.faults(Data("{\(text)}".utf8), files: files, steps: 2) }
         #expect(try faults(a, all) == [])
         #expect(try faults(a, all.subtracting([dark])) == ["laptop-a needs \(dark)"])
         #expect(try faults(a, all.subtracting(["wall-mac.webp"])) == ["wall-mac.webp is missing"])
         #expect(try faults(a, all.union(b)) == ["laptop-b isn't on the list"])
+        #expect(try faults(a, all.subtracting(["s-laptop-a-sand.webp"])) == ["laptop-a-sand has no small picture"])
+        #expect(try faults(a, all.union(["s-laptop-a-snow.webp"])) == ["laptop-a-snow has only a small picture"])
         #expect(try faults(a, all.union(late)) == ["laptop-a-sand has no whole turn"])
         #expect(try faults(a, all.subtracting(["laptop-a-sand-01.webp"])) == ["laptop-a-sand has no whole turn"])
         #expect(try faults(a + #","laptop-b":[{"ratio":1}]"#, all.union(b)) == ["laptop-b can't be read"])

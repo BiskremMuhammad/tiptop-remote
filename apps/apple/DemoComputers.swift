@@ -14,7 +14,7 @@ enum DemoComputers {
     private static var listeners: [NWListener] = []
 
     /// One that was paired and is gone.
-    static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio"); return [] }
+    static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio", system: .mac); return [] }
 
     /// TIPTOP_WALLPAPERS=1: they have wallpapers, and send them as real computers do. Together with TIPTOP_DEVICES, until the app has pictures with black screens.
     static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
@@ -25,7 +25,8 @@ enum DemoComputers {
         return try all.map { name, look, paired, system in
             let key = SoftKey(), visits = WallpaperVisits()
             if haveWallpapers { visits.show(wallpaper(system)) }
-            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look) }
+            // With wallpapers they say it themselves on the first visit, as real ones do.
+            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look, system: haveWallpapers ? nil : system) }
             let listener = try NWListener(using: NetworkStream.parameters, on: .any)
             listener.newConnectionHandler = { connection in
                 _ = Task {
