@@ -17,7 +17,8 @@ import Testing
         let old = try #require(all.shapes["desktop-old"]), new = try #require(all.shapes["desktop-new"])
         #expect(old.screens.isEmpty && old.box == CGRect(x: 0.2, y: 0.3, width: 0.6, height: 0.4))
         #expect(new.screens.count == 2 && new.screens[0].bar == "1.60-0.10" && new.screens[1].bar == nil && new.screens[0].pieces == 1)
-        #expect(abs(new.box.minX - 0.2) < 1e-9 && abs(new.box.width - 0.6) < 1e-9 && abs(new.box.height - 0.4) < 1e-9, "Once it faces you")
+        let offs: [CGFloat] = [new.box.minX - 0.2, new.box.width - 0.6, new.box.height - 0.4]
+        #expect(offs.allSatisfy { abs($0) < 1e-9 }, "Once it faces you")
         #expect(new.screens[0].corners(ofPiece: 0, step: 0) == [CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.5, y: 0.2), CGPoint(x: 0.5, y: 0.6), CGPoint(x: 0.1, y: 0.6)])
         #expect(!read(#"{"desktop-old":{"x":0.2,"y":0.3,"w":0.6,"h":0.4}}"#).areBlack)
     }
@@ -59,7 +60,8 @@ import Testing
         context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)); context.fill(rect)
     }
     private func isNear(_ one: Colour, _ other: Colour) -> Bool {
-        abs(one.red - other.red) <= 3 && abs(one.green - other.green) <= 3 && abs(one.blue - other.blue) <= 3 && abs(one.alpha - other.alpha) <= 3
+        let offs: [Int] = [one.red - other.red, one.green - other.green, one.blue - other.blue, one.alpha - other.alpha]
+        return offs.allSatisfy { abs($0) <= 3 }
     }
 
     /// Red, green and blue side by side, three times as wide as the screen: only green is left. The bar is at the bottom.
@@ -110,8 +112,14 @@ import Testing
         let green = try image(160, 100) { fill($0, CGRect(x: 0, y: 0, width: 160, height: 100), 0, 1, 0) }
         let face = try #require(ScreenFace(wallpaper: green, bar: nil, ratio: 2.4846, corner: 0.03, pieces: 12, height: 640))
         #expect(face.pieces.count == 12)
-        for (one, next) in zip(face.pieces, face.pieces.dropFirst()) { #expect(one.place.maxX == next.place.minX + 26 && one.flat.maxX == next.flat.minX) }
-        #expect(face.pieces.reduce(0) { $0 + $1.image.width } == Int((2.4846 * 640).rounded()) + 4 + 11 * 26, "Each lies a little under the next")
+        for (one, next) in zip(face.pieces, face.pieces.dropFirst()) {
+            let under: CGFloat = one.place.maxX - next.place.minX
+            #expect(under == 26)
+            #expect(one.flat.maxX == next.flat.minX)
+        }
+        // 1590 wide, 2 empty at each end, and 11 times 26.
+        let widths: [Int] = face.pieces.map(\.image.width), all: Int = widths.reduce(0, +), wanted: Int = 1590 + 4 + 286
+        #expect(all == wanted, "Each lies a little under the next")
         #expect(ScreenFace(wallpaper: green, bar: nil, ratio: .nan, corner: 0, height: 100) == nil)
     }
 
@@ -124,8 +132,9 @@ import Testing
         return raw.keys.sorted().flatMap { name -> [String] in
             guard let shape = read.shapes[name] else { return ["\(name) can't be read"] }
             guard !shape.screens.isEmpty else { return ["\(name) is still of the older kind"] }
-            let bars = shape.screens.compactMap(\.bar).flatMap { bar in ["mac", "windows", "windows-dark", "linux"].map { "bar-\($0)-\(bar).webp" } }
-            return bars.filter { !files.contains($0) }.map { "\(name) needs \($0)" }
+            let bars: [String] = shape.screens.compactMap(\.bar).flatMap { bar in ["mac", "windows", "windows-dark", "linux"].map { "bar-\($0)-\(bar).webp" } }
+            let missing: [String] = bars.filter { !files.contains($0) }
+            return missing.map { "\(name) needs \($0)" }
         }
     }
 

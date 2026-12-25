@@ -78,7 +78,7 @@ final class TiptopUITests: XCTestCase {
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
     func testRealWallpapers() throws {
         guard let devices = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
-        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": "1", "TIPTOP_DEVICES": devices])
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1", "TIPTOP_DEVICES": devices])
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
         sleep(4)
         picture("wallpaper-mac")
