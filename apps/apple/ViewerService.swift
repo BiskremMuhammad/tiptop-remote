@@ -60,9 +60,9 @@ final class ViewerService {
         self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
         if let wallpapers {
             // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
-            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, reach: { [weak self] id in
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, ways: { [weak self] id in
                 guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
-                return try await reach(device.endpoint, relay(to: device))
+                return ways(to: device)
             }, changed: { [weak self] in
                 // It may also have said for the first time which system it runs.
                 self?.refresh()
@@ -170,22 +170,13 @@ final class ViewerService {
         return connect(to: device, .known(key, name: device.name))
     }
 
-    private func relay(to device: Device) -> (() async throws -> any ByteStream)? {
-        guard device.isRemote else { return nil }
-        return { [account] in
+    /// Which of them is used is up to who proves to be this computer.
+    private func ways(to device: Device) -> Ways {
+        guard device.isRemote else { return Ways(endpoint: device.endpoint, relay: nil) }
+        return Ways(endpoint: device.endpoint, relay: { [account] in
             guard let account else { throw AccountError.offline }
             return try await account.relay(to: device.id)
-        }
-    }
-
-    /// Straight over this network when possible, else through the relay.
-    private func reach(_ endpoint: NWEndpoint?, _ relay: (() async throws -> any ByteStream)?) async throws -> any ByteStream {
-        if let endpoint {
-            let stream = NetworkStream(NWConnection(to: endpoint, using: NetworkStream.parameters))
-            do { try await stream.start(timeout: relay == nil ? 10 : 3); return stream } catch { if relay == nil || Task.isCancelled { throw error } }
-        }
-        guard let relay else { throw StreamError.closed }
-        return try await relay()
+        })
     }
 
     private func connect(to device: Device, _ picked: Picked) -> Bool {
@@ -200,12 +191,12 @@ final class ViewerService {
         attempt = Task { [self] in
             defer { questions.end(isOpen: session != nil); attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
             do {
-                let stream = try await reach(device.endpoint, relay(to: device))
-                questions.reached()
                 let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
                                                         askPIN: { _, question in await self.questions.askPIN(question) },
                                                         confirmCode: { host, code in await self.questions.confirm(host: host, code: code) })
-                let (channel, peer) = try await authenticator.authenticate(stream, picked: picked)
+                let proved = try await authenticator.reach(picked, by: ways(to: device))
+                questions.reached()
+                let (channel, peer) = try await authenticator.authenticate(proved)
                 // It may have been removed while the person was asked, or called off at the last moment, for example by leaving the app.
                 guard store.peer(withKey: peer.key) != nil, !Task.isCancelled else {
                     channel.close()

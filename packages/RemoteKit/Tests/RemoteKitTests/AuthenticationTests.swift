@@ -106,7 +106,7 @@ import Testing
         try trustEachOther()
         let outcome = try await meet(host(key: SoftwareKey()), viewer(), expected: hostKey.publicKey)
         #expect(throws: (any Error).self) { try outcome.host.get() }
-        #expect { try outcome.viewer.get() } throws: { if case AuthError.hostChanged = $0 { true } else { false } }
+        #expect { try outcome.viewer.get() } throws: { if case AuthError.hostNotGenuine = $0 { true } else { false } }
         #expect(viewerKey.used.value == 0)
     }
 
