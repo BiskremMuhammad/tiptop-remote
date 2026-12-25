@@ -13,7 +13,7 @@ import kotlin.concurrent.thread
 import kotlin.math.sin
 
 /** Slow warm bands, enough to see that the picture is alive, and a light square wherever the pointer is. What it gets is in the log. */
-class DemoComputer(override val name: String, override val listener: Computer.Listener) : Computer {
+class DemoComputer(override val key: ByteArray, override val name: String, override val listener: Computer.Listener) : Computer {
     @Volatile private var pointer = Point(0.5f, 0.5f)
     @Volatile private var isDown = false
     private var painter: Thread? = null

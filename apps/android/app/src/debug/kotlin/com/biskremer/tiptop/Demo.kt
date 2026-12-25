@@ -126,7 +126,7 @@ private class DemoOpener(private val mode: String, private val prompting: () -> 
             prompting(); delay(1200)
             hosts = hosts + host(computer.id, computer.name, computer.look!!)
         } else if (mode == "pin") askPin(prompts, computer.name) else { prompting(); delay(2000) }
-        return DemoComputer(computer.name, listener)
+        return DemoComputer(computer.id.toByteArray(), computer.name, listener)
     }
 
     private suspend fun askPin(prompts: ViewerPrompts, host: String) {

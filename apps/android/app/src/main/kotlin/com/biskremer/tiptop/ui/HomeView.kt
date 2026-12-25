@@ -231,10 +231,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     /** How far the camera has gone into the screen. */
     val inside = remember { Animatable(0f) }
 
-    val devices = viewer.devices
-    val index = devices.indexOfFirst { it.id == chosen }.takeIf { it >= 0 } ?: max(0, devices.indexOfFirst { it.isPaired && it.isReachable })
-    val device = devices.getOrNull(index)
     val busy = viewer.opening != null || viewer.session != null || inside.value > 0
+    val stage = viewer.onStage(chosen, busy)
+    val (devices, index, device) = Triple(stage.devices, stage.index, stage.device)
     val main = device?.let {
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!it.isPaired && account != null && account.phase != Account.Phase.Active) MainAction("Sign in", true, signIn)
@@ -246,7 +245,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
     LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
     LaunchedEffect(viewer.opening) {
-        val opened = viewer.devices.find { it.id == viewer.opening }
+        val opened = viewer.opening
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
     LaunchedEffect(viewer.session) {
@@ -345,7 +344,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     onDragEnd = {
                         val far = at - speed.calculateVelocity().x / unit / plan.step * 0.12f
                         val next = if (!canSwipe) currentIndex else far.roundToInt().coerceIn(currentIndex - 1, currentIndex + 1).coerceIn(viewer.devices.indices)
-                        chosen = viewer.devices.getOrNull(next)?.id
+                        // One is being opened since the finger went down: it stays in front.
+                        if (canSwipe) chosen = viewer.devices.getOrNull(next)?.id
                         scope.launch { row.animateTo(next.toFloat(), Theme.settle()) }
                     },
                     onDragCancel = { scope.launch { row.animateTo(currentIndex.toFloat(), Theme.settle()) } },
@@ -412,7 +412,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         ) { showing ->
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
-                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty()) }
+                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, viewer.last?.name.orEmpty()) }
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(room.dp) else Modifier, Alignment.Center) { LookPicker(device, art, wallpapers, plan.panel.width < 500, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     else -> if (device != null && main != null) {
                         Box(words()) {
@@ -460,13 +460,19 @@ private fun Info(
             Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft,
         )
     }
-    MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
-    if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
-    // For one that is gone.
-    if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
+    OnlyFor(device.id, main.name) {
+        MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
+        if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
+        // For one that is gone.
+        if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
+    }
     if (isPhone) Problem(viewer, Modifier.padding(top = 10.dp))
     dots()
 }
+
+/** Buttons for one computer. When another one comes to the front, or they mean something else, they are new ones: a finger or a key that is still down on the old ones does nothing. */
+@Composable
+internal fun OnlyFor(id: String, does: String, buttons: @Composable () -> Unit) = key(id, does) { buttons() }
 
 @Composable
 private fun Problem(viewer: ViewerService, modifier: Modifier) {
