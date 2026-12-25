@@ -237,7 +237,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var asked = viewer.Queue.TryEnqueue(() =>
             {
-                if (viewer.attempt != attempt || attempt == null) { answer.TrySetResult(no); return; }
+                if (viewer.attempt != attempt || attempt == null || viewer.isGivenUp) { answer.TrySetResult(no); return; }
                 show(answer);
                 viewer.Notify();
             });

@@ -180,6 +180,12 @@ await Test("Pairing: the card says when a computer gives another name than the o
     // Capitals and spaces in between count.
     Same(false, NameWords.Picked("studio Mac", "Studio Mac") == "");
     Same(false, NameWords.Picked("Studio  Mac", "Studio Mac") == "");
+    // Announced with spaces for its dots, also at the ends. The words keep them.
+    Same("", NameWords.Picked("Dr  Lee s PC", "Dr. Lee.s PC"));
+    Same("", NameWords.Picked("Studio Mac", ".Studio Mac."));
+    Same("", NameWords.Picked("Cafe\u0301 1", "Caf\u00E9.1."));
+    Same(false, NameWords.Picked("StudioMac", "Studio.Mac") == "");
+    Same("You picked \u2068Office PC\u2069. It will be saved as \u2068Studio.Mac\u2069.", NameWords.Picked("Office PC", "Studio.Mac"));
     // It has no other form, and that is no reason to stop.
     Same(false, NameWords.Picked("Mac\uFFFE", "Mac") == "");
     Same("", NameWords.Picked("Mac\uFFFE", "Mac\uFFFE"));
