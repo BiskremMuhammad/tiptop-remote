@@ -126,7 +126,7 @@ struct HomeView: View {
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
-        .onChange(of: viewer.problem) { if let problem = $1 { AccessibilityNotification.Announcement(problem).post() } }
+        .onChange(of: viewer.problem) { if let problem = viewer.spokenProblem { AccessibilityNotification.Announcement(problem).post() } }
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
     }
