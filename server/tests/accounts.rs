@@ -958,7 +958,7 @@ async fn the_profile_reaches_every_device_and_nobody_else() {
 // MARK: Files of older servers
 
 /// Exactly as those servers made them, so never change these.
-const OLD_TABLES: [&str; 2] = [
+const OLD_TABLES: [&str; 3] = [
     "
 CREATE TABLE accounts (id BLOB PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE (provider, subject)) STRICT;
 CREATE TABLE entries (
@@ -992,6 +992,19 @@ CREATE TABLE profiles (
     account BLOB PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL
 ) STRICT;
 PRAGMA user_version = 2;",
+    "
+CREATE TABLE sign_ins (
+    provider TEXT NOT NULL, subject TEXT NOT NULL, account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    PRIMARY KEY (provider, subject)
+) STRICT;
+CREATE INDEX sign_ins_by_account ON sign_ins (account);
+ALTER TABLE accounts ADD COLUMN address BLOB;
+CREATE UNIQUE INDEX accounts_by_address ON accounts (address);
+ALTER TABLE devices ADD COLUMN provider TEXT;
+ALTER TABLE devices ADD COLUMN subject TEXT;
+ALTER TABLE devices ADD COLUMN address BLOB;
+CREATE TABLE address_key (one INTEGER PRIMARY KEY CHECK (one = 1), check_value BLOB NOT NULL) STRICT;
+PRAGMA user_version = 3;",
 ];
 
 /// The columns that an old file has, with everything in them.
@@ -1052,6 +1065,12 @@ async fn an_older_file_gets_what_is_new_and_loses_nothing() {
             let saved = server.send("PUT", "profile", &app.token, Some(profile));
             assert_eq!(saved.await.0, OK);
         }
+        // What only comes with Apple's and Google's sign-ins.
+        server.sql(
+            "INSERT INTO sign_ins SELECT 'apple', 'a-1', id FROM accounts WHERE subject = 'sam';
+             UPDATE accounts SET address = x'A1' WHERE subject = 'sam';
+             INSERT INTO address_key VALUES (1, x'A2')",
+        );
         let newer = server.stop().await;
         let (file, columns) = older(&newer, &OLD_TABLES[..version]);
         for end in ["", "-wal", "-shm"] {
