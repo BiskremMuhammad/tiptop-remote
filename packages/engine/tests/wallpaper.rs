@@ -587,6 +587,22 @@ async fn removed_or_with_another_key_it_ends() {
     assert_eq!(next(&mut channel).await, None);
 }
 
+/// The owner doesn't want to share the wallpaper any more.
+#[tokio::test]
+async fn turned_off_all_visits_end_at_once() {
+    let studio = Studio::new();
+    let (mut channel, ended) = studio.halfway().await;
+    studio.visits.show(None);
+    studio.visits.end_all();
+    assert_eq!(error(ended).await, Error::Closed);
+    assert_eq!(next(&mut channel).await, None);
+    // The next one hears that there is none, and later ones get the picture again.
+    let (answer, bytes) = studio.fetch(None).await.unwrap();
+    assert!(answer.fingerprint.is_none() && bytes.is_empty());
+    studio.visits.show(Some(wallpaper()));
+    assert!(!studio.fetch(None).await.unwrap().1.is_empty());
+}
+
 /// Its owner removes the device while somebody types the PIN on it.
 #[tokio::test]
 async fn a_device_that_is_removed_while_it_types_is_sent_away() {
@@ -668,22 +684,72 @@ async fn ten_pictures_in_an_hour() {
     assert!(studio.fetch(None).await.is_some());
 }
 
-/// Whoever confirms nothing is out after the time for one visit, not after the longer one for typing a PIN.
+/// Whoever confirms nothing is out after 15 seconds. Whoever is only slow has the time for one visit, not the longer one for typing
+/// a PIN.
 #[tokio::test(start_paused = true)]
-async fn a_visit_has_its_own_time_limit() {
+async fn a_visit_has_its_own_time_limits() {
     let studio = Studio::new();
-    let mut host = studio.host();
-    host.timeout = OPEN_TIMEOUT;
-    let (mut channel, _, ended) = studio.call_to(host).await;
-    let request = studio.request(&channel, None);
-    let started = tokio::time::Instant::now();
-    channel
-        .sender
-        .send_json(MessageType::WallpaperRequest, &request)
-        .unwrap();
-    while next(&mut channel).await == Some(MessageType::Wallpaper) {}
-    assert_eq!(ended.await.unwrap().err(), Some(Error::TimedOut));
-    assert_eq!(started.elapsed().as_secs(), 60);
+    for (confirms, limit) in [(false, 15), (true, 60)] {
+        let mut host = studio.host();
+        host.timeout = OPEN_TIMEOUT;
+        let (mut channel, _, ended) = studio.call_to(host).await;
+        let request = studio.request(&channel, None);
+        let started = tokio::time::Instant::now();
+        channel
+            .sender
+            .send_json(MessageType::WallpaperRequest, &request)
+            .unwrap();
+        let ended =
+            tokio::spawn(async move { (ended.await.unwrap().err(), started.elapsed().as_secs()) });
+        let mut pieces = 0;
+        // Not with `next` or `error`, which wait for less than the limits.
+        while let Ok((kind, _)) = channel.receiver.receive().await {
+            if confirms && kind == MessageType::WallpaperData {
+                tokio::time::sleep(Duration::from_secs(14)).await;
+                pieces += 1;
+                let ack = WallpaperAck { pieces };
+                let _ = channel.sender.send_json(MessageType::WallpaperAck, &ack);
+            }
+        }
+        assert_eq!(ended.await.unwrap(), (Some(Error::TimedOut), limit));
+    }
+}
+
+/// Neither before it says who it is, nor after the question.
+#[tokio::test(start_paused = true)]
+async fn a_silent_computer_is_given_up_soon() {
+    let studio = Studio::new();
+    for says_who in [false, true] {
+        let (near, far) = duplex(1 << 20);
+        let key = studio.key.clone();
+        let silent = tokio::spawn(async move {
+            let mut channel = Channel::accept(far).await.unwrap();
+            if says_who {
+                let auth = HostAuth {
+                    name: "Studio".into(),
+                    key: key.public(),
+                    look: None,
+                    wallpaper: Some(true),
+                    system: None,
+                    signature: key.signature(&proof::host(&channel)),
+                };
+                channel
+                    .sender
+                    .send_json(MessageType::HostAuth, &auth)
+                    .unwrap();
+            }
+            while channel.receiver.receive().await.is_ok() {}
+        });
+        let me = WallpaperVisitor {
+            timeout: WallpaperVisitor::LONGEST,
+            ..visitor(&studio.phone, &studio.phone_device)
+        };
+        let started = tokio::time::Instant::now();
+        let news = me.visit(near, &studio.key.public(), None).await;
+        assert_eq!(news, Err(Error::TimedOut));
+        assert_eq!(started.elapsed().as_secs(), 15);
+        silent.await.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -125,7 +125,7 @@ struct AccountServerTests {
         for attempt in 1...2 {
             let before = phone.viewerKey.used.value
             let near = try await phone.account.relay(to: mac.id)
-            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
                 .authenticate(near, expected: mac.deviceKey.publicKey)
             try await until("the Mac is called") { mac.calls.count == attempt }
             let host = HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }
@@ -200,7 +200,7 @@ struct AccountServerTests {
         mac.account.setHosting(true)
         try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }?.isHosting == true }
         let near = try await phone.account.relay(to: mac.id), thief = SoftwareKey()
-        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
             .authenticate(near, expected: mac.deviceKey.publicKey)
         try await until("the Mac is called") { mac.calls.count == 1 }
         await #expect(throws: (any Error).self) { try await HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }.authenticate(mac.calls[0]) }

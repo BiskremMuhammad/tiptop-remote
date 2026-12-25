@@ -4,7 +4,7 @@ import LocalAuthentication
 import Testing
 @testable import RemoteKit
 
-@Suite struct AuthenticationTests {
+@Suite(.timeLimit(.minutes(1))) struct AuthenticationTests {
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey()
     let deviceKey = SoftwareKey()
     let devices: PeerStore, hosts: PeerStore, hostPIN: PINStore, viewerPIN: PINStore
@@ -14,7 +14,7 @@ import Testing
         HostAuthenticator(key: key ?? hostKey, name: "Air", devices: devices, pin: hostPIN, timeout: timeout, approve: approve)
     }
     func viewer(key: (any SigningKey)? = nil, timeout: Duration = .seconds(10), confirm: @escaping @Sendable (String, String) async -> Bool = { _, _ in true }) -> ViewerAuthenticator {
-        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: viewerPIN, timeout: timeout, askPIN: { _, _ in .cancel }, confirmCode: confirm)
+        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: viewerPIN, wallpapers: nil, timeout: timeout, askPIN: { _, _ in .cancel }, confirmCode: confirm)
     }
     /// Runs both ends and returns each side's result.
     func meet(_ host: HostAuthenticator, _ viewer: ViewerAuthenticator, expected: Data? = nil) async throws -> (host: Result<Peer, Error>, viewer: Result<Peer, Error>) {

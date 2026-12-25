@@ -3,9 +3,11 @@ package com.biskremer.tiptop
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
+import com.biskremer.tiptop.screen.whyItEnded
 import java.lang.reflect.Proxy
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
@@ -87,6 +89,12 @@ class OpeningTest {
         assertNotNull(viewer.session)
         viewer.open(b); viewer.open(a); settle()
         assertEquals(1, asking.questions)
+    }
+
+    @Test fun `a computer that shows nothing or stops answering says so, and can be tried again`() {
+        assertEquals("That computer couldn’t show its screen. Try again.", whyItEnded(EngineException.NoPicture(allowed = true)))
+        assertEquals("That computer stopped answering. Try again.", whyItEnded(EngineException.TimedOut()))
+        assertEquals("The connection to that computer ended.", whyItEnded(EngineException.Closed()))
     }
 
     @Test fun `opening it again asks again`() = test { viewer, asking, a, _ ->

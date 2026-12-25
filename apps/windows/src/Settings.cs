@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace Tiptop;
@@ -18,28 +19,92 @@ sealed class Settings
     /// The style the person chose for a computer, by its id.
     public Dictionary<string, string> Looks { get; set; } = [];
 
+    public const string NotSaved = "Couldn’t save this. Try again.", CouldOpen = "Couldn’t save this. A restart could open this PC again.",
+        CouldShare = "Couldn’t save this. A restart could turn it on again.";
+    /// Whether the file says the same as this.
+    [JsonIgnore] public bool IsSaved { get; private set; } = true;
+
     string? file;
+    /// Whether the file may say that this PC can be opened.
+    bool opens;
 
     public static Settings Read(string file)
     {
         Settings? found = null;
         try { found = JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(file)); }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
+        // One that couldn't be read may say so.
+        var opens = found?.HostEnabled ?? File.Exists(file);
         found ??= new();
-        found.file = file;
+        (found.file, found.opens) = (file, opens);
         return found;
     }
 
-    public void Save()
+    /// Whether it worked. Without a file, as with the pretend computers, there is nothing to do.
+    public bool Save()
     {
-        if (file == null) return;
+        if (file == null) return true;
         try
         {
-            // Whole or not at all.
-            File.WriteAllBytes(file + ".new", JsonSerializer.SerializeToUtf8Bytes(this));
-            File.Move(file + ".new", file, true);
+            // Whole or not at all, also when the power fails: first the new file is on the disk, then it takes the old one's place.
+            using (var made = new FileStream(file + ".new", FileMode.Create, FileAccess.Write)) Write(made);
+            if (!Native.Replace(file + ".new", file)) return IsSaved = false;
+            opens = HostEnabled;
+            return IsSaved = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return IsSaved = false; }
+    }
+
+    void Write(FileStream to)
+    {
+        to.Write(JsonSerializer.SerializeToUtf8Bytes(this));
+        to.Flush(true);
+    }
+
+    /// When it can't be saved it stays as it was: otherwise it would look turned off, and be on again after a restart.
+    bool Try<T>(T before, T now, Action<T> set)
+    {
+        var wasSaved = IsSaved;
+        set(now);
+        if (Save()) return true;
+        set(before);
+        IsSaved = wasSaved;
+        return false;
+    }
+
+    public bool TryShareWallpaper(bool on) => Try(ShareWallpaper, on, now => ShareWallpaper = now);
+    public bool TryShareClipboard(bool on) => Try(ShareClipboard, on, now => ShareClipboard = now);
+    public bool TryIdleMinutes(int minutes) => Try(IdleMinutes, minutes, now => IdleMinutes = now);
+    public bool TryTurnHostingOn() => Try(HostEnabled, true, now => HostEnabled = now);
+
+    /// Off in any case, for as long as the app runs. See `IsSaved` for whether to save again.
+    public void TurnClipboardOff() { ShareClipboard = false; SaveAgain(); }
+
+    /// Off in any case, for as long as the app runs. Returns whether it also stays off after a restart. See `IsSaved` for whether to save again.
+    public bool TurnHostingOff() { HostEnabled = false; return SaveAgain(); }
+
+    /// Returns false if a restart could open this PC although its owner turned that off.
+    public bool SaveAgain()
+    {
+        if (Save() || HostEnabled || !opens) return true;
+        // The disk may be full. There is room where the old settings are. Emptied first: whatever is there until the last byte is written counts as off.
+        try
+        {
+            using var old = new FileStream(file!, FileMode.Open, FileAccess.Write, FileShare.None);
+            old.SetLength(0);
+            old.Flush(true);
+            opens = false;
+            Write(old);
+            return IsSaved = true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        if (!opens) return true;
+        // Without its file nothing can be opened after a restart, as on a Mac. Everything else in it is still here.
+        try { File.Delete(file!); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        opens = false;
+        Save();
+        return true;
     }
 }
 

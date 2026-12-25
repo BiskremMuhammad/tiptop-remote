@@ -110,12 +110,13 @@ static partial class Demo
                         await Task.Delay(2500);
                         Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
                         break;
-                    case "check": Check(model); break;
+                    case "check": await Check(model); break;
                     case "send": await Send(model); break;
                     case "copy": EngineTools.DemoCopy([Sample("Notes from there.txt", 3)]); await Task.Delay(700); break;
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
+                    case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
                     default: throw new ArgumentException(step);
@@ -220,7 +221,11 @@ static partial class Demo
     }
 
     /// The parts without a screen of their own.
-    static void Check(AppModel model)
+    /// Windows Hello's answer, when it should take a while, and why this PC can't be opened.
+    public static Task<string?>? Owner { get; private set; }
+    public static string? HostProblem { get; private set; }
+
+    static async Task Check(AppModel model)
     {
         Must(ClipboardText.Write("one\ntwo", isSecret: false) && ClipboardText.TryRead(out var text) && text == "one\ntwo", "copied text comes back with the same lines");
         Must(ClipboardText.Write("secret", isSecret: true) && ClipboardText.TryRead(out text) && text == null, "text marked as secret is never read");
@@ -229,8 +234,50 @@ static partial class Demo
         (settings.IdleMinutes, settings.Looks["a"]) = (60, "laptop-pro-sand");
         settings.Save();
         Must(Settings.Read(file) is { IdleMinutes: 60, ShareClipboard: true } again && again.Looks["a"] == "laptop-pro-sand", "settings are kept");
-        File.WriteAllText(file, "{ broken");
-        Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
+        // A folder is in the way, so nothing can be written.
+        Directory.CreateDirectory(file + ".new");
+        Must(!settings.TryShareWallpaper(false) && settings.ShareWallpaper && Settings.Read(file).ShareWallpaper, "a switch that can't be saved goes back");
+        Must(!settings.TryIdleMinutes(5) && settings.IdleMinutes == 60 && settings.IsSaved, "so does the time");
+        settings.TurnClipboardOff();
+        Must(!settings.ShareClipboard && !settings.IsSaved && Settings.Read(file) is { ShareClipboard: true, IdleMinutes: 60 }, "the clipboard is off at once, and the app knows that this isn't saved");
+        Must(!settings.TryShareClipboard(true) && !settings.ShareClipboard && !settings.IsSaved, "and it isn't turned on without being saved");
+        Directory.Delete(file + ".new");
+        settings.SaveAgain();
+        Must(settings.IsSaved && !Settings.Read(file).ShareClipboard, "the next try saves that the clipboard is off");
+        Must(settings.TryShareWallpaper(false) && !settings.ShareWallpaper && !Settings.Read(file).ShareWallpaper, "and one that can stays");
+        Must(settings.TryIdleMinutes(5) && Settings.Read(file) is { ShareClipboard: false, IdleMinutes: 5 }, "the time too");
+        Must(settings.TryShareClipboard(true) && settings.TryIdleMinutes(60), "and back again");
+        Directory.CreateDirectory(file + ".new");
+        Must(!settings.TryTurnHostingOn() && !settings.HostEnabled && !Settings.Read(file).HostEnabled, "this PC isn't opened when that can't be saved");
+        Directory.Delete(file + ".new");
+        Must(settings.TryTurnHostingOn() && Settings.Read(file).HostEnabled, "and is when it can");
+        Directory.CreateDirectory(file + ".new");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Must(!settings.TurnHostingOff() && !settings.HostEnabled && !settings.IsSaved, "when nothing can be written, it is off now, and the app knows that this isn't saved");
+        Must(settings.SaveAgain() && settings.IsSaved && Settings.Read(file) is { HostEnabled: false, IdleMinutes: 60, ShareClipboard: true, ShareWallpaper: false }, "where nothing new fits, the settings take the place of the old ones");
+        Directory.Delete(file + ".new");
+        Must(settings.TryTurnHostingOn(), "on again");
+        var whole = File.ReadAllBytes(file);
+        for (var count = 0; count < whole.Length; count++)
+        {
+            File.WriteAllBytes(file, whole[..count]);
+            Must(!Settings.Read(file).HostEnabled, $"a half written file opens nothing: {count} bytes");
+        }
+        File.WriteAllBytes(file, whole);
+        Must(Settings.Read(file).HostEnabled, "and a whole one does");
+        Directory.CreateDirectory(file + ".new");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            Must(settings.TurnHostingOff() && !settings.IsSaved, "an old file that can't be written goes away");
+        Must(!File.Exists(file) && !Settings.Read(file).HostEnabled, "so a restart opens nothing");
+        Directory.Delete(file + ".new");
+        Must(settings.Save() && settings.IsSaved && Settings.Read(file) is { HostEnabled: false, IdleMinutes: 60, ShareWallpaper: false }, "the next try saves all of it");
+        foreach (var broken in (string[])["{ broken", "", "null", """{"IdleMinutes":60,"HostEnabled":true,""", """{"IdleMinutes":60,"HostEnabled":true,"Looks":7}""", """{"IdleMinutes":60,"HostEnabled":"true"}"""])
+        {
+            File.WriteAllText(file, broken);
+            Must(Settings.Read(file) is { IdleMinutes: 15, HostEnabled: false }, $"a broken settings file starts over, and this PC can't be opened: {broken}");
+        }
+        File.WriteAllText(file, """{"HostEnabled":true}""");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) Must(!Settings.Read(file).HostEnabled, "nor when it can't be read");
         File.Delete(file);
         Must(DeviceLook.Read("laptop-pro")?.Id == "laptop-pro-sand" && DeviceLook.Read("laptop-../x") == null && DeviceLook.Read(null) == null, "only looks that exist are accepted");
         Must(model.Viewer.Devices is [{ Runs: HostSystem.Mac }, .., { IsPaired: false, Runs: null }], "the system of a paired computer is known, and a stranger's isn't");
@@ -253,8 +300,25 @@ static partial class Demo
         LoginItem.Set(false);
         Must(!LoginItem.IsOn, "and stops doing so");
         if (was) LoginItem.Set(true);
-        Must(model.Host.State.Devices.Length == 0, "the demo can't be opened");
+        var host = model.Host;
+        Must(host.State.Devices.Length == 0, "the demo can't be opened");
+        var (hadChosen, answer) = (host.IsChosen, new TaskCompletionSource<string?>());
+        await host.SetOn(false);
+        Owner = answer.Task;
+        var slow = host.SetOn(true);
+        await host.SetOn(false);
+        answer.SetResult(null);
+        await slow;
+        Must(!host.IsChosen && !host.IsOn, "turned off while Windows Hello was asking, it stays off");
+        (Owner, HostProblem) = (null, "Couldn't start");
+        await host.SetOn(true);
+        Must(host.IsChosen && !host.IsOn && host.State.Problem != null, "what doesn't start shows as chosen, and isn't called open");
+        await host.SetOn(false);
+        Must(!host.IsChosen && host.State.Problem == null, "and can be turned off");
+        HostProblem = null;
+        if (hadChosen) await host.SetOn(true);
         Must(DeviceLook.Kinds.All(kind => DeviceLook.Shapes(kind).All(shape => DeviceLook.Finishes.All(finish => File.Exists(Path.Combine(AppContext.BaseDirectory, "Devices", $"{kind}-{shape.Id}-{finish.Id}-15.webp"))))), "every picture is there");
+        Must(LicenceText.Read(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Licences.txt"))).Count(piece => piece.Kind == LicenceText.Kind.Name) > 20, "the licences are there");
         Log($"starts as {DeviceLook.ThisPc}, HEVC {EngineTools.CanShowHevc()}, on mains power {EngineTools.IsPluggedIn()}");
     }
 

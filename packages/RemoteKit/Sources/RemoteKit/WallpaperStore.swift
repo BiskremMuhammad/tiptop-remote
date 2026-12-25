@@ -8,12 +8,26 @@ public final class WallpaperStore: @unchecked Sendable {
     private struct Record: Codable {
         /// The last visit, and the last one that got an answer.
         var asked: Date?, answered: Date?
+        /// Visits before the first answer. Written down before each one, or an app that crashes on the way would start anew.
+        var tries: Int?
         /// Of the last picture that came. Without a `picture` next to it, it was refused, or the app crashed while it tried it.
         var fingerprint: Data?
+        /// That computer has an older version, which knows nothing of wallpapers.
+        var isOlder: Bool?
+        /// It was open here since the last answer, so it may show another one now.
+        var isDue: Bool?
         /// Made by us from the pixels. What arrived is never kept.
         var picture: Data?
         /// Of a Windows PC.
         var sign: Data?, lightBar: Bool?
+
+        mutating func answer(_ now: Date, isOlder: Bool = false) { (answered, self.isOlder, isDue) = (now, isOlder, false) }
+
+        /// From one visit to the next while there is no picture.
+        var pause: TimeInterval {
+            guard let tries, WallpaperStore.first.indices.contains(tries - 1), answered == nil, fingerprint == nil else { return WallpaperStore.soon }
+            return WallpaperStore.first[tries - 1]
+        }
     }
 
     /// Plain JPEGs. `sign` is for the drawn bar of a computer that is drawn as a Windows PC, and for nothing else.
@@ -22,12 +36,14 @@ public final class WallpaperStore: @unchecked Sendable {
     /// How soon to ask again: while there is no picture, and when one came. Also when that one was refused, or a computer that was taken over
     /// could crash the app again and again with pictures that differ a little.
     static let soon: TimeInterval = 15 * 60, daily: TimeInterval = 24 * 60 * 60
+    /// Sooner at first with a computer that never answered: it may only just have started.
+    static let first: [TimeInterval] = [60, 5 * 60]
 
     private let folder: URL, sealingKey: SymmetricKey, hosts: PeerStore
     let settings: WallpaperSettings
     private let lock = NSLock()
-    /// The last visits since the app started, also when they couldn't be written down.
-    private var asked: [String: Date] = [:]
+    /// The last visits since the app started and the pauses after them, also when they couldn't be written down.
+    private var asked: [String: (at: Date, pause: TimeInterval)] = [:]
     /// Fingerprints of the pictures that are being looked at right now. Deleting ends that too.
     private var trying: [String: Data] = [:]
     /// Steps 4 and 5. Tests put a crash in its place.
@@ -60,31 +76,69 @@ public final class WallpaperStore: @unchecked Sendable {
                 let record = read(id) ?? Record()
                 /// A time in the future means that the clock was wrong.
                 func isOver(_ time: Date?, _ pause: TimeInterval) -> Bool { time.map { $0 > now || now.timeIntervalSince($0) >= pause } ?? true }
-                return isOver(asked[id], Self.soon) && isOver(record.asked, Self.soon) && (record.fingerprint == nil || isOver(record.answered, Self.daily))
+                return isOver(asked[id]?.at, asked[id]?.pause ?? Self.soon) && isOver(record.asked, record.pause)
+                    && (record.fingerprint == nil && record.isOlder != true || record.isDue == true || isOver(record.answered, Self.daily))
             }
         }
     }
 
     /// Before each visit, so that a computer that can't be reached isn't tried all the time.
     public func isAsking(_ id: String, now: Date = .now) {
-        lock.withLock { if isWanted(id) { asked[id] = now } }
-        change(id) { $0.asked = now }
+        lock.withLock {
+            var pause = Self.soon
+            let isNoted = change(id) { $0.asked = now; $0.tries = ($0.tries ?? 0) + 1; pause = $0.pause }
+            // Tries that can't be counted don't come sooner.
+            if isWanted(id) { asked[id] = (at: now, pause: isNoted ? pause : Self.soon) }
+        }
+    }
+
+    /// This device just opened that computer, so it is due again. That waits until nothing is open any more, and is written down already
+    /// now, in case the app ends before. `offers`: whether it said that it has a wallpaper to ask for.
+    func opened(_ id: String, offersWallpaper offers: Bool) {
+        // Under one lock, because a visit that just ended may still be refusing a picture.
+        lock.withLock {
+            guard let record = read(id) else { return }
+            let isOlder = record.isOlder == true && !offers
+            // Without a picture here it is asked soon anyway, or it was refused and has to wait a day.
+            let isDue = record.isDue == true || record.picture != nil && !isOlder
+            guard isOlder != (record.isOlder == true) || isDue != (record.isDue == true) else { return }
+            change(id) { ($0.isOlder, $0.isDue) = (isOlder, isDue) }
+        }
     }
 
     /// What the visit brought. Returns whether the picture changed.
     @discardableResult public func take(_ news: WallpaperNews, from id: String, now: Date = .now) -> Bool {
+        lock.withLock { asked[id]?.pause = Self.soon; return }
         switch news {
-        case .notOffered: return false
-        case .same: change(id) { $0.answered = now }; return false
+        case .notOffered: lock.withLock { _ = change(id) { $0.answer(now, isOlder: true) } }; return false
+        case .same: lock.withLock { _ = change(id) { $0.answer(now) } }; return false
         case .nothing, .unknownHere:
-            let had = picture(of: id) != nil
-            // One that was refused stays refused.
-            change(id) { $0 = Record(asked: $0.asked, answered: now, fingerprint: $0.picture == nil ? $0.fingerprint : nil) }
-            return had
+            return lock.withLock {
+                let had = read(id)?.picture != nil
+                let isNoted = change(id) {
+                    $0.answer(now)
+                    // One that was refused stays refused.
+                    if had { $0.fingerprint = nil }
+                    ($0.picture, $0.sign, $0.lightBar) = (nil, nil, nil)
+                }
+                // It couldn't be written down. The picture goes all the same.
+                if !isNoted, had { try? FileManager.default.removeItem(at: file(id)) }
+                return had
+            }
         case .picture(let new):
-            let had = picture(of: id) != nil, fingerprint = new.parcel.fingerprint
+            let fingerprint = new.parcel.fingerprint
             // Written down before anything looks at it. If the app crashes on the way, this is what stays: known, and without a picture.
-            guard change(id, { $0 = Record(asked: $0.asked, answered: now, fingerprint: fingerprint) }, then: { trying[id] = fingerprint }) else { return false }
+            let had: Bool? = lock.withLock {
+                let had = read(id)?.picture != nil
+                let isNoted = change(id) {
+                    $0.answer(now)
+                    ($0.fingerprint, $0.picture, $0.sign, $0.lightBar) = (fingerprint, nil, nil, nil)
+                }
+                guard isNoted else { return nil }
+                trying[id] = fingerprint
+                return had
+            }
+            guard let had else { return false }
             guard let ours = remade(new.parcel) else { lock.withLock { trying[id] = nil }; return had }
             return keep(ours, fingerprint, for: id, now) || had
         }
@@ -106,7 +160,10 @@ public final class WallpaperStore: @unchecked Sendable {
             // The computer may have been removed or turned off meanwhile.
             guard isWanted(id), trying[id] == fingerprint else { return false }
             trying[id] = nil
-            do { try write(Record(asked: asked[id], answered: now, fingerprint: fingerprint, picture: ours.picture, sign: ours.sign, lightBar: ours.hasLightBar ? true : nil), id); return true } catch {
+            // Normally the note from just before.
+            var record = read(id) ?? Record(asked: asked[id]?.at, answered: now)
+            (record.fingerprint, record.picture, record.sign, record.lightBar) = (fingerprint, ours.picture, ours.sign, ours.hasLightBar ? true : nil)
+            do { try write(record, id); return true } catch {
                 // The phone was just locked, or the disk is full. The note would say that the picture was refused, and it is a good one.
                 try? FileManager.default.removeItem(at: file(id))
                 return false
@@ -145,16 +202,12 @@ public final class WallpaperStore: @unchecked Sendable {
         return try? plain.decoded(as: Record.self)
     }
 
-    /// Nothing is written for a computer that isn't on the list, or is turned off. False when nothing was saved.
-    @discardableResult private func change(_ id: String, _ change: (inout Record) -> Void, then: () -> Void = {}) -> Bool {
-        lock.withLock {
-            guard isWanted(id) else { return false }
-            var record = read(id) ?? Record()
-            change(&record)
-            do { try write(record, id) } catch { return false }
-            then()
-            return true
-        }
+    /// Only with the lock. Nothing is written for a computer that isn't on the list, or is turned off. False when nothing was saved.
+    @discardableResult private func change(_ id: String, _ change: (inout Record) -> Void) -> Bool {
+        guard isWanted(id) else { return false }
+        var record = read(id) ?? Record()
+        change(&record)
+        do { try write(record, id); return true } catch { return false }
     }
 
     private func write(_ record: Record, _ id: String) throws {

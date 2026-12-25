@@ -471,6 +471,7 @@ impl RemoteScreen {
                     || session.restart_video(),
                     || session.show_only_h264(),
                     |(width, height)| {
+                        session.shown();
                         let _ = events.sized(width, height);
                     },
                 );

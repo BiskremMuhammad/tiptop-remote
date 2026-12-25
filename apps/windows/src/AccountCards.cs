@@ -21,7 +21,8 @@ static class AccountCards
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
         if (state.Phase is AccountPhase.Waiting waiting)
             return isRecovering ? new Shown(Kind.Recover, "", problem, null) : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
-        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "", problem, null);
+        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "",
+            account.IsLate ? Words.For(new AccountProblem.Expired()) : problem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
         return null;
     }

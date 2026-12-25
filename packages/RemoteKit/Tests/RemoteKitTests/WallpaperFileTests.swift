@@ -22,11 +22,13 @@ struct WallpaperVectors: Decodable {
 func painted(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage {
     let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-    let pixels = try #require(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
-    var seed: UInt32 = 7
-    for index in 0..<(width * height * 4) {
-        seed = seed &* 1_664_525 &+ 1_013_904_223
-        pixels[index] = noise ? UInt8(seed >> 24) : UInt8(truncatingIfNeeded: index / 4 % width * 255 / max(1, width - 1))
+    if noise {
+        arc4random_buf(try #require(context.data), width * height * 4)
+    } else {
+        for step in 0..<16 {
+            context.setFillColor(CGColor(srgbRed: Double(step) / 16, green: 0.4, blue: 1 - Double(step) / 16, alpha: 1))
+            context.fill(CGRect(x: Double(width * step) / 16, y: 0, width: Double(width), height: Double(height)))
+        }
     }
     return try #require(context.makeImage())
 }

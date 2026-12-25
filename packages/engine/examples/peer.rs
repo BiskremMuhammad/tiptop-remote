@@ -203,6 +203,7 @@ async fn watch(opened: Opened, count: u32) -> usize {
         assert_eq!(picture.config.is_some(), number == 0);
         assert!(picture.data.starts_with(&[0, 0, 0, 1]));
         bytes += picture.data.len();
+        session.shown();
     }
     session.leave();
     bytes

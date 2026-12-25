@@ -28,6 +28,9 @@ pub struct Layout {
 
 /// More than any picture of a screen needs.
 const MOST_PIXELS: u64 = 1 << 26;
+/// Of the picture itself. A small file can hold one of 60,000 by 60,000, which takes more memory than a PC has. Also in
+/// `OwnWallpaper.swift`.
+const LARGEST_PICTURE: u64 = 100_000_000;
 
 impl Layout {
     /// `all`: around all screens. `None` when something is empty, or the picture would be far too big.
@@ -38,6 +41,9 @@ impl Layout {
             main
         };
         if [picture.0, picture.1, main.2, main.3, area.2, area.3].contains(&0) {
+            return None;
+        }
+        if u64::from(picture.0) * u64::from(picture.1) > LARGEST_PICTURE {
             return None;
         }
         let small = (f64::from(LONGEST_SIDE) / f64::from(main.2.max(main.3))).min(1.0);
@@ -144,6 +150,10 @@ mod tests {
         assert_eq!((small.screen, small.picture), ((800, 600), (800, 600)));
         assert!(Layout::new(Fill, (0, 100), MAIN, ALL).is_none());
         assert!(Layout::new(Fill, (100_000, 1), MAIN, ALL).is_none());
+        assert!(Layout::new(Fill, (10_000, 10_000), MAIN, ALL).is_some());
+        for huge in [(10_001, 10_000), (60_000, 60_000), (u32::MAX, u32::MAX)] {
+            assert!(Layout::new(Fill, huge, MAIN, ALL).is_none(), "{huge:?}");
+        }
     }
 
     #[test]

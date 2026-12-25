@@ -128,7 +128,7 @@ abstract class GenerateBindings : CargoTask() {
 fun CargoTask.engine() {
     packages = repository.resolve("packages")
     target = cargoTarget
-    sources.from(fileTree(repository.resolve("packages")) { include("engine/**", "account/**"); exclude("**/tests/**", "**/examples/**") }, repository.resolve("Cargo.toml"), repository.resolve("Cargo.lock"))
+    sources.from(fileTree(repository.resolve("packages")) { include("engine/**", "account/**"); exclude("**/tests/**", "**/examples/**") }, repository.resolve("Cargo.toml"), repository.resolve("Cargo.lock"), repository.resolve("rust-toolchain.toml"))
 }
 
 val buildEngine = tasks.register<BuildEngine>("buildEngine") {

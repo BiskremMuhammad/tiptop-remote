@@ -47,6 +47,8 @@ sealed partial class Home : Grid
     RemoteSession? session;
     /// The camera has gone into the screen.
     bool inside;
+    /// In there, and the picture still isn't.
+    bool waits;
     Task turn = Task.CompletedTask;
 
     public Home(AppModel model, MainWindow window)
@@ -138,6 +140,7 @@ sealed partial class Home : Grid
         }
         if (session == Viewer.Session) return;
         session = Viewer.Session;
+        waits = false;
         if (session != null) GoIn(session);
         else
         {
@@ -157,7 +160,13 @@ sealed partial class Home : Grid
         inside = true;
         Update();
         var arrived = Task.Delay(Theme.IsStill ? 0 : 520);
-        while (session == own && !own.HasPicture) await Task.Delay(30);
+        for (var i = 0; session == own && !own.HasPicture; i++)
+        {
+            // Usually it comes before anyone could read this.
+            if (i == 30) { waits = true; Update(); }
+            await Task.Delay(30);
+        }
+        if (session == own && waits) { waits = false; Update(); }
         await arrived;
         if (session == own) Motion.Fade(view, true, (0, 0, 0.58, 1, 350));
     }
@@ -206,11 +215,12 @@ sealed partial class Home : Grid
         var page = window.Page;
         // Leave the name alone while they type it.
         if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
-        if (inside || page == Page.Settings) info.Show(null, () => null);
+        if (waits && session is { } own) info.Show((own, waits), () => Waiting(own), from: 0);
+        else if (inside || page == Page.Settings) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
         else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
-        else info.Show((Viewer.Problem, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
+        else info.Show((Viewer.Problem, model.Host.IsChosen, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
         if (page == Page.Look && device != null && !IsBusy)
         {
@@ -242,7 +252,8 @@ sealed partial class Home : Grid
     UIElement Nothing()
     {
         var (isOn, account) = (model.Host.IsOn, model.Account);
-        var help = account == null
+        var help = account is null or { IsActive: true } && model.Host.IsChosen && !isOn ? "This PC can’t be opened right now. Settings says why."
+            : account == null
             ? isOn ? "This PC is ready to be opened. Go to your other computer and click Pair there."
                 : "Want to open this PC from another computer? Turn it on in Settings.\nWant to open another computer? Do the same on that one."
             : !account.IsActive ? "Sign in on each of your devices. They find each other by themselves."
@@ -254,6 +265,13 @@ sealed partial class Home : Grid
 
     TextBlock? Explain() => Ui.Problem(Viewer.Problem)?.With(new Thickness(0, 0, 0, 10)) is { } text ? Limit(text) : null;
     static TextBlock Limit(TextBlock text) { text.MaxWidth = 420; return text; }
+
+    /// The way out until there is a picture, which has one of its own.
+    static Border Waiting(RemoteSession own) => new()
+    {
+        Background = Theme.Panel, CornerRadius = new CornerRadius(18), Padding = new Thickness(24, 16, 24, 8), HorizontalAlignment = HorizontalAlignment.Center,
+        Child = Ui.Column(6, Ui.Busy(), Ui.Text($"Waiting for {own.Name}'s screen", 15), Ui.Link("Leave", own.Leave)),
+    };
 
     // MARK: Windows Hello and PIN
 

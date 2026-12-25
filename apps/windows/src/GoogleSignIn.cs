@@ -11,11 +11,18 @@ sealed class GoogleSignIn(string client, string secret, Action<Uri> open)
     public Uri Page = new("https://accounts.google.com/o/oauth2/v2/auth"), Exchange = new("https://oauth2.googleapis.com/token");
     public TimeSpan Patience = TimeSpan.FromMinutes(10);
 
-    /// An ID token made for this `nonce`. Throws `OperationCanceledException` when the person changed their mind.
+    /// An ID token made for this `nonce`. Throws `OperationCanceledException` when the person changed their mind, and `TimeoutException`
+    /// when they took too long.
     public async Task<string> Ask(string nonce, CancellationToken stop)
     {
         using var over = CancellationTokenSource.CreateLinkedTokenSource(stop);
         over.CancelAfter(Patience);
+        try { return await Ask(nonce, stop, over); }
+        catch (OperationCanceledException) when (over.IsCancellationRequested && !stop.IsCancellationRequested) { throw new TimeoutException(); }
+    }
+
+    async Task<string> Ask(string nonce, CancellationToken stop, CancellationTokenSource over)
+    {
         using var listener = new Loopback();
         var back = $"http://127.0.0.1:{listener.Port}/";
         stop.ThrowIfCancellationRequested();

@@ -27,14 +27,16 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
     @Volatile var session: Session? = null
-    override fun ended() { listener?.ended(why(session?.problem())) }
+    override fun ended() { listener?.ended(whyItEnded(session?.problem())) }
+}
 
-    private fun why(problem: EngineException?) = when {
-        problem is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
-        problem is EngineException.NoPicture && !problem.allowed -> "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings."
-        problem is EngineException.NoPicture -> "That computer couldn’t show its screen. Try again."
-        else -> "The connection to that computer ended."
-    }
+/** The person can open it again from where they read this. */
+internal fun whyItEnded(problem: EngineException?) = when {
+    problem is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
+    problem is EngineException.NoPicture && !problem.allowed -> "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings."
+    problem is EngineException.NoPicture -> "That computer couldn’t show its screen. Try again."
+    problem is EngineException.TimedOut -> "That computer stopped answering. Try again."
+    else -> "The connection to that computer ended."
 }
 
 /** An open computer: the engine's session on one side, the decoder on the other. */
@@ -47,6 +49,8 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     private var surface: Surface? = null
     private var decoder: Decoder? = null
     @Volatile private var isOver = false
+    /** The engine ends the session when that takes too long. */
+    @Volatile private var hasShown = false
 
     init {
         events.session = session
@@ -85,7 +89,10 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
         decoder = null
         val surface = surface ?: return
         listener.size(format.width.toInt(), format.height.toInt())
-        decoder = Decoder(format, surface, listener::shown)
+        decoder = Decoder(format, surface) {
+            if (!hasShown) { hasShown = true; session.shown() }
+            listener.shown()
+        }
     }
 
     override fun draw(on: Surface?) = lock.withLock {

@@ -142,6 +142,8 @@ impl Host {
         if !on {
             *sharing = None;
             self.0.show_wallpaper(None);
+            // Somebody may have half of it.
+            self.0.visits().end_all();
         } else if sharing.is_none() {
             *sharing = Sharing::start(self.0.visits()).ok();
         }

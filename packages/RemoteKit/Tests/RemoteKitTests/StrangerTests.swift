@@ -178,11 +178,78 @@ import Testing
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         let api = try #require(AccountServer(url: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!))
         await #expect(throws: AccountError.server("tooLong")) { try await api.joins() }
-        // What was on its way still arrives, so the end shows when nothing more can be sent.
-        await until { hungUp.withLock { $0 } }
-        let megabytes = sent.withLock { $0 }
-        #expect(hungUp.withLock { $0 } && megabytes < 64, "It hung up")
+        // What was on its way still arrives. Then sending fails, or the system never says what became of it: nothing more is taken for two seconds.
+        var megabytes = sent.withLock { $0 }, still = ContinuousClock.now
+        let started = still
+        while !hungUp.withLock({ $0 }), ContinuousClock.now - still < .seconds(2), megabytes < 64, ContinuousClock.now - started < .seconds(20) {
+            try await Task.sleep(for: .milliseconds(20))
+            let now = sent.withLock { $0 }
+            if now != megabytes { (megabytes, still) = (now, .now) }
+        }
+        #expect(hungUp.withLock { $0 } || ContinuousClock.now - still >= .seconds(2), "It hung up")
+        #expect(megabytes < 64)
         print("megabytes taken before hanging up: \(megabytes)")
+    }
+
+    @Test func whatAComputerSaysAboutItsSystemCountsUntilItSaysSomethingElse() throws {
+        let store = try temporaryStore(), key = SoftwareKey().publicKey
+        _ = try store.trust(key: key, name: "By hand")
+        for system in [HostSystem.mac, .windows, nil] {
+            store.note(system: system, of: key)
+            #expect(store.peer(withKey: key)?.system == system)
+        }
+        // Nobody gets on the list this way.
+        store.note(system: .mac, of: SoftwareKey().publicKey)
+        #expect(store.all.count == 1)
+        // The account wins, also over what was there before.
+        store.note(system: .mac, of: key)
+        try store.matchAccount([Peer(key: key, name: "Listed", system: .linux)])
+        store.note(system: .mac, of: key)
+        store.note(system: nil, of: key)
+        #expect(store.peer(withKey: key)?.system == .linux)
+    }
+
+    /// The account's list becomes the list of computers that can be opened, each with its system.
+    @Test func aComputerOnTheAccountBringsItsSystem() throws {
+        let device = SoftwareKey().publicKey, viewer = SoftwareKey().publicKey
+        func record(_ platform: DeviceRecord.Platform) -> DeviceRecord { DeviceRecord(viewerKey: viewer, deviceKey: device, name: "Studio", platform: platform, look: "tower-cube") }
+        let store = try temporaryStore()
+        for (platform, system) in [(DeviceRecord.Platform.mac, HostSystem.mac), (.windows, .windows), (.linux, .linux)] {
+            try store.matchAccount([record(platform)].compactMap(\.computer))
+            let peer = try #require(store.peer(withKey: device))
+            #expect(store.all.count == 1 && peer.system == system && peer.name == "Studio" && peer.look == "tower-cube" && peer.fromAccount == true)
+        }
+        #expect(record(.ios).computer == nil && record(.android).computer == nil)
+    }
+
+    /// Whatever stands there, the rest is still read.
+    @Test func aStrangeSystemCountsAsMissing() throws {
+        for (said, system) in [("", nil), (#","system":"linux""#, HostSystem.linux), (#","system":"windows""#, .windows), (#","system":"mac""#, .mac), (#","system":"beos""#, nil), (#","system":"Mac""#, nil),
+                               (#","system":7"#, nil), (#","system":null"#, nil), (#","system":["mac"]"#, nil), (#","system":{"mac":true}"#, nil)] as [(String, HostSystem?)] {
+            let peer: Peer = try Data(#"{"key":"AQ==","name":"Air","added":0,"look":"laptop-slim","fromAccount":true\#(said)}"#.utf8).decoded()
+            #expect(peer.system == system && peer.look == "laptop-slim" && peer.fromAccount == true, "\(said)")
+            let host: HostAuth = try Data(#"{"name":"Air","key":"AQ==","signature":"Ag==","wallpaper":true\#(said)}"#.utf8).decoded()
+            #expect(host.system == system && host.wallpaper == true, "\(said)")
+            #expect(try JSONEncoder().encode(host).decoded(as: HostAuth.self).system == system && JSONEncoder().encode(peer).decoded(as: Peer.self) == peer)
+        }
+        #expect([DeviceRecord.Platform.mac, .windows, .linux, .ios, .android].map(\.system) == [.mac, .windows, .linux, nil, nil])
+    }
+
+    @Test func aRemovalIsToldAtOnceAndOnlyOnce() throws {
+        let store = try temporaryStore(), gone = SoftwareKey().publicKey, stays = SoftwareKey().publicKey, told = Counter(), never = Counter()
+        for key in [gone, stays] { _ = try store.trust(key: key, name: "Phone") }
+        _ = store.watch(gone) { told.increment() }
+        _ = store.watch(stays) { never.increment() }
+        store.stopWatching(store.watch(gone) { never.increment() })
+        try store.rename(key: gone, to: "Other")
+        #expect(told.value == 0)
+        try store.matchAccount([])
+        try store.remove(key: gone)
+        try store.remove(key: gone)
+        #expect(told.value == 1)
+        _ = store.watch(gone) { told.increment() }
+        #expect(told.value == 2, "It is gone already")
+        #expect(never.value == 0)
     }
 
     @Test func aRemovalCountsEvenWhenItCantBeSaved() throws {

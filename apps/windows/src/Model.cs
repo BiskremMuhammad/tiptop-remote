@@ -86,7 +86,7 @@ sealed class AppModel
     public async Task<string?> OwnerIsHere(string reason)
     {
 #if DEMO
-        if (Demo.IsOn) return null;
+        if (Demo.IsOn) return Demo.Owner == null ? null : await Demo.Owner;
 #endif
         const string refused = "";
         try
