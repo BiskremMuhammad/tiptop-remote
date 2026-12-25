@@ -232,8 +232,11 @@ static partial class Demo
         // A folder is in the way, so nothing can be written.
         Directory.CreateDirectory(file + ".new");
         Must(!settings.TryShareWallpaper(false) && settings.ShareWallpaper && Settings.Read(file).ShareWallpaper, "a switch that can't be saved goes back");
+        Must(!settings.TryShareClipboard(false) && settings.ShareClipboard && !settings.TryIdleMinutes(5) && settings.IdleMinutes == 60 && settings.IsSaved, "so do the clipboard and the time");
         Directory.Delete(file + ".new");
         Must(settings.TryShareWallpaper(false) && !settings.ShareWallpaper && !Settings.Read(file).ShareWallpaper, "and one that can stays");
+        Must(settings.TryShareClipboard(false) && settings.TryIdleMinutes(5) && Settings.Read(file) is { ShareClipboard: false, IdleMinutes: 5 }, "the clipboard and the time too");
+        Must(settings.TryShareClipboard(true) && settings.TryIdleMinutes(60), "and back again");
         Directory.CreateDirectory(file + ".new");
         Must(!settings.TryTurnHostingOn() && !settings.HostEnabled && !Settings.Read(file).HostEnabled, "this PC isn't opened when that can't be saved");
         Directory.Delete(file + ".new");

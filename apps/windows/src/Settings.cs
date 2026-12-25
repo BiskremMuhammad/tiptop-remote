@@ -61,6 +61,8 @@ sealed class Settings
     }
 
     public bool TryShareWallpaper(bool on) => Try(ShareWallpaper, on, now => ShareWallpaper = now);
+    public bool TryShareClipboard(bool on) => Try(ShareClipboard, on, now => ShareClipboard = now);
+    public bool TryIdleMinutes(int minutes) => Try(IdleMinutes, minutes, now => IdleMinutes = now);
     public bool TryTurnHostingOn() => Try(HostEnabled, true, now => HostEnabled = now);
 
     /// Off in any case, for as long as the app runs. Returns whether it also stays off after a restart. See `IsSaved` for whether to save again.
