@@ -105,11 +105,13 @@ pub async fn serve(
     })?;
     match &config.address_key {
         None => tracing::warn!(
-            "Without TIPTOP_ADDRESS_KEY Apple and Google don't open the same account for the same address."
+            "Without a TIPTOP_ADDRESS_KEY that works Apple and Google don't open the same account for the same address."
         ),
         Some(key) => {
             let fits = store.use_address_key(&key.check_value());
-            if !fits.map_err(|error| format!("Can't read the database: {error}"))? {
+            if fits.map_err(|error| format!("Can't read the database: {error}"))? {
+                tracing::info!("Apple and Google open the same account for the same address");
+            } else {
                 tracing::error!(
                     "TIPTOP_ADDRESS_KEY isn't the key this database was used with, so addresses are ignored. \
                      Put the old key back. If it is lost, run --forget-addresses and start again."

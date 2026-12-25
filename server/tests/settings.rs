@@ -1,0 +1,86 @@
+//! The program itself, with settings from the environment as on our machine.
+mod common;
+use common::{base64, new_database};
+use std::{
+    path::Path,
+    process::{Command, Output, Stdio},
+    time::Duration,
+};
+
+const NO_NEW: (&str, &str) = ("TIPTOP_NO_NEW_ACCOUNTS", "1");
+
+/// Runs it until it answers, and returns what it logged.
+fn run(database: &Path, settings: &[(&str, &str)]) -> String {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = free.local_addr().unwrap();
+    drop(free);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_tiptop-server"))
+        .env_clear()
+        .env("TIPTOP_HOST", "accounts.test")
+        .env("TIPTOP_GOOGLE_CLIENT_IDS", "our-app")
+        .env("TIPTOP_LISTEN", address.to_string())
+        .env("TIPTOP_DATABASE", database)
+        .envs(settings.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let health = || {
+        let answer = ureq::get(format!("http://{address}/v1/health")).call();
+        answer.is_ok_and(|answer| answer.status() == 200)
+    };
+    let mut works = false;
+    for _ in 0..500 {
+        works = health();
+        if works || server.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = server.kill();
+    let Output { stdout, stderr, .. } = server.wait_with_output().unwrap();
+    let logged = String::from_utf8([stdout, stderr].concat()).unwrap();
+    assert!(works, "{logged}");
+    logged
+}
+
+/// Whether the database was ever used with a key.
+fn has_key(database: &Path) -> bool {
+    let db = rusqlite::Connection::open(database).unwrap();
+    let query = "SELECT EXISTS (SELECT 1 FROM address_key)";
+    db.query_row(query, [], |row| row.get(0)).unwrap()
+}
+
+/// With both, a stranger could make the first account with somebody's address and keep their other sign-in there.
+#[test]
+fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
+    let text = base64([0xA7; 32]);
+    let key = ("TIPTOP_ADDRESS_KEY", text.as_str());
+    let (ignored, matches) = (
+        "TIPTOP_ADDRESS_KEY is ignored",
+        "Apple and Google open the same account",
+    );
+    let database = new_database();
+    for open in [
+        &[key][..],
+        &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "0")],
+        &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "")],
+    ] {
+        let logged = run(&database, open);
+        assert!(logged.contains(ignored), "{logged}");
+        assert!(!logged.contains(matches), "{logged}");
+        assert!(!logged.contains(&text), "the key is in the log");
+        assert!(!has_key(&database));
+    }
+
+    let logged = run(&database, &[key, NO_NEW]);
+    assert!(logged.contains(matches), "{logged}");
+    assert!(!logged.contains(ignored), "{logged}");
+    assert!(!logged.contains(&text), "the key is in the log");
+    assert!(has_key(&database));
+
+    // Open again for a while, as when a copy was put back. The key is ignored then too, although the database knows it.
+    let logged = run(&database, &[key]);
+    assert!(logged.contains(ignored), "{logged}");
+    assert!(!logged.contains(matches), "{logged}");
+}
