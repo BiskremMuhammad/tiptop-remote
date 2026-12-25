@@ -94,6 +94,9 @@ impl Fault {
         match self {
             Self::Outdated | Self::Cancelled => None,
             Self::Refused { status: 401, .. } => Some(AccountProblem::SignInFailed),
+            Self::Refused { status: 403, code } if code == "noNewAccounts" => {
+                Some(AccountProblem::NoAccountHere)
+            }
             Self::Refused { code, .. } => Some(AccountProblem::Server { code }),
             Self::Lost => Some(AccountProblem::Offline),
             Self::Problem(problem) => Some(problem),
