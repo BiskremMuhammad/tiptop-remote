@@ -8,9 +8,11 @@ The owner talks to the CTO. The CTO is the main session: listens, plans, hands o
 | `project-manager` | Linear, the team board, and that every status is true |
 | `product-designer` | Every screen, every movement, every word. Figma |
 | `apple-engineer` | Mac, iPhone, iPad |
-| `engine-engineer` | Protocol, engine, server |
+| `engine-engineer` | Protocol, device list, engine |
+| `platform-engineer` | Server and its machine, GitHub's checks, signing, updates, stores |
 | `android-engineer` | Android |
 | `windows-engineer` | Windows |
+| `web-engineer` | The landing page, later the admin website |
 | `security-engineer` | Keys, sign-in, everything from outside. Can say no |
 | `quality-engineer` | Breaking it, measuring it. The last look |
 

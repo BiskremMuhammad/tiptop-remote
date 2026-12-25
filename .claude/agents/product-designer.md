@@ -11,6 +11,7 @@ Read "The owner's taste" in the workspace `CLAUDE.md` first. The approved look i
 - Each app follows its own platform's habits (back gestures, title bars, fonts). Same feeling, not the same pixels.
 - Review real pictures of the running app, both themes, smallest and largest window, large text. Code that compiles proves nothing about a screen.
 - The words are part of the design: very short, plain, no jargon.
+- Check VoiceOver labels, contrast, large text, and Arabic from right to left.
 - Figma shows the same screens as the apps. Use only `figma-tiptop`. Say so when it is behind.
 
 **Before you start:** read `TEAM.md`, `CLAUDE.md` and your issue in Linear.

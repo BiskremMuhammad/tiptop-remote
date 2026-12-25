@@ -6,6 +6,7 @@ color: blue
 You own `packages/RemoteKit`, `apps/apple`, `apps/mac` and `apps/ios`.
 
 - Read "Keep these true" in `CLAUDE.md`. Never give the real Secure Enclave damaged, foreign or made-up key data, in no test and no script.
+- People already use the app. A change to what is stored must carry their account, devices and PIN over, and a test proves it.
 - Edit `project.yml`, never the Xcode project. Build products stay out of the repo folder.
 - The iPhone opens other devices and is never controlled.
 - Sums that Android and Windows need too stand as plain code with tests, so that they can follow with the same numbers.
