@@ -13,6 +13,7 @@ import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.ViewerPrompts
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +22,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** A name in a sentence: in Arabic or Hebrew it doesn't turn the rest around. */
+fun isolated(name: String) = "\u2068$name\u2069"
+
+private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paired. Pair it again."
 
 /** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
 class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope) {
@@ -46,8 +52,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     data class CodeCheck(val host: String, val code: String)
 
     var devices by mutableStateOf(emptyList<Device>()); private set
-    /** The id of the one being opened. */
-    var opening by mutableStateOf<String?>(null); private set
+    /** The one being opened, as it was when it was pressed. Whatever changes meanwhile, the question names this one. */
+    var opening by mutableStateOf<Device?>(null); private set
     var stage by mutableStateOf<Stage>(Stage.Reaching); private set
     var problem by mutableStateOf<String?>(null)
     var session by mutableStateOf<RemoteSession?>(null); private set
@@ -58,9 +64,11 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     private var nearby = emptyMap<String, Nearby>()
     private var attempt: Job? = null
     /** The one that is open, or was last. */
-    private var last: Device? = null
-    /** Whom the files are for that the person is picking right now. */
-    private var receiver: Device? = null
+    var last by mutableStateOf<Device?>(null); private set
+    /** All of them as they were when that one was pressed. */
+    private var held = emptyList<Device>()
+    /** Whom the files are for that the person is picking right now: the key of the computer that was open, and how it was pressed. */
+    private var receiver: Pair<ByteArray, Device>? = null
     private var answer: CompletableDeferred<Boolean>? = null
     private var pinAnswer: CompletableDeferred<PinAnswer>? = null
     /** Why the prompt went away, when it wasn't the person. */
@@ -93,6 +101,16 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         hasPin = opener.hasPin
     }
 
+    /** What stands on the stage, and which of them in front. */
+    class OnStage(val devices: List<Device>, val index: Int) { val device get() = devices.getOrNull(index) }
+
+    /** `busy`: from the press until the computer is closed again. Until then the one that was pressed stays in front, as it was, also when it is renamed or gone. */
+    fun onStage(chosen: String?, busy: Boolean): OnStage {
+        val devices = if (busy) held else devices
+        val front = if (busy) last?.id else chosen
+        return OnStage(devices, devices.indexOfFirst { it.id == front }.takeIf { it >= 0 } ?: max(0, devices.indexOfFirst { it.isPaired && it.isReachable }))
+    }
+
     fun remove(device: Device) {
         opener.hosts.find { it.id == device.id }?.let(opener::forget)
         refresh()
@@ -104,7 +122,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         val account = account
         problem = null
         if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { problem = it } }
-        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error) }
+        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error, device.name) }
     }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
@@ -112,23 +130,40 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     // MARK: Opening
 
     /** The person goes to Android's list of files. This app isn't in front meanwhile, so the computer closes, as always. */
-    fun willPick() { receiver = last }
+    fun willPick() { receiver = session?.computer?.key?.let { key -> last?.let { key to it } } }
 
     /** Back with files: opens the computer again, which asks for the fingerprint or face again, and then sends them. */
     fun send(files: List<Picked>) {
-        val device = receiver ?: return
+        val (key, pressed) = receiver ?: return
         receiver = null
-        if (files.isEmpty()) return
-        session?.files?.send(files) ?: open(device, files)
+        if (files.isEmpty() || opening != null) return
+        session?.let { if (it.computer.key.contentEquals(key)) it.files.send(files); return }
+        refresh()
+        // By its key alone: what was pressed may have been new then, and paired only after that.
+        val host = opener.hosts.find { it.key.contentEquals(key) } ?: return removed(pressed.name)
+        val now = devices.find { it.id == host.id } ?: pressed
+        start(now.copy(id = host.id, name = host.name, isPaired = true, nearby = now.nearby ?: pressed.nearby), host, files)
     }
 
-    fun open(device: Device, files: List<Picked> = emptyList()) {
-        val near = device.nearby
+    fun open(device: Device) {
+        if (opening != null || session != null) return
         // The stored one, so that nothing else can answer in its place.
         val host = opener.hosts.find { it.id == device.id }
-        if (opening != null || session != null || (near == null && (host == null || !device.isRemote))) return
-        opening = device.id
+        // Pairing would be another question than the one that was pressed.
+        if (device.isPaired && host == null) return removed(device.name)
+        start(device, host)
+    }
+
+    /** It was removed since it was pressed, or since the person went to pick files. */
+    private fun removed(name: String) { problem = noLongerPaired(name); refresh() }
+
+    /** Without a `host` it pairs, and then no files go along. */
+    private fun start(device: Device, host: Opener.Host?, files: List<Picked> = emptyList()) {
+        val near = device.nearby
+        if (near == null && (host == null || !device.isRemote)) return
+        opening = device
         last = device
+        held = if (devices.any { it.id == device.id }) devices.map { if (it.id == device.id) device else it } else devices + device
         stage = Stage.Reaching
         problem = null
         refusal = null
@@ -139,13 +174,13 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
                 session.start(opener.open(host, near, prompts, session))
                 if (session.isOver) problem = session.reason else {
                     this@ViewerService.session = session
-                    if (files.isNotEmpty()) session.files.send(files)
+                    if (host != null && files.isNotEmpty()) session.files.send(files)
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
-                if (isUnknown && device.isOwnPair) opener.hosts.find { it.id == device.id }?.let(opener::forget)
-                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error)
+                if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
+                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error, device.name)
             } finally {
                 opening = null; codeCheck = null; attempt = null
                 refresh()
@@ -154,7 +189,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     }
 
     /** Null when the person changed their mind: there is nothing to explain. The same words as on the Mac. */
-    private fun explain(error: Exception): String? = when (error) {
+    private fun explain(error: Exception, name: String): String? = when (error) {
         is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
         is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
         is EngineException.Closed -> "That computer closed the connection."
@@ -168,7 +203,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
         is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
         is EngineException.Denied -> when (error.reason) {
-            DenialReason.UNKNOWN_DEVICE -> "No longer paired. Pair again."
+            DenialReason.UNKNOWN_DEVICE -> noLongerPaired(name)
             DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
             DenialReason.DECLINED -> "The other computer said no."
             DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."

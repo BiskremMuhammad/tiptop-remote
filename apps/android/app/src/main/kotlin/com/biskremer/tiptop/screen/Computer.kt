@@ -6,6 +6,8 @@ import com.biskremer.tiptop.engine.PickedFile
 
 /** One open computer, as the screen needs it: the engine's session, or the demo's. Letting go of it means opening it again, which asks again. */
 interface Computer {
+    /** The one it proved to have. Nothing else says for certain which computer this is. */
+    val key: ByteArray
     val name: String
     val listener: Listener
 
