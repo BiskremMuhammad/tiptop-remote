@@ -4,8 +4,8 @@ using Core = global::Tiptop.Engine.Tiptop;
 
 namespace Tiptop;
 
-/// A computer on the stage.
-sealed record Device(string Id, string Name, string? Address, ushort Port, bool IsPaired, DeviceLook Look, bool IsRemote, bool IsOwnPair = false)
+/// A computer on the stage. `Runs`: null until it has said so, or the account has.
+sealed record Device(string Id, string Name, string? Address, ushort Port, bool IsPaired, DeviceLook Look, HostSystem? Runs, bool IsRemote, bool IsOwnPair = false)
 {
     /// On this network, or connected to the account's server.
     public bool IsReachable => Address != null || IsRemote;
@@ -69,9 +69,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var now = online.GetValueOrDefault(id);
             // A computer on the account shows up once it may be opened, and stays while it is away.
             if (peer.FromAccount && here == null && now is { LastSeen: not null, IsHosting: false }) continue;
-            all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
+            all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
-        all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), false)));
+        all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
         Device[] sorted = [.. all.OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;

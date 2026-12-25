@@ -7,9 +7,11 @@ import Testing
 struct SoftwareKey: SigningKey {
     let key: P256.Signing.PrivateKey
     let used = Counter()
+    /// What happens while the owner is being asked.
+    var meanwhile: @Sendable () async -> Void = {}
     init(_ key: P256.Signing.PrivateKey = .init()) { self.key = key }
     var publicKey: Data { key.publicKey.x963Representation }
-    func sign(_ message: Data, reason: String) async throws -> Data { used.increment(); return try key.signature(for: message).rawRepresentation }
+    func sign(_ message: Data, reason: String) async throws -> Data { used.increment(); await meanwhile(); return try key.signature(for: message).rawRepresentation }
 }
 
 final class Counter: @unchecked Sendable {

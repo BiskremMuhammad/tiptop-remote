@@ -61,6 +61,8 @@ public final class AccountService {
 
     /// The other devices on the account, whenever that changes.
     @ObservationIgnored public var trust: (([DeviceRecord]) -> Void)?
+    /// This device signed out, or was removed from the account.
+    @ObservationIgnored public var left: (() -> Void)?
     /// Another of the owner's devices wants to open this one through the relay.
     @ObservationIgnored public var called: ((RelayStream) -> Void)?
 
@@ -81,6 +83,8 @@ public final class AccountService {
     /// Name and picture from Apple or Google, for an account that has none.
     @ObservationIgnored private var introduction: (name: String?, picture: URL?)?
     @ObservationIgnored private var joining: Joining?
+    /// From then on it no longer matters what others say to the request to join.
+    @ObservationIgnored private var isRecovering = false
     /// The newest recovery code made here, until the list says that it counts.
     @ObservationIgnored private var newCode: RecoveryCode?
     /// Public keys of recovery codes made here that nobody said they saved.
@@ -121,7 +125,13 @@ public final class AccountService {
     }
     /// For an app that goes to the background.
     public func pause() { disconnect() }
-    public func resume() { if phase != .signedOut { connect() } }
+    /// Not during a sign-in: the server doesn't know this device yet, and its no would end the sign-in. That one connects by itself.
+    public func resume() {
+        switch phase {
+        case .waiting, .active: connect()
+        case .signedOut, .working: break
+        }
+    }
 
     /// Tells the owner's other devices whether this one can be opened.
     public func setHosting(_ on: Bool) { hosting = on; sayHosting() }
@@ -130,6 +140,9 @@ public final class AccountService {
     public nonisolated static func isLocal(_ server: URL) -> Bool { server.host().map(AccountServer.isLocal) ?? false }
 
     // MARK: Signing in
+
+    /// Set by an app that locks itself. Someone may have left it to fetch a code, and then its lock asks first.
+    public var untilUnlocked: @MainActor () async throws -> Void = {}
 
     public func signIn(_ provider: Provider) async {
         guard phase == .signedOut else { return }
@@ -140,8 +153,12 @@ public final class AccountService {
         isUnwanted = false
         do {
             let nonce = try await server.challenge()
+            // Before asking, so that Apple's or Google's page never opens on a lock, and after it, because of the code.
+            try await untilUnlocked()
             if isUnwanted { throw CancellationError() }
             let identity = try await ask(provider, nonce), idToken = identity.idToken
+            try await untilUnlocked()
+            if isUnwanted { throw CancellationError() }
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
             if isUnwanted { throw CancellationError() }
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
@@ -179,9 +196,11 @@ public final class AccountService {
     }
 
     private func startAccount(_ account: String) async throws {
-        let empty = AccountLog(account: account)
+        let era = era, empty = AccountLog(account: account)
         let entry = try await empty.entry(.start, device: record, recoveryKey: makeRecoveryCode(), signedBy: viewerKey, reason: "start your account with this device")
+        guard era == self.era else { throw CancellationError() }
         try await deliver(entry)
+        guard era == self.era else { throw CancellationError() }
         adopt(try AccountLog(account: account, entries: [entry]))
     }
 
@@ -190,11 +209,16 @@ public final class AccountService {
     /// But whoever knows the list's recovery code could replace it, and if the server made this list up, that is the server.
     /// So the code changes first. Its owner may never have seen the old one anyway.
     private func takeOwnList(_ account: String) async throws -> Bool {
-        let entries = try await server.entries(after: -1)
+        let era = era, entries = try await server.entries(after: -1)
         guard var log = try? AccountLog(account: account, entries: entries), log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
         let entry = try await log.entry(.recovery, recoveryKey: makeRecoveryCode(), signedBy: viewerKey, reason: "make a new recovery code")
         try log.append(entry)
+        // Whoever left meanwhile isn't signed in without having seen the new code. Signing in again makes another one.
+        guard era == self.era else { throw CancellationError() }
         try await deliver(entry)
+        guard era == self.era else { throw CancellationError() }
+        // The request isn't shown here as another device that asks.
+        if let old = joining?.id { dismissed.insert(old); server.declineAndGo(old) }
         joining = nil
         adopt(log)
         return true
@@ -238,23 +262,36 @@ public final class AccountService {
 
     /// Every other device is lost: the code makes this the only one on the account.
     public func recover(with code: RecoveryCode) async {
-        guard case .waiting = phase, let account else { return }
+        guard case .waiting = phase, let account, !isRecovering else { return }
         problem = nil
+        isRecovering = true
+        defer {
+            isRecovering = false
+            // Whatever came meanwhile and wasn't looked at.
+            if phase != .active { Task { await sync() } }
+        }
+        let era = era
         do {
             let old = joining?.id
             // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
             if try await renew() == .active, try await takeOwnList(account) { return }
             try await ownerIsHere(reason: "make this your only device")
             let head = try await server.head()
+            guard era == self.era else { throw CancellationError() }
             let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
                                                recoveryKey: makeRecoveryCode(), signedBy: code.key)
             do { try await deliver(entry) } catch let refusal as AccountServer.Refusal where refusal.status == 400 { throw AccountError.wrongRecoveryCode }
             let recovered = try AccountLog(account: account, entries: await server.entries(after: -1))
             guard recovered.entries.last == entry else { throw AccountError.untrustedList }
-            if let old { try? await server.decline(old) }
+            guard era == self.era else { throw CancellationError() }
+            // First, or our own "no" to the old request would count as somebody's, and the new code would be forgotten before it is shown.
             joining = nil
+            // Nor is it shown here as another device that asks.
+            if let old { dismissed.insert(old) }
             adopt(recovered)
-        } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
+            if let old { try? await server.decline(old) }
+        // After "Not now" there is nothing to say.
+        } catch { if era == self.era, !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
     /// While waiting to be added.
@@ -264,14 +301,14 @@ public final class AccountService {
     }
 
     private func checkJoin() async throws {
-        guard var mine = joining, let account else { return }
+        guard var mine = joining, let account, !isRecovering else { return }
         let join = try await server.joins().first { $0.id == mine.id }
-        guard joining?.id == mine.id else { return }
+        guard joining?.id == mine.id, !isRecovering else { return }
         if join?.declined == true { throw AccountError.declined }
         if let answer = join?.answer, mine.head == nil {
             // Refused with 409 when it already got there but we never heard.
             do { try await server.reveal(mine.id, .init(nonce: mine.nonce, device: record)) } catch let refusal as AccountServer.Refusal where refusal.status == 409 {}
-            guard joining?.id == mine.id else { return }
+            guard joining?.id == mine.id, !isRecovering else { return }
             mine.head = answer.head
             joining?.head = answer.head
             let code = try JoinCode.digits(account: account, commitment: mine.commit, answer: answer.nonce, head: answer.head, nonce: mine.nonce, record: record)
@@ -283,7 +320,7 @@ public final class AccountService {
         do { entries = try await server.entries(after: -1) }
         // Not approved yet: the server shows the list only to devices that are on it.
         catch let refusal as AccountServer.Refusal where refusal.status == 403 { if isLate { throw AccountError.expired }; return }
-        guard joining?.id == mine.id else { return }
+        guard joining?.id == mine.id, !isRecovering else { return }
         let log = try AccountLog(account: account, entries: entries)
         guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.untrustedList }
         guard log.continues(from: head, adding: record) else { throw AccountError.untrustedList }
@@ -426,8 +463,10 @@ public final class AccountService {
 
     /// Sends an entry until it is known what became of it: when only the answer got lost, it counts all the same.
     private func deliver(_ entry: AccountEntry) async throws {
+        let era = era
         var mayBeThere = false
         for wait in [0.5, 1, 2, nil] {
+            guard era == self.era else { throw CancellationError() }
             do { return try await authorized { try await server.post(entry) } } catch let refusal as AccountServer.Refusal where refusal.status == 409 && mayBeThere {
                 if try await server.head().previous == entry.hash { return }
                 throw refusal
@@ -549,7 +588,7 @@ public final class AccountService {
             let era = era
             do {
                 switch phase {
-                case .waiting: try await checkJoin()
+                case .waiting: do { try await checkJoin() } catch where isRecovering {}
                 case .active:
                     try await fetchEntries()
                     // Before the devices, so a new one shows up with its name. Without it everything else still works.
@@ -721,6 +760,7 @@ public final class AccountService {
     }
 
     private func forget() {
+        let wasIn = log != nil
         era += 1
         disconnect()
         server.use(nil)
@@ -729,6 +769,7 @@ public final class AccountService {
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
+        if wasIn { left?() }
     }
 
     private func fail(_ error: Error) {

@@ -43,6 +43,8 @@ struct SessionView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
+        // The app switcher closes the keyboard.
+        .onChange(of: TypingPause.now.isOn) { _, isOn in if isOn, isTyping { setTyping(false) } }
         .statusBarHidden().persistentSystemOverlays(.hidden)
         // The other computer's Dock and menu bar are at the edges too.
         .defersSystemGestures(on: .all)

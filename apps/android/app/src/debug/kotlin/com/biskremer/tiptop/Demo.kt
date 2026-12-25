@@ -11,7 +11,9 @@ import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
+import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
+import com.biskremer.tiptop.security.AppLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 
@@ -28,10 +30,23 @@ import kotlinx.coroutines.delay
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `files` | `1`: a file was copied on the pretend computer |
+ * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `pictures` | `1`: screenshots work everywhere |
  */
 object Demo {
     fun isAsked(intent: Intent) = intent.hasExtra("demo")
+
+    private var isOn = false
+    private var owner: String? = null
+    /** Before anything is shown, and only then. */
+    fun prepare(intent: Intent) { isOn = isAsked(intent); owner = intent.getStringExtra("lock") }
+    val isUnlocked get() = isOn && owner == null
+    /** Null: ask the system. */
+    suspend fun ownerAnswers(): AppLock.Answer? {
+        val answer = when (owner) { "yes" -> AppLock.Answer.Yes; "cancel" -> AppLock.Answer.Cancelled; "error" -> AppLock.Answer.Failed; "nolock" -> AppLock.Answer.Impossible; else -> return null }
+        delay(400)
+        return answer
+    }
 
     fun model(context: Context, intent: Intent, scope: CoroutineScope): AppModel? {
         val mode = intent.getStringExtra("demo") ?: return null
@@ -42,7 +57,7 @@ object Demo {
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
         if (mode != "empty") viewer.found(opener.found)
-        return AppModel(settings, DeviceArt(context), viewer, account, scope, null) { delay(600); true }
+        return AppModel(settings, DeviceArt(context), viewer, account, scope, opener, null) { delay(600); true }
     }
 
     fun show(model: AppModel, intent: Intent) {
@@ -65,6 +80,16 @@ private class DemoOpener(private val mode: String, private val prompting: () -> 
 
     override var hasPin = true; private set
     override suspend fun setPin(pin: String) { delay(700); hasPin = true }
+    private var failures = 0u
+    override val isPinLocked get() = failures >= 5u
+    override suspend fun isThePin(typed: String): Verdict {
+        delay(500)
+        if (isPinLocked) return Verdict.Locked
+        if (typed == "246810") { failures = 0u; return Verdict.Right }
+        failures++
+        return if (isPinLocked) Verdict.Locked else Verdict.Wrong(5u - failures)
+    }
+    override suspend fun forgivePin() { failures = 0u }
     override fun rename(host: Opener.Host, name: String) { if (name.isNotBlank()) hosts = hosts.map { if (it.id == host.id) host(it.id, name.trim(), it.look!!) else it } }
     override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
 

@@ -17,15 +17,17 @@ sealed partial class SettingsView : UserControl
     Tab tab;
     PinStep step;
     string first = "", note = "";
+    /// The row whose last change couldn't be saved, and how often that happened: each time its control has to go back.
+    (string Row, int Times) unsaved = ("", 0);
     enum Tab { Account, ThisPc, Security, Experience }
 
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
-        if (model.Account is { } mine) account = new(mine, model.Viewer, window, Fill);
+        if (model.Account is { } mine) account = new(mine, model.Viewer, model.Wallpapers, window, Fill);
         tab = account == null ? Tab.ThisPc : Tab.Account;
         (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
-        var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; Fill(); }).With(across: HorizontalAlignment.Center);
+        var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; unsaved.Row = ""; Fill(); }).With(across: HorizontalAlignment.Center);
         var page = Ui.Column(28, tabs, content);
         (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
@@ -53,23 +55,32 @@ sealed partial class SettingsView : UserControl
             case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
-                content.Show((tab, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved), () => SecurityPage(hasPin), isStill: isStill);
+                content.Show((tab, unsaved, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved), () => SecurityPage(hasPin), isStill: isStill);
                 break;
-            default: content.Show(tab, ExperiencePage, isStill: isStill); break;
+            default: content.Show((tab, unsaved, model.Host.ClipboardNote), ExperiencePage, isStill: isStill); break;
         }
     }
 
     void Save(Action change) { change(); model.Settings.Save(); }
 
+    void Keep(string row, bool isSaved)
+    {
+        unsaved = isSaved ? ("", unsaved.Times) : (row, unsaved.Times + 1);
+        // Not right here: it makes the control again that was just pressed.
+        DispatcherQueue.TryEnqueue(Fill);
+    }
+    string Note(string row, string usual) => unsaved.Row == row ? Settings.NotSaved : usual;
+
     UIElement SecurityPage(bool hasPin)
     {
+        const string idle = "Close when I stop using it";
         var settings = model.Settings;
         return Ui.Panel("", PinRows(hasPin), model.Account is { IsActive: true } account ? RecoveryRow(account) : null,
-            Ui.Row("Close when I stop using it", "Also when this PC locks", Ui.Choice("Close when I stop using it", [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Save(() => settings.IdleMinutes = minutes))));
+            Ui.Row(idle, Note(idle, "Also when this PC locks"), Ui.Choice(idle, [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Keep(idle, settings.TryIdleMinutes(minutes)))));
     }
 
     static FrameworkElement RecoveryRow(AccountModel account)
@@ -82,9 +93,11 @@ sealed partial class SettingsView : UserControl
 
     UIElement ExperiencePage()
     {
-        var settings = model.Settings;
+        const string clipboard = "Share the clipboard";
+        var (settings, wallpapers) = (model.Settings, model.Wallpapers);
         return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
-            Ui.Row("Share the clipboard", "Copy on one computer, paste on the other", Ui.Switch("Share the clipboard", settings.ShareClipboard, on => Save(() => settings.ShareClipboard = on))),
+            wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
+            Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
             Ui.Across(10, Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft), new LicencesLink(() => window.Go(Page.Licences))).With(across: HorizontalAlignment.Center));
     }
@@ -138,7 +151,7 @@ sealed partial class SettingsView : UserControl
     /// With an account, its devices are listed there and nobody needs a pairing code.
     UIElement ThisPcPage(HostModel host, Peer[] devices)
     {
-        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in";
+        const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in", wallpaper = "Share my wallpaper";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
         toggle = Ui.Switch(title, host.IsChosen, async on =>
         {
@@ -149,8 +162,16 @@ sealed partial class SettingsView : UserControl
         });
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
         if (!host.IsOn) return Ui.Panel("", main);
+        Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? share = null;
+        share = Ui.Switch(wallpaper, model.Settings.ShareWallpaper, on =>
+        {
+            host.ShareWallpaper(on);
+            // Also when it fails twice in a row, it has to go back.
+            share!.IsChecked = model.Settings.ShareWallpaper;
+        });
         var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
-            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })));
+            Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })),
+            Ui.Row(wallpaper, host.SharingNote ?? "With my own devices", share));
         var hasAccount = model.Account?.IsActive == true;
         if (hasAccount && devices.Length == 0) return rows;
         var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();

@@ -9,10 +9,24 @@ public enum MessageType: UInt8, Sendable {
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
+    /// Only on a visit, see "Wallpaper" in PROTOCOL.md. Never in an opened connection.
+    case wallpaperRequest = 80, wallpaper = 81, wallpaperData = 82, wallpaperAck = 83
 }
 
 /// `look` says what kind of computer it is, so the viewer can draw it. Only a hint.
-public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String? }
+/// `wallpaper`: it answers visits. `system`: also only for drawing.
+public struct HostAuth: Codable, Sendable { public var name: String; public var key: Data; public var signature: Data; public var look: String?; public var wallpaper: Bool?; public var system: HostSystem? }
+extension HostAuth {
+    public init(from decoder: any Decoder) throws {
+        let from = try decoder.container(keyedBy: CodingKeys.self)
+        name = try from.decode(String.self, forKey: .name)
+        key = try from.decode(Data.self, forKey: .key)
+        signature = try from.decode(Data.self, forKey: .signature)
+        look = try from.decodeIfPresent(String.self, forKey: .look)
+        wallpaper = try from.decodeIfPresent(Bool.self, forKey: .wallpaper)
+        system = HostSystem.read(from, .system)
+    }
+}
 public struct PairRequest: Codable, Sendable { public var name: String; public var key: Data }
 /// `deviceKey` signs PIN requests later. `pin` keeps the owner's one PIN the same on every device.
 public struct PairConfirm: Codable, Sendable { public var signature: Data; public var deviceKey: Data?; public var pin: PINRecord? }
@@ -23,6 +37,12 @@ public struct PINRequest: Codable, Sendable { public var key: Data; public var s
 public struct PINChallenge: Codable, Sendable { public var salt: Data; public var rounds: Int }
 public struct PINProof: Codable, Sendable { public var proof: Data }
 public struct PINWrong: Codable, Sendable { public var left: Int }
+
+/// `key` is the viewer key, but the device key signs. `have`: fingerprint of the wallpaper it has from this computer.
+struct WallpaperRequest: Codable { var key: Data; var signature: Data; var have: Data? }
+/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `lightBar` only come from a Windows PC.
+struct WallpaperAnswer: Codable { var fingerprint: Data?; var size: Int?; var sign: Int?; var lightBar: Bool? }
+struct WallpaperAck: Codable { var pieces: Int }
 
 public struct Clipboard: Codable, Sendable {
     public static let limit = 1_000_000

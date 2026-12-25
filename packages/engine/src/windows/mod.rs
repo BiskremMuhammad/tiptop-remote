@@ -23,6 +23,7 @@ mod keyboard;
 mod keys;
 mod scancodes;
 mod screen;
+mod wallpaper;
 
 use std::{
     path::Path,
@@ -46,6 +47,10 @@ use crate::{
     Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,
     bindings::{Session, Tiptop, blocking},
     peers::Storage,
+    wallpaper::{
+        Pixels, PlainJpeg, guarded,
+        lit::{Bar, ScreenPlace, light, lit_or_dark},
+    },
 };
 use discovery::Browser;
 use keyboard::{KeyboardHook, Pressed};
@@ -84,25 +89,107 @@ pub struct Bitmap {
     pub pixels: Vec<u8>,
 }
 
-/// Reads one of the app's own pictures. Not every Windows can read WebP. `None` if it isn't there.
+/// A computer's own wallpaper, ready to be drawn on its picture.
+#[derive(uniffi::Object)]
+pub struct ScreenPicture(Pixels);
+
+/// `jpeg`: the one from `Wallpapers.wallpaper`. `None` if it can't be opened, whatever the reason: the screen stays dark then.
 #[uniffi::export]
-pub fn read_webp(path: String) -> Option<Bitmap> {
-    let bytes = std::fs::read(path).ok()?;
-    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    let (width, height) = decoder.dimensions();
-    let mut from = vec![0; decoder.output_buffer_size()?];
-    decoder.read_image(&mut from).ok()?;
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for pixel in from.chunks_exact(if decoder.has_alpha() { 4 } else { 3 }) {
-        let alpha = u16::from(*pixel.get(3).unwrap_or(&255));
-        let dimmed = |colour: u8| ((u16::from(colour) * alpha + 127) / 255) as u8;
-        pixels.extend([
-            dimmed(pixel[2]),
-            dimmed(pixel[1]),
-            dimmed(pixel[0]),
-            alpha as u8,
-        ]);
+pub fn open_screen_picture(jpeg: Vec<u8>) -> Option<Arc<ScreenPicture>> {
+    let pixels = guarded(|| PlainJpeg::new(jpeg)?.pixels())?;
+    Some(Arc::new(ScreenPicture(pixels)))
+}
+
+/// The same for a wallpaper that belongs to the app.
+#[uniffi::export]
+pub fn open_own_picture(path: String) -> Option<Arc<ScreenPicture>> {
+    let webp = WebP::read(&path)?;
+    let rgb = webp
+        .pixels()
+        .flat_map(|[red, green, blue, _]| [red, green, blue]);
+    let pixels = Pixels::new(webp.width, webp.height, rgb.collect())?;
+    Some(Arc::new(ScreenPicture(pixels)))
+}
+
+/// The dock, taskbar or side dock that a system shows, ready to be drawn over a wallpaper.
+#[derive(uniffi::Object)]
+pub struct BarPicture(Bar);
+
+/// `None` if it isn't there.
+#[uniffi::export]
+pub fn open_bar(path: String) -> Option<Arc<BarPicture>> {
+    let webp = WebP::read(&path)?;
+    let rgba: Vec<u8> = webp.pixels().flatten().collect();
+    Some(Arc::new(BarPicture(Bar::new(
+        webp.width,
+        webp.height,
+        &rgba,
+    )?)))
+}
+
+/// One of the app's own files. Not every Windows can read them.
+struct WebP {
+    width: u32,
+    height: u32,
+    has_alpha: bool,
+    bytes: Vec<u8>,
+}
+
+impl WebP {
+    fn read(path: &str) -> Option<Self> {
+        let bytes = std::fs::read(path).ok()?;
+        let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+        let (width, height) = decoder.dimensions();
+        let mut bytes = vec![0; decoder.output_buffer_size()?];
+        decoder.read_image(&mut bytes).ok()?;
+        Some(Self {
+            width,
+            height,
+            has_alpha: decoder.has_alpha(),
+            bytes,
+        })
     }
+
+    /// Red, green, blue and opacity.
+    fn pixels(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        let size = if self.has_alpha { 4 } else { 3 };
+        let pixels = self.bytes.chunks_exact(size);
+        pixels.map(|pixel| [pixel[0], pixel[1], pixel[2], *pixel.get(3).unwrap_or(&255)])
+    }
+}
+
+/// Reads the picture of a device. `None` if it isn't there.
+/// `screens`: where its black screens are. They get the `wallpaper`, or look switched off without one. `bars`: one for each
+/// screen to lay over the wallpaper, or `None` where none belongs. A wallpaper that can't be drawn counts as none.
+#[uniffi::export]
+pub fn read_webp(
+    path: String,
+    screens: Vec<ScreenPlace>,
+    wallpaper: Option<Arc<ScreenPicture>>,
+    bars: Vec<Option<Arc<BarPicture>>>,
+) -> Option<Bitmap> {
+    let wallpaper = wallpaper.as_ref().map(|wallpaper| &wallpaper.0);
+    let bars: Vec<Option<&Bar>> = bars.iter().map(|bar| Some(&bar.as_ref()?.0)).collect();
+    lit_or_dark(wallpaper, |wallpaper| {
+        draw(&path, &screens, wallpaper, &bars)
+    })
+}
+
+fn draw(
+    path: &str,
+    screens: &[ScreenPlace],
+    wallpaper: Option<&Pixels>,
+    bars: &[Option<&Bar>],
+) -> Option<Bitmap> {
+    let webp = WebP::read(path)?;
+    let (width, height) = (webp.width, webp.height);
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for [red, green, blue, alpha] in webp.pixels() {
+        let dimmed = |colour: u8| ((u16::from(colour) * u16::from(alpha) + 127) / 255) as u8;
+        pixels.extend([dimmed(blue), dimmed(green), dimmed(red), alpha]);
+    }
+    let size = (width as usize, height as usize);
+    light(&mut pixels, size, screens, wallpaper, bars);
     Some(Bitmap {
         width,
         height,
@@ -472,7 +559,8 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../apps/mac/Resources/Devices/"
         );
-        let picture = super::read_webp(format!("{folder}laptop-slim-sand-08.webp")).unwrap();
+        let file = format!("{folder}laptop-slim-sand-08.webp");
+        let picture = super::read_webp(file, vec![], None, vec![]).unwrap();
         assert_eq!((picture.width, picture.height), (900, 720));
         assert_eq!(picture.pixels.len(), 900 * 720 * 4);
         let (corner, middle) = (
@@ -481,6 +569,6 @@ mod tests {
         );
         assert_eq!(corner, [0; 4], "nothing around the laptop");
         assert_eq!(middle[3], 255);
-        assert!(super::read_webp("nothing".into()).is_none());
+        assert!(super::read_webp("nothing".into(), vec![], None, vec![]).is_none());
     }
 }

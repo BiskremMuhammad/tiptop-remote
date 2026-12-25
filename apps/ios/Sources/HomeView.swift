@@ -14,6 +14,8 @@ struct HomeView: View {
     @State private var inside = false        // the camera has gone into the screen
     @State private var uncovered = false     // the live picture is showing
     @State private var renaming = false
+    @State private var justLeft = false      // the camera is still coming out
+    @State private var keyboard: CGFloat = 0     // what it covers in the end. Only for reduced motion.
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -24,7 +26,8 @@ struct HomeView: View {
 
     var body: some View {
         GeometryReader { space in
-            let plan = Plan(space.size, space.safeAreaInsets, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let (size, safe) = room(space)
+            let plan = Plan(size, safe, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
             ZStack {
                 stage(plan)
                 Group {
@@ -51,9 +54,13 @@ struct HomeView: View {
             .contentShape(.rect)
             .gesture(swipe(plan))
             .ignoresSafeArea()
-            .animation(Theme.settle, value: page)
-            .animation(Theme.settle, value: viewer.opening)
-            .animation(Theme.settle, value: asksPIN)
+            .animation(still ? nil : Theme.settle, value: page)
+            .animation(still ? nil : Theme.settle, value: viewer.opening)
+            .animation(still ? nil : Theme.settle, value: asksPIN)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard still, let window, let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            keyboard = max(0, window.bounds.maxY - window.convert(frame, from: window.screen.coordinateSpace).minY)
         }
         .overlay {
             if let session = viewer.session {
@@ -64,7 +71,7 @@ struct HomeView: View {
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
-            else if now == nil, viewer.session == nil { turn.goBack() }
+            else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
@@ -85,15 +92,29 @@ struct HomeView: View {
         if viewer.session != nil { withAnimation(.easeOut(duration: 0.35)) { uncovered = true } }
     }
     private func comeOut() {
+        // Someone still clicking in the computer doesn't mean to open it again.
+        justLeft = true
+        Task { try? await Task.sleep(for: .milliseconds(500)); justLeft = false }
         uncovered = false
         withAnimation(still ? nil : Theme.dive) { inside = false }
-        turn.goBack()
+        turn.goBack(still: still)
     }
 
     // MARK: Computers on stage
 
+    private var window: UIWindow? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first }
     /// The home indicator alone, also while the keyboard is open. Nil before there is a key window, and then there is no keyboard either.
-    private var home: CGFloat? { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom }
+    private var home: CGFloat? { window?.safeAreaInsets.bottom }
+
+    /// iOS makes room for the keyboard bit by bit, and everything would slide along. With reduced motion there is only before and after.
+    private func room(_ space: GeometryProxy) -> (CGSize, EdgeInsets) {
+        var size = space.size, safe = space.safeAreaInsets
+        if still, let home {
+            size.height += safe.bottom - max(home, keyboard)
+            safe.bottom = max(home, keyboard)
+        }
+        return (size, safe)
+    }
 
     /// Where things go: the computer above its name, or beside it on a phone that lies on its side.
     @MainActor private struct Plan {
@@ -194,7 +215,7 @@ struct HomeView: View {
                 let box = plan.box(item.look), scale = 0.36 + 0.64 * near
                 DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
                     .frame(width: box.width, height: box.height)
-                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
                     .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(for: item.look) : 0))
@@ -253,7 +274,7 @@ struct HomeView: View {
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
                 // It would shine through the keyboard. It keeps its place, so nothing jumps.
-                .opacity(renaming ? 0 : 1).animation(.easeOut(duration: 0.2), value: renaming)
+                .opacity(renaming ? 0 : 1).animation(still ? nil : .easeOut(duration: 0.2), value: renaming)
                 .disabled(renaming).accessibilityHidden(renaming)
                 if !plan.isUpright { dots.padding(.top, 24) }
             } else {
@@ -268,7 +289,7 @@ struct HomeView: View {
         .padding(.horizontal, 28)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
             // The first time it is simply there.
-            withAnimation(infoHeight == 0 ? nil : Theme.settle) { infoHeight = new }
+            withAnimation(infoHeight == 0 || still ? nil : Theme.settle) { infoHeight = new }
         }
         .animation(nil, value: device?.id)
     }
@@ -306,7 +327,7 @@ private struct OpeningPanel: View {
         VStack(spacing: 6) {
             switch viewer.stage {
             case .pin(let question):
-                Text(title(question)).fontWeight(.semibold).padding(.bottom, 10)
+                Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
                 PINField(label: "Your PIN") { viewer.answerPIN(.pin($0)) }
                 HStack(spacing: 12) {
                     Button("Use \(Biometric.name)") { viewer.answerPIN(.biometric) }
@@ -325,12 +346,5 @@ private struct OpeningPanel: View {
         .buttonStyle(LinkButton())
         .padding(.horizontal, 24)
         .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
-    }
-
-    private func title(_ question: PINQuestion) -> String {
-        switch question {
-        case .first: "Enter your PIN"
-        case .wrong(let left): left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
-        }
     }
 }

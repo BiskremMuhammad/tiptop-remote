@@ -41,12 +41,20 @@ final class HostService {
     @ObservationIgnored private var session: HostSession?
     @ObservationIgnored private var viewerKey: Data?
     @ObservationIgnored private var strangers = Strangers()
+    /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
+    @ObservationIgnored let visits = WallpaperVisits()
+    @ObservationIgnored private lazy var wallpaper = WallpaperSharing(visits) { WallpaperSharing.ask() }
+    /// "Share my wallpaper", for the owner's own devices only.
+    private(set) var sharesWallpaper = WallpaperSharingSetting().isOn
+    private(set) var sharingProblem: String?
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
     init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, port: NWEndpoint.Port = LocalService.port) {
         self.key = key; self.name = name; store = devices; self.pin = pin; control = HostingControl(hosting); self.port = port
         self.devices = devices.all
+        // They hear at once that there is none, until this Mac can be opened and shares its own.
+        visits.show(nil)
         control.listen = { [weak self] in try self?.listen() }
         control.stopListening = { [weak self] in self?.stopListening() }
         control.isChosenChanged = { [weak self] isChosen in self?.isChosenChanged(isChosen) }
@@ -66,6 +74,14 @@ final class HostService {
         guard on else { return control.turnOff() }
         // Being reachable after a restart is the point. It can be turned off right below.
         control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
+    }
+
+    func setSharesWallpaper(_ on: Bool) {
+        // Also when it fails twice in a row, the switch has to go back.
+        sharingProblem = nil
+        do { try WallpaperSharingSetting().set(on); sharesWallpaper = on } catch { sharingProblem = error.localizedDescription }
+        // While this Mac is turned off, nobody could get it. `isChosenChanged` says it then.
+        wallpaper.isOn = control.isChosen && sharesWallpaper
     }
 
     func settingsChanged() { awake.update(hosting: control.isChosen) }
@@ -121,11 +137,14 @@ final class HostService {
     }
 
     private func isChosenChanged(_ isChosen: Bool) {
+        // Also while no listener works: devices may come through the relay.
+        wallpaper.isOn = isChosen && sharesWallpaper
         hostingChanged?(isChosen)
         settingsChanged()
-        guard !isChosen else { return }
+        guard !isChosen else { sharingProblem = nil; return }
         strangers.leaveAll()
         closePairing()
+        visits.endAll()
         disconnectViewer()
     }
 
@@ -140,17 +159,33 @@ final class HostService {
     func welcome(_ stream: any ByteStream, from address: String) async {
         guard control.letsIn(stream) else { return }
         strangers.add(stream, from: address)
-        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
+        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin,
+                                              visits: visits, visitMayGoOn: { await self.letVisitGoOn(stream) },
+                                              isTypingPIN: { await self.isTypingPIN(stream, $0) }) { prompt in await self.askToPair(prompt) }
         do {
             let (channel, peer) = try await authenticator.authenticate(stream)
             // Turned off at the last moment, and perhaps on again.
             guard strangers.remove(stream) else { return channel.close() }
             devices = store.all
             await serve(peer, channel)
+        } catch AuthError.wasVisit {
+            strangers.remove(stream)
         } catch {
             strangers.remove(stream)
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// It comes from a known device, so it gives its place back: visits must not push out somebody who is typing a PIN.
+    private func letVisitGoOn(_ stream: any ByteStream) -> Bool {
+        // Not there any more: it was turned off, and perhaps on again.
+        strangers.remove(stream) && control.isChosen
+    }
+
+    private func isTypingPIN(_ stream: any ByteStream, _ device: Data) {
+        strangers.isTypingPIN(stream, device: device)
+        // Removed just before this.
+        strangers.leaveUntrusted(store)
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
@@ -171,12 +206,16 @@ final class HostService {
     func trust(_ peers: [Peer]) {
         do { try store.matchAccount(peers) } catch ListError.notYet {} catch { control.failure = error.localizedDescription }
         devices = store.all
+        visits.leaveUntrusted(store)
+        strangers.leaveUntrusted(store)
         if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
     }
 
     func remove(_ device: Peer) {
         do { try store.remove(key: device.key) } catch ListError.notYet {} catch { control.failure = error.localizedDescription }
         devices = store.all
+        visits.leaveUntrusted(store)
+        strangers.leaveUntrusted(store)
         disconnectViewer()
     }
 

@@ -17,13 +17,13 @@ private let testDatabase = ProcessInfo.processInfo.environment["TIPTOP_TEST_DATA
 struct AccountServerTests {
     /// One pretend device with everything an app has.
     @MainActor final class Machine {
-        let viewerKey = SoftwareKey(), deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
+        let viewerKey: SoftwareKey, deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
         private(set) var account: AccountService
         var calls: [RelayStream] = []
         private let server: URL
 
-        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!) throws {
-            self.name = name; self.platform = platform; self.server = server
+        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!, viewerKey: SoftwareKey = .init()) throws {
+            self.viewerKey = viewerKey; self.name = name; self.platform = platform; self.server = server
             hosts = try temporaryStore(); trusted = try temporaryStore()
             file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
             account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
@@ -125,7 +125,7 @@ struct AccountServerTests {
         for attempt in 1...2 {
             let before = phone.viewerKey.used.value
             let near = try await phone.account.relay(to: mac.id)
-            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+            async let v = ViewerAuthenticator(key: phone.viewerKey, deviceKey: phone.deviceKey, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
                 .authenticate(near, expected: mac.deviceKey.publicKey)
             try await until("the Mac is called") { mac.calls.count == attempt }
             let host = HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }
@@ -200,7 +200,7 @@ struct AccountServerTests {
         mac.account.setHosting(true)
         try await until("the phone sees the Mac is on") { phone.account.devices.first { $0.id == mac.id }?.isHosting == true }
         let near = try await phone.account.relay(to: mac.id), thief = SoftwareKey()
-        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        async let v = ViewerAuthenticator(key: thief, deviceKey: thief, name: "Phone", hosts: phone.hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(15), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
             .authenticate(near, expected: mac.deviceKey.publicKey)
         try await until("the Mac is called") { mac.calls.count == 1 }
         await #expect(throws: (any Error).self) { try await HostAuthenticator(key: mac.deviceKey, name: "Studio", devices: mac.trusted, pin: try temporaryPINs(), timeout: .seconds(15)) { _ in nil }.authenticate(mac.calls[0]) }
@@ -223,7 +223,10 @@ struct AccountServerTests {
         #expect(laptop.hosts.all.isEmpty && laptop.trusted.all.isEmpty && !FileManager.default.fileExists(atPath: laptop.file.path))
         try await add(laptop, by: mac)
         #expect(laptop.hosts.all.map(\.name) == ["Studio"])
+        let left = Counter()
+        laptop.account.left = { left.increment() }
         await laptop.account.signOut()
+        #expect(left.value == 1)
         #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
         try await until("the Mac notices") { mac.trusted.all.isEmpty }
     }
@@ -242,6 +245,58 @@ struct AccountServerTests {
         await thief.account.recover(with: code)
         #expect(thief.account.phase != .active)
     }
+
+    /// Whoever has the lost device can't stop its owner, nor keep the new code from them.
+    @Test func sayingNoDoesNotStopARecovery() async throws {
+        let (lost, code) = try await first("Lost Mac")
+        var key = SoftwareKey()
+        key.meanwhile = {
+            await lost.account.decline()
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let new = try Machine("New Mac", viewerKey: key)
+        await new.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { lost.account.request != nil }
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.problem == nil)
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+    }
+
+    /// "Not now" while the owner is being asked: nothing is recovered, and the code still works.
+    @Test func leavingEndsARecovery() async throws {
+        let (lost, code) = try await first("Lost Mac"), leaving = Leaving()
+        var key = SoftwareKey()
+        key.meanwhile = { await leaving.account?.cancelJoining() }
+        let new = try Machine("New Mac", viewerKey: key)
+        leaving.account = new.account
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.recover(with: code)
+        #expect(new.account.phase == .signedOut && new.account.problem == nil && lost.account.phase == .active)
+        let again = try Machine("New Mac")
+        await again.account.signIn(SignIn.test(name: person))
+        await again.account.recover(with: code)
+        #expect(again.account.phase == .active, "\(again.account.problem ?? "")")
+    }
+    /// The first try counted, but its answer was lost. Whoever then leaves while being asked again isn't signed in without ever seeing the new code.
+    @Test func leavingEndsTheSecondTryToo() async throws {
+        let (_, code) = try await first("Lost Mac"), leaving = Leaving(), network = try await LossyNetwork(to: testServer!)
+        var key = SoftwareKey()
+        key.meanwhile = { await leaving.account?.cancelJoining() }
+        let new = try Machine("New Mac", through: network.url, viewerKey: key)
+        await new.account.signIn(SignIn.test(name: person))
+        network.lose(4)
+        await new.account.recover(with: code)
+        try #require(new.account.phase != .active && network.lost == 4)
+        leaving.account = new.account
+        await new.account.recover(with: code)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase == .signedOut && new.account.problem == nil)
+        leaving.account = nil
+        await new.account.signIn(SignIn.test(name: person))
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.request == nil, "\(new.account.problem ?? "")")
+    }
+    @MainActor private final class Leaving { var account: AccountService? }
 
     @Test func sayingNoStopsTheNewDevice() async throws {
         let (mac, _) = try await first("Studio"), stranger = try Machine("Stranger")

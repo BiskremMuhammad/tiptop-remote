@@ -48,5 +48,13 @@ class SealedStorage(private val folder: File) : Storage {
         } catch (error: Exception) { throw PlatformException.Failed("$name can’t be saved: ${error.message}") }
     }
 
+    /** Fine if there is none. AtomicFile says nothing when it can't delete, and what is left would be read again. */
+    override fun remove(name: String) {
+        val file = file(name)
+        file.delete()
+        val left = listOf(name, "$name.new", "$name.bak").map { File(folder, it) }.filter { it.exists() }
+        if (left.isNotEmpty()) throw PlatformException.Failed("$name can’t be deleted")
+    }
+
     private companion object { const val NAME = "storage"; const val NONCE = 12 }
 }

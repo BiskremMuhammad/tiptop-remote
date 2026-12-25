@@ -71,6 +71,8 @@ Keep these true:
 - What decides who is trusted is read and written through `Lists`, never as a file directly. On the Mac a list that doesn't fit its fingerprint in the keychain is refused; it never turns into an empty one without the owner. A new list goes into `ListName.all`.
 - The biometric prompt always comes first. The PIN is asked every time, needs the trusted device's key too, and turns off after 5 wrong tries.
 - A PIN record is only sent or accepted next to a biometric signature.
+- A wallpaper visit (`WallpaperVisit.swift`) ends inside `HostAuthenticator.authenticate` and never becomes a session. The device that asks uses its device key, never the one that asks for a fingerprint.
+- On a phone the app itself is locked too (`AppLock`), exactly when it closes the open computer. That lock never answers the question for opening one.
 - Every signature has its own purpose label (`Proof`) and covers the transcript.
 - Everything received is hostile until step 4, and still bounded after it.
 

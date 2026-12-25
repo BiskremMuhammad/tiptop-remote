@@ -25,7 +25,11 @@ public enum AccountError: LocalizedError, Equatable {
 public struct DeviceRecord: Codable, Sendable, Equatable, Identifiable {
     public enum Platform: String, Codable, Sendable {
         case mac, windows, linux, ios, android
-        public var canBeOpened: Bool { self == .mac || self == .windows || self == .linux }
+        /// Nil for phones, which only open others.
+        public var system: HostSystem? {
+            switch self { case .mac: .mac; case .windows: .windows; case .linux: .linux; case .ios, .android: nil }
+        }
+        public var canBeOpened: Bool { system != nil }
     }
     /// Needs a person for every signature.
     public var viewerKey: Data
@@ -39,6 +43,9 @@ public struct DeviceRecord: Codable, Sendable, Equatable, Identifiable {
         self.viewerKey = viewerKey; self.deviceKey = deviceKey; self.name = name.asDeviceName; self.platform = platform; self.look = look
     }
     public var id: String { Peer.id(of: deviceKey) }
+
+    /// As a computer that this device can open. Nil for a phone.
+    public var computer: Peer? { platform.system.map { Peer(key: deviceKey, name: name, look: look, system: $0) } }
 
     static func read(_ bytes: Data) throws -> DeviceRecord {
         guard bytes.count <= 1024, let record: DeviceRecord = bytes.readStrictly(), record.viewerKey != record.deviceKey,

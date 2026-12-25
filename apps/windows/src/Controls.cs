@@ -248,7 +248,7 @@ static class Ui
         var toggle = new ToggleButton
         {
             Template = slide.Value, IsChecked = on, Width = width, Height = height, MinWidth = height - 4, MinHeight = 0, Padding = new Thickness(0),
-            Background = Theme.Accent, BorderBrush = Theme.Line, Foreground = Theme.Knob, VerticalAlignment = VerticalAlignment.Center,
+            Background = Theme.Accent, BorderBrush = Theme.Track, Foreground = Theme.Knob, VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(height / 2), FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3),
         }.Named(name);
         void Show(bool still)

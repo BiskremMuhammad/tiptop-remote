@@ -12,7 +12,9 @@ adb shell am start -S -n com.biskremer.tiptop/.MainActivity --es demo 1   # ever
 
 It needs Rust from rustup, which gets the version in `rust-toolchain.toml` by itself, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
 
-In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.build` the `versionCode`.
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.apple=YES` adds Apple, `tiptop.build` the `versionCode`.
+
+Apple asks in the person's own browser. Its answer goes to our server, whose page leads back to `https://<server>/v1/apple/app`. Android gives that address to the app only when the server has `TIPTOP_APPLE_SERVICES_ID` and, in `TIPTOP_ANDROID_FINGERPRINTS`, the SHA-256 of the key that signed this copy. To see what Android thinks: `adb shell pm get-app-links com.biskremer.tiptop`.
 
 `make android-trial` builds a copy for your own phone that signs in to this Mac's `make server`, with the web client id from `google.local.mk`.
 
@@ -21,17 +23,21 @@ In `gradle.properties` or with `-P`: `tiptop.server` is the account server's add
 | Path | What |
 |---|---|
 | `ViewerService.kt` | Which computers there are, and opening one |
-| `security/` | The two Keystore keys, the system's prompt, sealed storage |
+| `security/` | The two Keystore keys, the system's prompt, sealed storage, and the app's lock: its rules in `AppLock.kt`, carried out by `LockKeeper.kt` |
 | `screen/` | The open computer: decoder, touch, keyboard, clipboard, files |
 | `ui/` | What you see. No Material: the look is the Mac app's |
-| `account/` | What the account screens need, and Google sign-in |
+| `account/` | What the account screens need, and signing in with Apple and Google |
 | `src/debug` | The demo. The release build has an empty one |
 
 ## Keep these true
 
 - `ViewerKey` asks for every signature, with no time window. On Android 9 and 10 the chip can't take the device PIN for this, so there it is the fingerprint or the app's PIN.
+- Any app can send the link that ends Apple's sign-in. `AppleInBrowser` ignores every one without the random value of the sign-in that waits, also a no, and goes on waiting.
 - `PinField` is not a text field, so nothing can pre-fill it.
 - When the app leaves the screen, the open computer closes. Android's list of files is another app, so picking files closes it too: coming back asks for the fingerprint again, and then sends them.
 - `EngineComputer` takes a picture only when the decoder has room. Don't add a queue.
 - The engine writes received files straight into Downloads. Up to Android 10 that needs a permission, asked for at the first save.
-- `FLAG_SECURE` is on while a remote picture, a code or a PIN shows.
+- The app itself is locked too, exactly when it closes the open computer. Coming back asks for the fingerprint, face, screen lock or our PIN. That never answers the question for opening a computer.
+- Some versions ask for the screen lock on a page of its own, and its yes can arrive before the app is visible. That one yes is kept for 3 seconds. Every other yes in the background does nothing. When its answer never comes, a button shows after 3 seconds, and a tap starts a new question.
+- The lock is a window of its own (`ui/LockWindow.kt`) over everything, and nothing of the app is made before it is there. What needs the owner waits for `untilUnlocked`.
+- `FLAG_SECURE` is on while a remote picture, a code or a PIN shows, and while the app is locked. Up to Android 12 it is always on, because only that keeps the app out of the list of recent apps.

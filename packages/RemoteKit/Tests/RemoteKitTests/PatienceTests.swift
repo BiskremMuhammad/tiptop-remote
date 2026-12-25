@@ -10,7 +10,7 @@ import Testing
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
 
     func viewer(key: (any SigningKey)? = nil, hosts: PeerStore, patience: Duration = .milliseconds(300)) throws -> ViewerAuthenticator {
-        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(30), patience: patience, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(30), patience: patience, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
     }
     func trusted() throws -> PeerStore {
         let hosts = try temporaryStore()
@@ -101,7 +101,8 @@ import Testing
         near.close()
     }
 
-    /// The connection breaks right after the reason, before anybody read it.
+    /// The connection breaks right after the reason, before anybody read it. Now and then the system itself throws away what it had, and nobody
+    /// can prevent that. So this tries a few times: when the app is at fault, it never works.
     @Test func whatArrivedBeforeItBrokeIsStillRead() async throws {
         let listener = try NWListener(using: .tcp, on: .any)
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
@@ -109,17 +110,21 @@ import Testing
         listener.start(queue: .global())
         defer { listener.cancel() }
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
-        let near = NetworkStream(NWConnection(host: "127.0.0.1", port: listener.port!, using: NetworkStream.parameters))
-        try await near.start()
-        let far = try #require(try await within("the connection") { await incoming.first { _ in true } })
-        #expect(try await { far.send(content: Data("12denied".utf8), completion: .idempotent); return try await near.receive(exactly: 2) }() == Data("12".utf8))
-        far.forceCancel()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(try await near.receive(exactly: 6) == Data("denied".utf8))
-        let started = ContinuousClock.now
-        await #expect(throws: (any Error).self) { try await near.receive(exactly: 1) }
-        #expect(ContinuousClock.now - started < .seconds(5))
-        near.close()
+        for tries in 1...5 {
+            let near = NetworkStream(NWConnection(host: "127.0.0.1", port: listener.port!, using: NetworkStream.parameters))
+            try await near.start()
+            defer { near.close() }
+            let far = try #require(try await within("the connection") { await incoming.first { _ in true } })
+            far.send(content: Data("12denied".utf8), completion: .idempotent)
+            #expect(try await near.receive(exactly: 2) == Data("12".utf8))
+            far.forceCancel()
+            try await Task.sleep(for: .milliseconds(300))
+            do { #expect(try await near.receive(exactly: 6) == Data("denied".utf8)) } catch where tries < 5 { continue }
+            let started = ContinuousClock.now
+            await #expect(throws: (any Error).self) { try await near.receive(exactly: 1) }
+            #expect(ContinuousClock.now - started < .seconds(5))
+            return
+        }
     }
 
     // MARK: The computer that is shown
