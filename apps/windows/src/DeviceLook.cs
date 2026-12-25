@@ -61,7 +61,11 @@ sealed record DeviceLook(string Kind, string Shape, string Finish)
 }
 
 /// What a computer's screen shows on its picture: a wallpaper, and on top the bar of its system.
-sealed record Lit(RealWallpaper Wallpaper, HostSystem Bar);
+sealed record Lit(RealWallpaper Wallpaper, HostSystem Runs)
+{
+    /// `mac`, `windows`, `windows-dark` or `linux`: as the pictures of the bars are called.
+    public string Bar => Runs.ToString().ToLowerInvariant() + (Runs == HostSystem.Windows && !Wallpaper.HasLightBar ? "-dark" : "");
+}
 
 /// Keeps only the last few that were asked for. For one thread.
 sealed class Recent<TKey, T>(int most) where TKey : notnull
@@ -86,7 +90,7 @@ static class DeviceArt
     public const int Frames = 16;
     static readonly string folder = Path.Combine(AppContext.BaseDirectory, "Devices");
     /// Almost 6 MB each. Whoever shows one keeps it, so these are only for coming back to it, as when trying shapes and colours.
-    static readonly Recent<(string, RealWallpaper?, HostSystem?), Task<WriteableBitmap?>> stills = new(4);
+    static readonly Recent<(string, Lit?), Task<WriteableBitmap?>> stills = new(4);
     static readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> thumbnails = new();
     static readonly ConcurrentDictionary<string, Task<BarPicture?>> bars = new();
     static readonly Rect middle = new(0.35, 0.35, 0.3, 0.3);
@@ -110,7 +114,7 @@ static class DeviceArt
 
     /// With nothing on it, its screen is dark.
     public static Task<WriteableBitmap?> Still(DeviceLook look, Lit? lit) =>
-        stills.Get((look.Id, lit?.Wallpaper, lit?.Bar), () => Load($"{look.Id}-00", look, 0, lit));
+        stills.Get((look.Id, lit), () => Load($"{look.Id}-00", look, 0, lit));
     public static Task<WriteableBitmap?> Thumbnail(DeviceLook look, Lit? lit) =>
         (lit?.Wallpaper.Thumbnails ?? thumbnails).GetOrAdd($"{look.Id} {lit?.Bar}", _ => Load($"s-{look.Id}", look, 0, lit));
 
@@ -142,8 +146,8 @@ static class DeviceArt
         return bitmap;
     }
 
-    static Task<BarPicture?> Bar(HostSystem system, string? fits) => fits == null ? Task.FromResult<BarPicture?>(null)
-        : bars.GetOrAdd($"bar-{system.ToString().ToLowerInvariant()}-{fits}.webp", name => Task.Run(() => EngineTools.OpenBar(Path.Combine(folder, name))));
+    static Task<BarPicture?> Bar(string bar, string? fits) => fits == null ? Task.FromResult<BarPicture?>(null)
+        : bars.GetOrAdd($"bar-{bar}-{fits}.webp", name => Task.Run(() => EngineTools.OpenBar(Path.Combine(folder, name))));
 
     /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
     public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : middle;
