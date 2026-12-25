@@ -81,6 +81,8 @@ public final class AccountService {
     /// Name and picture from Apple or Google, for an account that has none.
     @ObservationIgnored private var introduction: (name: String?, picture: URL?)?
     @ObservationIgnored private var joining: Joining?
+    /// From then on it no longer matters what others say to the request to join.
+    @ObservationIgnored private var isRecovering = false
     /// The newest recovery code made here, until the list says that it counts.
     @ObservationIgnored private var newCode: RecoveryCode?
     /// Public keys of recovery codes made here that nobody said they saved.
@@ -238,23 +240,36 @@ public final class AccountService {
 
     /// Every other device is lost: the code makes this the only one on the account.
     public func recover(with code: RecoveryCode) async {
-        guard case .waiting = phase, let account else { return }
+        guard case .waiting = phase, let account, !isRecovering else { return }
         problem = nil
+        isRecovering = true
+        defer {
+            isRecovering = false
+            // Whatever came meanwhile and wasn't looked at.
+            if phase != .active { Task { await sync() } }
+        }
+        let era = era
         do {
             let old = joining?.id
             // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
             if try await renew() == .active, try await takeOwnList(account) { return }
             try await ownerIsHere(reason: "make this your only device")
             let head = try await server.head()
+            guard era == self.era else { throw CancellationError() }
             let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
                                                recoveryKey: makeRecoveryCode(), signedBy: code.key)
             do { try await deliver(entry) } catch let refusal as AccountServer.Refusal where refusal.status == 400 { throw AccountError.wrongRecoveryCode }
             let recovered = try AccountLog(account: account, entries: await server.entries(after: -1))
             guard recovered.entries.last == entry else { throw AccountError.untrustedList }
-            if let old { try? await server.decline(old) }
+            guard era == self.era else { throw CancellationError() }
+            // First, or our own "no" to the old request would count as somebody's, and the new code would be forgotten before it is shown.
             joining = nil
+            // Nor is it shown here as another device that asks.
+            if let old { dismissed.insert(old) }
             adopt(recovered)
-        } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
+            if let old { try? await server.decline(old) }
+        // After "Not now" there is nothing to say.
+        } catch { if era == self.era, !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
     /// While waiting to be added.
@@ -264,9 +279,9 @@ public final class AccountService {
     }
 
     private func checkJoin() async throws {
-        guard var mine = joining, let account else { return }
+        guard var mine = joining, let account, !isRecovering else { return }
         let join = try await server.joins().first { $0.id == mine.id }
-        guard joining?.id == mine.id else { return }
+        guard joining?.id == mine.id, !isRecovering else { return }
         if join?.declined == true { throw AccountError.declined }
         if let answer = join?.answer, mine.head == nil {
             // Refused with 409 when it already got there but we never heard.
