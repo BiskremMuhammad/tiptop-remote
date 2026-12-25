@@ -37,7 +37,6 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use error::{Fail, Result};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use idtoken::Person;
 use limits::{Rule, Who};
 use patience::Patience;
 use serde::Deserialize;
@@ -308,7 +307,7 @@ impl App {
     }
 
     /// Who this person is, according to the provider.
-    async fn person(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<Person> {
+    async fn person(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<store::Person> {
         if provider == "test" && self.config.test_provider {
             #[derive(Deserialize)]
             struct TestToken {
@@ -318,7 +317,8 @@ impl App {
             }
             let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
             return if token.nonce == *nonce {
-                Ok(Person {
+                Ok(store::Person {
+                    provider: provider.into(),
                     subject: token.sub,
                     address: None,
                 })
@@ -326,11 +326,18 @@ impl App {
                 Err(Fail::SIGN_IN)
             };
         }
-        let provider = self.providers.iter().find(|known| known.name() == provider);
-        provider
+        let known = self.providers.iter().find(|known| known.name() == provider);
+        let person = known
             .ok_or(Fail::bad("provider"))?
             .person(id_token, &BASE64_STANDARD.encode(nonce))
-            .await
+            .await?;
+        let key = self.config.address_key.as_ref();
+        Ok(store::Person {
+            provider: provider.into(),
+            subject: person.subject,
+            address: (person.address.zip(key))
+                .map(|(address, key)| (key.fingerprint(&address), key.check_value())),
+        })
     }
 }
 

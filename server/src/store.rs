@@ -15,6 +15,8 @@ const TOKEN_LIFETIME: i64 = 60 * 60 * 1000;
 const TOKENS_PER_DEVICE: i64 = 4;
 /// Devices that signed in and wait to be added, or were removed.
 const WAITING_PER_ACCOUNT: i64 = 16;
+/// Besides these, devices whose sign-in only has the same address as the account.
+const WAITING_BY_ADDRESS: i64 = 4;
 /// How long such a device is remembered after it was last here.
 const FORGET_AFTER: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -328,56 +330,173 @@ pub struct SignedIn {
     pub forgotten: Vec<Id>,
 }
 
+/// Who signs in, as Apple or Google say. Never log this.
+pub struct Person {
+    pub provider: String,
+    pub subject: String,
+    /// The fingerprint of their confirmed address, and the check value of the key it was made with.
+    pub address: Option<(Hash, Hash)>,
+}
+
+/// The account that a sign-in belongs to: one that it made, or one that it was joined to.
+fn account_of(db: &Transaction, provider: &str, subject: &str) -> Result<Option<Id>> {
+    let found = db.query_row(
+        "SELECT id FROM accounts WHERE provider = ?1 AND subject = ?2
+         UNION ALL SELECT account FROM sign_ins WHERE provider = ?1 AND subject = ?2",
+        params![provider, subject],
+        |row| Ok(Id(row.get(0)?)),
+    );
+    Ok(found.optional()?)
+}
+
+/// Whether nobody signs in to the account by way of this provider. Two people of one provider never share an account.
+fn is_free(db: &Transaction, account: Id, provider: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND provider = ?2)
+            AND NOT EXISTS (SELECT 1 FROM sign_ins WHERE account = ?1 AND provider = ?2)",
+        params![account.0, provider],
+        |row| row.get(0),
+    )?)
+}
+
+/// The account with a list whose noted address is the same, for a sign-in that belongs to none.
+fn account_by_address(db: &Transaction, provider: &str, address: &Hash) -> Result<Option<Id>> {
+    let found = db.query_row(
+        "SELECT id FROM accounts WHERE address = ?1 AND EXISTS (SELECT 1 FROM entries WHERE account = id)",
+        [address],
+        |row| Ok(Id(row.get(0)?)),
+    );
+    Ok(match found.optional()? {
+        Some(account) if is_free(db, account, provider)? => Some(account),
+        _ => None,
+    })
+}
+
+/// A device that signed in is on the list now, by a yes, the recovery code or as the first one. So the way it signed in
+/// belongs to the account from here on, unless it got another account meanwhile or somebody else of the same provider was faster.
+fn join_sign_in(db: &Transaction, account: Id, device: Id) -> Result<()> {
+    let waited = db.query_row(
+        "SELECT provider, subject, address FROM devices WHERE id = ?1 AND account = ?2 AND subject IS NOT NULL",
+        params![device.0, account.0],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    );
+    let Some((provider, subject, address)): Option<(String, String, Option<Hash>)> =
+        waited.optional()?
+    else {
+        return Ok(());
+    };
+    let belongs = match account_of(db, &provider, &subject)? {
+        Some(home) => home == account,
+        None if is_free(db, account, &provider)? => {
+            db.execute(
+                "INSERT INTO sign_ins (provider, subject, account) VALUES (?1, ?2, ?3)",
+                params![provider, subject, account.0],
+            )?;
+            true
+        }
+        None => false,
+    };
+    if let (true, Some(address)) = (belongs, address) {
+        // Never in place of another one, and never at two accounts.
+        db.execute(
+            "UPDATE accounts SET address = ?2 WHERE id = ?1 AND address IS NULL
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE address = ?2)",
+            params![account.0, address],
+        )?;
+    }
+    db.execute(
+        "UPDATE devices SET provider = NULL, subject = NULL, address = NULL WHERE id = ?1",
+        [device.0],
+    )?;
+    Ok(())
+}
+
 /// `new_account`: the id for someone who has no account yet. Without it they are refused.
+///
+/// Whoever is led to an account by their address only waits there, like any new device.
 pub fn sign_in(
     db: &Transaction,
-    provider: &str,
-    subject: &str,
+    person: &Person,
     id: Id,
     key: &Key,
     platform: &str,
     new_account: Option<Id>,
 ) -> Result<SignedIn> {
-    if let Some(new) = new_account {
-        db.execute(
-            "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-            params![new.0, provider, subject],
-        )?;
-    }
-    let account = db.query_row(
-        "SELECT id FROM accounts WHERE provider = ?1 AND subject = ?2",
-        params![provider, subject],
-        |row| Ok(Id(row.get(0)?)),
-    );
-    let account = account.optional()?.ok_or(Fail::NO_NEW_ACCOUNTS)?;
+    let (provider, subject) = (&person.provider, &person.subject);
+    // With another key than the database knows, the fingerprint means nothing.
+    let address = match &person.address {
+        Some((address, check_value)) if is_address_key(db, check_value)? => Some(address),
+        _ => None,
+    };
+    let known = account_of(db, provider, subject)?;
+    let by_address = match (known, address) {
+        (None, Some(address)) => account_by_address(db, provider, address)?,
+        _ => None,
+    };
+    let account = match known.or(by_address) {
+        Some(account) => account,
+        None => {
+            let new = new_account.ok_or(Fail::NO_NEW_ACCOUNTS)?;
+            db.execute(
+                "INSERT INTO accounts (id, provider, subject) VALUES (?1, ?2, ?3)",
+                params![new.0, provider, subject],
+            )?;
+            new
+        }
+    };
     let home = device(db, id)?.map(|(home, _)| home);
     let left = home.filter(|old| *old != account);
     if left.is_some() {
         // Its tokens and joins there go with it.
         db.execute("DELETE FROM devices WHERE id = ?1", [id.0])?;
     }
+    let standing = standing(db, account, id)?;
+    // Only for a device that waits. One on the list had its yes for another sign-in.
+    let waits = standing != Standing::Active;
     db.execute(
-        "INSERT INTO devices (id, account, key, platform, seen) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (id) DO UPDATE SET platform = excluded.platform, seen = excluded.seen",
-        params![id.0, account.0, key, platform, now()],
+        "INSERT INTO devices (id, account, key, platform, seen, provider, subject, address)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (id) DO UPDATE SET platform = excluded.platform, seen = excluded.seen,
+            provider = excluded.provider, subject = excluded.subject, address = excluded.address",
+        params![
+            id.0,
+            account.0,
+            key,
+            platform,
+            now(),
+            waits.then_some(provider),
+            waits.then_some(subject),
+            address.filter(|_| waits),
+        ],
     )?;
-    // Someone who only has the sign-in can't pile up devices: the one unseen for longest makes room.
+    // Someone who only has the sign-in can't pile up devices: the one unseen for longest makes room. Those that came by address
+    // have a few places of their own, so they never push out a device of a sign-in that belongs here.
     let mut too_many = db.prepare_cached(
         "DELETE FROM devices WHERE id IN (
-            SELECT id FROM devices WHERE account = ?1 AND id <> ?2
+            SELECT id FROM devices AS one WHERE account = ?1 AND id <> ?2
                 AND id NOT IN (SELECT device FROM members WHERE account = ?1)
+                AND ?4 = (subject IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM accounts AS made
+                        WHERE made.id = ?1 AND made.provider = one.provider AND made.subject = one.subject)
+                    AND NOT EXISTS (SELECT 1 FROM sign_ins AS joined
+                        WHERE joined.account = ?1 AND joined.provider = one.provider AND joined.subject = one.subject))
             ORDER BY seen DESC LIMIT -1 OFFSET ?3) RETURNING id",
     )?;
+    let most = match by_address {
+        Some(_) => WAITING_BY_ADDRESS,
+        None => WAITING_PER_ACCOUNT,
+    };
     let forgotten = too_many
-        .query_map(params![account.0, id.0, WAITING_PER_ACCOUNT - 1], |row| {
-            Ok(Id(row.get(0)?))
-        })?
+        .query_map(
+            params![account.0, id.0, most - 1, by_address.is_some()],
+            |row| Ok(Id(row.get(0)?)),
+        )?
         .collect::<rusqlite::Result<_>>()?;
     Ok(SignedIn {
         caller: Caller {
             account,
             device: id,
-            standing: standing(db, account, id)?,
+            standing,
         },
         left,
         is_new: home != Some(account),
@@ -464,6 +583,9 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
             "INSERT INTO members (account, device, viewer_key) VALUES (?1, ?2, ?3)",
             params![account, device.id.0, device.record.viewer_key],
         )?;
+    }
+    for new in (log.devices().iter()).filter(|device| !before.contains(&device.id)) {
+        join_sign_in(db, log.account(), new.id)?;
     }
     for gone in before.into_iter().filter(|id| log.device(*id).is_none()) {
         let here = "device = ?1 AND device IN (SELECT id FROM devices WHERE account = ?2)";
