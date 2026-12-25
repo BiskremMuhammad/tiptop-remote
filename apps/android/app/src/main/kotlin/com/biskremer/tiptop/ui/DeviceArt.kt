@@ -113,7 +113,7 @@ class DeviceArt(context: Context) {
     private val thumbnails = LastFew<Key, ImageBitmap>(if (isSmall) 20 else 48) { it.lit?.wallpaper }
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
     private val resting = Lamp(if (isSmall) 1 else 2)
-    private val turning = if (isSmall) resting else Lamp(2)
+    private val turning = Lamp(2)
     /** By their file, or by the name of ours. */
     private val wallpapers = LastFew<Any, ScreenPicture>(if (isSmall) 1 else 3) { it as? ByteArray }
     private fun opened(file: ByteArray?) = (file ?: OURS).let { key ->
