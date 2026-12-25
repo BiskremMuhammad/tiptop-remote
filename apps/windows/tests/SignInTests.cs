@@ -96,7 +96,7 @@ async Task<string> Apple(Func<string, Task> person, CancellationToken stop = def
         acting = Task.Run(() => person(Read(shown.Query[1..])["redirect_uri"]));
     });
     if (patience is { } time) signIn.Patience = time;
-    var page = $"https://appleid.apple.com/auth/authorize?scope=name&nonce=a%2B%2F%3D&state=windows.{signIn.Port}.ours&redirect_uri={Uri.EscapeDataString($"http://127.0.0.1:{signIn.Port}/")}";
+    var page = $"https://appleid.apple.com/auth/authorize?scope=name%20email&nonce=a%2B%2F%3D&state=windows.{signIn.Port}.ours&redirect_uri={Uri.EscapeDataString($"http://127.0.0.1:{signIn.Port}/")}";
     Same(true, signIn.Port >= 1024);
     try { return await signIn.Ask(page, "ours", stop); }
     finally { if (opened != "") Same(page, opened); await acting; }
