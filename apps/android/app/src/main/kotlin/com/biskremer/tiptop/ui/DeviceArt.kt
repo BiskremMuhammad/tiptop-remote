@@ -412,9 +412,9 @@ class TurnPlayer(private val scope: CoroutineScope, steps: List<Int> = DeviceArt
 
     /** This one stands in front now. Another one that is still turning back ends that first. */
     fun keepOnly(id: String, look: DeviceLook, lit: Lit?) { if (frame == 0 && !isFor(id, look, lit)) forget() }
-    /** Nothing stays, as when the app isn't on the screen any more. */
+    /** Nothing stays, and the turn is at its beginning. */
     fun forget() { preparing?.cancel(); playing?.cancel(); drop(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
-    /** Memory is short: only what the screen shows stays, and where the turn ends. */
+    /** Memory is short, or the app is out of sight: only what the screen shows stays, and where the turn ends. At rest nothing does, and [prepare] draws it again. */
     fun letGo() {
         preparing?.cancel()
         val isTurned = frame > 0 || playing?.isActive == true

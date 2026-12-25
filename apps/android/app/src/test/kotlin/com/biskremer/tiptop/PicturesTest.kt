@@ -277,6 +277,27 @@ class PicturesTest {
         coroutineContext.cancelChildren()
     }
 
+    /** The system's page for the PIN of the phone stops the app in the middle of opening. */
+    @Test fun `stopped while it faces you, it still does when the app is back`() = runBlocking {
+        val loaded = mutableListOf<Int>()
+        val turn = TurnPlayer(this) { _, _, step -> loaded += step; picture() }
+        turn.face("a", look, still = false); turn.finished()
+        val facing = turn.image("a", look)
+        turn.letGo()
+        assertEquals(1f, turn.turned("a", look))
+        assertTrue("The same picture", facing != null && turn.image("a", look) === facing)
+        turn.goBack(); turn.finished()
+        assertEquals(0f, turn.turned("a", look))
+        // At rest again, what was given back is drawn again, now and after every stop.
+        loaded.clear()
+        turn.prepare("a", look); turn.finished()
+        assertEquals((1..14).toList(), loaded.sorted())
+        turn.letGo(); loaded.clear()
+        turn.prepare("a", look); turn.finished()
+        assertEquals((1..15).toList(), loaded.sorted())
+        coroutineContext.cancelChildren()
+    }
+
     @Test fun `a step that is being drawn when the turn begins isn't drawn again`() = runBlocking {
         val loaded = mutableListOf<Int>()
         val turn = TurnPlayer(this) { _, _, step -> loaded += step; delay(50); picture() }

@@ -262,8 +262,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     val turn = remember { TurnPlayer(scope, art.turn, art::step) }
     val owner = LocalLifecycleOwner.current
-    // Its pictures are large. Out of sight nobody needs them.
-    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { try { awaitCancellation() } finally { turn.forget() } } }
+    // Its pictures are large. Out of sight nobody needs them. But a computer that faces you stays as it is: the system's page for the PIN of this device stops the app too.
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { try { awaitCancellation() } finally { turn.letGo() } } }
     DisposableEffect(turn) {
         val memory = object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) = turn.letGo()
