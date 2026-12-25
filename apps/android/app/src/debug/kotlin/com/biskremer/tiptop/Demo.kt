@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`: screenshots work everywhere |
+ * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
@@ -66,6 +67,7 @@ object Demo {
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
         if (mode != "empty") viewer.found(opener.found)
+        intent.getStringExtra("forgets")?.toLong()?.let { scope.launch { delay(it * 1000); opener.forget(opener.hosts.first()); viewer.refresh() } }
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
         val art = DeviceArt(context)
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }, ::PretendWallpapers)

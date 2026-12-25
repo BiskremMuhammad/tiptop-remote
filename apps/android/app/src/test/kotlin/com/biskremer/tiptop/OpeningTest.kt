@@ -227,8 +227,8 @@ class OpeningTest {
         }
         val device get() = viewer.devices.first { it.id == "gone" }
     }
-    private fun testFar(patience: Long = 5_000, check: suspend (ViewerService, Asking, Far) -> Unit) = test(patience) { viewer, asking, _, _ ->
-        asking.hosts = asking.hosts.filter { it.id != "gone" } + Opener.Host("gone", "gone", "gone".toByteArray(), null, isFromAccount = true)
+    private fun testFar(patience: Long = 5_000, isFromAccount: Boolean = true, check: suspend (ViewerService, Asking, Far) -> Unit) = test(patience) { viewer, asking, _, _ ->
+        asking.hosts = asking.hosts.filter { it.id != "gone" } + Opener.Host("gone", "gone", "gone".toByteArray(), null, isFromAccount)
         val far = Far(viewer)
         far.comes(true)
         pickFor(far.device, viewer, asking)
@@ -246,7 +246,9 @@ class OpeningTest {
     }
 
     @Test fun `if it doesn't come back the person is told`() {
-        for ((isConnected, words) in listOf(true to "That computer isn’t online. Is it on, and is remote access on there?", false to NO_SERVER)) testFar(patience = 200) { viewer, asking, far ->
+        val away = "That computer isn’t online. Is it on, and is remote access on there?"
+        val unreachable = "Can’t reach that computer. Is it on, and on this network?"
+        for ((isFromAccount, isConnected, words) in listOf(Triple(true, true, away), Triple(true, false, NO_SERVER), Triple(false, true, unreachable))) testFar(200, isFromAccount) { viewer, asking, far ->
             far.isConnected = isConnected
             delay(500)
             assertNull(viewer.opening)
