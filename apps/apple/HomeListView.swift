@@ -1,9 +1,6 @@
 import Observation
 import RemoteKit
 import SwiftUI
-#if os(iOS)
-import UIKit.UIGestureRecognizerSubclass
-#endif
 
 // The home screen as a list. The large picture that glides to the middle belongs to the stage; at rest, each row has its own small one.
 
@@ -241,9 +238,6 @@ struct HomeListView: View {
                 }
             }
             .frame(width: plan.wide).frame(maxWidth: .infinity)
-            #if os(iOS)
-            .background { FingerWatch() }
-            #endif
             .onGeometryChange(for: CGFloat.self) { [start] in $0.frame(in: .named("list")).minY - start } action: { scroll.y = $0 }
         }
         // As margins and not as padding: a row that is brought into view then stands clear of the fades.
@@ -417,21 +411,16 @@ private struct RowButton: ButtonStyle {
         let configuration: Configuration, isMarked: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var over = false
-        #if os(iOS)
-        /// iOS lifts a row that is held, with a shadow under it, and ends the press a moment later. A row without a ground would let the shadow through:
-        /// pressed, it has the page's own colour, which nobody sees, and then the plate.
-        @State private var isHeld = false
-        #endif
         var body: some View {
-            configuration.label
+            configuration.label.background(isMarked || enabled && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
                 #if os(iOS)
-                .background { if isHeld || configuration.isPressed { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(isHeld ? Theme.panel : Theme.base) } }
-                .onChange(of: configuration.isPressed) { _, isPressed in
-                    isHeld = !isPressed && enabled && Finger.isDown
-                    if isHeld { Finger.left = { isHeld = false } }
+                // iOS lifts a row that is held, with a shadow under it, and ends the press a moment later. A row without a ground would let that shadow through
+                // until its plate comes. So it keeps a ground in the page's own colour a little longer than the press.
+                .background {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.base).opacity(configuration.isPressed ? 1 : 0)
+                        .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2).delay(1), value: configuration.isPressed)
                 }
                 #endif
-                .background(isMarked || enabled && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
                 #if os(macOS)
                 .onHover { over = $0 }
                 #endif
@@ -449,46 +438,3 @@ func stagePicture(_ device: ViewerService.Device, turn: TurnPlayer, away: Int, i
     if let small = art.images[device.look] { return (small, .row) }
     return (!inList && abs(away) <= 2 ? DeviceArt.still(device.look) : nil, .large)
 }
-
-#if os(iOS)
-/// Whether a finger is down and still where it began. SwiftUI doesn't say so once iOS has taken the touch for a menu.
-@MainActor
-private enum Finger {
-    static var isDown = false {
-        didSet { if !isDown, let tell = left { left = nil; tell() } }
-    }
-    /// Only the row that is held hears of it. When every row heard of every touch, a tap in the menu did nothing.
-    static var left: (() -> Void)?
-}
-
-/// It only watches: nothing is taken away from the rows, the scrolling or the menus.
-private struct FingerWatch: UIViewRepresentable {
-    func makeUIView(context: Context) -> Watcher { Watcher() }
-    func updateUIView(_ view: Watcher, context: Context) {}
-
-    final class Watcher: UIView {
-        private let touches = Touches()
-        override func willMove(toWindow new: UIWindow?) {
-            touches.view?.removeGestureRecognizer(touches)
-            new?.addGestureRecognizer(touches)
-        }
-    }
-
-    final class Touches: UIGestureRecognizer {
-        private var start = CGPoint.zero
-        init() { super.init(target: nil, action: nil); cancelsTouchesInView = false; delaysTouchesEnded = false }
-        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
-        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            start = location(in: nil); Finger.isDown = numberOfTouches == 1
-        }
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            let to = location(in: nil)
-            if Finger.isDown, hypot(to.x - start.x, to.y - start.y) > 8 { Finger.isDown = false }
-        }
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
-        override func reset() { if Finger.isDown { Finger.isDown = false } }
-    }
-}
-#endif
