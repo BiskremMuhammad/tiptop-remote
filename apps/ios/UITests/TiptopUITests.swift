@@ -243,7 +243,6 @@ final class TiptopUITests: XCTestCase {
         picture("list-\(title)-long")
     }
 
-    /// A message takes the place of the state, and another tap tries again.
     /// The computer that was pressed is the one that opens, and pressing a second one at the same moment does nothing.
     func testPressedOneOpens() throws {
         start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
@@ -305,6 +304,7 @@ final class TiptopUITests: XCTestCase {
         XCTAssertEqual(before.minY, last.frame.minY, accuracy: 1)
     }
 
+    /// A message takes the place of the state, and another tap tries again.
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
         let list = app.buttons["Show as list"], air = app.buttons["MacBook Air"]

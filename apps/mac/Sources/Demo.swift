@@ -83,7 +83,8 @@ struct Demo {
             case "click":
                 let n = part[1].split(separator: ",").compactMap { Double($0) }
                 await click(NSPoint(x: n[0], y: window.frame.height - n[1]), in: window)
-            // By its name, with _ for a space, and several at the same moment: "press:MacBook_Air,MacBook_Pro". "says" prints every word in the window.
+            // By its name, with _ for a space, and several at the same moment: "press:MacBook_Air,MacBook_Pro". "says:fps" waits
+            // until that is in the window, then prints every word there.
             case "press":
                 let all = await words(in: window)
                 for name in part[1].split(separator: ",").map({ $0.replacingOccurrences(of: "_", with: " ") }) {
@@ -91,7 +92,11 @@ struct Demo {
                     await click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window, pause: false)
                 }
             case "return": key("\r", 36, in: window)
-            case "says": print("says", await words(in: window).map(\.text).joined(separator: " | ")); fflush(stdout)
+            case "says":
+                let wanted = part.count > 1 ? part[1].replacingOccurrences(of: "_", with: " ") : "", end = Date.now + 20
+                var all = await words(in: window).map(\.text)
+                while !wanted.isEmpty, !all.contains(where: { $0.contains(wanted) }), .now < end { all = await words(in: window).map(\.text) }
+                print(wanted.isEmpty || all.contains { $0.contains(wanted) } ? "says" : "never said \(wanted):", all.joined(separator: " | ")); fflush(stdout)
             case "type":
                 for digit in part[1] {
                     key(String(digit), 18, in: window)
