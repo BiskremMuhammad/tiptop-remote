@@ -394,9 +394,14 @@ static class Ui
         var scroll = new ScrollViewer { Content = words, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, UseSystemFocusVisuals = false, IsTabStop = false };
         var arrow = Glyph("\uE70D", 11).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
         AutomationProperties.SetAccessibilityView(arrow, AccessibilityView.Raw);
+        arrow.IsTextScaleFactorEnabled = false;
         var more = new Border { Background = Theme.Panel, Height = 20, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Child = arrow };
         void Follow()
         {
+            // The arrow has its place below the words, and the last line above it is a whole one.
+            var room = scroll.ActualHeight + scroll.Margin.Bottom;
+            var free = words.ActualHeight > room + 1 ? room - LastLine(words, room - more.Height) : 0;
+            if (Math.Abs(free - scroll.Margin.Bottom) > 0.5) scroll.Margin = new Thickness(0, 0, 0, free);
             scroll.IsTabStop = scroll.ScrollableHeight > 1;
             more.Visibility = scroll.VerticalOffset < scroll.ScrollableHeight - 1 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -410,6 +415,20 @@ static class Ui
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         // It ends before the window does.
         return Card(title, inside, around: 24);
+    }
+
+    /// Where the last line ends that fits into this height completely.
+    public static double LastLine(Panel words, double height)
+    {
+        var last = 0.0;
+        foreach (var text in words.Children.OfType<TextBlock>())
+            for (var i = 0; i <= text.Text.Length + 1; i++)
+                if (text.ContentStart.GetPositionAtOffset(i, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward) is { } place)
+                {
+                    var end = text.ActualOffset.Y + place.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward).Bottom;
+                    if (end <= height && end > last) last = end;
+                }
+        return last > 0 ? last : height;
     }
 
     static Grid Card(string title, FrameworkElement inside, double around = 0)
