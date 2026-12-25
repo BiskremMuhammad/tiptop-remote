@@ -44,7 +44,6 @@ import com.biskremer.tiptop.engine.screenPictureOf
 import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -102,13 +101,13 @@ internal class LastFew<K, V>(private val most: Int, private val file: (K) -> Byt
 
 /**
  * Loads the rendered pictures, which Gradle takes from the Mac app. With nothing `lit` the screens in them are dark.
- * The engine draws what is on the screens, never on the main thread.
+ * The engine draws what is on the screens, never on the main thread. `hasRoom`: only for the demo, to be a phone with more or less memory.
  */
-class DeviceArt(context: Context) {
+class DeviceArt(context: Context, hasRoom: Boolean? = null) {
     private data class Key(val look: DeviceLook, val lit: Lit?)
 
     private val assets = context.applicationContext.assets
-    private val isSmall = context.getSystemService(ActivityManager::class.java).run { isLowRamDevice || ActivityManager.MemoryInfo().also(this::getMemoryInfo).totalMem < 3L shl 30 }
+    private val isSmall = hasRoom?.not() ?: context.getSystemService(ActivityManager::class.java).run { isLowRamDevice || ActivityManager.MemoryInfo().also(this::getMemoryInfo).totalMem < 3L shl 30 }
     /** Each has almost six megabytes, and up to five are on the home page at once. */
     private val stills = LastFew<Key, ImageBitmap>(if (isSmall) 3 else 6) { it.lit?.wallpaper }
     /** Apart, so that choosing a look doesn't push out the big ones. */
@@ -153,7 +152,9 @@ class DeviceArt(context: Context) {
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
     fun outline(look: DeviceLook) = outlines[look] ?: decode("s-${look.id}.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888 }?.asImageBitmap()?.also { outlines.put(look, it) }
 
-    /** One step of the computer turning to face you. Large, so nobody keeps them all longer than needed. */
+    /** The steps that are drawn on this phone. All together have about 35 megabytes, or 20 where there is less room. */
+    val turn = turn(isSmall)
+    /** One step of the computer turning to face you. Large, so only the computer in front has them. */
     suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = turning.light { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
 
     /** Dark when there isn't enough memory for its screens. That one isn't kept, so the next time may do better. */
@@ -194,6 +195,8 @@ class DeviceArt(context: Context) {
 
     companion object {
         const val FRAMES = 16
+        /** Every step after the still picture, or every second one, and always the last. */
+        fun turn(isSmall: Boolean) = (1 until FRAMES step if (isSmall) 2 else 1).toList()
         /** For a Mac whose own isn't here. Windows and Linux have none like it. */
         private const val OURS = "wall-mac.webp"
 
@@ -331,9 +334,13 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, p
     private companion object { const val MOMENT = 400L }
 }
 
-/** Plays the computer turning to face you, and back. It doesn't wait for the whole turn to be loaded. */
+/**
+ * Plays the computer turning to face you, and back. `steps`: the ones that this phone draws, up to the last. They are drawn while
+ * the computer in front stands still. The turn goes by the clock: it shows what is there by then and leaves out the rest.
+ */
 @Stable
-class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (DeviceLook, Lit?, Int) -> ImageBitmap?) {
+class TurnPlayer(private val scope: CoroutineScope, steps: List<Int> = DeviceArt.turn(isSmall = false), private val load: suspend (DeviceLook, Lit?, Int) -> ImageBitmap?) {
+    private val order = evenly(steps)
     private val frames = mutableStateMapOf<Int, ImageBitmap>()
     /** Being drawn. Whoever needs the step next takes it from here, because drawing doesn't stop half way. */
     private val coming = mutableMapOf<Int, Deferred<ImageBitmap?>>()
@@ -342,6 +349,7 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     private var look by mutableStateOf<DeviceLook?>(null)
     private var lit: Lit? = null
     private var frame by mutableIntStateOf(0)
+    private var preparing: Job? = null
     private var playing: Job? = null
 
     /** Null while the still picture is the right one. */
@@ -351,52 +359,69 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     /** From 0, at rest, to 1, facing you. */
     fun turned(id: String, look: DeviceLook): Float = step(id, look) / LAST.toFloat()
 
-    /** Has the first steps at hand, so that the turn begins at once. The rest is too large to keep. */
+    /** Has the turn at hand before somebody taps. */
     fun prepare(id: String, look: DeviceLook, lit: Lit? = null) {
-        if (frame > 0 || playing?.isActive == true && isFor(id, look, lit)) return
-        playing?.cancel()   // with another wallpaper, or for another computer
+        if (frame > 0 || preparing?.isActive == true && isFor(id, look, lit)) return
         take(id, look, lit)
-        playing = scope.launch { fetch(1..FIRST) }
+        preparing = scope.launch { fetch(order) }
     }
 
     fun face(id: String, look: DeviceLook, lit: Lit? = null, still: Boolean) {
+        preparing?.cancel()
         playing?.cancel()
         take(id, look, lit)
         playing = scope.launch {
-            if (still) { fetch(LAST..LAST); if (LAST in frames) frame = LAST; return@launch }
-            val there = List(LAST + 1) { CompletableDeferred<Unit>() }
-            val first = frame + 1
-            val begun = System.nanoTime()
-            /** Until the step after this one is due, in milliseconds. A slow phone leaves steps out instead of turning slower. */
-            fun left(step: Int) = (step + 1 - first) * PACE - (System.nanoTime() - begun) / 1_000_000
-            launch { fetch(1..LAST, isOver = { it < LAST && left(it) <= 0 }) { there[it].complete(Unit) } }
-            for (step in first..LAST) { there[step].await(); if (step in frames) { frame = step; delay(left(step)) } }
+            if (still) { fetch(listOf(LAST)); if (LAST in frames) frame = LAST; return@launch }
+            val (from, begun) = frame to System.nanoTime()
+            fun due() = minOf(LAST.toLong(), from + 1 + since(begun) / PACE).toInt()
+            val rest = launch { fetch(order) { it < LAST && it <= due() } }
+            while (true) {
+                val (due, isAll) = due() to !rest.isActive
+                (due downTo frame + 1).firstOrNull { it in frames }?.let { frame = it }
+                if (frame == LAST || due == LAST && isAll) break
+                delay(PACE - since(begun) % PACE)
+            }
+            rest.cancel()
         }
     }
-    suspend fun finished() { playing?.join() }
-    /** There is no computer any more. */
-    fun forget() { playing?.cancel(); drop(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
+    suspend fun finished() { preparing?.join(); playing?.join() }
     fun goBack() {
         playing?.cancel()
-        drop()
+        if (frame == 0) return
         playing = scope.launch {
-            for (step in frame - 1 downTo 0) { delay(PACE); if (step == 0 || step in frames) frame = step }
-            frames.keys.toList().forEach { if (it > FIRST) frames.remove(it) }
+            val (from, begun) = frame to System.nanoTime()
+            while (frame > 0) {
+                delay(PACE - since(begun) % PACE)
+                val due = maxOf(0L, from - since(begun) / PACE).toInt()
+                if (due == 0) frame = 0 else (due until frame).firstOrNull { it in frames }?.let { frame = it }
+            }
         }
     }
 
+    /** This one stands in front now. Another one that is still turning back ends that first. */
+    fun keepOnly(id: String, look: DeviceLook, lit: Lit?) { if (frame == 0 && !isFor(id, look, lit)) forget() }
+    /** Nothing stays, as when the app isn't on the screen any more. */
+    fun forget() { preparing?.cancel(); playing?.cancel(); drop(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
+    /** Memory is short: only what the screen shows stays, and where the turn ends. */
+    fun letGo() {
+        preparing?.cancel()
+        val isTurned = frame > 0 || playing?.isActive == true
+        if (!isTurned) drop()
+        frames.keys.toList().forEach { if (!isTurned || it != frame && it != LAST) frames.remove(it) }
+    }
+
+    private fun since(begun: Long) = (System.nanoTime() - begun) / 1_000_000
     private fun isFor(id: String, look: DeviceLook, lit: Lit?) = id == this.id && look == this.look && lit == this.lit
     private fun take(id: String, look: DeviceLook, lit: Lit?) {
         if (isFor(id, look, lit)) return
-        drop()
-        frames.clear(); frame = 0
+        forget()
         this.id = id; this.look = look; this.lit = lit
     }
 
-    /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
-    private suspend fun fetch(steps: IntRange, isOver: (Int) -> Boolean = { false }, done: (Int) -> Unit = {}) = coroutineScope {
+    /** Two at a time. All at once, the first would be there no sooner than the last. */
+    private suspend fun fetch(steps: List<Int>, isOver: (Int) -> Boolean = { false }) = coroutineScope {
         val left = steps.iterator()
-        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames && !isOver(step)) draw(step)?.let { frames[step] = it }; done(step) } } }
+        repeat(2) { launch { for (step in left) if (step !in frames && !isOver(step)) draw(step)?.let { frames[step] = it } } }
     }
 
     private suspend fun draw(step: Int): ImageBitmap? {
@@ -405,5 +430,20 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     }
     private fun drop() { coming.values.forEach { it.cancel() }; coming.clear() }
 
-    private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1; const val PACE = 34L }
+    private companion object { const val LAST = DeviceArt.FRAMES - 1; const val PACE = 34L }
+}
+
+/** The last one first, and then always the middle of a gap. However many are there, they are spread evenly. */
+internal fun evenly(steps: List<Int>): List<Int> {
+    val order = mutableListOf(steps.last())
+    val gaps = ArrayDeque(listOf(0 until steps.lastIndex))
+    while (gaps.isNotEmpty()) {
+        val gap = gaps.removeFirst()
+        if (gap.isEmpty()) continue
+        val middle = (gap.first + gap.last) / 2
+        order += steps[middle]
+        gaps += gap.first until middle
+        gaps += middle + 1..gap.last
+    }
+    return order
 }

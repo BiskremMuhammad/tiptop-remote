@@ -11,12 +11,14 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.InternalException
+import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.Lamp
 import com.biskremer.tiptop.ui.LastFew
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
+import com.biskremer.tiptop.ui.evenly
 import com.biskremer.tiptop.ui.ifItFits
 import com.biskremer.tiptop.ui.litOrDark
 import com.biskremer.tiptop.ui.pictureOf
@@ -208,9 +210,9 @@ class PicturesTest {
         val turn = TurnPlayer(this) { _, lit, _ -> loaded += lit; picture() }
         turn.prepare("a", look, before); turn.finished()
         turn.prepare("a", look, before); turn.finished()
-        assertEquals(List(3) { before }, loaded)
+        assertEquals(List(15) { before }, loaded)
         turn.prepare("a", look, after); turn.finished()
-        assertEquals(List(3) { before } + List(3) { after }, loaded)
+        assertEquals(List(15) { before } + List(15) { after }, loaded)
         coroutineContext.cancelChildren()
     }
 
@@ -227,12 +229,51 @@ class PicturesTest {
     }
 
     @Test fun `the turn begins before all of it is loaded`() = runBlocking {
-        val first = picture()
-        val turn = TurnPlayer(this) { _, _, step -> if (step == 1) first else CompletableDeferred<ImageBitmap?>().await() }
+        val turn = TurnPlayer(this) { _, _, step -> if (step < 15) picture() else CompletableDeferred<ImageBitmap?>().await() }
         turn.face("a", look, still = false)
         delay(100)
-        assertSame(first, turn.image("a", look))
-        assertEquals("The shadow is where this picture needs it", listOf(1, 0), listOf("a", "b").map { turn.step(it, look) })
+        assertTrue(turn.image("a", look) != null && turn.step("a", look) > 0)
+        assertEquals("The shadow is where this picture needs it", 0, turn.step("b", look))
+        coroutineContext.cancelChildren()
+    }
+
+    @Test fun `a turn that is half there doesn't wait for the rest`() = runBlocking {
+        val there = evenly((1..15).toList()).take(5)
+        val turn = TurnPlayer(this) { _, _, step -> if (step in there) picture() else CompletableDeferred<ImageBitmap?>().await() }
+        turn.prepare("a", look)
+        delay(50)
+        turn.face("a", look, still = false)
+        withTimeout(1500) { turn.finished() }
+        assertEquals(1f, turn.turned("a", look))
+        coroutineContext.cancelChildren()
+    }
+
+    @Test fun `however many steps are there, they are spread evenly`() {
+        val all = DeviceArt.turn(isSmall = false)
+        val few = DeviceArt.turn(isSmall = true)
+        assertEquals((1..15).toList(), all)
+        assertEquals(listOf(1, 3, 5, 7, 9, 11, 13, 15), few)
+        for ((steps, first, gap) in listOf(Triple(all, 4, 5), Triple(all, 8, 3), Triple(few, 4, 6))) {
+            val order = evenly(steps)
+            assertEquals(steps, order.sorted())
+            assertEquals(15, order[0])
+            val there = (listOf(0) + order.take(first)).sorted()
+            assertTrue("$there", there.zipWithNext { one, next -> next - one }.max() <= gap)
+        }
+    }
+
+    @Test fun `nothing stays when memory is short, but a turn still ends`() = runBlocking {
+        val loaded = mutableListOf<Int>()
+        val turn = TurnPlayer(this) { _, _, step -> loaded += step; picture() }
+        turn.prepare("a", look); turn.finished()
+        turn.letGo(); loaded.clear()
+        turn.face("a", look, still = false); delay(100)
+        assertTrue("They were gone", 15 in loaded)
+        turn.letGo()
+        withTimeout(3000) { turn.finished() }
+        assertEquals(1f, turn.turned("a", look))
+        turn.goBack(); turn.finished()
+        assertNull(turn.image("a", look))
         coroutineContext.cancelChildren()
     }
 
@@ -252,7 +293,7 @@ class PicturesTest {
         val turn = TurnPlayer(this) { _, _, step -> loaded += step; delay(200); picture() }
         turn.face("a", look, still = false)
         // All of them would take 1600 ms.
-        withTimeout(1300) { turn.finished() }
+        withTimeout(1000) { turn.finished() }
         assertEquals(1f, turn.turned("a", look))
         assertTrue("$loaded", 15 in loaded && loaded.size < 12)
         coroutineContext.cancelChildren()
@@ -295,17 +336,19 @@ class PicturesTest {
         coroutineContext.cancelChildren()
     }
 
-    @Test fun `the first steps are kept, and no others`() = runBlocking {
+    @Test fun `the turn stays at hand for the computer in front, and for no other`() = runBlocking {
         val loaded = mutableListOf<Int>()
         val turn = TurnPlayer(this) { _, _, step -> loaded += step; picture() }
         turn.prepare("a", look); turn.finished()
-        assertEquals(listOf(1, 2, 3), loaded.sorted())
-        turn.face("a", look, still = false); turn.finished()
         assertEquals((1..15).toList(), loaded.sorted())
-        turn.goBack(); turn.finished()
-        loaded.clear()
         turn.face("a", look, still = false); turn.finished()
-        assertEquals((4..15).toList(), loaded.sorted())
+        turn.goBack(); turn.finished()
+        turn.keepOnly("a", look, null)
+        turn.prepare("a", look); turn.finished()
+        assertEquals("Nothing is drawn twice", 15, loaded.size)
+        turn.keepOnly("b", look, null)
+        turn.prepare("a", look); turn.finished()
+        assertEquals(30, loaded.size)
         coroutineContext.cancelChildren()
     }
 

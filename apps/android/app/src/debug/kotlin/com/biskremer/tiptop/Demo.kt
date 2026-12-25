@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
  * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
+ * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
@@ -80,7 +81,7 @@ object Demo {
         if (mode != "empty") viewer.found(opener.found.filter { it.id != "a" || !intent.hasExtra("far") })
         intent.getStringExtra("forgets")?.toLong()?.let { scope.launch { delay(it * 1000); opener.forget(opener.hosts.first()); viewer.refresh() } }
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
-        val art = DeviceArt(context)
+        val art = DeviceArt(context, hasRoom = intent.getStringExtra("room")?.let { it == "much" })
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five") FIVE else emptyMap()) }
         wallpapers.whenKept = art::keep
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }

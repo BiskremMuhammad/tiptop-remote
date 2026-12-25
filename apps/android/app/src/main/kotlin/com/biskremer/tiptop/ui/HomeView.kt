@@ -1,5 +1,7 @@
 package com.biskremer.tiptop.ui
 
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.provider.Settings.Global
 import androidx.compose.animation.AnimatedContent
@@ -40,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -82,6 +85,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.get
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
@@ -93,6 +99,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -247,7 +254,19 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val turn = remember { TurnPlayer(scope, art::step) }
+    val turn = remember { TurnPlayer(scope, art.turn, art::step) }
+    val owner = LocalLifecycleOwner.current
+    // Its pictures are large. Out of sight nobody needs them.
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { try { awaitCancellation() } finally { turn.forget() } } }
+    DisposableEffect(turn) {
+        val memory = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) = turn.letGo()
+            @Deprecated("Android still calls it") override fun onLowMemory() = turn.letGo()
+            override fun onConfigurationChanged(now: Configuration) {}
+        }
+        context.registerComponentCallbacks(memory)
+        onDispose { context.unregisterComponentCallbacks(memory) }
+    }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     /** How far the camera has gone into the screen. */
     val inside = remember { Animatable(0f) }
@@ -336,9 +355,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         LaunchedEffect(device?.id, device?.look, lit, busy) {
             val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
-            // Not while somebody is swiping.
-            delay(1000)
-            turn.prepare(id, look, lit)
+            turn.keepOnly(id, look, lit)
+            // Again when the app comes back. Not while somebody is swiping.
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) { delay(1000); turn.prepare(id, look, lit) }
         }
         val target = Offset(front.center.x + (screen.center.x - 0.5f) * front.box.width, front.center.y + (screen.center.y - 0.5f) * front.box.height)
         val zoom = max(plan.picture.width / (screen.width * front.box.width), plan.picture.height / (screen.height * front.box.height))
