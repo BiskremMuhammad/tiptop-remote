@@ -16,9 +16,16 @@ public final class VideoSender: @unchecked Sendable {
     private var latest: CVPixelBuffer?
     private var latestIsSent = true
     private var needsKeyframe = true
+    /// How often the last picture was sent again because the encoder dropped it.
+    private var tries = 0
+    static let mostTries = 20
+    private let pause: DispatchTimeInterval
 
-    public init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
-        self.encoder = encoder; self.channel = channel; self.window = window
+    public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
+        self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(250))
+    }
+    init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval) {
+        self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause
     }
 
     public func submit(_ image: CVPixelBuffer) {
@@ -26,6 +33,7 @@ public final class VideoSender: @unchecked Sendable {
         queue.async { [self] in
             latest = image
             latestIsSent = false
+            tries = 0
             pump()
         }
     }
@@ -42,6 +50,7 @@ public final class VideoSender: @unchecked Sendable {
             // The screen may be still, so send the last picture again.
             needsKeyframe = true
             latestIsSent = false
+            tries = 0
             pump()
         }
     }
@@ -84,6 +93,16 @@ public final class VideoSender: @unchecked Sendable {
         queue.async { [self] in
             unconfirmed.remove(number)
             if keyframe { needsKeyframe = true }
+            // A newer one waits for this place.
+            guard latestIsSent else { return pump() }
+            // On a still screen no newer one comes, and the viewer would see nothing.
+            guard number == sequence, tries < Self.mostTries else { return }
+            tries += 1
+            queue.asyncAfter(deadline: .now() + pause) { [weak self] in
+                guard let self, latestIsSent, number == sequence else { return }
+                latestIsSent = false
+                pump()
+            }
         }
     }
 }

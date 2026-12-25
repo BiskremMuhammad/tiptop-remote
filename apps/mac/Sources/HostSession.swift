@@ -32,7 +32,16 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false) { files.copied($0) }
         do {
             let started: (stream: SCStream, display: CGDirectDisplayID)
-            do { started = try await startCapture() } catch { sayNoPicture(); throw error }
+            // macOS doesn't always answer. The other device shouldn't wait for that, and this Mac shouldn't stay awake for it.
+            let late = Task { [awake] in
+                try await Task.sleep(for: .seconds(10))
+                log.error("The capture never started")
+                sayNoPicture()
+                channel.close()
+                IOPMAssertionRelease(awake)
+            }
+            do { started = try await startCapture() } catch { late.cancel(); sayNoPicture(); throw error }
+            late.cancel()
             stream = started.stream
             let input = InputInjector(display: started.display)
             defer { input.releaseAll() }

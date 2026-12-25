@@ -47,6 +47,11 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "tiptop.stream", qos: .userInteractive)
     private let backlog = Backlog()
+    private let lock = NSLock()
+    /// Whoever waits for bytes. The connection doesn't always tell them that it is over, so this does.
+    private var waiting: [Int: CheckedContinuation<Data, Error>] = [:]
+    private var reads = 0
+    private var isClosed = false
 
     public init(_ connection: NWConnection) { self.connection = connection }
 
@@ -63,10 +68,15 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
     }
 
     public func start(timeout: TimeInterval = 10) async throws {
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler { try await begin(timeout) } onCancel: { connection.cancel() }
+    }
+
+    private func begin(_ timeout: TimeInterval) async throws {
         let attempt = Attempt()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             attempt.continuation = continuation
-            connection.stateUpdateHandler = { [connection] state in
+            connection.stateUpdateHandler = { [connection, weak self] state in
                 switch state {
                 case .ready:
                     attempt.finish(.success(()))
@@ -79,8 +89,10 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
                     }
                 case .failed(let error):
                     attempt.finish(.failure(StreamError.unreachable(error.localizedDescription)))
+                    self?.stopReading(error)
                 case .cancelled:
                     attempt.finish(.failure(StreamError.closed))
+                    self?.stopReading(StreamError.closed)
                 default: break
                 }
             }
@@ -104,18 +116,37 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
     public func receive(exactly count: Int) async throws -> Data {
         guard count > 0 else { return Data() }
         return try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
+            let read = lock.withLock { () -> Int? in
+                guard !isClosed else { return nil }
+                reads += 1
+                waiting[reads] = continuation
+                return reads
+            }
+            guard let read else { return continuation.resume(throwing: StreamError.closed) }
+            connection.receive(minimumIncompleteLength: count, maximumLength: count) { [self] data, _, _, error in
+                let waiting = lock.withLock { self.waiting.removeValue(forKey: read) }
                 if let data, data.count == count {
-                    continuation.resume(returning: data)
+                    waiting?.resume(returning: data)
                 } else {
-                    continuation.resume(throwing: error ?? StreamError.closed)
+                    waiting?.resume(throwing: error ?? StreamError.closed)
                 }
             }
         }
     }
 
+    /// Nothing is read any more, and nobody waits any longer.
+    private func stopReading(_ error: any Error) {
+        let left = lock.withLock { () -> [CheckedContinuation<Data, Error>] in
+            isClosed = true
+            defer { waiting = [:] }
+            return Array(waiting.values)
+        }
+        for one in left { one.resume(throwing: error) }
+    }
+
     /// Lets what was already sent go out first: `cancel` alone would drop a final "denied" message.
     public func close() {
+        stopReading(StreamError.closed)
         connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [connection] _ in connection.cancel() })
         queue.asyncAfter(deadline: .now() + 1) { [connection] in connection.cancel() }
     }

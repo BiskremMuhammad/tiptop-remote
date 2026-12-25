@@ -29,6 +29,13 @@ public final class SecureChannel: @unchecked Sendable {
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
     static let largestFrame = 32 * 1024 * 1024
+    /// Longer messages are read in pieces of this size, to notice that one is still coming in. A piece of a file fits in one.
+    static let piece = 64 * 1024 + 64
+    private var heard: ContinuousClock.Instant?, pieced: ContinuousClock.Instant?
+    /// When something came from the other side: a message, or a piece of a long one.
+    public var lastHeard: ContinuousClock.Instant? { lock.withLock { heard } }
+    /// When a piece of a long message came. Nearly always it is a picture.
+    public var lastPiece: ContinuousClock.Instant? { lock.withLock { pieced } }
     /// Unknown messages in a row, from someone who hasn't proved who they are.
     static let mostSkipped = 64
 
@@ -128,7 +135,7 @@ public final class SecureChannel: @unchecked Sendable {
             let count = Int(length.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
             guard count >= 17 else { throw ChannelError.malformed }
             guard count <= lock.withLock({ limit }) else { throw ChannelError.frameTooLarge }
-            let sealed = try await stream.receive(exactly: count)
+            let sealed = try await body(count)
             let counter = lock.withLock { defer { receiveCounter += 1 }; return receiveCounter }
             let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(counter), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
             let plain = try ChaChaPoly.open(box, using: receiveKey, authenticating: length)
@@ -137,6 +144,20 @@ public final class SecureChannel: @unchecked Sendable {
             skipped += 1
             guard skipped <= Self.mostSkipped || lock.withLock({ limit == Self.largestFrame }) else { throw ChannelError.malformed }
         }
+    }
+
+    private func body(_ count: Int) async throws -> Data {
+        guard count > Self.piece else {
+            let all = try await stream.receive(exactly: count)
+            lock.withLock { heard = .now }
+            return all
+        }
+        var all = Data()
+        while all.count < count {
+            all.append(try await stream.receive(exactly: min(Self.piece, count - all.count)))
+            lock.withLock { heard = .now; pieced = heard }
+        }
+        return all
     }
 
     public func close() { stream.close() }

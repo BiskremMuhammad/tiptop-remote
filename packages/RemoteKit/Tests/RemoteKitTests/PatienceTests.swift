@@ -1,0 +1,188 @@
+import CoreVideo
+import CryptoKit
+import Foundation
+import Testing
+@testable import RemoteKit
+
+/// Nobody waits for ever, whatever the other computer does or doesn't do.
+@Suite(.timeLimit(.minutes(1))) struct PatienceTests {
+    let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
+
+    func viewer(key: (any SigningKey)? = nil, hosts: PeerStore, patience: Duration = .milliseconds(300)) throws -> ViewerAuthenticator {
+        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(30), patience: patience, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+    }
+    func trusted() throws -> PeerStore {
+        let hosts = try temporaryStore()
+        _ = try hosts.trust(key: hostKey.publicKey, name: "Air")
+        return hosts
+    }
+    func isTimedOut(_ error: any Error) -> Bool { if case AuthError.timedOut = error { true } else { false } }
+    func channels() async throws -> (viewer: SecureChannel, host: SecureChannel) {
+        let (near, far) = try await connectedPair()
+        async let v = SecureChannel.connect(over: near)
+        async let h = SecureChannel.accept(over: far)
+        let (viewer, host) = try await (v, h)
+        viewer.allowLargeFrames(); host.allowLargeFrames()
+        return (viewer, host)
+    }
+
+    // MARK: Opening
+
+    /// It accepts the connection, and then: nothing at all, no proof of who it is, or no answer to the fingerprint.
+    @Test(arguments: 0..<3) func aSilentComputerIsGivenUp(after steps: Int) async throws {
+        let (near, far) = try await connectedPair(), started = ContinuousClock.now
+        let host = Task { [hostKey] in
+            guard steps > 0 else { return }
+            let channel = try await SecureChannel.accept(over: far)
+            guard steps > 1 else { return }
+            try await channel.send(.hostAuth, json: HostAuth(name: "Air", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: "")))
+            _ = try await channel.receive()
+        }
+        let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, expected: hostKey.publicKey) }
+        #expect(error.map(isTimedOut) == true && ContinuousClock.now - started < .seconds(10), "\(String(describing: error))")
+        _ = try? await host.value
+        far.close()
+    }
+
+    @Test func aSilentDeviceIsGivenUp() async throws {
+        let (near, far) = try await connectedPair(), started = ContinuousClock.now
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: try temporaryStore(), pin: try temporaryPINs(), timeout: .seconds(30), patience: .milliseconds(300)) { _ in nil }
+        let error = await #expect(throws: (any Error).self) { try await host.authenticate(far) }
+        #expect(error.map(isTimedOut) == true && ContinuousClock.now - started < .seconds(10))
+        near.close()
+    }
+
+    /// Face ID may take longer than a computer may.
+    @Test func thePersonHasTheirOwnTime() async throws {
+        struct Slow: SigningKey {
+            let key: SoftwareKey
+            var publicKey: Data { key.publicKey }
+            func sign(_ message: Data, reason: String) async throws -> Data { try await Task.sleep(for: .seconds(3)); return try await key.sign(message, reason: reason) }
+        }
+        let (near, far) = try await connectedPair(), devices = try temporaryStore()
+        _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(30), patience: .seconds(2)) { _ in nil }
+        async let accepted = host.authenticate(far)
+        let (channel, peer) = try await viewer(key: Slow(key: viewerKey), hosts: trusted(), patience: .seconds(2)).authenticate(near, expected: hostKey.publicKey)
+        _ = try await accepted
+        #expect(peer.name == "Air")
+        channel.close()
+    }
+
+    /// Cancel works at once, also while the computer says nothing.
+    @Test func callingItOffEndsTheWait() async throws {
+        let (near, far) = try await connectedPair(), viewer = try self.viewer(hosts: trusted(), patience: .seconds(30))
+        let opening = Task { [hostKey] in try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        try await Task.sleep(for: .milliseconds(200))
+        let started = ContinuousClock.now
+        opening.cancel()
+        await #expect(throws: (any Error).self) { try await opening.value }
+        #expect(ContinuousClock.now - started < .seconds(5))
+        far.close()
+    }
+
+    @Test func closingEndsWhoeverReads() async throws {
+        let (near, far) = try await connectedPair()
+        let waiting = Task { try await near.receive(exactly: 100) }
+        try await Task.sleep(for: .milliseconds(100))
+        near.close()
+        await #expect(throws: StreamError.self) { try await waiting.value }
+        await #expect(throws: StreamError.self) { try await near.receive(exactly: 1) }
+        far.close()
+    }
+
+    /// What was said right before closing still arrives.
+    @Test func theLastWordGetsOut() async throws {
+        let (near, far) = try await connectedPair()
+        far.send(Data("denied".utf8))
+        far.close()
+        #expect(try await near.receive(exactly: 6) == Data("denied".utf8))
+        near.close()
+    }
+
+    // MARK: The first picture
+
+    let start = ContinuousClock.now
+    /// Looks every second, as the app does. Returns when it gave up.
+    func gaveUp(within seconds: Int, heard: (Int) -> Int?, piece: (Int) -> Int?, picture: Int? = nil, asleep: Range<Int> = 0..<0) -> (at: Int, why: Patience.End)? {
+        var patience = Patience(now: start)
+        func time(_ second: Int?) -> ContinuousClock.Instant? { second.map { start + .seconds($0) } }
+        for second in 1...seconds where !asleep.contains(second) {
+            if let why = patience.look(heard: time(heard(second)), piece: time(piece(second)), hasPicture: picture.map { second >= $0 } ?? false, now: start + .seconds(second)) { return (second, why) }
+        }
+        return nil
+    }
+
+    @Test func noPictureEndsItAfterFifteenSeconds() {
+        // Silent, and one that only answers pings.
+        for heard in [{ _ in nil }, { $0 }] as [(Int) -> Int?] {
+            let end = gaveUp(within: 60, heard: heard, piece: { _ in nil })
+            #expect(end?.at == 15 && end?.why == .noPicture)
+        }
+        // A slow network: pieces come in for 50 seconds, and then no more.
+        let slow = gaveUp(within: 100, heard: { min($0, 50) }, piece: { min($0, 50) })
+        #expect(slow?.at == 65 && slow?.why == .noPicture)
+        #expect(gaveUp(within: 100, heard: { $0 }, piece: { $0 }, picture: 60) == nil)
+    }
+
+    @Test func noAnswerEndsItAfterTwentySeconds() {
+        let gone = gaveUp(within: 100, heard: { min($0, 30) }, piece: { _ in 1 }, picture: 1)
+        #expect(gone?.at == 50 && gone?.why == .noAnswer)
+        // A still screen sends no picture, only answers.
+        #expect(gaveUp(within: 300, heard: { $0 }, piece: { _ in 1 }, picture: 1) == nil)
+        // This device slept for a minute. Then the other one has its time again.
+        let slept = gaveUp(within: 200, heard: { min($0, 30) }, piece: { _ in 1 }, picture: 1, asleep: 31..<91)
+        #expect(slept?.at == 111 && slept?.why == .noAnswer)
+    }
+
+    @Test func piecesOfSomethingBigAreNoticed() async throws {
+        let (viewer, host) = try await channels()
+        #expect(viewer.lastHeard == nil && viewer.lastPiece == nil)
+        try host.send(.pong, Data(count: 8))
+        #expect(try await viewer.receive().type == .pong)
+        #expect(viewer.lastHeard != nil && viewer.lastPiece == nil)
+        let big = Data((0..<500_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
+        try host.send(.videoFrame, big)
+        #expect(try await viewer.receive().payload == big)
+        #expect(viewer.lastPiece != nil)
+        viewer.close(); host.close()
+    }
+
+    // MARK: A dropped picture
+
+    /// Says nil, or fails, the first few times. That is how the real one drops a picture.
+    final class Forgetful: VideoEncoder, @unchecked Sendable {
+        struct Busy: Error {}
+        let calls = Counter()
+        var drops = 0, fails = false
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+            calls.increment()
+            guard calls.value <= drops else { return try super.encode(image, keyframe: keyframe, completion: completion) }
+            if fails { throw Busy() }
+            completion(nil)
+        }
+    }
+
+    @Test(arguments: [(1, false), (5, false), (5, true)]) func theFirstPictureOfAStillScreenComesAgain(drops: Int, fails: Bool) async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
+        (encoder.drops, encoder.fails) = (drops, fails)
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20))
+        sender.submit(VideoTests().picture(640, 360, shade: 90))
+        #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
+        let frame = try #require(VideoFrame(payload: try await viewer.receive().payload))
+        #expect(frame.isKeyframe && encoder.calls.value == drops + 1)
+        withExtendedLifetime(sender) {}
+        viewer.close(); host.close()
+    }
+
+    @Test func itDoesNotTryForEver() async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
+        encoder.drops = .max
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2))
+        sender.submit(VideoTests().picture(640, 360, shade: 90))
+        try await Task.sleep(for: .seconds(1))
+        #expect(encoder.calls.value == 1 + VideoSender.mostTries)
+        withExtendedLifetime(sender) {}
+        viewer.close(); host.close()
+    }
+}
