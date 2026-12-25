@@ -85,7 +85,7 @@ import Testing
         rounds.isInUse = lock.isInUse
         try await moment()
         #expect(studio.calls == 0, "In front, but locked")
-        let ticket = try #require(lock.askByItself()), isOpen = lock.answered(ticket, .yes)
+        let asked = lock.askByItself(), isOpen = lock.answered(try #require(asked), .yes)
         #expect(isOpen)
         rounds.isInUse = lock.isInUse
         try await until("a call") { studio.calls == 1 }
