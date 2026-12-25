@@ -2,22 +2,44 @@
 import Foundation
 import Observation
 
-/// Letting other devices open this Mac, as two different things: what the owner chose, and whether it works right now. They differ for example
-/// when another app has the port. The switch shows the first one, or nobody could turn it off then, and a restart would open this Mac.
-/// Everything that says "can be opened" goes by the second one.
+/// Letting other devices open this Mac, as three different things:
+/// - `isChosen`: what the owner chose. The switch shows it. Otherwise nobody could turn it off while it doesn't work, for example when another
+///   app has the port, and a restart would open this Mac.
+/// - `isStarted`: whoever knocks may prove who they are, over this network or the relay. Also while the listener waits, because its network
+///   changes or the owner said no to Local Network: the way over the internet doesn't need it.
+/// - `isOpen`: at least one of the two ways works now. Everything that says "can be opened" goes by it.
 @MainActor @Observable
 public final class HostingControl {
     /// Saved, and tried again at the next start.
     public private(set) var isChosen = false
-    /// Devices get in now.
-    public private(set) var isOpen = false
-    public var problem: String?
+    public private(set) var isStarted = false
+    /// Devices on the same network get in.
+    private var isListening = false
+    /// Why they don't.
+    private var missing: Missing?
+    private enum Missing { case notAllowed, other(String) }
+    /// Why it didn't start or couldn't be saved.
+    public var failure: String?
 
-    /// Begins to listen. Then `opened` or `notOpen` has to be called.
+    public var isOpen: Bool { isStarted && (isListening || hasRelay()) }
+    public var problem: String? {
+        if let failure { return failure }
+        guard isStarted, let missing else { return nil }
+        return switch (missing, hasRelay()) {
+        case (.notAllowed, true): "Only over the internet. For this network too, turn on Local Network for Tiptop."
+        case (.other, true): "Only over the internet right now, not over this network"
+        case (.notAllowed, false): "Tiptop may not use this network. Turn on Local Network for it."
+        case (.other(let why), false): "Couldn't start: \(why)"
+        }
+    }
+
+    /// Whether the account's connection stands, over which the relay calls. Has to be observable.
+    @ObservationIgnored public var hasRelay: () -> Bool = { false }
+    /// Begins to listen. Then `listens`, `waits` or `failed` has to be called.
     @ObservationIgnored public var listen: (() throws -> Void)?
     /// Also when it only tried to.
     @ObservationIgnored public var stopListening: (() -> Void)?
-    @ObservationIgnored public var isOpenChanged: ((Bool) -> Void)?
+    @ObservationIgnored public var isStartedChanged: ((Bool) -> Void)?
     @ObservationIgnored private let saved: HostingSwitch
     /// While the owner is asked, somebody can click again. Only the last click counts.
     @ObservationIgnored private var clicks = 0
@@ -28,8 +50,11 @@ public final class HostingControl {
 
     public func start() {
         isChosen = true
-        problem = nil
-        do { try listen?() } catch { notOpen(error) }
+        guard !isStarted else { return }
+        (failure, missing) = (nil, nil)
+        do { try listen?() } catch { return failed(error) }
+        isStarted = true
+        isStartedChanged?(true)
     }
 
     /// `isSaved` runs before it starts.
@@ -37,7 +62,7 @@ public final class HostingControl {
         clicks += 1
         return Task { [clicks] in
             guard await ownerIsHere(), clicks == self.clicks else { return }
-            do { try saved.turnOn() } catch { problem = "Couldn’t turn this on: \(error.localizedDescription)"; return }
+            do { try saved.turnOn() } catch { failure = "Couldn’t turn this on: \(error.localizedDescription)"; return }
             isSaved()
             start()
         }
@@ -46,30 +71,41 @@ public final class HostingControl {
     public func turnOff() {
         clicks += 1
         isChosen = false
-        stopListening?()
-        close()
+        stop()
         // `notYet`: the lists keep trying, and the app says so.
-        do { try saved.turnOff(); problem = nil } catch ListError.notYet { problem = nil } catch { problem = error.localizedDescription }
+        do { try saved.turnOff(); failure = nil } catch ListError.notYet { failure = nil } catch { failure = error.localizedDescription }
     }
 
-    public func opened() {
-        guard isChosen, !isOpen else { return }
-        problem = nil
-        isOpen = true
-        isOpenChanged?(true)
+    /// For everyone at the door, before anything else, whichever way they came.
+    public func letsIn(_ stream: any ByteStream) -> Bool {
+        if !isStarted { stream.close() }
+        return isStarted
+    }
+
+    public func listens() {
+        guard isStarted else { return }
+        (isListening, missing) = (true, nil)
+    }
+
+    /// It goes on by itself, for example when there is a network again. Whoever is viewing stays, and the relay goes on.
+    public func waits(_ error: any Error, isNotAllowed: Bool = false) {
+        guard isStarted else { return }
+        (isListening, missing) = (false, isNotAllowed ? .notAllowed : .other(error.localizedDescription))
     }
 
     /// It stays chosen.
-    public func notOpen(_ error: any Error) {
+    public func failed(_ error: any Error) {
         guard isChosen else { return }
-        close()
-        problem = "Couldn't start: \(error.localizedDescription)"
+        stop()
+        failure = "Couldn't start: \(error.localizedDescription)"
     }
 
-    private func close() {
-        guard isOpen else { return }
-        isOpen = false
-        isOpenChanged?(false)
+    private func stop() {
+        stopListening?()
+        (isListening, missing) = (false, nil)
+        guard isStarted else { return }
+        isStarted = false
+        isStartedChanged?(false)
     }
 }
 #endif

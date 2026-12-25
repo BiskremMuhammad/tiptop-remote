@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import dnssd
 import Network
 import Observation
 import RemoteKit
@@ -13,9 +14,9 @@ final class HostService {
     struct Request { let deviceName: String; let code: String }
 
     let control: HostingControl
-    /// It listens. For what the owner chose there is `control.isChosen`.
+    /// Whether devices can open this Mac now. For what the owner chose there is `control.isChosen`.
     var isOn: Bool { control.isOpen }
-    private(set) var problem: String? { get { control.problem } set { control.problem = newValue } }
+    var problem: String? { control.problem }
     private(set) var viewerName: String?
     private(set) var devices: [Peer] = []
     private(set) var pairingEnds: Date?
@@ -49,7 +50,7 @@ final class HostService {
         self.devices = devices.all
         control.listen = { [weak self] in try self?.listen() }
         control.stopListening = { [weak self] in self?.stopListening() }
-        control.isOpenChanged = { [weak self] isOpen in self?.isOpenChanged(isOpen) }
+        control.isStartedChanged = { [weak self] isStarted in self?.hostingChanged?(isStarted); self?.settingsChanged() }
     }
 
     func startIfEnabled() {
@@ -65,7 +66,7 @@ final class HostService {
         control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
     }
 
-    func settingsChanged() { awake.update(hosting: isOn) }
+    func settingsChanged() { awake.update(hosting: control.isStarted) }
 
     func refreshPermissions() {
         canCapture = CGPreflightScreenCaptureAccess()
@@ -105,10 +106,9 @@ final class HostService {
     private func heard(_ state: NWListener.State, from start: Int) {
         guard start == starts, listener != nil else { return }
         switch state {
-        case .ready: control.opened()
-        // It goes on by itself, for example when there is a network again.
-        case .waiting(let error): control.notOpen(error)
-        case .failed(let error): stopListening(); control.notOpen(error)
+        case .ready: control.listens()
+        case .waiting(let error): control.waits(error, isNotAllowed: error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
+        case .failed(let error): control.failed(error)
         default: break
         }
     }
@@ -120,12 +120,6 @@ final class HostService {
         disconnectViewer()
     }
 
-    /// Whoever is viewing stays while the listener only waits.
-    private func isOpenChanged(_ isOpen: Bool) {
-        hostingChanged?(isOpen)
-        settingsChanged()
-    }
-
     private func answer(_ connection: NWConnection) async {
         let stream = NetworkStream(connection)
         guard (try? await stream.start()) != nil else { return }
@@ -135,7 +129,7 @@ final class HostService {
 
     /// Someone is at the door, over this network or through the relay. Nobody gets further than `HostAuthenticator` without proof.
     func welcome(_ stream: any ByteStream, from address: String) async {
-        guard isOn else { stream.close(); return }
+        guard control.letsIn(stream) else { return }
         // Bounds what someone on the network can tie up without proving anything.
         // The oldest gives way, so idle connections can't lock the owner out.
         if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
@@ -164,7 +158,7 @@ final class HostService {
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
-        guard isOn, store.peer(withKey: peer.key) != nil else { channel.close(); return }
+        guard control.isStarted, store.peer(withKey: peer.key) != nil else { channel.close(); return }
         // One viewer at a time: the newest wins.
         session?.end()
         let session = HostSession(channel: channel)
@@ -179,13 +173,13 @@ final class HostService {
 
     /// The account's list of devices changed.
     func trust(_ peers: [Peer]) {
-        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
+        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { control.failure = error.localizedDescription }
         devices = store.all
         if let viewerKey, store.peer(withKey: viewerKey) == nil { disconnectViewer() }
     }
 
     func remove(_ device: Peer) {
-        do { try store.remove(key: device.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
+        do { try store.remove(key: device.key) } catch ListError.notYet {} catch { control.failure = error.localizedDescription }
         devices = store.all
         disconnectViewer()
     }
