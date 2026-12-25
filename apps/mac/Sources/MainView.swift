@@ -61,7 +61,10 @@ private struct HomeView: View {
                     VStack { Spacer(); LookPicker(device: device) { viewer.setLook($0, for: device) } done: { page = .home } }
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) }
+                if let session = viewer.session {
+                    SessionView(session: session).opacity(uncovered ? 1 : 0)
+                    if !uncovered { WayOut(session: session).padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+                }
             }
             .animation(Theme.settle, value: page)
             .animation(Theme.settle, value: viewer.opening)
@@ -227,7 +230,7 @@ private struct OpeningPanel: View {
             }
         }
         .buttonStyle(LinkButton())
-        .opacity(viewer.session == nil ? 1 : 0)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 
     private func title(_ question: PINQuestion) -> String {

@@ -8,12 +8,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +38,7 @@ import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
+import kotlinx.coroutines.delay
 
 enum class Page { Home, Look, Settings }
 
@@ -75,6 +79,20 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || asks) hidden else Modifier)) {
             HomeView(viewer, model.settings, account, model.art, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
+        }
+        // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
+        var waits by remember(session) { mutableStateOf(false) }
+        LaunchedEffect(session) { if (session != null) { delay(1000); waits = true } }
+        AnimatedVisibility(waits && session?.hasPicture == false, Modifier.align(Alignment.BottomCenter).zIndex(1.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+            val waiting = remember { session } ?: return@AnimatedVisibility
+            Column(
+                Modifier.safeDrawingPadding().padding(24.dp).background(Theme.colors.base, RoundedCornerShape(22.dp)).padding(start = 24.dp, top = 18.dp, end = 24.dp, bottom = 6.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
+            ) {
+                Busy()
+                Text("Waiting for ${waiting.computer.name}’s screen", align = TextAlign.Center)
+                LinkButton("Leave") { waiting.leave() }
+            }
         }
         AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             SettingsView(model, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }

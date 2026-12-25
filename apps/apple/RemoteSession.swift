@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RemoteKit
+import SwiftUI
 
 /// One open device. Leaving ends it; opening again asks again.
 @MainActor @Observable
@@ -20,6 +21,8 @@ final class RemoteSession {
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
+    @ObservationIgnored private var patience = Patience()
+    @ObservationIgnored private let whole = WholePicture()
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
@@ -55,7 +58,7 @@ final class RemoteSession {
 
     private func read() {
         let renderer = screen.renderer, transfers = files.transfers
-        reader = Task.detached(priority: .userInitiated) { [channel, meter, weak self] in
+        reader = Task.detached(priority: .userInitiated) { [channel, meter, whole, weak self] in
             var assembler = VideoAssembler()
             var shown = false
             do {
@@ -68,11 +71,13 @@ final class RemoteSession {
                         await self?.screen.setPictureSize(CGSize(width: config.width, height: config.height))
                     case .videoFrame:
                         guard let frame = VideoFrame(payload: payload) else { throw ChannelError.malformed }
+                        if renderer.status == .failed { meter.countFailure() }
                         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
                             renderer.flush()
-                            try channel.send(.keyframeRequest)
+                            if !frame.isKeyframe, whole.isNeeded() { try channel.send(.keyframeRequest) }
                         }
-                        if let sample = try assembler.sample(frame) {
+                        if frame.isKeyframe { whole.came() }
+                        if !whole.isMissing, let sample = try assembler.sample(frame) {
                             renderer.enqueue(sample)
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
@@ -96,18 +101,53 @@ final class RemoteSession {
     private func pictureArrived() { hasPicture = true }
 
     private func tick() {
+        let isStuck = screen.renderer.status == .failed
+        // On a still screen no other picture comes by itself.
+        switch whole.look(at: channel, isStuck: isStuck) {
+        case .ask: try? channel.send(.keyframeRequest)
+        case .giveUp: return end("That computer couldn’t show its screen. Try again.")
+        case .wait: break
+        }
+        // Asking forgets it, so always ask.
+        let hasFailed = meter.hasFailed()
+        switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
+        case .noPicture?: return end("That computer couldn’t show its screen. Try again.")
+        case .noAnswer?: return end("That computer stopped answering. Try again.")
+        case nil: break
+        }
         try? channel.send(.ping, Meter.stamp())
         status = meter.summary()
+    }
+}
+
+/// Until the first picture is there, over the screen that the camera went into.
+struct WayOut: View {
+    let session: RemoteSession
+    @State private var shows = false
+    var body: some View {
+        VStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text("Waiting for \(session.name)’s screen").font(.system(size: 15))
+            Button("Leave") { session.leave() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 8).background(Theme.panel, in: .rect(cornerRadius: 18)).shadow(color: Theme.shadow, radius: 18, y: 8)
+        .opacity(shows ? 1 : 0)
+        // Most pictures are there before anybody could press it.
+        .task { try? await Task.sleep(for: .seconds(1)); withAnimation(.easeOut(duration: 0.25)) { shows = true } }
     }
 }
 
 /// Frames per second and network round trip, for the bar above the picture.
 private final class Meter: @unchecked Sendable {
     private let lock = NSLock()
-    private var frames = 0
+    private var frames = 0, failures = 0
     private var roundTrip: Double?
 
     static func stamp() -> Data { withUnsafeBytes(of: DispatchTime.now().uptimeNanoseconds) { Data($0) } }
+    /// The system couldn't show a picture.
+    func countFailure() { lock.withLock { failures += 1 } }
+    /// Whether that happened since the last time this was asked.
+    func hasFailed() -> Bool { lock.withLock { defer { failures = 0 }; return failures > 0 } }
     func countFrame() { lock.withLock { frames += 1 } }
     func countPong(_ payload: Data) {
         guard payload.count == 8 else { return }

@@ -24,7 +24,7 @@ public enum VideoCodec: String, Sendable {
 }
 
 /// Hardware video, tuned for delay: real time, no frame reordering, nothing held back.
-public final class VideoEncoder: @unchecked Sendable {
+public class VideoEncoder: @unchecked Sendable {
     public struct Output: Sendable { public let isKeyframe: Bool; public let config: VideoConfig; public let data: Data }
 
     private let session: VTCompressionSession

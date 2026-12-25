@@ -79,7 +79,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
     func close() { inner.close() }
 }
 
-@Suite(.serialized) struct FileTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct FileTests {
     private func pair(slow: Double? = nil) async throws -> (viewer: SecureChannel, host: SecureChannel) {
         let (near, far) = try await connectedPair()
         async let v = SecureChannel.connect(over: slow.map { SlowStream(near, bytesPerSecond: $0) } ?? near)

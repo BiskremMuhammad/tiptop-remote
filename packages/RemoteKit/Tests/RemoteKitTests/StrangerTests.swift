@@ -120,10 +120,16 @@ import Testing
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         let api = try #require(AccountServer(url: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!))
         await #expect(throws: AccountError.server("tooLong")) { try await api.joins() }
-        // What was on its way still arrives, so the end shows when nothing more can be sent.
-        await until { hungUp.withLock { $0 } }
-        let megabytes = sent.withLock { $0 }
-        #expect(hungUp.withLock { $0 } && megabytes < 64, "It hung up")
+        // What was on its way still arrives. Then sending fails, or the system never says what became of it: nothing more is taken for two seconds.
+        var megabytes = sent.withLock { $0 }, still = ContinuousClock.now
+        let started = still
+        while !hungUp.withLock({ $0 }), ContinuousClock.now - still < .seconds(2), megabytes < 64, ContinuousClock.now - started < .seconds(20) {
+            try await Task.sleep(for: .milliseconds(20))
+            let now = sent.withLock { $0 }
+            if now != megabytes { (megabytes, still) = (now, .now) }
+        }
+        #expect(hungUp.withLock { $0 } || ContinuousClock.now - still >= .seconds(2), "It hung up")
+        #expect(megabytes < 64)
         print("megabytes taken before hanging up: \(megabytes)")
     }
 

@@ -285,6 +285,31 @@ async fn silent_strangers_are_disconnected() {
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
+/// Such as a program that hangs: the system still accepts connections for it.
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_accepts_and_says_nothing_is_given_up() {
+    for shakes_hands in [false, true] {
+        let meeting = Meeting::paired();
+        let (near, far) = tokio::io::duplex(1 << 16);
+        let silent = async {
+            if shakes_hands {
+                let _channel = Channel::accept(far).await.unwrap();
+                std::future::pending::<()>().await;
+            } else {
+                let _open = far;
+                std::future::pending::<()>().await;
+            }
+        };
+        let started = tokio::time::Instant::now();
+        let result = tokio::select! {
+            result = meeting.viewer.authenticate(near, None) => result.err(),
+            () = silent => None,
+        };
+        assert_eq!(result, Some(Error::TimedOut));
+        assert!((15..=16).contains(&started.elapsed().as_secs()));
+    }
+}
+
 #[tokio::test]
 async fn allowing_after_the_time_is_up_adds_nobody() {
     let mut meeting = Meeting::strangers();

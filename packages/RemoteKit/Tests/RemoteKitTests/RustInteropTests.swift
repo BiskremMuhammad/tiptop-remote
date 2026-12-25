@@ -190,11 +190,15 @@ struct RustInteropTests {
                 switch type {
                 case .ping: try channel.send(.pong, payload)
                 case .videoFrame: try channel.send(.videoAck, json: VideoAck(sequence: try #require(VideoFrame(payload: payload)).sequence))
-                case .videoConfig: break
+                case .videoConfig, .videoAck, .keyframeRequest: break
                 default: #expect(try files.receive(type, payload), "unexpected \(type)")
                 }
             }
         }
+        // Without a picture, the one that views gives up after 15 seconds.
+        let screen = rustIsViewer ? VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: channel) : nil
+        defer { withExtendedLifetime(screen) {} }
+        screen?.submit(VideoTests().picture(640, 360, shade: 90))
         func wait(_ what: () -> Bool) async throws {
             for _ in 0..<2000 where !what() { try await Task.sleep(for: .milliseconds(10)) }
             try #require(what(), "\(ended.all)")
@@ -209,7 +213,7 @@ struct RustInteropTests {
         #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
         #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)
         #expect(try Data(contentsOf: rustInbox.appending(path: "one.bin")) == Data([1, 2, 3]))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: rustInbox.path).count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: rustInbox.path) == ["one.bin"])
         channel.close(); files.close(); _ = await reader.result
         #expect(Set(try await rust.report().input ?? []) == ["sent Été 🏝️", "got one.bin"])
     }
