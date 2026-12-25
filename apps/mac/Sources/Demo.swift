@@ -41,6 +41,30 @@ struct Demo {
         view as? RemoteScreenView ?? view?.subviews.lazy.compactMap { screen(in: $0) }.first
     }
 
+    /// As VoiceOver hears them, with where they are. SwiftUI only has them ready once somebody listens.
+    private static func words(in window: NSWindow) async -> [(text: String, frame: NSRect)] {
+        func look(_ one: Any) -> [(String, NSRect)] {
+            guard let one = one as? NSObject else { return [] }
+            func ask(_ name: String) -> Any? { one.responds(to: NSSelectorFromString(name)) ? one.value(forKey: name) : nil }
+            let text = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"].lazy.compactMap { ask($0) as? String }.first { !$0.isEmpty }
+            return (text.map { [($0, (ask("accessibilityFrame") as? NSValue)?.rectValue ?? .zero)] } ?? []) + (ask("accessibilityChildren") as? [Any] ?? []).flatMap(look)
+        }
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
+        try? await Task.sleep(for: .milliseconds(200))
+        return window.contentView.map(look) ?? []
+    }
+
+    private static func click(_ at: NSPoint, in window: NSWindow, pause: Bool = true) async {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            if pause { try? await Task.sleep(for: .milliseconds(30)) }
+        }
+    }
+
+    private static func key(_ sign: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) {
+        NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: false, keyCode: code)!)
+    }
+
     /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
     static func act() async {
         guard let steps = ProcessInfo.processInfo.environment["TIPTOP_STEPS"] else { return }
@@ -53,15 +77,34 @@ struct Demo {
                 let n = part[1].split(separator: ",").compactMap { Double($0) }
                 window.setContentSize(NSSize(width: n[0], height: n[1]))
             case "click":
-                let n = part[1].split(separator: ",").compactMap { Double($0) }, at = NSPoint(x: n[0], y: window.frame.height - n[1])
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-                    try? await Task.sleep(for: .milliseconds(30))
+                let n = part[1].split(separator: ",").compactMap { Double($0) }
+                await click(NSPoint(x: n[0], y: window.frame.height - n[1]), in: window)
+            // By its name, with _ for a space, and several at the same moment: "press:MacBook_Air,MacBook_Pro". "says:fps" waits
+            // until that is in the window, then prints every word there.
+            case "press":
+                let all = await words(in: window)
+                for name in part[1].split(separator: ",").map({ $0.replacingOccurrences(of: "_", with: " ") }) {
+                    guard let frame = all.first(where: { $0.text == name })?.frame else { print("no \(name)"); continue }
+                    await click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window, pause: false)
                 }
+            case "return": key("\r", 36, in: window)
+            case "says":
+                let wanted = part.count > 1 ? part[1].replacingOccurrences(of: "_", with: " ") : "", end = Date.now + 20
+                var all = await words(in: window).map(\.text)
+                while !wanted.isEmpty, !all.contains(where: { $0.contains(wanted) }), .now < end { all = await words(in: window).map(\.text) }
+                print(wanted.isEmpty || all.contains { $0.contains(wanted) } ? "says" : "never said \(wanted):", all.joined(separator: " | ")); fflush(stdout)
             case "type":
                 for digit in part[1] {
-                    NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: String(digit), charactersIgnoringModifiers: String(digit), isARepeat: false, keyCode: 18)!)
+                    key(String(digit), 18, in: window)
                     try? await Task.sleep(for: .milliseconds(50))
+                }
+            // The arrow keys, also held: "arrow:down,20".
+            case "arrow":
+                let n = part[1].split(separator: ","), key: (Int, UInt16) = switch n[0] { case "up": (NSUpArrowFunctionKey, 126); case "down": (NSDownArrowFunctionKey, 125); case "left": (NSLeftArrowFunctionKey, 123); default: (NSRightArrowFunctionKey, 124) }
+                let sign = String(UnicodeScalar(UInt16(key.0))!)
+                for i in 0..<(n.count > 1 ? Int(n[1]) ?? 1 : 1) {
+                    NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: i > 0, keyCode: key.1)!)
+                    try? await Task.sleep(for: .milliseconds(33))
                 }
             // Files dropped on the picture.
             case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
