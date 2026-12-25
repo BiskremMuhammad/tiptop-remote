@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace Tiptop;
@@ -17,6 +18,10 @@ sealed class Settings
     public bool ShareWallpaper { get; set; } = true;
     /// The style the person chose for a computer, by its id.
     public Dictionary<string, string> Looks { get; set; } = [];
+
+    public const string NotSaved = "Couldn’t save this. Try again.";
+    /// Whether the file says the same as this.
+    [JsonIgnore] public bool IsSaved { get; private set; } = true;
 
     string? file;
 
@@ -39,19 +44,36 @@ sealed class Settings
             // Whole or not at all.
             File.WriteAllBytes(file + ".new", JsonSerializer.SerializeToUtf8Bytes(this));
             File.Move(file + ".new", file, true);
-            return true;
+            return IsSaved = true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return IsSaved = false; }
     }
 
     /// When it can't be saved it stays as it was: otherwise it would look turned off, and be on again after a restart.
-    public bool TryShareWallpaper(bool on)
+    bool Try<T>(T before, T now, Action<T> set)
     {
-        var before = ShareWallpaper;
-        ShareWallpaper = on;
+        var wasSaved = IsSaved;
+        set(now);
         if (Save()) return true;
-        ShareWallpaper = before;
+        set(before);
+        IsSaved = wasSaved;
         return false;
+    }
+
+    public bool TryShareWallpaper(bool on) => Try(ShareWallpaper, on, now => ShareWallpaper = now);
+    public bool TryTurnHostingOn() => Try(HostEnabled, true, now => HostEnabled = now);
+
+    /// Off in any case, for as long as the app runs. Returns whether it also stays off after a restart. See `IsSaved` for whether to save again.
+    public bool TurnHostingOff()
+    {
+        HostEnabled = false;
+        if (Save()) return true;
+        // The disk may be full. Without its file nothing can be opened after a restart, as on a Mac. Everything else in it is still here, and
+        // there is room for it now.
+        try { File.Delete(file!); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        Save();
+        return true;
     }
 }
 

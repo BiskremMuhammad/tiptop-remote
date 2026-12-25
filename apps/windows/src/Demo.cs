@@ -234,6 +234,16 @@ static partial class Demo
         Must(!settings.TryShareWallpaper(false) && settings.ShareWallpaper && Settings.Read(file).ShareWallpaper, "a switch that can't be saved goes back");
         Directory.Delete(file + ".new");
         Must(settings.TryShareWallpaper(false) && !settings.ShareWallpaper && !Settings.Read(file).ShareWallpaper, "and one that can stays");
+        Directory.CreateDirectory(file + ".new");
+        Must(!settings.TryTurnHostingOn() && !settings.HostEnabled && !Settings.Read(file).HostEnabled, "this PC isn't opened when that can't be saved");
+        Directory.Delete(file + ".new");
+        Must(settings.TryTurnHostingOn() && Settings.Read(file).HostEnabled, "and is when it can");
+        Directory.CreateDirectory(file + ".new");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Must(!settings.TurnHostingOff() && !settings.HostEnabled && !settings.IsSaved, "when nothing can be written, it is off now, and the app knows that this isn't saved");
+        Must(settings.TurnHostingOff() && !settings.IsSaved && !File.Exists(file) && !Settings.Read(file).HostEnabled, "an old file that can't be replaced goes away, so a restart opens nothing");
+        Directory.Delete(file + ".new");
+        Must(settings.Save() && settings.IsSaved && Settings.Read(file) is { HostEnabled: false, IdleMinutes: 60, ShareWallpaper: false }, "the next try saves all of it");
         File.WriteAllText(file, "{ broken");
         Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
         File.Delete(file);

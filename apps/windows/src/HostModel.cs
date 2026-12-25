@@ -18,7 +18,7 @@ sealed class HostModel : Observable, HostEvents
 
     readonly AppModel app;
     readonly Host? host;
-    readonly DispatcherQueueTimer power;
+    readonly DispatcherQueueTimer power, saving;
     ClipboardSync? clipboard;
     KeepAwake? awake;
 
@@ -29,6 +29,9 @@ sealed class HostModel : Observable, HostEvents
         power = queue.CreateTimer();
         power.Interval = TimeSpan.FromSeconds(30);
         power.Tick += (_, _) => StayAwake();
+        saving = queue.CreateTimer();
+        saving.Interval = TimeSpan.FromSeconds(10);
+        saving.Tick += (_, _) => SaveAgain();
 #if DEMO
         // Its keys are pretend, so nothing may ever open this PC with them.
         if (Demo.IsOn) return;
@@ -79,22 +82,31 @@ sealed class HostModel : Observable, HostEvents
         if (on)
         {
             if (!await Owner("Let your devices open this PC")) return;
-            app.Settings.HostEnabled = true;
+            // First of all, so that nothing is open that would be closed after a restart.
+            if (!app.Settings.TryTurnHostingOn()) { Note = Settings.NotSaved; Notify(); return; }
             // Being reachable after a restart is the point. It can be turned off right below.
             if (host != null) LoginItem.Set(true);
             TurnOn();
         }
         else
         {
-            app.Settings.HostEnabled = false;
             if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false });
+            if (!app.Settings.TurnHostingOff()) { Note = Settings.NotSaved; Notify(); }
+            if (!app.Settings.IsSaved) saving.Start();
         }
-        app.Settings.Save();
+    }
+
+    /// Until the file says that this PC can't be opened, a restart could open it again.
+    void SaveAgain()
+    {
+        if (!app.Settings.IsSaved && !app.Settings.Save()) return;
+        saving.Stop();
+        if (Note == Settings.NotSaved) { Note = null; Notify(); }
     }
 
     public void ShareWallpaper(bool on)
     {
-        SharingNote = app.Settings.TryShareWallpaper(on) ? null : "Couldn’t save this. Try again.";
+        SharingNote = app.Settings.TryShareWallpaper(on) ? null : Settings.NotSaved;
         // While this PC can't be opened, nobody could get it. `TurnOn` says it then.
         if (app.Settings.HostEnabled) host?.ShareWallpaper(app.Settings.ShareWallpaper);
         Notify();
@@ -126,5 +138,10 @@ sealed class HostModel : Observable, HostEvents
     }
 
     public void Disconnect() => host?.Disconnect();
-    public void Stop() => host?.Stop();
+    /// The app ends.
+    public void Stop()
+    {
+        host?.Stop();
+        if (!app.Settings.IsSaved) app.Settings.Save();
+    }
 }
