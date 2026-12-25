@@ -90,13 +90,14 @@ public struct AppLock: Sendable, Equatable {
         return true
     }
 
-    /// The person wants to type the PIN. That ends a question that takes too long.
-    public mutating func usePIN() {
-        guard isLocked, open == nil || isOverdue else { return }
+    /// The person wants to type the PIN. That ends a question that takes too long. False while another one is open, which then goes on.
+    @discardableResult public mutating func usePIN() -> Bool {
+        guard isLocked, open == nil || isOverdue else { return false }
         open = nil
         isOverdue = false
         asksItself = false
         page = .pin(.first)
+        return true
     }
 
     /// A PIN was typed.
