@@ -114,6 +114,8 @@ class DeviceArt(context: Context) {
     private val thumbnails = LastFew<Key, ImageBitmap>(if (isSmall) 20 else 48) { it.lit?.wallpaper }
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
     private val resting = Lamp(if (isSmall) 1 else 2)
+    /** The small ones, of which twelve come at once. The big one of a new kind would wait for all of them. */
+    private val listed = Lamp(if (isSmall) 1 else 2)
     private val turning = Lamp(2)
     /** By their file, or by the name of ours. */
     private val wallpapers = LastFew<Any, ScreenPicture>(if (isSmall) 1 else 3) { it as? ByteArray }
@@ -142,7 +144,7 @@ class DeviceArt(context: Context) {
 
     fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
     suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) { stills[Key(look, lit)] = it } }
-    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
+    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: listed.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
     /** For the moment until the big one is there. */
     fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */

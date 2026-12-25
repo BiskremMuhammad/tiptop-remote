@@ -76,6 +76,7 @@ object Demo {
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
         val art = DeviceArt(context)
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five") FIVE else emptyMap()) }
+        wallpapers.whenKept = art::keep
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
     }
 
