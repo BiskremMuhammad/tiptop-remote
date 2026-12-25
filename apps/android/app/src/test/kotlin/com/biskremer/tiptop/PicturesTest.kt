@@ -200,6 +200,18 @@ class PicturesTest {
         coroutineContext.cancelChildren()
     }
 
+    @Test fun `another wallpaper doesn't wait for the first steps of the old one`() = runBlocking {
+        val (old, new) = picture() to picture()
+        val turn = TurnPlayer(this) { _, lit, _ -> if (lit == before) { delay(60_000); old } else new }
+        turn.prepare("a", look, before)
+        delay(20)
+        turn.prepare("a", look, after)
+        withTimeout(5000) { turn.finished() }
+        turn.face("a", look, after, still = false); turn.finished()
+        assertSame(new, turn.image("a", look))
+        coroutineContext.cancelChildren()
+    }
+
     @Test fun `the turn begins before all of it is loaded`() = runBlocking {
         val first = picture()
         val turn = TurnPlayer(this) { _, _, step -> if (step == 1) first else CompletableDeferred<ImageBitmap?>().await() }

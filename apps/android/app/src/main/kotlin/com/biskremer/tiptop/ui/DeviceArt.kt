@@ -317,7 +317,8 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
 
     /** Has the first steps at hand, so that the turn begins at once. The rest is too large to keep. */
     fun prepare(id: String, look: DeviceLook, lit: Lit? = null) {
-        if (playing?.isActive == true || frame > 0) return
+        if (frame > 0 || playing?.isActive == true && isFor(id, look, lit)) return
+        playing?.cancel()   // with another wallpaper, or for another computer
         take(id, look, lit)
         playing = scope.launch { fetch(1..FIRST) }
     }
@@ -343,8 +344,9 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
         }
     }
 
+    private fun isFor(id: String, look: DeviceLook, lit: Lit?) = id == this.id && look == this.look && lit == this.lit
     private fun take(id: String, look: DeviceLook, lit: Lit?) {
-        if (id == this.id && look == this.look && lit == this.lit) return
+        if (isFor(id, look, lit)) return
         frames.clear(); frame = 0
         this.id = id; this.look = look; this.lit = lit
     }

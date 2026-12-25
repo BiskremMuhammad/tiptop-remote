@@ -122,16 +122,15 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // The app guesses the kind; this is for when it guessed wrong.
-            for (kind in DeviceLook.Kind.entries) {
+            // The app guesses the kind; this is for when it guessed wrong. "Done" has its room first.
+            Row(Modifier.weight(1f)) { for (kind in DeviceLook.Kind.entries) {
                 val on = kind == look.kind
                 Box(
-                    Modifier.size(54.dp, 48.dp).semantics { selected = on }.tap(label = kind.label) { if (!on) pick(DeviceLook(kind, kind.shapes.keys.first(), look.finish)) }
+                    Modifier.weight(1f, fill = false).size(54.dp, 48.dp).semantics { selected = on }.tap(label = kind.label) { if (!on) pick(DeviceLook(kind, kind.shapes.keys.first(), look.finish)) }
                         .padding(horizontal = 2.dp, vertical = 3.dp).background(if (on) Theme.colors.fill else Color.Transparent, RoundedCornerShape(10.dp)),
                     Alignment.Center,
                 ) { Icon(kind.icon, 20.dp, if (on) Theme.colors.text else Theme.colors.soft) }
-            }
-            Spacer(Modifier.weight(1f))
+            } }
             LinkButton("Done", action = done)
         }
         val columns = parts.columns
