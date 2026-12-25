@@ -10,7 +10,7 @@ namespace Tiptop;
 /// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
 static class AccountCards
 {
-    enum Kind { SignIn, Waiting, Ended, Code, Recover, RecoveryCode, Unsaved, Request }
+    enum Kind { SignIn, Waiting, Approve, Ended, Code, Recover, RecoveryCode, Unsaved, Request }
     /// What the card shows. The same key keeps the card, with what was typed in it.
     sealed record Shown(Kind Kind, string Text, string? Problem, string? Code);
 
@@ -20,8 +20,9 @@ static class AccountCards
         if (state.RecoveryCode is { } groups) return new Shown(Kind.RecoveryCode, string.Join('-', groups), null, null);
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
         if (state.Phase is AccountPhase.Waiting waiting)
-            return isRecovering ? new Shown(Kind.Recover, account.IsRecovering ? "working" : "", problem, null) : state.RequestEnded ? new Shown(Kind.Ended, "", problem, null)
-                : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
+            return isRecovering ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, null) : state.RequestEnded ? new Shown(Kind.Ended, Words.For(state.EndReason) ?? "", null, null)
+                : waiting.Code == null ? new Shown(Kind.Waiting, "", problem, null) : waiting.Code == account.MatchedCode ? new Shown(Kind.Approve, "", problem, null)
+                : new Shown(Kind.Code, "", null, waiting.Code);
         if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "",
             account.IsLate ? Words.For(new AccountProblem.Expired()) : problem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
@@ -38,11 +39,12 @@ static class AccountCards
                 Ui.Busy().With(new Thickness(0, 13, 0, 13)), Ui.Link("Cancel", account.LeaveBrowser).On(VirtualKey.Escape)),
             Kind.SignIn => Ui.Card("Sign in", "Use the same account on all your devices. They find each other by themselves.", problem,
                 shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, comeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
-            Kind.Code => Code(account, shown.Code!),
+            Kind.Code => Code(account, shown.Code!, () => recover(true)),
+            Kind.Approve => Waiting(account, "Now approve it there", "This screen goes on by itself.", problem, () => recover(true)),
             Kind.Waiting => Waiting(account, "One more step", "Open Tiptop on a device you already use. It will ask if this PC is yours.", problem, () => recover(true)),
-            Kind.Ended => Ui.Card("Not added", "Cancel to ask again. Your recovery code still works.", problem,
-                Ui.Link("I don’t have my other devices", () => recover(true)), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape)),
-            Kind.Recover => Recover(account, problem, shown.Text == "working", () => recover(false)),
+            Kind.Ended => Ui.Card("Not added", $"{shown.Text} Your recovery code still works.".TrimStart(),
+                Ui.Link("I don’t have my other devices", () => recover(true)), Ui.Link("Ask again", account.Cancel).On(VirtualKey.Escape)),
+            Kind.Recover => Recover(account, problem, shown.Text, () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),
             // Nobody saved the code that works now, and it can't be shown again.
             Kind.Unsaved => Ui.Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.", problem,
@@ -61,39 +63,48 @@ static class AccountCards
         return ways;
     }
 
-    static Grid Waiting(AccountModel account, string title, string note, UIElement? problem, Action? recover) => Ui.Card(title, note, problem,
-        Ui.Busy().With(new Thickness(0, 10, 0, 10)), recover == null ? null : Ui.Link("I don’t have my other devices", recover), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape));
+    static Grid Waiting(AccountModel account, string title, string note, UIElement? problem, Action recover) => Ui.Card(title, note, problem,
+        Ui.Busy().With(new Thickness(0, 10, 0, 10)), Ui.Link("I don’t have my other devices", recover), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape));
 
     /// This PC is new on the account.
-    static Grid Code(AccountModel account, string code)
+    static Grid Code(AccountModel account, string code, Action recover)
     {
         var both = new Grid();
         void Show(UIElement card) { both.Children.Clear(); both.Children.Add(card); }
-        void Ask() => Show(Ui.Card("Does your other device show this code?", "", Ui.Problem(Words.For(account.State.Problem)), Ui.Code(code),
-            Go("Yes, they match", async () =>
-            {
-                if (await account.CodesMatch()) Show(Waiting(account, "Now approve it there", "This screen goes on by itself.", null, null)); else Ask();
-            }),
-            Ui.Link("No, cancel", account.Cancel).On(VirtualKey.Escape)));
+        void Ask()
+        {
+            // Whoever has a lost device can say yes there as often as they like.
+            var lost = Ui.Link("I don’t have my other devices", recover);
+            Show(Ui.Card("Does your other device show this code?", "", Ui.Problem(Words.For(account.State.Problem)), Ui.Code(code),
+                Go("Yes, they match", async () =>
+                {
+                    lost.IsEnabled = false;
+                    // Then the next card takes this one's place.
+                    if (!await account.CodesMatch(code)) Ask();
+                }),
+                lost, Ui.Link("No, cancel", account.Cancel).On(VirtualKey.Escape)));
+        }
         Ask();
         return both;
     }
 
     /// Every other device is lost.
-    static Grid Recover(AccountModel account, UIElement? problem, bool isWorking, Action back)
+    static Grid Recover(AccountModel account, UIElement? problem, string work, Action back)
     {
+        var isWorking = work != "";
         var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
         (box.FontFamily, box.TextAlignment, box.CharacterCasing) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper);
         (box.Text, box.IsReadOnly) = (account.TypedCode, isWorking);
-        // Neither of them while the owner is asked: it would go on without this card.
-        var leave = Ui.Link("Back", () => { account.TypedCode = ""; back(); }).On(VirtualKey.Escape);
-        leave.IsEnabled = !isWorking;
+        // Their own question has its own way out.
+        var leave = isWorking ? Ui.Link("Cancel", account.Cancel) : Ui.Link("Back", () => { account.TypedCode = ""; back(); });
+        leave.On(VirtualKey.Escape).IsEnabled = work != "asking";
         var go = Ui.Primary("Continue", async () => await account.Recover(box.Text)).On(VirtualKey.Enter);
         void Look() => go.IsEnabled = !isWorking && EngineTools.IsRecoveryCode(box.Text);
         Look();
         box.TextChanged += (_, _) => { account.TypedCode = box.Text; Look(); };
         box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.Select(box.Text.Length, 0); };
-        return Ui.Card("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.", problem, box, go, leave);
+        return Ui.Card("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.", problem, box,
+            isWorking ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : go, leave);
     }
 
     static Grid Saved(AccountModel account, string code)

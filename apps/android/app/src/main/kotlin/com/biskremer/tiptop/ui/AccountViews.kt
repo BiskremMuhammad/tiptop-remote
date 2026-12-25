@@ -60,10 +60,16 @@ private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, Sig
 @Composable
 fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, codeLater: () -> Unit, close: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
+    /** The code that the person said is the same on both. A new request has another one. */
+    var matched by remember { mutableStateOf<String?>(null) }
     val phase = account.phase
     // Any app can send such a link. It never opens the card, and is forgotten where that doesn't show.
     SignIn.apple?.let { apple -> LaunchedEffect(apple.isLate, signingIn, phase) { if (!signingIn || phase != Phase.SignedOut) apple.lateSeen() } }
-    LaunchedEffect(phase) { if (phase == Phase.Active) { close(); recovering = false } }
+    LaunchedEffect(phase) {
+        if (phase == Phase.Active) close()
+        // However a sign-in ends, the next one starts from its first card.
+        if (phase !is Phase.Waiting) { recovering = false; matched = null }
+    }
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
         account.request != null -> Shown.Request
@@ -76,7 +82,7 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
         when (it) {
             Shown.RecoveryCode -> RecoveryCodeCard(remember { account.recoveryCode.orEmpty() }) { account.recoveryCodeSaved() }
             Shown.Request -> RequestCard(account, account.request ?: return@AnimatedContent)
-            Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code) { recovering = true }
+            Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code, matched, { code -> matched = code }) { recovering = true }
             Shown.Recover -> RecoverCard(account) { recovering = false }
             Shown.SignIn -> SignInCard(account) {
                 close()
@@ -134,28 +140,29 @@ private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> U
 
 /** This device is new on the account. */
 @Composable
-private fun WaitingCard(account: Account, code: String?, recover: () -> Unit) {
-    var matched by remember { mutableStateOf(false) }
+private fun WaitingCard(account: Account, code: String?, matched: String?, match: (String) -> Unit, recover: () -> Unit) {
+    val isMatched = code != null && matched == code
     /** For the owner's biometric. */
     var asking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler { account.cancelJoining() }
-    if (code != null && !matched) Card("Does your other device show this code?") {
+    if (code != null && !isMatched) Card("Does your other device show this code?") {
         Problem(account.problem)
         CodeText(code)
-        MainButton("Yes, they match", enabled = !asking) { asking = true; scope.launch { matched = account.codesMatch(); asking = false } }
+        MainButton("Yes, they match", enabled = !asking) { asking = true; scope.launch { if (account.codesMatch()) match(code); asking = false } }
+        // Whoever has a lost device can say yes there as often as they like.
+        LinkButton("I don’t have my other devices", enabled = !asking, action = recover)
         LinkButton("No, cancel") { account.cancelJoining() }
-    } else if (account.requestEnded) Card("Not added", "Cancel to ask again. Your recovery code still works.") {
-        Problem(account.problem)
+    } else if (account.requestEnded) Card("Not added", listOfNotNull(account.endReason, "Your recovery code still works.").joinToString(" ")) {
         LinkButton("I don’t have my other devices", action = recover)
-        LinkButton("Cancel") { account.cancelJoining() }
+        LinkButton("Ask again") { account.cancelJoining() }
     } else Card(
-        if (matched) "Now approve it there" else "One more step",
-        if (matched) "This screen goes on by itself." else "Open Tiptop on a device you already use. It will ask if this $thisDevice is yours.",
+        if (isMatched) "Now approve it there" else "One more step",
+        if (isMatched) "This screen goes on by itself." else "Open Tiptop on a device you already use. It will ask if this $thisDevice is yours.",
     ) {
         Problem(account.problem)
         Box(Modifier.padding(vertical = 8.dp)) { Busy() }
-        if (!matched) LinkButton("I don’t have my other devices", action = recover)
+        LinkButton("I don’t have my other devices", action = recover)
         LinkButton("Cancel") { account.cancelJoining() }
     }
 }
@@ -168,21 +175,27 @@ private fun RecoverCard(account: Account, back: () -> Unit) = Card("Enter your r
     var busy by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    // Not while the owner is asked: then it would go on without this card.
-    BackHandler { if (!busy) back() }
+    // Their own question has its own way out.
+    val canLeave = !account.isOwnerAsked
+    BackHandler { if (!busy) back() else if (canLeave) account.cancelJoining() }
     Problem(account.problem)
     BasicTextField(
         typed, { typed = it.take(60) },
         Modifier.fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
-        textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center), cursorBrush = SolidColor(Theme.colors.accent),
+        enabled = !busy, textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center), cursorBrush = SolidColor(Theme.colors.accent),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         decorationBox = { field ->
             if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)
             field()
         },
     )
-    MainButton("Continue", enabled = !busy && account.isRecoveryCode(typed)) { busy = true; scope.launch { account.recover(typed); busy = false } }
-    LinkButton("Back", enabled = !busy, action = back)
+    if (busy) {
+        Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
+        LinkButton("Cancel", enabled = canLeave) { account.cancelJoining() }
+    } else {
+        MainButton("Continue", enabled = account.isRecoveryCode(typed)) { busy = true; scope.launch { account.recover(typed); busy = false } }
+        LinkButton("Back", action = back)
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 

@@ -12,6 +12,8 @@ sealed class AccountModel : Observable, AccountEvents
     static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, false, null, false, null, null, null, false, null, null);
     public AccountState State { get; private set; } = nothing;
     public bool IsActive => State.Phase is AccountPhase.Active;
+    /// Signed in, and not on the account yet.
+    public bool IsWaiting => State.Phase is AccountPhase.Waiting;
     public bool IsOnlyDevice => State.Devices.Length <= 1;
     /// This copy was built to sign in with Google: `-p:TiptopGoogleClient=… -p:TiptopGoogleSecret=…`.
     public readonly bool HasGoogle;
@@ -62,7 +64,8 @@ sealed class AccountModel : Observable, AccountEvents
     {
         var before = State.Request?.Id;
         State = service!.State();
-        if (State.Phase is not AccountPhase.Waiting) TypedCode = "";
+        // However a sign-in ends, the next one starts from its first card.
+        if (State.Phase is not AccountPhase.Waiting) (TypedCode, MatchedCode, IsRecovering) = ("", null, false);
         Notify();
         if (State.Request is { } request && request.Id != before) Asked?.Invoke();
     });
@@ -119,16 +122,22 @@ sealed class AccountModel : Observable, AccountEvents
     /// What was typed so far. A new problem makes a new card, and it must not take the code away.
     public string TypedCode { get; set; } = "";
     public bool IsRecovering { get; private set; }
+    /// Which try it is. One that somebody left may still take seconds to end.
+    int recovery;
     public async Task Recover(string code)
     {
         if (IsRecovering) return;
         IsRecovering = true;
+        var mine = ++recovery;
         Notify();
         try { await Do(() => service?.Recover(code)); }
         finally
         {
-            IsRecovering = false;
-            Notify();
+            if (mine == recovery)
+            {
+                IsRecovering = false;
+                Notify();
+            }
         }
     }
     public Task Look(string request) => Do(() => service?.Look(request));
@@ -167,7 +176,15 @@ sealed class AccountModel : Observable, AccountEvents
     public Task Delete() => Do(() => service?.DeleteAccount());
     public void Decline() => service?.Decline();
     /// Asks for Windows Hello. False when it didn't come to that, so that they can try again.
-    public Task<bool> CodesMatch() => service?.CodesMatch() ?? Task.FromResult(true);
+    /// The code that the person said is the same on both. A new request has another one.
+    public string? MatchedCode { get; private set; }
+    public async Task<bool> CodesMatch(string code)
+    {
+        if (service != null && !await service.CodesMatch()) return false;
+        MatchedCode = code;
+        Notify();
+        return true;
+    }
     public void Cancel() => service?.CancelJoining();
     public void CodeSaved() => service?.RecoveryCodeSaved();
     public void ProblemSeen() => service?.ProblemSeen();

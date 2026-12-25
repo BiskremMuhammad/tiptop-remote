@@ -6,6 +6,8 @@ struct AccountCards: View {
     @Bindable var account: AccountService
     @Binding var signingIn: Bool
     @State private var recovering = false
+    /// The code that the person said is the same on both. A new request has another one.
+    @State private var matched: String?
     @State private var codeCanWait = false
 
     var body: some View {
@@ -13,14 +15,18 @@ struct AccountCards: View {
             if let code = account.recoveryCode { RecoveryCodeCard(code: code) { account.recoveryCodeSaved() } }
             else if let request = account.request { RequestCard(account: account, request: request).id(request.id) }
             else if case .waiting(let code) = account.phase {
-                if recovering { RecoverCard(account: account) { recovering = false } } else { WaitingCard(account: account, code: code) { recovering = true } }
+                if recovering { RecoverCard(account: account) { recovering = false } } else { WaitingCard(account: account, code: code, matched: $matched) { recovering = true } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
         }
         .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)
         .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering).animation(Theme.settle, value: codeCanWait)
-        .onChange(of: account.phase) { _, now in if now == .active { signingIn = false; recovering = false } }
+        .onChange(of: account.phase) { _, now in
+            if now == .active { signingIn = false }
+            // However a sign-in ends, the next one starts from its first card.
+            if case .waiting = now {} else { recovering = false; matched = nil }
+        }
     }
 }
 
@@ -101,35 +107,38 @@ private struct SignInCard: View {
 private struct WaitingCard: View {
     let account: AccountService
     let code: String?
+    @Binding var matched: String?
     let recover: () -> Void
-    @State private var matched = false
     /// For the owner's biometric.
     @State private var asking = false
 
+    private var isMatched: Bool { code != nil && matched == code }
+
     var body: some View {
         Group {
-            if let code, !matched {
+            if let code, !isMatched {
                 Card("Does your other device show this code?") {
                     Problem(text: account.problem)
                     CodeText(code: code)
                     Button("Yes, they match") {
                         asking = true
-                        Task { matched = await account.codesMatch(); asking = false }
+                        Task { if await account.codesMatch() { matched = code }; asking = false }
                     }
                     .buttonStyle(MainButton()).disabled(asking)
+                    // Whoever has a lost device can say yes there as often as they like.
+                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()).disabled(asking)
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else if account.requestEnded {
-                Card("Not added", "Cancel to ask again. Your recovery code still works.") {
-                    Problem(text: account.problem)
+                Card("Not added", [account.endReason, "Your recovery code still works."].compactMap(\.self).joined(separator: " ")) {
                     Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
-                    Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+                    Button("Ask again") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else {
-                Card(matched ? "Now approve it there" : "One more step", matched ? "This screen goes on by itself." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
+                Card(isMatched ? "Now approve it there" : "One more step", isMatched ? "This screen goes on by itself." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
                     Problem(text: account.problem)
                     ProgressView().controlSize(.small).padding(.vertical, 10)
-                    if !matched { Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()) }
+                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
                     Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             }
@@ -154,15 +163,20 @@ private struct RecoverCard: View {
                 .textInputAutocapitalization(.characters).keyboardType(.asciiCapable).submitLabel(.done)
                 #endif
                 .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
-                .accessibilityLabel("Recovery code")
-            Button("Continue") {
-                guard let code else { return }
-                busy = true
-                Task { await account.recover(with: code); busy = false }
+                .accessibilityLabel("Recovery code").disabled(busy)
+            if busy {
+                ProgressView().controlSize(.small).frame(height: 44)
+                // Their own question has its own way out.
+                Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).disabled(account.isOwnerAsked).keyboardShortcut(.cancelAction)
+            } else {
+                Button("Continue") {
+                    guard let code else { return }
+                    busy = true
+                    Task { await account.recover(with: code); busy = false; focused = true }
+                }
+                .buttonStyle(MainButton()).disabled(code == nil).keyboardShortcut(.defaultAction)
+                Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
             }
-            .buttonStyle(MainButton()).disabled(code == nil || busy).keyboardShortcut(.defaultAction)
-            // Not while the owner is asked: then it would go on without this card.
-            Button("Back", action: back).buttonStyle(LinkButton()).disabled(busy).keyboardShortcut(.cancelAction)
         }
         .onAppear { focused = true }
     }

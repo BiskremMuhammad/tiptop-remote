@@ -74,7 +74,8 @@ sealed partial class MainWindow : Window
         root.Children.Add(cards);
         void Follow()
         {
-            if (model.Account?.IsActive == true) isSigningIn = isRecovering = false;
+            if (model.Account?.IsActive == true) isSigningIn = false;
+            if (model.Account?.IsWaiting != true) isRecovering = false;
             Layout();
         }
         model.Viewer.Changed += Follow;

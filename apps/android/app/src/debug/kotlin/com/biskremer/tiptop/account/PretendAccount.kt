@@ -20,6 +20,8 @@ class PretendAccount(scene: Scene) : Account {
     )); private set
     override var request by mutableStateOf<Request?>(null); private set
     override val requestEnded = false
+    override val endReason: String? = null
+    override val isOwnerAsked = false
     override var recoveryCode by mutableStateOf<List<String>?>(null); private set
     override var needsNewRecoveryCode by mutableStateOf(false); private set
     override var person by mutableStateOf<String?>("you@example.com"); private set
