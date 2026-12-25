@@ -11,15 +11,19 @@ sealed class AppleSignIn(Action<Uri> open) : IDisposable
     public ushort Port => listener.Port;
 
     /// The end of the address that led back here, for the engine. It has no code when the person said no.
-    /// Throws `OperationCanceledException` when they came back to the app without an answer, or took too long.
+    /// Throws `OperationCanceledException` when they came back to the app without an answer, and `TimeoutException` when they took too long.
     public async Task<string> Ask(string page, string state, CancellationToken stop)
     {
         using var over = CancellationTokenSource.CreateLinkedTokenSource(stop);
         over.CancelAfter(Patience);
         stop.ThrowIfCancellationRequested();
         open(new(page));
-        var said = await listener.Answer(state, over.Token);
-        return "/?" + string.Join('&', said.Select(one => $"{one.Key}={Uri.EscapeDataString(one.Value)}"));
+        try
+        {
+            var said = await listener.Answer(state, over.Token);
+            return "/?" + string.Join('&', said.Select(one => $"{one.Key}={Uri.EscapeDataString(one.Value)}"));
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new TimeoutException(); }
     }
 
     public void Dispose() => listener.Dispose();
