@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import Testing
 @testable import RemoteKit
 
 struct SoftwareKey: SigningKey {
@@ -53,10 +54,10 @@ func connectedPair() async throws -> (NetworkStream, NetworkStream) {
     }
     listener.start(queue: .global())
     defer { listener.stateUpdateHandler = nil; listener.cancel() }
-    guard let port = try await within("a port", { try await ports.first { _ in true } }) else { throw TooLong(what: "a port") }
+    let port = try #require(try await within("a port") { try await ports.first { _ in true } })
     let viewer = NetworkStream(NWConnection(host: "127.0.0.1", port: port, using: NetworkStream.parameters))
     async let started: Void = viewer.start()
-    guard let connection = try await within("the connection", { await incoming.first { _ in true } }) else { throw TooLong(what: "the connection") }
+    let connection = try #require(try await within("the connection") { await incoming.first { _ in true } })
     let host = NetworkStream(connection)
     try await host.start()
     try await started
