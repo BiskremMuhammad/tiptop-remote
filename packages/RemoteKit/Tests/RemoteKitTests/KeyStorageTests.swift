@@ -291,9 +291,10 @@ final class PretendKeychain: Keychain {
     func ring() async { ringWithoutWaiting(); for _ in 1...20 { await Task.yield() } }
 }
 
-/// Waits for something that will come, however slow the machine is. After ten seconds the check that follows says what is missing.
+/// Waits for something that will come, however slow the machine is. After 45 seconds the check that follows says what is missing: long, because a small
+/// machine that runs all tests at once may do nothing else for twenty, and less than the minute that some suites have.
 @MainActor func until(_ what: () -> Bool) async {
-    let end = ContinuousClock.now + .seconds(10)
+    let end = ContinuousClock.now + .seconds(45)
     while !what(), .now < end { try? await Task.sleep(for: .milliseconds(1)) }
 }
 #endif

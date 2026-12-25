@@ -21,6 +21,8 @@ public final class HostingControl {
     /// Over this network. While it starts there is nothing to say yet.
     private enum Listener: Equatable { case starting, ready, notAllowed, noNetwork, failed(String) }
     private var listener = Listener.starting
+    /// What went wrong since it last worked. Each new try may bring one of these back, and that is no news.
+    @ObservationIgnored private var known: [Listener] = []
     /// Whether the account's connection stands, over which the relay calls. The second one forgets that only after a moment.
     private var hasRelay = false
     private var hadRelay = false
@@ -65,7 +67,7 @@ public final class HostingControl {
 
     public func start() {
         guard !isChosen else { return }
-        (isChosen, failure, listener, failures) = (true, nil, .starting, 0)
+        (isChosen, failure, listener, failures, known) = (true, nil, .starting, 0, [])
         isChosenChanged?(true)
         beginToListen()
     }
@@ -107,7 +109,7 @@ public final class HostingControl {
 
     public func listens() {
         guard isChosen else { return }
-        (listener, failures) = (.ready, 0)
+        (listener, failures, known) = (.ready, 0, [])
         check()
     }
 
@@ -141,7 +143,7 @@ public final class HostingControl {
 
     /// It says something new, so that counts more than what went wrong with a device before.
     private func became(_ now: Listener) {
-        if now != listener { failure = nil }
+        if !known.contains(now) { failure = nil; known.append(now) }
         listener = now
         check()
     }

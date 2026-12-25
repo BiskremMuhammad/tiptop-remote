@@ -118,20 +118,31 @@ public final class WholePicture: Sendable {
     }
 }
 
+/// How long the viewer has been silent, for the computer that is shown.
+struct Silence {
+    let limit: Duration, slept: Duration
+    private var since: ContinuousClock.Instant, last: ContinuousClock.Instant
+
+    init(limit: Duration = Patience.answer, slept: Duration = Patience.slept, now: ContinuousClock.Instant = .now) { self.limit = limit; self.slept = slept; since = now; last = now }
+
+    /// Call it every second.
+    mutating func isTooLong(heard: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Bool {
+        // This computer slept, and what came meanwhile is only read now.
+        if now - last > slept { since = now }
+        last = now
+        return now - max(since, heard ?? since) >= limit
+    }
+}
+
 public extension SecureChannel {
     /// On the computer that is shown: every viewer there ever was sends a ping each second, so one that is silent for 20 seconds is gone, for
     /// example without its network. Counts from the call, not from the first ping. Returns when it closed the channel, or is cancelled.
-    func closeWhenSilent() async { await closeWhenSilent(for: Patience.answer, look: .seconds(1), slept: Patience.slept) }
+    func closeWhenSilent() async { await close(when: Silence(), look: .seconds(1)) }
 
-    internal func closeWhenSilent(for limit: Duration, look: Duration, slept: Duration) async {
-        var since = ContinuousClock.now, last = since
+    internal func close(when silence: Silence, look: Duration) async {
+        var silence = silence
         while (try? await Task.sleep(for: look)) != nil {
-            let now = ContinuousClock.now
-            // This computer slept, and what came meanwhile is only read now.
-            if now - last > slept { since = now }
-            last = now
-            guard now - max(since, lastHeard ?? since) >= limit else { continue }
-            return close()
+            if silence.isTooLong(heard: lastHeard) { return close() }
         }
     }
 }
