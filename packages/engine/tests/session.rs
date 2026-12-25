@@ -680,10 +680,8 @@ async fn a_whole_picture_that_never_comes_is_asked_for_again() {
         while let Ok((kind, payload)) = host.receiver.receive().await {
             match kind {
                 MessageType::Ping => host.sender.send(MessageType::Pong, &payload).unwrap(),
-                MessageType::KeyframeRequest => {
-                    if asked.fetch_add(1, Ordering::SeqCst) == 2 {
-                        send(&host.sender, 2);
-                    }
+                MessageType::KeyframeRequest if asked.fetch_add(1, Ordering::SeqCst) == 2 => {
+                    send(&host.sender, 2);
                 }
                 _ => {}
             }
