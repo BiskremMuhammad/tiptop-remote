@@ -72,6 +72,9 @@ final class TiptopUITests: XCTestCase {
         return place(0, 0).withOffset(CGVector(dx: x * width, dy: name.minY - up * width))
     }
 
+    /// Its words belong to the switch, so the middle of it isn't where one can press.
+    private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
     func testRealWallpapers() throws {
         guard let devices = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
@@ -85,7 +88,7 @@ final class TiptopUITests: XCTestCase {
         XCTAssertEqual(app.switches.count, 1)
         sleep(2)
         picture("wallpaper-look")
-        one.tap()
+        flip(one)
         sleep(2)
         XCTAssertEqual(one.value as? String, "0")
         picture("wallpaper-off")
@@ -94,7 +97,7 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(all.waitForExistence(timeout: 5))
         for _ in 0..<4 where !all.isHittable { app.swipeUp() }
         picture("wallpaper-settings")
-        all.tap()
+        flip(all)
         press("Done")
         press("Change look")
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Off in Settings'")).firstMatch.waitForExistence(timeout: 5))
@@ -104,7 +107,7 @@ final class TiptopUITests: XCTestCase {
         press("Done")
         press("Settings")
         for _ in 0..<4 where !all.isHittable { app.swipeUp() }
-        all.tap()
+        flip(all)
         press("Done")
         sleep(1)
         app.swipeLeft()
