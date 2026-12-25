@@ -38,6 +38,7 @@ class AppLock(private val now: () -> Long) {
 
     var isLocked = true; private set
     private var phase = Phase.Behind
+    val isInFront get() = phase == Phase.Front
     /** What shows while it is locked. */
     private var page: Page = Page.Asking
     private var lock = 1

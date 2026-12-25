@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,57 +32,152 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
+import com.biskremer.tiptop.engine.BarPicture
+import com.biskremer.tiptop.engine.HostSystem
+import com.biskremer.tiptop.engine.ScreenPicture
+import com.biskremer.tiptop.engine.ScreenPlace
+import com.biskremer.tiptop.engine.barPictureOf
+import com.biskremer.tiptop.engine.lightScreens
+import com.biskremer.tiptop.engine.openScreenPicture
+import com.biskremer.tiptop.engine.screenPictureOf
 import java.io.IOException
+import java.nio.ByteBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
-/** Loads the rendered pictures, which Gradle takes from the Mac app. */
-class DeviceArt(context: Context) {
-    private val assets = context.applicationContext.assets
-    private val stills = LruCache<String, ImageBitmap>(12)
-    /** Apart, so that choosing a look doesn't push out the big ones. */
-    private val thumbnails = LruCache<String, ImageBitmap>(48)
+/** What is on a computer's screens: its own `wallpaper`, a JPEG, or ours when that is null, and the bar of its system over it. */
+data class Lit(val wallpaper: ByteArray?, val system: HostSystem) {
+    // Two are the same when it is the very same file, which is quick to say.
+    override fun equals(other: Any?) = other is Lit && other.wallpaper === wallpaper && other.system == system
+    override fun hashCode() = System.identityHashCode(wallpaper) * 31 + system.hashCode()
+}
 
-    /** Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle. */
-    private val screens: Map<String, Rect> by lazy {
-        val all = JSONObject(assets.open("screens.json").bufferedReader().use { it.readText() })
-        all.keys().asSequence().associateWith { key ->
-            val box = all.getJSONObject(key)
-            fun part(name: String) = box.getDouble(name).toFloat()
-            Rect(Offset(part("x"), part("y")), Size(part("w"), part("h")))
-        }
+/** So many pictures at a time, away from the main thread. Each is copied a few times while its screens are lit. */
+internal class Lamp(most: Int) {
+    private val room = Semaphore(most)
+    /** Who gives up keeps the room until the work is really over. */
+    suspend fun <T> light(work: () -> T): T = room.withPermit { withContext(Dispatchers.IO) { work() } }
+}
+
+/** Null when the engine fails. It keeps the wallpaper, so the app would otherwise end at every start. */
+internal inline fun <T> unlessItBreaks(work: () -> T): T? = try { work() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+
+/** Without the wallpaper when it can't be drawn with it, and null when even that fails. */
+internal inline fun <W : Any, P : Any> litOrDark(wallpaper: W?, draw: (W?) -> P): P? {
+    for (one in listOf(wallpaper, null).distinct()) unlessItBreaks { draw(one) }?.let { return it }
+    return null
+}
+
+/**
+ * Loads the rendered pictures, which Gradle takes from the Mac app. With nothing `lit` the screens in them are dark.
+ * The engine draws what is on the screens, never on the main thread.
+ */
+class DeviceArt(context: Context) {
+    private data class Key(val look: DeviceLook, val lit: Lit?)
+
+    private val assets = context.applicationContext.assets
+    /** The last few. Each has almost six megabytes, and up to five are on the home page at once. */
+    private val stills = LruCache<Key, ImageBitmap>(6)
+    /** Apart, so that choosing a look doesn't push out the big ones. */
+    private val thumbnails = LruCache<Key, ImageBitmap>(48)
+    private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
+    private val resting = Lamp(2)
+    private val turning = Lamp(2)
+    /** By their file, or by the name of ours. */
+    private val wallpapers = object : LruCache<Any, ScreenPicture>(3) {
+        override fun create(key: Any) = if (key is ByteArray) unlessItBreaks { openScreenPicture(key) } else read(key as String, ::screenPictureOf)
     }
-    fun screen(look: DeviceLook) = screens[look.hint] ?: Rect(0.35f, 0.35f, 0.65f, 0.65f)
+    private val bars = object : LruCache<String, BarPicture>(4) { override fun create(key: String) = read(key, ::barPictureOf) }
+
+    private val shapes by lazy { readShapes(assets.open("screens.json").bufferedReader().use { it.readText() }) }
+    /** Where the main screen is in the last frame, as fractions of the picture. Computers without a screen use their middle. */
+    fun screen(look: DeviceLook) = shapes[look.hint]?.screen ?: Rect(0.35f, 0.35f, 0.65f, 0.65f)
+    /** The pictures have black screens, for what the computers really show. Reading this the first time takes a moment. */
+    val hasScreens by lazy { shapes.values.any { it.places.isNotEmpty() } }
 
     /** Where the computer itself is in its picture, as fractions of it. The rest is air. `foot`: the middle of its lower edge once it faces you. */
     class Edges(val rest: Rect, val foot: Offset)
     private val edges by lazy { readEdges(assets.open("edges.txt").bufferedReader().use { it.readText() }) }
     fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
-    fun ready(look: DeviceLook): ImageBitmap? = stills["${look.id}-00"]
-    suspend fun still(look: DeviceLook) = ready(look) ?: withContext(Dispatchers.IO) { load("${look.id}-00") }?.also { stills.put("${look.id}-00", it) }
-    /** The same view, but small. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
-    fun small(look: DeviceLook) = thumbnails[look.id] ?: load("s-${look.id}", Bitmap.Config.ARGB_8888)?.also { thumbnails.put(look.id, it) }
-    suspend fun thumbnail(look: DeviceLook) = thumbnails[look.id] ?: withContext(Dispatchers.IO) { small(look) }
+    fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
+    suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) }?.also { stills.put(Key(look, lit), it) }
+    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) }?.also { thumbnails.put(Key(look, lit), it) }
+    /** For the moment until the big one is there. */
+    fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
+    /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
+    fun outline(look: DeviceLook) = outlines[look] ?: decode("s-${look.id}.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888 }?.asImageBitmap()?.also { outlines.put(look, it) }
 
     /** One step of the computer turning to face you. Large, so nobody keeps them all longer than needed. */
-    suspend fun step(look: DeviceLook, step: Int) = withContext(Dispatchers.IO) { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step)) }
+    suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = turning.light { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
 
-    /** Usually straight to the graphics memory. */
-    private fun load(name: String, kind: Bitmap.Config = Bitmap.Config.HARDWARE): ImageBitmap? = try {
-        val options = BitmapFactory.Options().apply { inPreferredConfig = kind }
-        assets.open("$name.webp").use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
+    /** Straight to the graphics memory, unless there are screens to light first. */
+    private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?): ImageBitmap? {
+        val shape = shapes[look.hint]
+        val places = shape?.places?.getOrNull(step).orEmpty()
+        if (shape == null || places.isEmpty()) return decode("$name.webp") { inPreferredConfig = Bitmap.Config.HARDWARE }?.asImageBitmap()
+        val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true } ?: return null
+        val wallpaper = lit?.let { wallpapers[it.wallpaper ?: OURS] }
+        val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars["bar-${lit.system.name.lowercase()}-$it.webp"] } }
+        val pixels = litOrDark(wallpaper) { lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, it, over) }
+        if (pixels != null) picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+        return (picture.copy(Bitmap.Config.HARDWARE, false)?.also { picture.recycle() } ?: picture).asImageBitmap()
+    }
+
+    /** For the engine: with the colours as they are, not dimmed by the opacity. */
+    private fun <T> read(name: String, make: (UInt, UInt, ByteArray) -> T?): T? =
+        decode(name) { inPreferredConfig = Bitmap.Config.ARGB_8888; inPremultiplied = false }?.let { unlessItBreaks { make(it.width.toUInt(), it.height.toUInt(), it.bytes()) } }
+
+    private fun decode(name: String, options: BitmapFactory.Options.() -> Unit): Bitmap? = try {
+        assets.open(name).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply(options)) }
     } catch (_: IOException) { null }
+
+    /** Red, green, blue and opacity for each pixel. */
+    private fun Bitmap.bytes() = ByteArray(byteCount).also { copyPixelsToBuffer(ByteBuffer.wrap(it)) }
+
+    /** `places`: all screens in each frame, or empty when the pictures have something on them already. `bars`: which one fits each screen, or null where none belongs, as above a keyboard. */
+    class Shape(val screen: Rect, val places: List<List<ScreenPlace>>, val bars: List<String?>)
 
     companion object {
         const val FRAMES = 16
+        /** For a Mac whose own isn't here. Windows and Linux have none like it. */
+        private const val OURS = "wall-mac.webp"
+
+        /** For each shape a list of screens, the main one first, each with a row of points for every frame. The older pictures only have the box around their screen. */
+        fun readShapes(text: String): Map<String, Shape> {
+            val all = JSONObject(text)
+            return all.keys().asSequence().associateWith { key -> all.optJSONArray(key)?.let(::withScreens) ?: withoutScreens(all.getJSONObject(key)) }
+        }
+
+        private fun withoutScreens(box: JSONObject): Shape {
+            fun part(name: String) = box.getDouble(name).toFloat()
+            return Shape(Rect(Offset(part("x"), part("y")), Size(part("w"), part("h"))), emptyList(), emptyList())
+        }
+
+        private fun withScreens(list: JSONArray): Shape {
+            val screens = List(list.length(), list::getJSONObject)
+            val places = List(FRAMES) { frame ->
+                screens.map { screen ->
+                    val row = screen.getJSONArray("points").getJSONArray(frame)
+                    ScreenPlace(screen.getDouble("ratio").toFloat(), screen.getDouble("corner").toFloat(), List(row.length()) { row.getDouble(it).toFloat() })
+                }
+            }
+            val (across, down) = places.last().first().points.chunked(2).let { points -> points.map { it[0] } to points.map { it[1] } }
+            return Shape(Rect(across.min(), down.min(), across.max(), down.max()), places, screens.map { if (it.isNull("bar")) null else it.getString("bar") })
+        }
 
         /** What `design/devices/edges.py` measured in the pictures. */
         fun readEdges(text: String) = text.trim().lines().associate { line ->
@@ -94,9 +191,9 @@ class DeviceArt(context: Context) {
 /** The light a tap leaves on a computer. `at` in fractions of the picture's width, `far` from 0, just touched, to 1, gone. */
 class Ring(val at: Offset, val far: () -> Float)
 
-/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. */
+/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. `below`: what `image` fades in over, `far` from 0 to 1. */
 @Composable
-fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring? = null) {
+fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring? = null, below: ImageBitmap? = null, far: () -> Float = { 1f }) {
     val shadow = Theme.colors.shadow
     Canvas(modifier) {
         // No shadow without a computer.
@@ -108,14 +205,15 @@ fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring
         scale(1f, 0.32f, center) {
             drawCircle(Brush.radialGradient(0f to shadow, 0.35f to shadow.copy(alpha = shadow.alpha * 0.78f), 0.7f to shadow.copy(alpha = shadow.alpha * 0.22f), 1f to shadow.copy(alpha = 0f), center = center, radius = radius), radius, center)
         }
-        fun picture() = drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), IntOffset.Zero, IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.High)
-        val far = ring?.far?.invoke() ?: 1f
-        if (ring == null || far >= 1f) return@Canvas picture()
+        fun draw(image: ImageBitmap, alpha: Float = 1f) = drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), IntOffset.Zero, IntSize(size.width.toInt(), size.height.toInt()), alpha, filterQuality = FilterQuality.High)
+        fun picture() { if (below != null) draw(below); draw(image, if (below == null) 1f else far()) }
+        val gone = ring?.far?.invoke() ?: 1f
+        if (ring == null || gone >= 1f) return@Canvas picture()
         // In a layer of its own, so that the light stays on the computer.
         drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint()) }
         picture()
-        val wide = size.width * 0.14f * lerp(0.4f, 1f, far)
-        val light = Color(1f, 0.93f, 0.86f, 0.42f * (1 - far) * (1 - far))
+        val wide = size.width * 0.14f * lerp(0.4f, 1f, gone)
+        val light = Color(1f, 0.93f, 0.86f, 0.42f * (1 - gone) * (1 - gone))
         val none = light.copy(alpha = 0f)
         val at = ring.at * size.width
         drawCircle(Brush.radialGradient(0.55f to none, 0.86f to light, 1f to none, center = at, radius = wide), wide, at, blendMode = BlendMode.SrcAtop)
@@ -123,43 +221,78 @@ fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring
     }
 }
 
-/** Never nothing while the big picture is on its way. */
+/** Never nothing while the big picture is on its way. `id`: of the computer, because another one with the same look has something else on its screen. */
 @Composable
-fun stillOf(art: DeviceArt, look: DeviceLook): ImageBitmap? {
-    val picture = remember(look) { Loading(art.ready(look), { art.small(look) }) { art.still(look) } }
-    LaunchedEffect(picture) { picture.load() }
-    return picture.now
+fun stillOf(art: DeviceArt, look: DeviceLook, lit: Lit?, id: String = ""): Still<ImageBitmap> {
+    // Only at first. Another look for the same computer shows at once.
+    val isNew = remember(id) { booleanArrayOf(true) }
+    val still = remember(id, look) { Still(art.ready(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, lit) }.also { isNew[0] = false } }
+    LaunchedEffect(still, lit) { still.show(lit) { art.still(look, lit) } }
+    return still
 }
 
-/** Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes. */
-class Loading<T : Any>(ready: T?, small: () -> T?, private val big: suspend () -> T?) {
-    var now by mutableStateOf(ready ?: small()); private set
-    suspend fun load() { big()?.let { now = it } }
+/**
+ * Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes.
+ * `waits`: the small one has nothing on its screen, so it only comes when the big one takes longer than a moment, which then fades in.
+ */
+@Stable
+class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, private val small: () -> T?) {
+    var now by mutableStateOf(ready ?: if (waits) null else small()); private set
+    private var isDark = false
+    /** What was there before, while `now` fades in over it. */
+    var before by mutableStateOf<T?>(null); private set
+    private val fade = Animatable(1f)
+    /** From 0, only `before`, to 1, only `now`. */
+    val far get() = fade.value
+
+    /** The same computer in the same look. When something else is on its screen, that fades in together with the bar of its system. */
+    suspend fun show(lit: Lit?, big: suspend () -> T?) = coroutineScope {
+        val coming = async { big() }
+        if (now == null) withTimeoutOrNull(MOMENT) { coming.await() }
+        if (now == null && !coming.isCompleted) { now = small(); isDark = true }
+        val next = coming.await()
+        if (next != null) {
+            if (next !== now) {
+                if ((isDark || lit != this@Still.lit) && now != null) { fade.snapTo(0f); before = now }
+                now = next
+            }
+            isDark = false
+            this@Still.lit = lit
+        } else if (now == null) now = small()
+        // Also what another change cut off half way.
+        if (fade.value < 1f) fade.animateTo(1f, tween(600))
+        before = null
+    }
+
+    private companion object { const val MOMENT = 400L }
 }
 
 /** Plays the computer turning to face you, and back. It doesn't wait for the whole turn to be loaded. */
 @Stable
-class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (DeviceLook, Int) -> ImageBitmap?) {
+class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (DeviceLook, Lit?, Int) -> ImageBitmap?) {
     private val frames = mutableStateMapOf<Int, ImageBitmap>()
+    /** Of the computer. Another one with the same look stays as it is. */
+    private var id by mutableStateOf("")
     private var look by mutableStateOf<DeviceLook?>(null)
+    private var lit: Lit? = null
     private var frame by mutableIntStateOf(0)
     private var playing: Job? = null
 
     /** Null while the still picture is the right one. */
-    fun image(look: DeviceLook): ImageBitmap? = if (look == this.look && frame > 0) frames[frame] else null
+    fun image(id: String, look: DeviceLook): ImageBitmap? = if (id == this.id && look == this.look && frame > 0) frames[frame] else null
     /** From 0, at rest, to 1, facing you. */
-    fun turned(look: DeviceLook): Float = if (look == this.look) frame / LAST.toFloat() else 0f
+    fun turned(id: String, look: DeviceLook): Float = if (id == this.id && look == this.look) frame / LAST.toFloat() else 0f
 
     /** Has the first steps at hand, so that the turn begins at once. The rest is too large to keep. */
-    fun prepare(look: DeviceLook) {
+    fun prepare(id: String, look: DeviceLook, lit: Lit? = null) {
         if (playing?.isActive == true || frame > 0) return
-        take(look)
+        take(id, look, lit)
         playing = scope.launch { fetch(1..FIRST) }
     }
 
-    fun face(look: DeviceLook, still: Boolean) {
+    fun face(id: String, look: DeviceLook, lit: Lit? = null, still: Boolean) {
         playing?.cancel()
-        take(look)
+        take(id, look, lit)
         playing = scope.launch {
             if (still) { fetch(LAST..LAST); if (LAST in frames) frame = LAST; return@launch }
             val there = List(LAST + 1) { CompletableDeferred<Unit>() }
@@ -176,12 +309,16 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
         }
     }
 
-    private fun take(look: DeviceLook) { if (look != this.look) { frames.clear(); frame = 0; this.look = look } }
+    private fun take(id: String, look: DeviceLook, lit: Lit?) {
+        if (id == this.id && look == this.look && lit == this.lit) return
+        frames.clear(); frame = 0
+        this.id = id; this.look = look; this.lit = lit
+    }
 
     /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
     private suspend fun fetch(steps: IntRange, done: (Int) -> Unit = {}) = coroutineScope {
         val left = steps.iterator()
-        repeat(4) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames) look?.let { load(it, step) }?.let { frames[step] = it }; done(step) } } }
+        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
     }
 
     private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1 }

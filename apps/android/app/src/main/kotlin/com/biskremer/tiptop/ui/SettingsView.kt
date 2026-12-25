@@ -44,7 +44,7 @@ fun SettingsView(model: AppModel, signIn: () -> Unit, typesPin: (Boolean) -> Uni
     Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 32.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
             Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-            model.account?.let { AccountPage(it, model.viewer, model.art, model.scope, signIn) { question -> asking = question } }
+            model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signIn) { question -> asking = question } }
             Panel("Security") {
                 PinRow(model, typesPin)
                 model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
@@ -54,6 +54,11 @@ fun SettingsView(model: AppModel, signIn: () -> Unit, typesPin: (Boolean) -> Uni
             Panel("Experience") {
                 ThemePicker(settings)
                 Line()
+                val wallpapers = model.wallpapers
+                if (wallpapers.hasSwitches) {
+                    SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+                    Line()
+                }
                 SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
                 Line()
                 SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }

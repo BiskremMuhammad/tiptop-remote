@@ -1,20 +1,31 @@
 package com.biskremer.tiptop
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.graphics.ImageBitmap
+import com.biskremer.tiptop.engine.HostSystem
+import com.biskremer.tiptop.engine.InternalException
 import com.biskremer.tiptop.ui.DeviceLook
-import com.biskremer.tiptop.ui.Loading
+import com.biskremer.tiptop.ui.Lamp
+import com.biskremer.tiptop.ui.Lit
+import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
+import com.biskremer.tiptop.ui.litOrDark
+import com.biskremer.tiptop.ui.unlessItBreaks
 import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,46 +36,155 @@ class PicturesTest {
         when (method.name) { "equals" -> self === others[0]; "hashCode" -> System.identityHashCode(self); else -> "a picture" }
     } as ImageBitmap
 
+    private val before = Lit(byteArrayOf(1), HostSystem.WINDOWS)
+    private val after = Lit(byteArrayOf(1), HostSystem.WINDOWS)
+
     @Test fun `there is a computer to see while its big picture is loading`() = runBlocking {
         val big = CompletableDeferred<String?>()
-        val picture = Loading(null, { "small" }) { big.await() }
+        val picture = Still(null, null) { "small" }
         assertEquals("At once, before anything was loaded", "small", picture.now)
-        val loading = launch { picture.load() }
+        val loading = launch { picture.show(null) { big.await() } }
         delay(50)
         assertEquals("small", picture.now)
         big.complete("big")
         loading.join()
         assertEquals("big", picture.now)
+        assertNull("The same computer only gets sharper", picture.before)
     }
 
     @Test fun `a big picture that is there is shown right away`() =
-        assertEquals("big", Loading("big", { error("The small one isn't needed") }) { "big" }.now)
+        assertEquals("big", Still("big", null) { error("The small one isn't needed") }.now)
 
     @Test fun `it stays when the big picture never comes`() = runBlocking {
-        val picture = Loading(null, { "small" }) { null }
-        picture.load()
+        val picture = Still(null, null) { "small" }
+        picture.show(null) { null }
+        picture.show(after) { null }
         assertEquals("small", picture.now)
+        assertNull(picture.before)
+    }
+
+    /** Sixty pictures a second, as a screen gives them. */
+    private val screen = object : MonotonicFrameClock {
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R { delay(16); return onFrame(System.nanoTime()) }
+    }
+
+    @Test fun `at the start one that comes in a moment is the first to be seen`() = runBlocking {
+        val picture = Still(null, after, waits = true) { "dark" }
+        assertNull(picture.now)
+        val showing = launch { picture.show(after) { delay(50); "lit" } }
+        delay(20)
+        assertNull("Not the dark one first", picture.now)
+        showing.join()
+        assertTrue(picture.now == "lit" && picture.before == null)
+    }
+
+    @Test fun `at the start one that takes longer fades in over the dark one`() = runBlocking(screen) {
+        val picture = Still(null, after, waits = true) { "dark" }
+        val big = CompletableDeferred<String?>()
+        val showing = launch { picture.show(after) { big.await() } }
+        delay(600)
+        assertEquals("dark", picture.now)
+        big.complete("lit")
+        delay(200)
+        assertTrue(picture.now == "lit" && picture.before == "dark" && picture.far < 1)
+        showing.join()
+        assertNull(picture.before)
+    }
+
+    @Test fun `at the start there is a dark one when the big picture never comes`() = runBlocking {
+        val picture = Still(null, after, waits = true) { "dark" }
+        picture.show(after) { null }
+        assertEquals("dark", picture.now)
+    }
+
+    @Test fun `another wallpaper fades in over the old one`() = runBlocking(screen) {
+        val picture = Still("dark", null) { null }
+        val fading = launch { picture.show(after) { "lit" } }
+        delay(200)
+        assertTrue(picture.now == "lit" && picture.before == "dark" && picture.far > 0 && picture.far < 1)
+        fading.join()
+        assertTrue(picture.now == "lit" && picture.before == null && picture.far == 1f)
+    }
+
+    @Test fun `when one comes after the other the last one stays`() = runBlocking(screen) {
+        val picture = Still("dark", null) { null }
+        val first = launch { picture.show(before) { "first" } }
+        delay(100)
+        first.cancel(); first.join()
+        picture.show(after) { "second" }
+        assertTrue(picture.now == "second" && picture.before == null && picture.far == 1f)
+    }
+
+    @Test fun `it is the same wallpaper only when it is the same file`() {
+        assertTrue(before == before.copy() && before.hashCode() == before.copy().hashCode())
+        assertTrue(before != after && before != before.copy(system = HostSystem.LINUX))
+    }
+
+    @Test fun `only two pictures are lit at a time, also when nobody waits for them any more`() = runBlocking {
+        val (now, most) = AtomicInteger() to AtomicInteger()
+        val lamp = Lamp(2)
+        val all = List(12) { launch { lamp.light { most.accumulateAndGet(now.incrementAndGet(), ::maxOf); Thread.sleep(20); now.decrementAndGet() } } }
+        delay(30)
+        all.take(6).forEach { it.cancel() }
+        all.joinAll()
+        assertEquals(2, most.get())
+        assertEquals(0, now.get())
+    }
+
+    @Test fun `the turn loads two steps at a time`() = runBlocking {
+        var now = 0; var most = 0
+        val turn = TurnPlayer(this) { _, _, _ -> most = maxOf(most, ++now); delay(5); now--; picture() }
+        turn.face("a", look, still = false); turn.finished()
+        assertEquals(2, most)
+        coroutineContext.cancelChildren()
+    }
+
+    @Test fun `a wallpaper that breaks the engine leaves a dark screen`() {
+        assertEquals("lit", litOrDark("wallpaper") { if (it == null) "dark" else "lit" })
+        assertEquals("dark", litOrDark("wallpaper") { if (it == null) "dark" else throw InternalException("panicked") })
+        assertNull(litOrDark<String, String>("wallpaper") { throw InternalException("panicked") })
+        assertNull(unlessItBreaks<String> { throw InternalException("panicked") })
+        assertThrows(CancellationException::class.java) { litOrDark<String, String>("wallpaper") { throw CancellationException("gone") } }
+    }
+
+    @Test fun `another computer with the same look stays as it is`() = runBlocking {
+        val turn = TurnPlayer(this) { _, _, _ -> picture() }
+        turn.face("a", look, before, still = false); turn.finished()
+        assertTrue(turn.image("a", look) != null && turn.turned("a", look) == 1f)
+        assertTrue(turn.image("b", look) == null && turn.turned("b", look) == 0f)
+        coroutineContext.cancelChildren()
+    }
+
+    @Test fun `the first steps are loaded again for another wallpaper`() = runBlocking {
+        val loaded = mutableListOf<Lit?>()
+        val turn = TurnPlayer(this) { _, lit, _ -> loaded += lit; picture() }
+        turn.prepare("a", look, before); turn.finished()
+        turn.prepare("a", look, before); turn.finished()
+        assertEquals(List(3) { before }, loaded)
+        turn.prepare("a", look, after); turn.finished()
+        assertEquals(List(3) { before } + List(3) { after }, loaded)
+        coroutineContext.cancelChildren()
     }
 
     @Test fun `the turn begins before all of it is loaded`() = runBlocking {
         val first = picture()
-        val turn = TurnPlayer(this) { _, step -> if (step == 1) first else CompletableDeferred<ImageBitmap?>().await() }
-        turn.face(look, still = false)
+        val turn = TurnPlayer(this) { _, _, step -> if (step == 1) first else CompletableDeferred<ImageBitmap?>().await() }
+        turn.face("a", look, still = false)
         delay(100)
-        assertSame(first, turn.image(look))
+        assertSame(first, turn.image("a", look))
         coroutineContext.cancelChildren()
     }
 
     @Test fun `it gets to the end when a step is missing, and back`() = runBlocking {
         val all = List(16) { picture() }
-        val turn = TurnPlayer(this) { _, step -> if (step == 7) null else all[step] }
-        turn.face(look, still = false)
+        val turn = TurnPlayer(this) { _, _, step -> if (step == 7) null else all[step] }
+        turn.face("a", look, still = false)
         withTimeout(5000) { turn.finished() }
-        assertSame(all[15], turn.image(look))
-        assertEquals(1f, turn.turned(look))
+        assertSame(all[15], turn.image("a", look))
+        assertEquals(1f, turn.turned("a", look))
         turn.goBack()
         withTimeout(5000) { turn.finished() }
-        assertNull(turn.image(look))
+        assertNull(turn.image("a", look))
     }
 
     @Test fun `whatever is asked in between, the turn ends where it should`() = runBlocking {
@@ -73,45 +193,45 @@ class PicturesTest {
             val random = Random(seed)
             val missing = List(random.nextInt(5)) { random.nextInt(1, 15) }
             val all = looks.associateWith { List(16) { picture() } }
-            val turn = TurnPlayer(this) { look, step -> delay(random.nextLong(0, 12)); if (step in missing) null else all.getValue(look)[step] }
+            val turn = TurnPlayer(this) { look, _, step -> delay(random.nextLong(0, 12)); if (step in missing) null else all.getValue(look)[step] }
             repeat(25) {
                 val one = looks.random(random)
-                when (random.nextInt(3)) { 0 -> turn.prepare(one); 1 -> turn.face(one, still = random.nextInt(6) == 0); else -> turn.goBack() }
+                when (random.nextInt(3)) { 0 -> turn.prepare("a", one); 1 -> turn.face("a", one, still = random.nextInt(6) == 0); else -> turn.goBack() }
                 delay(random.nextLong(0, 150))
-                for (look in looks) turn.image(look)?.let { assertTrue("A picture of another computer", it in all.getValue(look)) }
+                for (look in looks) turn.image("a", look)?.let { assertTrue("A picture of another computer", it in all.getValue(look)) }
             }
             val last = looks.random(random)
-            turn.face(last, still = false)
+            turn.face("a", last, still = false)
             withTimeout(8000) { turn.finished() }
-            assertSame(all.getValue(last)[15], turn.image(last))
-            assertEquals(1f, turn.turned(last))
+            assertSame(all.getValue(last)[15], turn.image("a", last))
+            assertEquals(1f, turn.turned("a", last))
             turn.goBack()
             withTimeout(8000) { turn.finished() }
-            for (look in looks) { assertNull(turn.image(look)); assertEquals(0f, turn.turned(look)) }
+            for (look in looks) { assertNull(turn.image("a", look)); assertEquals(0f, turn.turned("a", look)) }
         }
         coroutineContext.cancelChildren()
     }
 
     @Test fun `the first steps are kept, and no others`() = runBlocking {
         val loaded = mutableListOf<Int>()
-        val turn = TurnPlayer(this) { _, step -> loaded += step; picture() }
-        turn.prepare(look); turn.finished()
+        val turn = TurnPlayer(this) { _, _, step -> loaded += step; picture() }
+        turn.prepare("a", look); turn.finished()
         assertEquals(listOf(1, 2, 3), loaded.sorted())
-        turn.face(look, still = false); turn.finished()
+        turn.face("a", look, still = false); turn.finished()
         assertEquals((1..15).toList(), loaded.sorted())
         turn.goBack(); turn.finished()
         loaded.clear()
-        turn.face(look, still = false); turn.finished()
+        turn.face("a", look, still = false); turn.finished()
         assertEquals((4..15).toList(), loaded.sorted())
         coroutineContext.cancelChildren()
     }
 
     @Test fun `it ends too when nothing of the turn can be loaded`() = runBlocking {
-        val turn = TurnPlayer(this) { _, _ -> null }
+        val turn = TurnPlayer(this) { _, _, _ -> null }
         for (still in listOf(true, false)) {
-            turn.face(look, still)
+            turn.face("a", look, still = still)
             withTimeout(3000) { turn.finished() }
-            assertNull(turn.image(look))
+            assertNull(turn.image("a", look))
             turn.goBack(); turn.finished()
         }
         coroutineContext.cancelChildren()

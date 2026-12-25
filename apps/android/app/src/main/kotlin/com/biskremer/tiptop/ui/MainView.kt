@@ -78,7 +78,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || asks) hidden else Modifier)) {
-            HomeView(viewer, model.settings, account, model.art, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
+            HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }

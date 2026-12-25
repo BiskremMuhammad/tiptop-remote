@@ -35,6 +35,7 @@ class OpeningTest {
         var atOnce = 0
         var mostAtOnce = 0
         var yes = CompletableDeferred<Unit>()
+        var letGo = 0
         override val hosts = listOf("a", "b", "gone").map { Opener.Host(it, it, it.toByteArray(), "laptop-slim") }
         override val hasPin = true
         override val isPinLocked = false
@@ -47,7 +48,7 @@ class OpeningTest {
             questions++; atOnce++
             mostAtOnce = maxOf(mostAtOnce, atOnce)
             try { yes.await() } finally { atOnce-- }
-            return pretend(Computer::class.java)
+            return pretend(Computer::class.java) { name, _ -> if (name == "leave") letGo++; null }
         }
     }
 
@@ -101,6 +102,7 @@ class OpeningTest {
         asking.yes.complete(Unit); settle()
         viewer.closeAll()
         assertNull(viewer.session)
+        assertEquals("While it holds on, no wallpaper is asked for", 1, asking.letGo)
         asking.yes = CompletableDeferred()
         viewer.open(a); settle()
         assertEquals(2, asking.questions)

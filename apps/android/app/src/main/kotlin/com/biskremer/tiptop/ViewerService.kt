@@ -9,6 +9,7 @@ import com.biskremer.tiptop.screen.RemoteSession
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.EngineException
+import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.ViewerPrompts
@@ -29,6 +30,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         val isRemote: Boolean = false,
         /** Paired without an account. Those on the account are removed in Settings. */
         val isOwnPair: Boolean = false,
+        /** What it runs, once it said so. Null for one that was never opened. */
+        val system: HostSystem? = null,
     ) {
         val isReachable get() = nearby != null || isRemote
     }
@@ -82,7 +85,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
             val now = online[host.id]
             // A computer on the account shows up once it may be opened, and stays while it is away.
             if (host.isFromAccount && near == null && now?.lastSeen != null && !now.isHosting) return@mapNotNull null
-            Device(host.id, host.name, near, true, look(host.id, near?.look ?: host.look), isRemote = now != null && now.isOnline && now.isHosting, isOwnPair = !host.isFromAccount)
+            Device(host.id, host.name, near, true, look(host.id, near?.look ?: host.look), isRemote = now != null && now.isOnline && now.isHosting, isOwnPair = !host.isFromAccount, system = host.system)
         }
         val known = hosts.map { it.id }.toSet()
         val new = nearby.values.filter { it.id !in known }.map { Device(it.id, it.name, it, false, look(it.id, it.look)) }

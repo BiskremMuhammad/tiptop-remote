@@ -25,7 +25,11 @@ import com.biskremer.tiptop.security.DeviceKey
 import com.biskremer.tiptop.security.SealedStorage
 import com.biskremer.tiptop.security.ViewerKey
 import com.biskremer.tiptop.engine.PlatformException
+import com.biskremer.tiptop.engine.ScreenPlace
 import com.biskremer.tiptop.engine.SignReason
+import com.biskremer.tiptop.engine.lightScreens
+import com.biskremer.tiptop.engine.screenPictureOf
+import com.biskremer.tiptop.ui.DeviceArt
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -81,6 +85,26 @@ class OnDeviceTest {
         folder.resolve("stuck/inside").mkdirs()
         assertThrows(PlatformException::class.java) { SealedStorage(folder).remove("stuck") }
         folder.deleteRecursively()
+    }
+
+    /** Android and the engine have to mean the same by a pixel. */
+    @Test fun aScreenIsLitInTheRightColours() {
+        fun of(colour: Int) = createBitmap(10, 10).apply { eraseColor(colour) }.run { ByteArray(byteCount).also { copyPixelsToBuffer(ByteBuffer.wrap(it)) } }
+        val orange = screenPictureOf(10u, 10u, of(Color.rgb(200, 100, 0)))
+        val screen = ScreenPlace(1f, 0f, listOf(0f, 0f, 0f, 1f, 1f, 0f, 1f, 1f))
+        val lit = createBitmap(10, 10).apply { copyPixelsFromBuffer(ByteBuffer.wrap(lightScreens(10u, 10u, of(Color.BLACK), listOf(screen), orange, listOf(null)))) }
+        assertEquals(Color.rgb(188, 94, 0), lit.getPixel(5, 5))
+    }
+
+    /** The older list and the new one. */
+    @Test fun bothListsOfScreensCanBeRead() {
+        val old = DeviceArt.readShapes("""{"laptop-slim": {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4}}""").getValue("laptop-slim")
+        assertTrue(old.places.isEmpty() && old.screen.left == 0.1f && old.screen.width in 0.499f..0.501f)
+        val rows = List(DeviceArt.FRAMES) { "[0.1, 0.2, 0.1, 0.6, 0.6, 0.2, 0.6, 0.5]" }
+        val new = DeviceArt.readShapes("""{"laptop-duo": [{"ratio": 1.6, "corner": 0.1, "bar": "1.60-0.10", "points": $rows}, {"ratio": 1.6, "corner": 0.1, "bar": null, "points": $rows}]}""").getValue("laptop-duo")
+        assertEquals(listOf("1.60-0.10", null), new.bars)
+        assertTrue(new.places.size == DeviceArt.FRAMES && new.places.all { it.size == 2 && it[0].points.size == 8 })
+        assertTrue(new.screen.left == 0.1f && new.screen.top == 0.2f && new.screen.right == 0.6f && new.screen.bottom == 0.6f)
     }
 
     @Test fun aPickedFileIsReadOnceAndToItsEnd() {

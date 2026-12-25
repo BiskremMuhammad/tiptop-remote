@@ -8,7 +8,7 @@ mod jpeg;
 pub(crate) mod keeper;
 #[cfg(any(test, all(windows, feature = "uniffi")))]
 pub(crate) mod layout;
-#[cfg(any(test, all(windows, feature = "uniffi")))]
+#[cfg(any(test, feature = "uniffi"))]
 pub(crate) mod lit;
 mod rounds;
 mod store;

@@ -76,7 +76,7 @@ impl Pixels {
 }
 
 /// For drawing it on the picture of a computer.
-#[cfg(any(test, all(windows, feature = "uniffi")))]
+#[cfg(any(test, feature = "uniffi"))]
 impl Pixels {
     /// Width by height.
     pub(super) fn ratio(&self) -> f64 {

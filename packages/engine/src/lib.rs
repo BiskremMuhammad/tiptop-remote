@@ -24,6 +24,8 @@ pub mod bindings;
 mod account;
 mod b64;
 mod channel;
+#[cfg(feature = "uniffi")]
+mod drawing;
 mod error;
 mod files;
 mod host;

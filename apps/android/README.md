@@ -23,6 +23,7 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 | Path | What |
 |---|---|
 | `ViewerService.kt` | Which computers there are, and opening one |
+| `RealWallpapers.kt` | What is on the screens of the computers in their pictures, and the switches for it. The engine fetches the wallpapers, keeps them and draws them |
 | `security/` | The two Keystore keys, the system's prompt, sealed storage, and the app's lock: its rules in `AppLock.kt`, carried out by `LockKeeper.kt` |
 | `screen/` | The open computer: decoder, touch, keyboard, clipboard, files |
 | `ui/` | What you see. No Material: the look is the Mac app's |
@@ -39,5 +40,7 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 - The engine writes received files straight into Downloads. Up to Android 10 that needs a permission, asked for at the first save.
 - The app itself is locked too, exactly when it closes the open computer. Coming back asks for the fingerprint, face, screen lock or our PIN. That never answers the question for opening a computer.
 - Some versions ask for the screen lock on a page of its own, and its yes can arrive before the app is visible. That one yes is kept for 3 seconds. Every other yes in the background does nothing. When its answer never comes, a button shows after 3 seconds, and a tap starts a new question.
+- Other computers are asked for their wallpaper only while the app is in front and unlocked: `LockKeeper.used`. While a computer is open nobody is asked, so every `Session` needs its `leave()`.
+- Until the pictures in `apps/mac/Resources/Devices` have black screens, nobody is asked at all and the switches don't show: `DeviceArt.hasScreens`.
 - The lock is a window of its own (`ui/LockWindow.kt`) over everything, and nothing of the app is made before it is there. What needs the owner waits for `untilUnlocked`.
 - `FLAG_SECURE` is on while a remote picture, a code or a PIN shows, and while the app is locked. Up to Android 12 it is always on, because only that keeps the app out of the list of recent apps.
