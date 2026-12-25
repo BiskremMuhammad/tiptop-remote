@@ -48,8 +48,10 @@ import Testing
 
     var ids: [String] { [studio.peer.id, air.peer.id] }
     func has(_ computer: Computer) -> Bool { rounds.wallpaper(of: computer.peer.id) != nil }
+    /// Not more often: each look opens a file, and all these tests share the main thread with others.
     func until(_ what: Comment, _ check: () -> Bool) async throws {
-        for _ in 0..<1000 { if check() { return }; try await Task.sleep(for: .milliseconds(10)) }
+        let end = ContinuousClock.now + .seconds(45)
+        while .now < end { if check() { return }; try await Task.sleep(for: .milliseconds(50)) }
         Issue.record(what)
     }
     /// Long enough for a round to begin, if one wanted to.

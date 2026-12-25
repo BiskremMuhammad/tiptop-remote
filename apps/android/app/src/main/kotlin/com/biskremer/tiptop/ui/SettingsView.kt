@@ -38,13 +38,13 @@ import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsView(model: AppModel, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
     Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 32.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
             Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-            model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signIn) { question -> asking = question } }
+            model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
             Panel("Security") {
                 PinRow(model, typesPin)
                 model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }

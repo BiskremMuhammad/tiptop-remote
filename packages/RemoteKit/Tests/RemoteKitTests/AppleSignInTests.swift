@@ -6,28 +6,46 @@ import Testing
 /// Needs `cargo build -p tiptop-server --example apple`.
 private let program = RustPeer.example("apple")
 
-@MainActor @Suite(.enabled(if: program != nil), .timeLimit(.minutes(2)))
+/// One after the other, because each one starts a server, and that makes an RSA key first.
+@MainActor @Suite(.serialized, .enabled(if: program != nil), .timeLimit(.minutes(2)))
 struct AppleSignInTests {
     /// Our server together with "Apple's page". Both end with the test.
     @MainActor final class Apple {
         let server: URL, page: URL
         private let process = Process(), input = Pipe()
 
-        init(isOn: Bool = true) throws {
+        init(isOn: Bool = true, takesNew: Bool = true) async throws {
             let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), output = Pipe()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             process.executableURL = program
-            process.arguments = [folder.appending(path: "server.db").path] + (isOn ? [] : ["off"])
+            process.arguments = [folder.appending(path: "server.db").path] + (isOn ? [] : ["off"]) + (takesNew ? [] : ["closed"])
             process.standardInput = input
             process.standardOutput = output
             try process.run()
-            var said = Data()
-            while !said.contains(10), case let more = output.fileHandleForReading.availableData, !more.isEmpty { said += more }
+            // On a thread of its own. The server makes a key first, and waiting for that here held up every test that needs the main thread.
+            let file = output.fileHandleForReading
+            let said = await withCheckedContinuation { said in
+                Thread.detachNewThread {
+                    var line = Data()
+                    while !line.contains(10), case let more = file.availableData, !more.isEmpty { line += more }
+                    said.resume(returning: line)
+                }
+            }
             let addresses = String(decoding: said.prefix { $0 != 10 }, as: UTF8.self).split(separator: " ").compactMap { URL(string: String($0)) }
             try #require(addresses.count == 2)
             (server, page) = (addresses[0], addresses[1])
         }
         deinit { process.terminate() }
+
+        /// Google's answer, with our key as Google's.
+        var google: AccountService.Provider {
+            .init(id: "google") { [page] nonce in
+                // Strictly: a + would arrive as a space.
+                let nonce = nonce.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+                let (token, _) = try await URLSession.shared.data(from: URL(string: "google?nonce=\(nonce)", relativeTo: page)!)
+                return .init(idToken: String(decoding: token, as: UTF8.self))
+            }
+        }
 
         /// The person signs in or says no, and the browser is led back.
         func signIn(_ address: URL, saysNo: Bool = false) async throws -> URL {
@@ -61,7 +79,7 @@ struct AppleSignInTests {
     }
 
     @Test func thePersonSignsInAndTheirNameIsSuggested() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         await mac.account.signIn(SignIn.appleInBrowser { address in
             let back = try await apple.signIn(address)
             #expect(back.scheme == AppleInBrowser.scheme)
@@ -80,7 +98,7 @@ struct AppleSignInTests {
 
     /// Back where they were, and nothing to read: they know what they did.
     @Test func closingTheWindowOrSayingNoIsNoError() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         await mac.account.signIn(SignIn.appleInBrowser { _ in throw IdentityError.cancelled })
         #expect(mac.account.phase == .signedOut && mac.account.problem == nil)
         await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0, saysNo: true) })
@@ -91,7 +109,7 @@ struct AppleSignInTests {
 
     /// "Not now" in the app while the page is still open somewhere.
     @Test func thePersonCanComeBackWithoutAnAnswer() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         var isOpen = false
         let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in
             isOpen = true
@@ -112,7 +130,7 @@ struct AppleSignInTests {
 
     /// Before the page opens, while the app still fetches the nonce.
     @Test func comingBackEarlyOpensNoPage() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in Issue.record("opened"); return address }) }
         while mac.account.phase != .working { await Task.yield() }
         mac.account.stopAsking()
@@ -128,7 +146,7 @@ struct AppleSignInTests {
             var publicKey: Data { key.publicKey }
             func sign(_ message: Data, reason: String) async throws -> Data { await signs(); return try await key.sign(message, reason: reason) }
         }
-        let apple = try Apple(), viewerKey = SoftwareKey()
+        let apple = try await Apple(), viewerKey = SoftwareKey()
         var account: AccountService!, isLeaving = true
         let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)")
         account = try #require(try AccountService(server: apple.server, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: Watched { if isLeaving { account.stopAsking() } }, name: "Studio", platform: .mac, look: nil))
@@ -141,7 +159,7 @@ struct AppleSignInTests {
 
     /// The app may be left and locked before the page opens, and again while it is open, to fetch a code. "Not now" still counts then.
     @Test func aLockedAppSignsInOnlyOnceItIsOpen() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         var isLocked = false, waits = 0, pages = 0
         mac.account.untilUnlocked = {
             waits += 1
@@ -171,7 +189,7 @@ struct AppleSignInTests {
 
     /// Leaving to fetch a code and coming back. The server doesn't know this device yet, and must not be asked about it.
     @Test func comingBackDuringASignInDoesNotEndIt() async throws {
-        let apple = try Apple(), mac = try machine(apple)
+        let apple = try await Apple(), mac = try machine(apple)
         var isLocked = true, isWaiting = false
         mac.account.untilUnlocked = {
             isWaiting = true
@@ -190,7 +208,7 @@ struct AppleSignInTests {
     }
 
     @Test func anAnswerToAnotherSignInIsRefused() async throws {
-        let apple = try Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
+        let apple = try await Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
         // Somebody else's finished sign-in, slipped to this person: with its own random value, and with ours.
         for keepsOurs in [false, true] {
             await mac.account.signIn(SignIn.appleInBrowser { address in
@@ -207,9 +225,20 @@ struct AppleSignInTests {
     }
 
     @Test func aServerThatDoesntKnowItSaysSoBeforeApplesPageOpens() async throws {
-        let apple = try Apple(isOn: false), mac = try machine(apple)
+        let apple = try await Apple(isOn: false), mac = try machine(apple)
         await mac.account.signIn(SignIn.appleInBrowser { address in Issue.record("opened"); return address })
         #expect(mac.account.phase == .signedOut && mac.account.problem == AccountError.noAppleHere.localizedDescription)
+    }
+
+    /// Not "try again": that never helps here.
+    @Test(arguments: [false, true]) func whoeverHasNoAccountOnAServerWithoutNewOnesHearsThat(takesNew: Bool) async throws {
+        let apple = try await Apple(takesNew: takesNew)
+        for provider in [apple.google, SignIn.appleInBrowser { try await apple.signIn($0) }] {
+            let mac = try machine(apple)
+            await mac.account.signIn(provider)
+            #expect(mac.account.phase == (takesNew ? .active : .signedOut), "\(provider.id)")
+            #expect(mac.account.problem == (takesNew ? nil : "No account here with this sign-in. Try the one you used before."), "\(provider.id)")
+        }
     }
 }
 

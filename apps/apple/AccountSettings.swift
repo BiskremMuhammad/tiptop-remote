@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 struct AccountPage: View {
     let account: AccountService
     let viewer: ViewerService
+    /// The card in front says what went wrong.
+    let signingIn: Bool
     let signIn: () -> Void
     @State private var asking: Question?
     private enum Question: Identifiable, Equatable {
@@ -37,7 +39,7 @@ struct AccountPage: View {
                     VStack(spacing: 6) {
                         Avatar(photo: nil, name: nil, size: 72).padding(.bottom, 8)
                         Text("Not signed in").font(.system(size: 20, weight: .semibold))
-                        Text(account.problem ?? "Sign in on each of your devices.\nThey find each other by themselves.").foregroundStyle(Theme.soft).multilineTextAlignment(.center).padding(.bottom, 12)
+                        Text((signingIn ? nil : account.problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.").foregroundStyle(Theme.soft).multilineTextAlignment(.center).padding(.bottom, 12)
                         Button("Sign in", action: signIn).buttonStyle(MainButton())
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 30)

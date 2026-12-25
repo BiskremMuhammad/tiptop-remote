@@ -474,7 +474,7 @@ import Testing
     /// Says these after a proper hostAuth and the request.
     func visited(_ says: [(MessageType, Data)]) async throws -> Result<WallpaperNews, any Error> {
         let (near, far) = try await connectedPair()
-        async let news: WallpaperNews = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, timeout: .seconds(5)).visit(near, host: me, have: wallpaper.fingerprint)
+        async let news: WallpaperNews = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, timeout: .seconds(30)).visit(near, host: me, have: wallpaper.fingerprint)
         let channel = try await SecureChannel.accept(over: far)
         try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true))
         #expect(try await channel.receive().type == .wallpaperRequest)

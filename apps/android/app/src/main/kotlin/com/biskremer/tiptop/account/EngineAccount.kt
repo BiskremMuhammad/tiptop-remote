@@ -55,7 +55,8 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override val lastChecked get() = state.lastChecked
     override val isOnlyDevice get() = state.devices.size == 1
     override val problem get() = state.problem?.let(::explain)
-    override fun problemSeen() = service.problemSeen()
+    /** Read right away, or the page shows the message for a moment when the card closes. */
+    override fun problemSeen() { service.problemSeen(); read() }
 
     /** The same words as on the Mac. */
     private fun explain(problem: AccountProblem) = when (problem) {
@@ -70,6 +71,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
         AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
+        AccountProblem.NoAccountHere -> "No account here with this sign-in. Try the one you used before."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
         is AccountProblem.Device -> problem.why
     }

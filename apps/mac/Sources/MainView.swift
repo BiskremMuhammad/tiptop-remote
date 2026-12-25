@@ -13,7 +13,7 @@ struct MainView: View {
             HomeView(viewer: model.viewer, host: model.host, account: model.account, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings)
             if page == .settings {
-                SettingsView(model: model, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
+                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             PairingCards(viewer: model.viewer, host: model.host)
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }

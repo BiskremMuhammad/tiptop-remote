@@ -52,7 +52,7 @@ sealed partial class SettingsView : UserControl
         var (host, mine) = (model.Host, model.Account);
         switch (tab)
         {
-            case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
+            case Tab.Account: content.Show((tab, mine!.State, mine.Trouble, window.IsSigningIn), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
                 content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);

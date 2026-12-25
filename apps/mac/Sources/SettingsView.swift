@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: AppModel
+    let signingIn: Bool
     let signIn: () -> Void
     let done: () -> Void
     fileprivate var pictures: RealWallpapers { model.viewer.pictures }
@@ -21,7 +22,7 @@ struct SettingsView: View {
                 Choice((model.account == nil ? [] : [(Page.account, "Account")]) + [(.thisMac, "This Mac"), (.security, "Security"), (.experience, "Experience")], Binding { shown } set: { page = $0 })
                 Group {
                     switch shown {
-                    case .account: if let account = model.account { AccountPage(account: account, viewer: model.viewer, signIn: signIn) }
+                    case .account: if let account = model.account { AccountPage(account: account, viewer: model.viewer, signingIn: signingIn, signIn: signIn) }
                     case .thisMac: ThisMacPage(host: model.host, hasAccount: model.account?.phase == .active)
                     case .security: security
                     case .experience: experience

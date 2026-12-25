@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: AppModel
+    let signingIn: Bool
     let signIn: () -> Void
     let done: () -> Void
     fileprivate var pictures: RealWallpapers { model.viewer.pictures }
@@ -14,7 +15,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(spacing: 24) {
                 Text("Settings").font(.system(size: 30, weight: .semibold))
-                if let account = model.account { AccountPage(account: account, viewer: model.viewer, signIn: signIn) }
+                if let account = model.account { AccountPage(account: account, viewer: model.viewer, signingIn: signingIn, signIn: signIn) }
                 Panel("Security") {
                     PINRow(pin: model.pin)
                     if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
