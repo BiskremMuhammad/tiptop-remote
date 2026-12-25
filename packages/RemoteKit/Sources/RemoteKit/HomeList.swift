@@ -40,8 +40,9 @@ public struct HomeList: Equatable, Sendable {
         (inset, gap, name, state) = isMac ? (12, 16, 15, 13) : (8, 12, 17, 15)
         let free = room - CGFloat(count) * row - extra
         scrolls = free < 0
-        fade = max(28, safe + 14)
-        below = free < 0 ? max(48, fade) : least
+        // High enough that a row which ends exactly at the edge still shows that there is more.
+        fade = max(48, safe + 14)
+        below = free < 0 ? fade : least
         first = top + max(0, free) * 0.44
     }
 

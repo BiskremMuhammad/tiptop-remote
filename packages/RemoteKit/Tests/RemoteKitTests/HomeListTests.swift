@@ -24,7 +24,10 @@ struct HomeListTests {
         #expect(list.q == 0 && list.row == 96 && list.slot == 104 && list.device == CGSize(width: 92, height: 66))
         #expect(list.scrolls && list.first == 111)
         #expect(small(8).scrolls && small(8).first == 72)
-        #expect(list.fade == 48 && list.below == 48 && small(8).fade == 28 && small(8).below == 48, "The last row stands clear of the fade")
+        #expect(list.fade == 48 && list.below == 48 && small(8).fade == 48 && small(8).below == 48, "The last row stands clear of the fade")
+        // The smallest window: seven rows end almost at its edge, and only the fade says that there is an eighth.
+        let window = HomeList(.mac, in: CGSize(width: 820, height: 632), top: 48, safe: 0, count: 8)
+        #expect(window.scrolls && window.fade == 48 && window.below == 48 && abs(window.first + 7 * window.row - 632) < 5)
         #expect(phone(3).below == 34 && small(3).below == 16)
     }
 

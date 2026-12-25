@@ -158,8 +158,11 @@ extension ViewerService.Device {
 /// There is none at rest. It comes with the first 24 points of scrolling.
 private struct TopFade: View {
     let scroll: ListScroll
+    /// Slow at its beginning, or a dark device would show a straight edge there.
+    private static let curve: [(place: CGFloat, strength: Double)] = [(0, 0), (0.3, 0.12), (0.65, 0.55), (1, 1)]
     var body: some View {
-        LinearGradient(colors: [.black.opacity(1 - min(1, max(0, -scroll.y / 24))), .black], startPoint: .top, endPoint: .bottom)
+        let gone = min(1, max(0, -scroll.y / 24))
+        LinearGradient(stops: Self.curve.map { .init(color: .black.opacity(1 - gone * (1 - $0.strength)), location: $0.place) }, startPoint: .top, endPoint: .bottom)
     }
 }
 
