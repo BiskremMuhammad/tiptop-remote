@@ -27,6 +27,9 @@ See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full w
 # The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
 See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
 See 'shadow-low' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 shot:shadow-low-look press:Done wait:900 shot:shadow-low press:Open wait:1300 shot:shadow-low-turned open press:Leave wait:1500'
+See 'turned-stack' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Stack wait:900 press:Done wait:900 press:Open wait:1300 shot:turned-stack open press:Leave wait:1500'
+See 'turned-pin' @('--look', 'light', '--pin') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 press:Open wait:3000 shot:turned-pin'
+See 'into-tent' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 press:Done wait:900 press:Open dive:into-tent open press:Leave wait:1500 shot:out-of-tent'
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'

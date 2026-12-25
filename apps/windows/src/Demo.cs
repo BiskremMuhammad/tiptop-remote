@@ -121,6 +121,7 @@ static partial class Demo
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
+                    case "dive": await Dive(window, model, value); break;
                     default: throw new ArgumentException(step);
                 }
             }
@@ -391,7 +392,27 @@ static partial class Demo
         window.ComeForward();
         await Task.Delay(700);
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
-        var pixels = Copy(place.X, place.Y, size.Width, size.Height);
+        await Save(name, size, Copy(place.X, place.Y, size.Width, size.Height));
+    }
+
+    /// Going into the screen, picture after picture.
+    static async Task Dive(MainWindow window, AppModel model, string name)
+    {
+        window.ComeForward();
+        for (var i = 0; model.Viewer.Session == null; i++)
+        {
+            if (i > 1000) throw new TimeoutException($"Never open. {model.Viewer.Problem}");
+            await Task.Delay(10);
+        }
+        var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
+        var shots = new List<byte[]>();
+        // Away from the window's thread, which draws the movement.
+        for (var i = 0; i < 12; i++) { shots.Add(await Task.Run(() => Copy(place.X, place.Y, size.Width, size.Height))); await Task.Delay(70); }
+        for (var i = 0; i < shots.Count; i++) await Save($"{name}-{i:00}", size, shots[i]);
+    }
+
+    static async Task Save(string name, Windows.Graphics.SizeInt32 size, byte[] pixels)
+    {
         using var file = File.Create(Path.Combine(Folder, name + ".png"));
         var png = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file.AsRandomAccessStream());
         png.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)size.Width, (uint)size.Height, 96, 96, pixels);

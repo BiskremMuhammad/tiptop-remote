@@ -149,7 +149,10 @@ static class DeviceArt
     public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : middle;
 
     /// Where the middle of the shadow is under this picture of the turn, as a fraction of the picture's height.
-    public static double Shadow(DeviceLook look, int frame) => Floor.Shadow(floors.TryGetValue(look.Hint, out var edges) ? edges[frame] : null);
+    public static double Shadow(DeviceLook look, int frame) => Floor.Shadow(Edge(look, frame));
+    /// How much lower this picture of the turn is drawn, its shadow too.
+    public static double Shift(DeviceLook look, int frame) => Floor.Shift(Edge(look, frame), frame / (Frames - 1.0));
+    static double? Edge(DeviceLook look, int frame) => floors.TryGetValue(look.Hint, out var edges) ? edges[frame] : null;
 
     static Dictionary<string, double[]> ReadFloors()
     {

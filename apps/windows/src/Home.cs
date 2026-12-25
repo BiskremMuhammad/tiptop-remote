@@ -200,7 +200,10 @@ sealed partial class Home : Grid
             (prop.IsHitTestVisible, prop.IsTabStop) = (next, next);
         }
 
-        var screen = DeviceArt.Screen(Device?.Look ?? DeviceLook.Fallback);
+        // Where it is once the computer faces you.
+        var look = Device?.Look ?? DeviceLook.Fallback;
+        var screen = DeviceArt.Screen(look);
+        screen.Y += DeviceArt.Shift(look, DeviceArt.Frames - 1);
         var target = new Point(center.X + (screen.X + screen.Width / 2 - 0.5) * box.Width, center.Y + (screen.Y + screen.Height / 2 - 0.5) * box.Height);
         var zoom = inside ? Math.Max(width / (screen.Width * box.Width), height / (screen.Height * box.Height)) : 1;
         (camera.CenterX, camera.CenterY) = (target.X, target.Y);
@@ -314,6 +317,8 @@ sealed partial class Prop : Button
     int frame, play;
     /// The middle of the shadow, as a fraction of the picture's height.
     double floor = Floor.Shadow(null);
+    /// How much lower everything is drawn, in the same measure.
+    double shift;
     (double, double, double, double)? moved;
 
     public Prop(Action pressed)
@@ -339,15 +344,20 @@ sealed partial class Prop : Button
         Canvas.SetTop(this, center.Y - box.Height / 2);
     }
 
-    /// The shadow belongs to the picture that shows, so it moves along with the turn.
+    /// Both belong to the picture that shows, so they move along with the turn.
     void Stand(DeviceLook on, int step)
     {
-        floor = DeviceArt.Shadow(on, step);
+        (floor, shift) = (DeviceArt.Shadow(on, step), DeviceArt.Shift(on, step));
         // Before it has a place on the stage there is no height yet.
         if (!double.IsNaN(Height)) Ground();
     }
 
-    void Ground() => Canvas.SetTop(shadow, Height * floor - shadow.Height / 2);
+    void Ground()
+    {
+        Canvas.SetTop(image, Height * shift);
+        Canvas.SetTop(next, Height * shift);
+        Canvas.SetTop(shadow, Height * (floor + shift) - shadow.Height / 2);
+    }
 
     void Turn(int step)
     {

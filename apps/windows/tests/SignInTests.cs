@@ -151,6 +151,21 @@ await Test("Shadow: under every shape, in every picture of its turn", () =>
     Same(0.895, Floor.Shadow(null));
     return Task.CompletedTask;
 });
+await Test("Turn: whatever faces you stands on the same line, and nothing jumps on the way", () =>
+{
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(Here(), "../../mac/Resources/Devices/floor.json")), 16);
+    foreach (var (shape, edges) in floors)
+    {
+        double[] stands = [.. edges.Select((edge, frame) => edge + Floor.Shift(edge, frame / 15.0))];
+        Same($"{shape} rests where it did", stands[0] == edges[0] ? $"{shape} rests where it did" : $"{shape} moved");
+        Same($"{shape} 0.880", FormattableString.Invariant($"{shape} {stands[15]:0.000}"));
+        Same($"{shape} True", $"{shape} {stands.Zip(stands.Skip(1), (one, next) => Math.Abs(next - one)).Max() < 0.02}");
+    }
+    // Half way it has gone half of the way that is left.
+    Same("0.040 -0.044", FormattableString.Invariant($"{Floor.Shift(0.8, 0.5):0.000} {Floor.Shift(0.968, 0.5):0.000}"));
+    Same(0.0, Floor.Shift(null, 1));
+    return Task.CompletedTask;
+});
 await Test("Shadow: what can't be read is left out, and nothing else", () =>
 {
     var good = string.Join(',', Enumerable.Repeat("0.9", 16));

@@ -29,4 +29,9 @@ static class Floor
 
     /// The middle of the shadow: a little under the lower edge of the device. Without one, where most of them stand.
     public static double Shadow(double? edge) => edge is { } at ? at + 0.02 : 0.895;
+
+    /// How much lower the picture and its shadow are drawn, as a fraction of the picture's height. At rest not at all. The further
+    /// the device has `turned`, from 0 to 1, the nearer its lower edge comes to 0.88, so that what is below it has the same room
+    /// under every shape.
+    public static double Shift(double? edge, double turned) => edge is { } at ? (0.88 - at) * turned : 0;
 }
