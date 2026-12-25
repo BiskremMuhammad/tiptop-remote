@@ -94,6 +94,7 @@ struct AccountServerTests {
         try #require(new.account.phase == .waiting(code: nil), "\(new.account.problem ?? "")")
         try await until("the request arrives") { old.account.request != nil }
         #expect(old.account.request?.name == nil && old.account.request?.code == nil, "Nothing is shown before the person chose to look")
+        #expect(old.account.problem == nil)
         await old.account.look(at: old.account.request!.id)
         try await until("the old device shows a code") { old.account.request?.code != nil }
         try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
@@ -239,6 +240,7 @@ struct AccountServerTests {
     @Test func signingOutNeverLeavesAnEmptyList() async throws {
         let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
         try await add(laptop, by: mac)
+        try await until("the laptop connects") { laptop.account.isConnected }
         laptop.account.pause()
         await mac.account.signOut()
         #expect(mac.account.phase == .signedOut && laptop.account.devices.count == 2)
@@ -251,6 +253,18 @@ struct AccountServerTests {
         #expect(mac.account.phase == .active, "It was deleted")
     }
 
+    @Test func removingADeviceThatHasJustLeftIsDoneAlready() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        try await until("the Mac has the new list") { mac.account.devices.count == 2 }
+        mac.account.pause()
+        await laptop.account.signOut()
+        let asked = mac.viewerKey.used.value, old = try #require(mac.account.devices.first { !$0.isThis })
+        await mac.account.remove(old)
+        #expect(mac.account.phase == .active && mac.account.problem == nil && mac.account.devices.map(\.name) == ["Studio"])
+        #expect(mac.viewerKey.used.value == asked, "Nothing left to sign")
+    }
+
     @Test func ofTwoThatSignOutAtOnceOneStays() async throws {
         let (mac, _) = try await first("Studio")
         // The Mac leaves between the laptop's look at the list and its signature, so the server refuses that one.
@@ -259,13 +273,15 @@ struct AccountServerTests {
         key.meanwhile = { if isLeaving.value == 1 { isLeaving.increment(); await mac.account.signOut() } }
         let laptop = try Machine("Laptop", deviceKey: key)
         try await add(laptop, by: mac)
+        // Connecting signs with the same key.
+        try await until("the laptop connects") { laptop.account.isConnected }
         let used = key.used.value
         isLeaving.increment()
         await laptop.account.signOut()
         #expect(mac.account.phase == .signedOut && staysAlone(laptop))
         #expect(key.used.value == used + 1, "It signs no second one")
 
-        // And without any order.
+        // And without any order. The message has nothing to say on the question about the new device, which `add` checks.
         try await add(mac, by: laptop)
         async let one: Void = mac.account.signOut()
         async let other: Void = laptop.account.signOut()

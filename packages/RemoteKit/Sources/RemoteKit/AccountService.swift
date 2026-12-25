@@ -440,6 +440,8 @@ public final class AccountService {
             }
         } else if let join = joins.first(where: { $0.answer == nil && $0.declined != true && !dismissed.contains($0.id) }) {
             request = Request(id: join.id, platform: join.platform ?? "", commit: join.commit)
+            // On the question about the new device it would read like a warning.
+            if problem == Self.text(AccountError.onlyDevice) { problem = nil }
         }
     }
 
@@ -514,6 +516,8 @@ public final class AccountService {
             guard var log, era == self.era else { throw AccountError.notOnAccount }
             // It got there after all, and another change came on top.
             if let sent, log.entries.contains(sent) { return log }
+            // It has just left by itself, and that is all its owner wanted.
+            if action == .remove, !log.devices.contains(where: { $0.id == deviceID }) { return log }
             // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try, because the others may leave
             // at the same time.
             if action == .remove, log.devices.count == 1 { throw AccountError.onlyDevice }

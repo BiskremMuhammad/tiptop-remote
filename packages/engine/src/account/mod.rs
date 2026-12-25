@@ -789,7 +789,12 @@ impl Inner {
                 let is_open = |join: &&Join| {
                     join.answer.is_none() && !join.declined && !state.dismissed.contains(&join.id)
                 };
-                state.request = joins.iter().find(is_open).map(|join| Request {
+                let new = joins.iter().find(is_open);
+                // On the question about the new device it would read like a warning.
+                if new.is_some() && state.problem == Some(AccountProblem::OnlyDevice) {
+                    state.problem = None;
+                }
+                state.request = new.map(|join| Request {
                     id: join.id,
                     platform: join.platform.chars().take(24).collect(),
                     commit: join.commit,
@@ -939,6 +944,10 @@ impl Inner {
             let mut log = self.log(era)?;
             // It was saved after all, and then someone else was quicker with the next one.
             if log.entries().iter().any(|entry| sent.contains(entry)) {
+                return Ok(log);
+            }
+            // It has just left by itself, and that is all its owner wanted.
+            if matches!(change, Change::Remove { device } if log.device(device).is_none()) {
                 return Ok(log);
             }
             // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try,

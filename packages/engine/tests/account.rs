@@ -350,6 +350,7 @@ async fn compare(new: &Machine, old: &Machine) {
         request.name.is_none() && request.code.is_none(),
         "nothing is shown before the person chose to look"
     );
+    assert_eq!(old.state().problem, None);
     old.account.look(request.id).await;
     until("the old device shows a code", || {
         old.state().request.is_some_and(|new| new.code.is_some())
@@ -977,6 +978,7 @@ async fn signing_out_never_leaves_an_empty_list() {
     let (mac, _) = first(&server, "Studio").await;
     let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
     add(&laptop, &mac).await;
+    until("the laptop connects", || laptop.state().is_connected).await;
     laptop.account.pause();
     mac.account.sign_out().await;
     assert!(mac.is_out());
@@ -998,6 +1000,27 @@ fn stays_alone(machine: &Machine, name: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn removing_a_device_that_has_just_left_is_done_already() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    mac.account.pause();
+    laptop.account.sign_out().await;
+    assert!(laptop.is_out());
+    let (id, asked) = (
+        Id::of(&public(&laptop.device_key)).to_string(),
+        mac.viewer_key.used(),
+    );
+    assert_eq!(mac.names(), ["Studio", "Laptop"]);
+    mac.account.remove(id).await;
+    let state = mac.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_eq!(mac.names(), ["Studio"]);
+    assert_eq!(mac.viewer_key.used(), asked, "nothing left to sign");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn of_two_that_sign_out_at_once_one_stays() {
     let server = Server::start().await;
     let (mac, _) = first(&server, "Studio").await;
@@ -1006,6 +1029,8 @@ async fn of_two_that_sign_out_at_once_one_stays() {
         Machine::new(&server, "Laptop", DevicePlatform::Windows),
     );
     add(&laptop, &mac).await;
+    // Connecting signs with the same key.
+    until("the laptop connects", || laptop.state().is_connected).await;
     // The Mac leaves between the laptop's look at the list and its signature, so the server refuses that one.
     let (other, used) = (mac.clone(), laptop.device_key.used());
     *laptop.device_key.meanwhile.lock().unwrap() =
@@ -1015,7 +1040,7 @@ async fn of_two_that_sign_out_at_once_one_stays() {
     stays_alone(&laptop, "Laptop");
     assert_eq!(laptop.device_key.used(), used + 1, "it signs no second one");
 
-    // And without any order.
+    // And without any order. The message has nothing to say on the question about the new device, which `add` checks.
     add(&mac, &laptop).await;
     tokio::join!(mac.account.sign_out(), laptop.account.sign_out());
     assert_ne!(mac.is_out(), laptop.is_out());
