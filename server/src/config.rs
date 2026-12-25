@@ -28,6 +28,8 @@ pub struct Config {
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
     pub heartbeat: Duration,
+    /// How long a request may take.
+    pub answer_within: Duration,
     /// How long a viewer waits for the computer it called.
     pub call_wait: Duration,
     /// The fastest all relays of one account go together, each way, in bytes per second.
@@ -93,6 +95,8 @@ pub struct PushService {
     pub key: EncodingKey,
     pub host: String,
     pub port: u16,
+    /// How long to wait for a connection, and then for each answer. No setting changes this either.
+    pub patience: Duration,
     /// Only for tests, which have an Apple of their own: the one certificate to trust, in place of the usual ones. No setting changes
     /// this or the address.
     pub only_trust: Option<Vec<u8>>,
@@ -114,6 +118,7 @@ impl PushService {
             key,
             host: host.into(),
             port: 443,
+            patience: Duration::from_secs(10),
             only_trust: None,
         }
     }
@@ -134,6 +139,7 @@ impl Config {
             push: PushServices::default(),
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
+            answer_within: Duration::from_secs(20),
             call_wait: Duration::from_secs(20),
             relay_speed: 2_500_000,
             relay_per_account: 25 * GB,

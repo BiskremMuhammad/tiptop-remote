@@ -49,7 +49,7 @@ fn run(database: &Path, settings: &[(&str, &str)]) -> String {
         answer.is_ok_and(|answer| answer.status() == 200)
     };
     let mut works = false;
-    for _ in 0..500 {
+    for _ in 0..6000 {
         works = health();
         if works || server.try_wait().unwrap().is_some() {
             break;

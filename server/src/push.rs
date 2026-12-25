@@ -46,8 +46,6 @@ const MESSAGE: &str = r#"{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"soun
 const ONE_AT_A_TIME: &str = "request";
 /// Requests whose devices still have to be rung. More are dropped: they are in the app all the same.
 const QUEUE: usize = 64;
-/// For connecting, and then for each answer.
-const PATIENCE: Duration = Duration::from_secs(10);
 /// A connection that rested longer may be dead without anybody noticing. Apple doesn't want to be asked before an hour, so the next
 /// one is new.
 const REST: Duration = Duration::from_secs(5 * 60);
@@ -208,8 +206,8 @@ impl Apple {
             let mut under_way = JoinSet::new();
             for reach in std::mem::take(&mut left) {
                 let request = request(&self.service, &signature, &reach.address, expires);
-                let connection = connection.clone();
-                under_way.spawn(async move { (reach, ask(connection, request).await) });
+                let (connection, patience) = (connection.clone(), self.service.patience);
+                under_way.spawn(async move { (reach, ask(connection, request, patience).await) });
             }
             while let Some(Ok((reach, outcome))) = under_way.join_next().await {
                 let problem = match outcome {
@@ -279,7 +277,7 @@ impl Apple {
             return Ok(connection.clone());
         }
         self.connection = None;
-        let connection = timeout(PATIENCE, self.connect())
+        let connection = timeout(self.service.patience, self.connect())
             .await
             .unwrap_or(Err("can't connect in time"))?;
         self.connection = Some((Instant::now(), connection.clone()));
@@ -331,7 +329,11 @@ fn request(
         .ok()
 }
 
-async fn ask(mut connection: SendRequest<Body>, request: Option<Request<Body>>) -> Outcome {
+async fn ask(
+    mut connection: SendRequest<Body>,
+    request: Option<Request<Body>>,
+    patience: Duration,
+) -> Outcome {
     let Some(request) = request else {
         return Outcome::Refused(StatusCode::BAD_REQUEST, Answer::default());
     };
@@ -349,7 +351,7 @@ async fn ask(mut connection: SendRequest<Body>, request: Option<Request<Body>>) 
             .and_then(|body| serde_json::from_slice(&body).ok());
         Outcome::Refused(status, answer.unwrap_or_default())
     };
-    timeout(PATIENCE, asked).await.unwrap_or(Outcome::Silent)
+    timeout(patience, asked).await.unwrap_or(Outcome::Silent)
 }
 
 impl Answer {

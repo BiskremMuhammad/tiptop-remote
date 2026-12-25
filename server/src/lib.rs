@@ -274,7 +274,7 @@ async fn front_door(
     app.limits.check(Rule::Request, who)?;
     request.extensions_mut().insert(who);
     // WebSockets are answered at once and carry on outside of this.
-    let answer = timeout(Duration::from_secs(20), next.run(request)).await;
+    let answer = timeout(app.config.answer_within, next.run(request)).await;
     let mut answer = answer.map_err(|_| Fail(StatusCode::REQUEST_TIMEOUT, "timeout"))?;
     answer
         .headers_mut()
