@@ -219,6 +219,9 @@ static partial class Demo
 
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
 
+    /// Real keys go to whatever window is in front, so they are only pressed while that is the demo's.
+    static void InFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
+
     /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
     static async Task Keys(MainWindow window)
     {
@@ -227,7 +230,8 @@ static partial class Demo
         EngineTools.DemoHeard();
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
         var (x, y) = ((place.X + size.Width / 2.0) / Native.GetSystemMetrics(0), (place.Y + size.Height / 2.0) / Native.GetSystemMetrics(1));
-        await Task.Run(() => EngineTools.DemoPress(x, y));
+        // It looks before each of them.
+        InFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
         await Task.Delay(800);
         var heard = string.Join(", ", EngineTools.DemoHeard());
         Log("heard: " + heard);
@@ -318,8 +322,9 @@ static partial class Demo
 
     [LibraryImport("user32.dll")] private static partial void keybd_event(byte key, byte code, uint flags, nuint extra);
 
-    static async Task Key(Windows.System.VirtualKey key)
+    static async Task Key(MainWindow window, Windows.System.VirtualKey key)
     {
+        InFront(Native.GetForegroundWindow() == window.Handle);
         keybd_event((byte)key, 0, 0, 0);
         keybd_event((byte)key, 0, 2, 0);
         await Task.Delay(300);
@@ -344,9 +349,9 @@ static partial class Demo
         Must(end < root.ActualHeight, "both buttons are in the window");
         Must(scroll.Margin.Bottom >= 20 && Math.Abs(Ui.LastLine((Panel)scroll.Content, scroll.ViewportHeight + 1) - scroll.ViewportHeight) < 1.5, "the arrow has a place of its own, below a whole line");
         await Picture(window, name);
-        await Key(Windows.System.VirtualKey.Tab);
+        await Key(window, Windows.System.VirtualKey.Tab);
         Must(ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot), scroll), "the first Tab goes to the words");
-        for (var i = 0; i < 6; i++) await Key(Windows.System.VirtualKey.PageDown);
+        for (var i = 0; i < 6; i++) await Key(window, Windows.System.VirtualKey.PageDown);
         await Until(() => scroll.VerticalOffset >= scroll.ScrollableHeight - 1);
         await Picture(window, name + "-end");
 
