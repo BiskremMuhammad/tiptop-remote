@@ -282,7 +282,7 @@ struct HomeView: View {
     }
 
     private var emptyHelp: String {
-        if viewer.isBlocked { return "Tiptop may not look for computers on this network. Turn on Local Network for it." }
+        if viewer.isBlocked { return "Tiptop Remote may not look for computers on this network. Turn on Local Network for it." }
         return switch account?.phase {
         case nil: "On the computer you want to open, turn on “Let my devices open this Mac” in Settings, then add a device there."
         case .active: "On the computer you want to open, sign in and turn on “Let my devices open this Mac” in Settings."
