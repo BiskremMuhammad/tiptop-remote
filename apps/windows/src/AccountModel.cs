@@ -15,8 +15,13 @@ sealed class AccountModel : Observable, AccountEvents
     public bool IsOnlyDevice => State.Devices.Length <= 1;
     /// This copy was built to sign in with Google: `-p:TiptopGoogleClient=… -p:TiptopGoogleSecret=…`.
     public readonly bool HasGoogle;
-    /// The browser has the question, and this waits for its answer.
-    public bool IsInBrowser { get; private set; }
+    /// This copy was built to sign in with Apple: `-p:TiptopAppleSignIn=YES`. The server must know it too.
+    public readonly bool HasApple;
+    /// "Apple" or "Google" while the browser has the question and this waits for its answer.
+    public string? InBrowserWith { get; private set; }
+    public bool IsInBrowser => InBrowserWith != null;
+    /// The last question in the browser wasn't answered in time. The engine only hears that nothing came of it.
+    public bool IsLate { get; private set; }
     /// Only a server for development lets anyone sign in as anyone.
     public readonly bool HasTestSignIn;
     /// Something only this PC knows, such as a picture it can't read.
@@ -43,13 +48,14 @@ sealed class AccountModel : Observable, AccountEvents
     AccountModel(DispatcherQueue queue, Core core, string server) : base(queue)
     {
         HasGoogle = Built("TiptopGoogleClient") != null;
+        HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
         service = core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
         State = service.State();
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, State) = (false, true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State) = (false, true, true, scene);
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -65,15 +71,48 @@ sealed class AccountModel : Observable, AccountEvents
     /// `answered`: the browser is done, so this app can come to the front again.
     public async Task SignInWithGoogle(Action answered)
     {
-        if (IsInBrowser || Built("TiptopGoogleClient") is not { } client) return;
-        using var stop = browser = new CancellationTokenSource();
-        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", page => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true }));
-        void InBrowser(bool now) => Queue.TryEnqueue(() => { IsInBrowser = now; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
-        try { await Do(() => service?.SignIn("google", new GoogleTokens(google, InBrowser, stop.Token))); }
-        finally { browser = null; }
+        if (Built("TiptopGoogleClient") is not { } client) return;
+        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Open);
+        await InBrowser("Google", answered, asking => service?.SignIn("google", new GoogleTokens(google, asking)));
     }
 
-    public void LeaveBrowser() => browser?.Cancel();
+    public async Task SignInWithApple(Action answered)
+    {
+        using var apple = new AppleSignIn(Open);
+        await InBrowser("Apple", answered, asking => service?.SignInWithApple(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, asking)));
+    }
+
+    /// Windows would start any program for another kind of address.
+    static void Open(Uri page)
+    {
+        if (page.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("Only web pages.");
+        Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+    }
+
+    /// One question in the browser. `Show`: it is open now, or not any more. `Late`: nobody answered in time.
+    sealed record Asking(Action<bool> Show, Action Late, CancellationToken Stop);
+
+    async Task InBrowser(string who, Action answered, Func<Asking, Task?> signIn)
+    {
+        // Not `IsInBrowser`, which comes a moment later: a second press in between would take the first one's cancel away.
+        if (browser != null) return;
+        using var stop = browser = new CancellationTokenSource();
+        IsLate = false;
+        void Show(bool now) => Queue.TryEnqueue(() => { InBrowserWith = now ? who : null; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
+        void Late() => Queue.TryEnqueue(() => { IsLate = browser == stop; Notify(); });
+        try { await Do(() => signIn(new(Show, Late, stop.Token))); }
+        finally { if (browser == stop) browser = null; }
+    }
+
+    /// A request that is on its way may still take seconds to end. The next sign-in doesn't wait for it.
+    public void LeaveBrowser() { browser?.Cancel(); browser = null; }
+    /// "Not now", also in the moments when the browser isn't open yet or has just answered.
+    public void LeaveSignIn()
+    {
+        LeaveBrowser();
+        IsLate = false;
+        if (State.Phase is AccountPhase.Working) service?.CancelJoining();
+    }
 
     public Task SignInForTesting() => Do(() => service?.SignIn("test", new TestTokens()));
     public Task Recover(string code) => Do(() => service?.Recover(code));
@@ -121,16 +160,25 @@ sealed class AccountModel : Observable, AccountEvents
     /// What goes wrong is in `State.Problem`.
     static async Task Do(Func<Task?> work) { if (work() is { } task) await task; }
 
-    sealed class GoogleTokens(GoogleSignIn google, Action<bool> inBrowser, CancellationToken stop) : IdTokens
+    sealed class GoogleTokens(GoogleSignIn google, Asking asking) : IdTokens
     {
-        public async Task<string> Ask(string nonce)
-        {
-            inBrowser(true);
-            try { return await google.Ask(nonce, stop); }
-            catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
-            catch (Exception error) { throw new PlatformException.Failed(error.Message); }
-            finally { inBrowser(false); }
-        }
+        public Task<string> Ask(string nonce) => Answered(asking, () => google.Ask(nonce, asking.Stop));
+    }
+
+    sealed class AppleAnswers(AppleSignIn apple, Asking asking) : AppleBrowser
+    {
+        public Task<string> Ask(string page, string state) => Answered(asking, () => apple.Ask(page, state, asking.Stop));
+    }
+
+    /// In the words of the engine.
+    static async Task<string> Answered(Asking asking, Func<Task<string>> ask)
+    {
+        asking.Show(true);
+        try { return await ask(); }
+        catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
+        catch (TimeoutException) { asking.Late(); throw new PlatformException.Cancelled(); }
+        catch (Exception error) { throw new PlatformException.Failed(error.Message); }
+        finally { asking.Show(false); }
     }
 
     sealed class TestTokens : IdTokens

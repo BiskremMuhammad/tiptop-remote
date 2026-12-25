@@ -9,19 +9,23 @@
 //! log.append(entry.clone())?; // checks it, as every other device and the server will
 //! ```
 
+mod apple;
 mod bytes;
 mod flat;
 mod join;
 mod log;
+mod name;
 mod record;
 mod recovery;
 mod signin;
 
+pub use apple::{AppleSignIn, AppleWay, NotOurs, pickup_code};
 pub use bytes::{Id, NotAnId, base64_bytes};
 pub use join::{join_code, join_commit};
 pub use log::{
     AccountLog, Change, Device, Entry, MAX_BODY, MAX_DEVICES, Refusal, entry_message, write_recover,
 };
+pub use name::clean_name;
 pub use record::{BadRecord, Platform, Record};
 pub use recovery::{RecoveryCode, RecoveryKey};
 pub use signin::{delete_message, signin_message, token_message};

@@ -36,6 +36,8 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // So that a class with something of Android in it can be made in a test on this computer.
+    testOptions { unitTests.isReturnDefaultValues = true }
     // The Mac app's pictures of computers, straight from where they are.
     sourceSets["main"].assets.directories += repository.resolve("apps/mac/Resources/Devices").path
     lint {

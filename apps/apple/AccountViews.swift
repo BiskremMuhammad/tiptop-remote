@@ -15,7 +15,7 @@ struct AccountCards: View {
             else if case .waiting(let code) = account.phase {
                 if recovering { RecoverCard(account: account) { recovering = false } } else { WaitingCard(account: account, code: code) { recovering = true } }
             }
-            else if signingIn, account.phase != .active { SignInCard(account: account) { signingIn = false; account.problem = nil } }
+            else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
         }
         .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)

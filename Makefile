@@ -41,10 +41,10 @@ server:
 
 # The app's account code against a real server, on this Mac only.
 test-accounts: chip-guard
-	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server --bins --example apple
 	@rm -f $(CACHE)/test-server.db*; \
 	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
-	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter AccountServerTests
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter 'AccountServerTests|AppleSignInTests'
 
 # The team, certificate and profile that sign the Mac app, from Signing.local.xcconfig.
 signing = $(shell sed -nE 's/^$(1) *= *(.*[^ ]) *$$/\1/p' apps/mac/Config/Signing.local.xcconfig 2>/dev/null)
@@ -96,7 +96,7 @@ package: mac
 trial: profile
 	cd apps/mac && xcodegen generate --quiet
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE),TIPTOP_TEST_SIGN_IN=YES) -quiet build
+		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	$(call check-signature,$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app)
 	mkdir -p dist
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
@@ -112,7 +112,7 @@ release: profile
 	cd apps/mac && xcodegen generate --quiet
 	rm -rf $(RELEASE) && mkdir -p $(RELEASE) dist
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) -quiet archive
+		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
 	plutil -create xml1 $(RELEASE)/export.plist
 	plutil -insert method -string developer-id $(RELEASE)/export.plist
 	plutil -insert destination -string upload $(RELEASE)/export.plist

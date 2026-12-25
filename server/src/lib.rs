@@ -2,6 +2,7 @@
 //! between them. It can't add a device, open one, or read what they send each other.
 
 mod api;
+mod apple;
 mod challenge;
 mod config;
 mod error;
@@ -58,6 +59,8 @@ struct App {
     config: Config,
     store: Store,
     providers: Vec<idtoken::Provider>,
+    /// Only with a Services ID in the settings.
+    apple: Option<apple::InBrowser>,
     challenges: challenge::Challenges,
     limits: limits::Limits,
     hub: hub::Hub,
@@ -83,7 +86,8 @@ pub async fn serve(
             "TEST PROVIDER IS ON: anyone who can reach {address} can sign in as anyone. Never use real accounts here."
         );
     }
-    if !config.behind_proxy && !(is_private(address.ip()) && config.providers.is_empty()) {
+    if !config.behind_proxy && !(is_private(address.ip()) && config.sign_in_providers().is_empty())
+    {
         tracing::warn!(
             "Set TIPTOP_BEHIND_PROXY=1 behind a proxy. Without it everyone shares one rate limit, and one stranger can use it up."
         );
@@ -100,11 +104,11 @@ pub async fn serve(
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
-            .providers
-            .iter()
-            .cloned()
+            .sign_in_providers()
+            .into_iter()
             .map(idtoken::Provider::new)
             .collect(),
+        apple: config.apple_web.clone().map(apple::InBrowser::new),
         limits: limits::Limits::new(config.loose_limits),
         traffic: traffic::Traffic::new(
             config.relay_per_account,
@@ -184,7 +188,7 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, router: Router, behin
 }
 
 fn router(app: Arc<App>) -> Router {
-    let v1 = Router::new()
+    let mut v1 = Router::new()
         .route("/health", get(api::health))
         .route("/challenge", post(api::challenge))
         .route("/signin", post(api::sign_in))
@@ -205,9 +209,18 @@ fn router(app: Arc<App>) -> Router {
         .route("/account", delete(api::delete_account))
         .route("/live", get(live::open))
         .route("/relay", get(relay::open));
-    Router::new()
-        .nest("/v1", v1)
-        .fallback(async || Fail::missing("notFound"))
+    // Without the setting these addresses don't exist, whatever is asked of them.
+    if app.apple.is_some() {
+        v1 = v1
+            .route("/apple/return", post(apple::come_back))
+            .route("/apple/collect", post(apple::collect))
+            .route("/apple/app", get(apple::app_link));
+    }
+    let mut all = Router::new().nest("/v1", v1);
+    if !app.config.android_fingerprints.is_empty() {
+        all = all.route("/.well-known/assetlinks.json", get(apple::android_app));
+    }
+    all.fallback(async || Fail::missing("notFound"))
         .method_not_allowed_fallback(async || Fail(StatusCode::METHOD_NOT_ALLOWED, "method"))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .layer(from_fn_with_state(app.clone(), front_door))
@@ -306,6 +319,9 @@ async fn clean(app: Arc<App>) {
     loop {
         minute.tick().await;
         app.challenges.clean();
+        if let Some(apple) = &app.apple {
+            apple.clean();
+        }
         app.limits.clean();
         app.traffic.clean();
         let _ = app.store.run(store::clean).await;

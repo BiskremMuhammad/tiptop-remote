@@ -1,9 +1,11 @@
 //! A real server on a random port, and apps that use it the way ours do.
 #![allow(dead_code, reason = "each test file uses its own part of this")]
+pub mod keys;
+
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
-use hyper::{Request, body::Bytes};
+use hyper::{HeaderMap, Request, body::Bytes};
 use hyper_util::rt::TokioIo;
 use p256::ecdsa::{self, SigningKey, signature::Signer};
 use serde::Deserialize;
@@ -119,6 +121,20 @@ impl Server {
         headers: &[(&str, &str)],
         body: String,
     ) -> (u16, Value) {
+        let (status, _, body) = self
+            .send_anywhere(method, &format!("/v1/{path}"), headers, body)
+            .await;
+        (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+    }
+
+    /// Any path, and the answer with its headers, as text.
+    pub async fn send_anywhere(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> (u16, HeaderMap, String) {
         let stream = TcpStream::connect(self.address).await.unwrap();
         let (mut client, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
@@ -126,7 +142,7 @@ impl Server {
         tokio::spawn(connection);
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("/v1/{path}"))
+            .uri(path)
             .header("host", HOST);
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -135,9 +151,9 @@ impl Server {
             .send_request(request.body(Full::new(Bytes::from(body))).unwrap())
             .await
             .unwrap();
-        let status = answer.status().as_u16();
+        let (status, headers) = (answer.status().as_u16(), answer.headers().clone());
         let body = answer.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+        (status, headers, String::from_utf8_lossy(&body).into())
     }
 
     pub async fn challenge(&self) -> Nonce {

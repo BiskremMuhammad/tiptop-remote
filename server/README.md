@@ -30,6 +30,8 @@ api.example.com {
 |---|---|
 | `TIPTOP_HOST` | Required. The name apps use, such as `api.example.com`, without a port. Signatures must name it. More than one: separate with commas |
 | `TIPTOP_GOOGLE_CLIENT_IDS`, `TIPTOP_APPLE_CLIENT_IDS` | Whose ID tokens to accept, separated with commas. For an Apple app that is its bundle id. Google gives one id to each kind of app: "iOS" for Mac and iPhone, "Web application" for Android, "Desktop app" for Windows, all in the same Google project. At least one of the two |
+| `TIPTOP_APPLE_SERVICES_ID` | Turns on Apple's sign-in in a browser, for Mac, Windows, Linux and Android. One Services ID, such as `com.example.app.web`, with `https://<host>/v1/apple/return` as its return URL at Apple. With more than one `TIPTOP_HOST`, Android comes back to the first. No secret key from Apple is needed. Don't repeat it in `TIPTOP_APPLE_CLIENT_IDS` |
+| `TIPTOP_ANDROID_FINGERPRINTS` | SHA-256 fingerprints of the certificates that sign the Android app, `AB:CD:…`, separated with commas. The server then answers `/.well-known/assetlinks.json`, so that Android gives the way back from Apple to the app and not to the browser |
 | `TIPTOP_NO_NEW_ACCOUNTS` | Set to `1` to refuse people who have no account here yet. Everyone else goes on as before: they sign in again, add devices and use their recovery code. Whoever deletes their account counts as new |
 | `TIPTOP_BEHIND_PROXY` | Set to `1` behind a proxy, so that rate limits count callers and not the proxy. Never without one: callers could then invent their address |
 | `TIPTOP_RELAY_GB_PER_DAY` | The most the relay passes on in a day, for everyone together. No limit unless set |
@@ -47,6 +49,14 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 -v tiptop:/data \
 The relay can use a lot of traffic: a screen is some megabits per second. Each account gets at most 25 GB a day, and 20 megabits per second each way for everything it has open. Someone who deletes the account and starts again goes on with the same share. The count is only in memory, so a restart begins a new day.
 
 `GET /v1/health` answers when the server and its database work. Our own server, with updates and backups, is in [`deploy`](deploy/README.md).
+
+A proxy that passes on only `/v1/` needs one more address for Android. In nginx, with the port the server listens on:
+
+```
+location = /.well-known/assetlinks.json { proxy_pass http://127.0.0.1:8080; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $remote_addr; }
+```
+
+Keep the proxy from logging bodies and query strings: pickup codes pass there.
 
 ## Back it up
 
