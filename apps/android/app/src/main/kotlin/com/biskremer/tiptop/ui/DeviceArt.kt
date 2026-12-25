@@ -136,8 +136,10 @@ class DeviceArt(context: Context) {
     fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
     private val floors by lazy { try { readFloors(assets.open("floor.json").bufferedReader().use { it.readText() }) } catch (_: IOException) { emptyMap() } }
-    /** Where the middle of the shadow is at this step of the turn, as a fraction of the picture's height. */
-    fun shadow(look: DeviceLook, step: Int) = shadowUnder(floors[look.hint]?.get(step))
+    /** The computer's lower edge at this step of the turn, as a fraction of the picture's height. Null when the list doesn't say. */
+    fun floor(look: DeviceLook, step: Int) = floors[look.hint]?.get(step)
+    /** Where the middle of the shadow is then. */
+    fun shadow(look: DeviceLook, step: Int) = shadowUnder(floor(look, step))
 
     /** Only these files are left. Nothing stays that was drawn with another one. */
     fun keep(files: Collection<ByteArray>) { stills.keep(files); thumbnails.keep(files); wallpapers.keep(files) }
