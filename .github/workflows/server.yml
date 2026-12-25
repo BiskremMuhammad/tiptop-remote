@@ -1,7 +1,10 @@
 name: Server is up
 on:
-  schedule: [{ cron: "17 * * * *" }]
+  # Wanted: once an hour. GitHub starts such runs hours late or drops them (3 of 25 in the first day), so it is asked six times.
+  # After 60 days without any change in this repository it stops them altogether.
+  schedule: [{ cron: "7,17,27,37,47,57 * * * *" }]
   workflow_dispatch:
+    inputs: { fail: { description: "Fail on purpose, to see that the email comes", type: boolean, default: false } }
 permissions: {}
 # When this fails, GitHub emails the owner.
 jobs:
@@ -9,4 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - if: inputs.fail
+        run: echo "Failed on purpose. The server was not asked."; exit 1
       - run: curl -sSf -m 15 --retry 5 --retry-delay 20 --retry-all-errors https://api.tiptop.biskremer.com/v1/health
