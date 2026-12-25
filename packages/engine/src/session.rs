@@ -132,6 +132,7 @@ impl ViewerSession {
 
     /// The decoder can't cope with HEVC after all. Computers too old to know this keep sending it.
     pub fn show_only_h264(&self) {
+        self.pictures.begin_again();
         let codecs = vec![H264.into()];
         let _ = (self.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs });
     }
@@ -242,8 +243,9 @@ async fn keep_reading(
                     return Err(Error::NeedsUpdate);
                 }
                 // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
-                let nothing_new = started.max(receiver.arriving()).elapsed() > PATIENCE;
-                let too_long = nothing_new || started.elapsed() > OPEN_TIMEOUT;
+                let since = pictures.began_again().unwrap_or(started);
+                let nothing_new = since.max(receiver.arriving()).elapsed() > PATIENCE;
+                let too_long = nothing_new || since.elapsed() > OPEN_TIMEOUT;
                 if (too_long && !pictures.has_begun()) || pictures.stays_dark() {
                     return Err(Error::NoPicture { allowed: true });
                 }

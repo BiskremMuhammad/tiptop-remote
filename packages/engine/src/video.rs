@@ -126,6 +126,8 @@ struct Waiting {
     begun: Option<Instant>,
     /// One is on the screen.
     is_shown: bool,
+    /// When the app gave up on HEVC before anything was on the screen. Only pictures in H.264 count from then on.
+    again: Option<Instant>,
     over: bool,
 }
 
@@ -140,6 +142,7 @@ impl Pictures {
             asked: false,
             begun: None,
             is_shown: false,
+            again: None,
             over: false,
         };
         Self {
@@ -173,6 +176,19 @@ impl Pictures {
     /// There was a picture the app can show.
     pub fn has_begun(&self) -> bool {
         self.lock().begun.is_some()
+    }
+
+    /// This device asks for H.264 after all, so the wait starts once more. Only once, or it could go on for ever.
+    pub fn begin_again(&self) {
+        let mut state = self.lock();
+        if state.again.is_none() && !state.is_shown {
+            state.again = Some(Instant::now());
+            state.begun = None;
+        }
+    }
+
+    pub fn began_again(&self) -> Option<Instant> {
+        self.lock().again
     }
 
     /// The app has put one on the screen.
@@ -212,7 +228,10 @@ impl Pictures {
                 }
                 if state.pictures.len() < WINDOW {
                     state.pictures.push_back(picture);
-                    state.begun.get_or_insert_with(Instant::now);
+                    let codec = state.config.as_ref().map(|config| config.codec.as_str());
+                    if state.again.is_none() || codec == Some(H264) {
+                        state.begun.get_or_insert_with(Instant::now);
+                    }
                     self.arrived.notify_one();
                     return;
                 }

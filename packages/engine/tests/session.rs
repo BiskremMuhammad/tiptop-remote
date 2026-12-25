@@ -453,6 +453,46 @@ async fn pictures_that_never_reach_the_screen_end_the_session() {
     while heard.recv().await.unwrap() != Event::Ended {}
 }
 
+/// Such as a Windows PC whose HEVC decoder fails. H.264 gets its own time, but only once.
+#[tokio::test(start_paused = true)]
+async fn asking_for_another_codec_starts_the_wait_once_more() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let started = tokio::time::Instant::now();
+    // HEVC comes at once and goes on, and H.264 after 20 seconds.
+    let sending = async {
+        let mut pings = 0u32;
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            if kind != MessageType::Ping {
+                continue;
+            }
+            pings += 1;
+            let codec = if pings <= 20 { HEVC } else { H264 }.into();
+            let picture = [&pings.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+            host.sender.send(MessageType::Pong, &payload).unwrap();
+            host.sender
+                .send_json(MessageType::VideoConfig, &VideoConfig { codec, ..config() })
+                .unwrap();
+            host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+        }
+    };
+    let taking = async { while session.next_picture().await.is_some() {} };
+    let asking = async {
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            session.show_only_h264();
+        }
+    };
+    let all = async { tokio::join!(sending, taking, asking) };
+    timeout(Duration::from_secs(90), all)
+        .await
+        .expect("it waits for ever");
+    assert!((34..=38).contains(&started.elapsed().as_secs()));
+    let allowed = true;
+    assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+}
+
 /// On a slow network the first picture may take longer than that, as long as more of it keeps coming.
 #[tokio::test(start_paused = true)]
 async fn a_first_picture_that_is_still_arriving_is_waited_for() {
