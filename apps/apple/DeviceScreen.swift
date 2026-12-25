@@ -10,18 +10,6 @@ extension DeviceArt {
     static func screen(_ look: DeviceLook) -> CGRect { screens.shapes[look.hint]?.box ?? CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3) }
 }
 
-/// One picture from a computer, or our own. The same one stays the same, with everything that was drawn from it.
-final class Wallpaper: Hashable, Sendable {
-    let id = UUID()
-    /// A plain JPEG. Nil: ours.
-    let file: Data?
-    let system: HostSystem
-    init(_ file: Data?, _ system: HostSystem) { self.file = file; self.system = system }
-    static let ours = Wallpaper(nil, .mac)
-    static func == (one: Wallpaper, other: Wallpaper) -> Bool { one === other }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
-}
-
 enum OnScreen: Hashable {
     /// Only what the picture of the device has there itself.
     case nothing
@@ -50,13 +38,13 @@ final class RealWallpapers {
     }
 
     /// With pictures that have no black screens there is nothing to ask for, and nothing to switch.
-    var hasSwitches: Bool { rounds != nil && DeviceArt.screens.areBlack }
+    var hasSwitches: Bool { rounds?.canShow == true }
     func isOn(for id: String) -> Bool { !off.contains(id) }
     func set(_ on: Bool) { rounds?.setOn(on); look() }
     func set(_ on: Bool, for id: String) { rounds?.setOn(on, for: id); look() }
 
     /// The app is in front, and where it has a lock, that is open. False ends a visit at once.
-    func isInUse(_ now: Bool) { rounds?.isInUse = now && hasSwitches }
+    func isInUse(_ now: Bool) { rounds?.isInUse = now }
 
     /// Without a picture of its own only a Mac has something on its screen, and that is ours.
     func on(_ id: String, _ system: HostSystem?) -> OnScreen {
@@ -84,13 +72,14 @@ final class RealWallpapers {
             let found = await Task.detached(priority: .userInitiated) {
                 var found: [String: Wallpaper] = [:]
                 for (id, system) in known {
-                    guard let file = store.wallpaper(of: id)?.picture else { continue }
-                    if let same = before[id], same.system == system, same.file == file { found[id] = same } else { found[id] = Wallpaper(file, system) }
+                    guard let own = store.wallpaper(of: id) else { continue }
+                    found[id] = .of(own, system, before: before[id])
                 }
                 return found
             }.value
             guard mine == self.latest else { return }
             self.kept = found
+            for old in before.values where !found.values.contains(old) { ScreenFaces.forget(old) }
             self.isRead = true
         }
     }
@@ -106,47 +95,44 @@ private enum ScreenFaces {
         /// The shape. The finish makes no difference.
         let shape: String
         let isSmall: Bool
-        var key: NSString { "\(shape) \(isSmall) \(wallpaper?.id.uuidString ?? "off")" as NSString }
     }
     final class Drawn: Sendable {
         let need: Need, faces: [ScreenFace]
         init(_ need: Need, _ faces: [ScreenFace]) { self.need = need; self.faces = faces }
     }
 
-    /// NSCache may be used from any thread.
-    nonisolated(unsafe) private static let large = cache(4)
-    nonisolated(unsafe) private static let small = cache(40)
-    private static func cache(_ most: Int) -> NSCache<NSString, Drawn> { let cache = NSCache<NSString, Drawn>(); cache.countLimit = most; return cache }
+    private static let large = Shelf<UUID, Need, Drawn>(4), small = Shelf<UUID, Need, Drawn>(40)
+    /// The wallpaper that was drawn last, unpacked.
+    private static let open = Shelf<UUID, UUID, CGImage>(1)
     private static let painter = Painter()
 
-    static func ready(_ need: Need) -> Drawn? { (need.isSmall ? small : large).object(forKey: need.key) }
+    static func ready(_ need: Need) -> Drawn? { (need.isSmall ? small : large)[need] }
+    /// It isn't shown any more. Its pixels don't stay in memory, and one that is still being drawn doesn't either.
+    static func forget(_ wallpaper: Wallpaper) { large.forget(wallpaper.id); small.forget(wallpaper.id); open.forget(wallpaper.id) }
     static func draw(_ need: Need) async -> Drawn? {
         if let ready = ready(need) { return ready }
         return await painter.draw(need)
     }
 
     private actor Painter {
-        private var open: (wallpaper: Wallpaper, image: CGImage)?
-
         func draw(_ need: Need) -> Drawn? {
             if let ready = ScreenFaces.ready(need) { return ready }
             guard !Task.isCancelled, let screens = DeviceArt.screens.shapes[need.shape]?.screens else { return nil }
             let image = need.wallpaper.flatMap { self.image($0) }
             let faces = screens.compactMap { screen in
-                let bar = image == nil ? nil : need.wallpaper.flatMap { wallpaper in screen.bar.flatMap { DeviceArt.load("bar-\(wallpaper.system.rawValue)-\($0)") } }
+                // In the small pictures a bar would only be a line.
+                let bar = image == nil || need.isSmall ? nil : need.wallpaper.flatMap { wallpaper in screen.bar.flatMap { DeviceArt.load("bar-\(wallpaper.bar)-\($0)") } }
                 return ScreenFace(wallpaper: image, bar: bar, ratio: screen.ratio, corner: screen.corner, pieces: screen.pieces, height: need.isSmall ? 160 : 640)
             }
             guard faces.count == screens.count else { return nil }
             let drawn = Drawn(need, faces)
-            (need.isSmall ? small : large).setObject(drawn, forKey: need.key)
-            return drawn
+            return (need.isSmall ? small : large).put(drawn, for: need, of: need.wallpaper?.id) ? drawn : nil
         }
 
         private func image(_ wallpaper: Wallpaper) -> CGImage? {
-            if let open, open.wallpaper == wallpaper { return open.image }
+            if let image = open[wallpaper.id] { return image }
             guard let image = wallpaper.file.map(self.read) ?? DeviceArt.load("wall-mac") else { return nil }
-            open = (wallpaper, image)
-            return image
+            return open.put(image, for: wallpaper.id, of: wallpaper.id) ? image : nil
         }
 
         /// It was checked and made anew when it came. The limit is there once more all the same.

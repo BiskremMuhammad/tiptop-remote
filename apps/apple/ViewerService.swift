@@ -57,7 +57,7 @@ final class ViewerService {
         self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
         if let wallpapers {
             // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
-            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), reach: { [weak self] id in
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, reach: { [weak self] id in
                 guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
                 return try await reach(device.endpoint, relay(to: device))
             }, changed: { [weak self] in

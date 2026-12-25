@@ -55,6 +55,17 @@ import Testing
     /// Long enough for a round to begin, if one wanted to.
     func moment() async throws { try await Task.sleep(for: .milliseconds(300)) }
 
+    /// Until the pictures of the devices have black screens there is nowhere to show a wallpaper.
+    @Test func withoutBlackScreensNobodyIsAsked() async throws {
+        let calls = Counter(), rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), canShow: false, pause: .milliseconds(50),
+                                                        reach: { _ in calls.increment(); throw StreamError.closed }, changed: {})
+        rounds.reachable = ids
+        rounds.isInUse = true
+        rounds.setOn(false); rounds.setOn(true)
+        try await moment()
+        #expect(calls.value == 0)
+    }
+
     @Test func itAsksOnlyWhileTheAppIsInFrontAndUnlocked() async throws {
         rounds.reachable = ids
         try await moment()

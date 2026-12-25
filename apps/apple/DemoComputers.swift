@@ -2,6 +2,7 @@
 import CoreVideo
 import CryptoKit
 import Foundation
+import ImageIO
 import Network
 import RemoteKit
 import os
@@ -16,7 +17,7 @@ enum DemoComputers {
     static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio"); return [] }
 
     /// TIPTOP_WALLPAPERS=1: they have wallpapers, and send them as real computers do. Together with TIPTOP_DEVICES, until the app has pictures with black screens.
-    static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] == "1"
+    static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
     static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
@@ -43,6 +44,9 @@ enum DemoComputers {
 
     /// Stripes from top to bottom, so that it is easy to see whether they stay straight on a screen that turns.
     private static func wallpaper(_ system: HostSystem) -> WallpaperFile? {
+        // A real picture instead of the stripes.
+        if let path = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"], path.hasPrefix("/"), let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, nil),
+           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1280] as CFDictionary) { return WallpaperFile(image) }
         let size = CGSize(width: 1280, height: 800)
         guard let context = CGContext(data: nil, width: 1280, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         for stripe in 0..<16 {

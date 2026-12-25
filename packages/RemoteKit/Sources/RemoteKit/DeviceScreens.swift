@@ -110,10 +110,13 @@ public struct ScreenFace: @unchecked Sendable {
         context.addPath(CGPath(roundedRect: all, cornerWidth: round, cornerHeight: round, transform: nil))
         context.clip()
         if let wallpaper {
-            // It fills the screen, and what doesn't fit is cut off on both sides.
-            let scale = max(size.width / CGFloat(wallpaper.width), size.height / CGFloat(wallpaper.height))
-            let full = CGSize(width: CGFloat(wallpaper.width) * scale, height: CGFloat(wallpaper.height) * scale)
-            context.draw(wallpaper, in: CGRect(x: (size.width - full.width) / 2, y: (size.height - full.height) / 2, width: full.width, height: full.height))
+            // It fills the screen, and what doesn't fit is cut off on both sides. Cut first: a very thin one would be millions of points high otherwise.
+            let whole = CGSize(width: wallpaper.width, height: wallpaper.height), scale = max(size.width / whole.width, size.height / whole.height)
+            let seen = CGRect(x: (whole.width - size.width / scale) / 2, y: (whole.height - size.height / scale) / 2, width: size.width / scale, height: size.height / scale)
+            let part = seen.integral.intersection(CGRect(origin: .zero, size: whole))
+            guard let visible = wallpaper.cropping(to: part) else { return nil }
+            // In the wallpaper down is down, here up is up.
+            context.draw(visible, in: CGRect(x: (part.minX - seen.minX) * scale, y: (seen.maxY - part.maxY) * scale, width: part.width * scale, height: part.height * scale))
             if let bar { context.draw(bar, in: all) }
         } else { Self.switchOff(context, size) }
         context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1 - Self.brightness))

@@ -24,6 +24,8 @@ public struct WallpaperSettings: @unchecked Sendable {
     public let settings: WallpaperSettings
     /// Whoever opens a computer passes it to `ViewerAuthenticator`.
     public let store: WallpaperStore
+    /// Whether the pictures of the devices have black screens to put wallpapers on. Without them nobody is asked.
+    public let canShow: Bool
     private let hosts: PeerStore, visitor: WallpaperVisitor
     private let reach: @MainActor (String) async throws -> any ByteStream
     private let changed: @MainActor () -> Void
@@ -36,9 +38,9 @@ public struct WallpaperSettings: @unchecked Sendable {
     private var clock: Task<Void, Never>?
 
     /// `reach` connects to a computer by its id. `changed` is called when a picture came or went.
-    public init(store: WallpaperStore, hosts: PeerStore, visitor: WallpaperVisitor, pause: Duration = .seconds(60),
+    public init(store: WallpaperStore, hosts: PeerStore, visitor: WallpaperVisitor, canShow: Bool = true, pause: Duration = .seconds(60),
                 reach: @escaping @MainActor (String) async throws -> any ByteStream, changed: @escaping @MainActor () -> Void) {
-        self.store = store; self.hosts = hosts; self.visitor = visitor; self.pause = pause; self.reach = reach; self.changed = changed
+        self.store = store; self.hosts = hosts; self.visitor = visitor; self.canShow = canShow; self.pause = pause; self.reach = reach; self.changed = changed
         settings = store.settings
     }
 
@@ -77,7 +79,7 @@ public struct WallpaperSettings: @unchecked Sendable {
         look()
     }
 
-    private var mayGo: Bool { isInUse && !isBusy }
+    private var mayGo: Bool { canShow && isInUse && !isBusy }
 
     /// At once: the connection is closed before this returns, or as soon as there is one.
     private func stop() {

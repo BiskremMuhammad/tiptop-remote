@@ -27,13 +27,14 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { space in
             let (size, safe) = room(space)
-            let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let hasHomeBar = (home ?? safe.bottom) > 0
+            let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
             ZStack {
                 stage(plan)
                 Group {
                     if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
                     else if page == .home { info(plan).transition(.opacity.combined(with: .offset(y: -8))) }
-                    else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow) { viewer.setLook($0, for: device) } done: { page = .home }.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
                 .opacity(inside ? 0 : 1)
@@ -137,7 +138,7 @@ struct HomeView: View {
         /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
         private let ground: CGFloat, largest: CGSize
 
-        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, look: (_ isNarrow: Bool) -> CGFloat, shows: Shows) {
+        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
             onSide = size.height < 500 && size.width > size.height
             isUpright = !onSide && size.width < 500
@@ -149,8 +150,8 @@ struct HomeView: View {
             // Where they always were, to the pixel. They used to stand in the middle of a panel, which gave this number.
             dots = size.height - home - 31.1
 
-            // It leaves at least 200 for the computer above, and then its shapes scroll.
-            let looks = isUpright ? min(look(true), max(260, bottom - 8 - 30 - 200 - top)) : look(isNarrow)
+            // It leaves 165 for the computer above, and then its shapes scroll. Only on the smallest phones a little less, for one whole row and the top of the next.
+            let looks = isUpright ? look(true, max(312, bottom - 8 - 30 - 165 - top)) : look(isNarrow, .infinity)
 
             if isUpright {
                 let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name

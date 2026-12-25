@@ -5,18 +5,21 @@ struct LookPicker: View {
     let device: ViewerService.Device
     let pictures: RealWallpapers
     let isNarrow: Bool
+    /// The line at the bottom of phones without a button needs more air above it.
+    var hasHomeBar = true
     let pick: (DeviceLook) -> Void
     let done: () -> Void
 
     private var shapes: [DeviceLook.Shape] { DeviceLook.shapes(device.look.kind) }
-    private var size: Size { Size(shapes: shapes.count, isNarrow: isNarrow, hasSwitch: Self.hasSwitch(device, pictures)) }
+    private var size: Size { Size(shapes: shapes.count, isNarrow: isNarrow, hasHomeBar: hasHomeBar, hasSwitch: Self.hasSwitch(device, pictures)) }
 
     /// One that was never opened has no wallpaper here, so there is nothing to switch.
     private static func hasSwitch(_ device: ViewerService.Device, _ pictures: RealWallpapers) -> Bool { pictures.hasSwitches && device.isPaired }
-    /// How high it would like to be.
-    static func height(_ device: ViewerService.Device?, _ pictures: RealWallpapers, isNarrow: Bool) -> CGFloat {
+    /// How high it is when there is `room` for it.
+    static func height(_ device: ViewerService.Device?, _ pictures: RealWallpapers, isNarrow: Bool, hasHomeBar: Bool = true, room: CGFloat) -> CGFloat {
         guard let device else { return 0 }
-        return Size(shapes: DeviceLook.shapes(device.look.kind).count, isNarrow: isNarrow, hasSwitch: hasSwitch(device, pictures)).all
+        let size = Size(shapes: DeviceLook.shapes(device.look.kind).count, isNarrow: isNarrow, hasHomeBar: hasHomeBar, hasSwitch: hasSwitch(device, pictures))
+        return size.all - size.shapes + Size.list(size.shapes, room: room - (size.all - size.shapes))
     }
 
     /// The designer's measures, from top to bottom.
@@ -27,7 +30,7 @@ struct LookPicker: View {
         /// Of the row with the switch: above its line, and the row itself.
         let overLine: CGFloat = 14, row: CGFloat
 
-        init(shapes count: Int, isNarrow: Bool, hasSwitch: Bool) {
+        init(shapes count: Int, isNarrow: Bool, hasHomeBar: Bool, hasSwitch: Bool) {
             // One row while they fit, as large as in several.
             columns = count <= 5 ? max(1, count) : isNarrow ? 3 : 6
             let rows = CGFloat((max(1, count) + columns - 1) / columns)
@@ -38,11 +41,27 @@ struct LookPicker: View {
             #else
             kinds = 42
             #endif
-            (top, underKinds, underShapes, bottom) = isNarrow ? (20, 14, 18, 38) : (16, 12, 14, 22)
+            (top, underKinds, underShapes, bottom) = isNarrow ? (20, 14, 18, hasHomeBar ? 38 : 22) : (16, 12, 14, 22)
             // Together with its line, 53 more than without.
             row = bottom + 53 - 2 * overLine - 1
         }
+        /// Where not all of them fit, the top of the next row shows that there are more. The list never ends between a picture and its name.
+        static func list(_ all: CGFloat, room: CGFloat) -> CGFloat {
+            guard room < all else { return all }
+            let peek: CGFloat = 22, rows = ((room - peek) / (shape + between)).rounded(.down)
+            return rows >= 1 ? rows * (shape + between) + peek : room >= shape ? shape : max(0, min(room, 45))
+        }
         var all: CGFloat { top + kinds + underKinds + shapes + underShapes + Self.colours + bottom + (hasSwitch ? 53 : 0) }
+    }
+
+    private struct WholeRows: Layout {
+        let all: CGFloat
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            CGSize(width: proposal.width ?? 0, height: Size.list(all, room: proposal.height ?? all))
+        }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for one in subviews { one.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+        }
     }
 
     var body: some View {
@@ -69,7 +88,7 @@ struct LookPicker: View {
 
     private func grid(_ size: Size) -> some View {
         ScrollViewReader { scroll in
-            ScrollView {
+            WholeRows(all: size.shapes) { ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Size.between), count: size.columns), spacing: Size.between) {
                     ForEach(shapes, id: \.id) { shape in
                         let look = DeviceLook(kind: device.look.kind, shape: shape.id, finish: device.look.finish), on = look == device.look
@@ -87,8 +106,7 @@ struct LookPicker: View {
                     }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
-            .frame(maxHeight: size.shapes)
+            .scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true) }
             // The chosen one is there to see when the page opens. Whoever scrolls after that isn't disturbed.
             .onAppear { scroll.scrollTo(device.look.shape, anchor: .center) }
             .onChange(of: device.look.kind) { scroll.scrollTo(device.look.shape, anchor: .center) }

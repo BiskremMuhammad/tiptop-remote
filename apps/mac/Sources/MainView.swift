@@ -59,7 +59,7 @@ private struct HomeView: View {
                 .opacity(inside ? 0 : 1)
 
                 if page == .look, let device {
-                    VStack { Spacer(minLength: 250); LookPicker(device: device, pictures: viewer.pictures, isNarrow: false) { viewer.setLook($0, for: device) } done: { page = .home } }
+                    VStack { Spacer(minLength: 250); LookPicker(device: device, pictures: viewer.pictures, isNarrow: false) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id) }
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let session = viewer.session {
@@ -121,7 +121,7 @@ private struct HomeView: View {
         let width = min(size.width * 0.62, room.height * 1.28), box = CGSize(width: width, height: width * 0.8)
         let center = CGPoint(x: size.width / 2, y: room.height / 2 + box.height * 0.04)
         // Above the page with the looks. The device has air around it in its picture, so that may be a little larger than the room.
-        let above = max(150, size.height - 20 - min(LookPicker.height(device, viewer.pictures, isNarrow: false), size.height - 270) - 44)
+        let above = max(150, size.height - 20 - LookPicker.height(device, viewer.pictures, isNarrow: false, room: size.height - 270) - 44)
         let choosing = min(0.72, above * 1.15 / box.height), aside = min(-box.height * 0.12, 44 + above / 2 - center.y)
         let screen = DeviceArt.screen(device?.look ?? .fallback)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)

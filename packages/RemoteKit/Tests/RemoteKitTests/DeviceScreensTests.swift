@@ -79,6 +79,25 @@ import Testing
         for (x, y) in [(0, 0), (3, 3), (300, 100), (150, 0)] { let seen = try colour(drawn, x, y); #expect(seen.alpha == 0, "The corners are round, and the edge is empty") }
     }
 
+    /// These pass the checks of a picture that arrives. Blown up whole, one would be millions of points high.
+    @Test(arguments: [(1, 1280), (1280, 1), (1, 1)]) func aVeryThinWallpaperFillsTheScreenToo(_ width: Int, _ height: Int) throws {
+        let green = try image(width, height) { fill($0, CGRect(x: 0, y: 0, width: width, height: height), 0, 1, 0) }
+        let face = try #require(ScreenFace(wallpaper: green, bar: nil, ratio: 1.6, corner: 0, height: 640)), drawn = face.pieces[0].image
+        for (x, y) in [(3, 3), (512, 320), (1020, 640)] { let seen = try colour(drawn, x, y); #expect(isNear(seen, Colour(red: 0, green: 240, blue: 0, alpha: 255)), "\(x) \(y)") }
+    }
+
+    /// Four stripes from top to bottom, twice as high as the screen: the two in the middle are left, and up stays up.
+    @Test func aHighWallpaperIsCutAboveAndBelow() throws {
+        let high = try image(160, 200) {
+            fill($0, CGRect(x: 0, y: 150, width: 160, height: 50), 1, 1, 1)
+            fill($0, CGRect(x: 0, y: 100, width: 160, height: 50), 1, 0, 0)
+            fill($0, CGRect(x: 0, y: 50, width: 160, height: 50), 0, 0, 1)
+        }
+        let drawn = try #require(ScreenFace(wallpaper: high, bar: nil, ratio: 1.6, corner: 0, height: 100)).pieces[0].image
+        for y in [4, 45] { let seen = try colour(drawn, 80, y); #expect(isNear(seen, Colour(red: 240, green: 0, blue: 0, alpha: 255)), "\(y)") }
+        for y in [58, 99] { let seen = try colour(drawn, 80, y); #expect(isNear(seen, Colour(red: 0, green: 0, blue: 240, alpha: 255)), "\(y)") }
+    }
+
     @Test func aScreenThatIsOffHasNoBar() throws {
         let bar = try image(160, 100) { fill($0, CGRect(x: 0, y: 0, width: 160, height: 100), 1, 1, 1) }
         let face = try #require(ScreenFace(wallpaper: nil, bar: bar, ratio: 1.6, corner: 0, height: 100))
@@ -94,5 +113,40 @@ import Testing
         for (one, next) in zip(face.pieces, face.pieces.dropFirst()) { #expect(one.place.maxX == next.place.minX + 26 && one.flat.maxX == next.flat.minX) }
         #expect(face.pieces.reduce(0) { $0 + $1.image.width } == Int((2.4846 * 640).rounded()) + 4 + 11 * 26, "Each lies a little under the next")
         #expect(ScreenFace(wallpaper: green, bar: nil, ratio: .nan, corner: 0, height: 100) == nil)
+    }
+
+    // MARK: What the apps ship
+
+    /// Everything that is wrong with a list and the files next to it, in words. Nothing is left out silently, as the app itself does.
+    private func faults(_ data: Data, files: Set<String>, steps: Int) throws -> [String] {
+        let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]), read = DeviceScreens(data, steps: steps)
+        guard raw.values.contains(where: { $0 is [Any] }) else { return raw.keys.filter { read.shapes[$0] == nil }.map { "\($0) can't be read" } }
+        return raw.keys.sorted().flatMap { name -> [String] in
+            guard let shape = read.shapes[name] else { return ["\(name) can't be read"] }
+            guard !shape.screens.isEmpty else { return ["\(name) is still of the older kind"] }
+            let bars = shape.screens.compactMap(\.bar).flatMap { bar in ["mac", "windows", "windows-dark", "linux"].map { "bar-\($0)-\(bar).webp" } }
+            return bars.filter { !files.contains($0) }.map { "\(name) needs \($0)" }
+        }
+    }
+
+    /// The day the new pictures come, this looks at every one of them. Until then nothing may switch itself on.
+    @Test func thePicturesThatShipAreAllThere() throws {
+        let folder = URL(filePath: #filePath).appending(path: "../../../../../apps/mac/Resources/Devices").standardized
+        let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)), data = try Data(contentsOf: folder.appending(path: "screens.json"))
+        let steps = files.filter { $0.hasPrefix("laptop-classic-ceramic-") }.count
+        #expect(steps > 1)
+        let wrong = try faults(data, files: files, steps: steps)
+        #expect(wrong.isEmpty, "\(wrong.joined(separator: ", "))")
+        #expect(DeviceScreens(data, steps: steps).areBlack == files.contains { $0.hasPrefix("bar-") }, "Black screens and bars come together")
+    }
+
+    @Test func aFaultInThePicturesIsFound() throws {
+        let good = #""a":[{"ratio":1.6,"corner":0,"bar":"1.60-0.00","points":[[0,0,0,1,1,0,1,1],[0,0,0,1,1,0,1,1]]}]"#
+        let all: Set = ["bar-mac-1.60-0.00.webp", "bar-windows-1.60-0.00.webp", "bar-windows-dark-1.60-0.00.webp", "bar-linux-1.60-0.00.webp"]
+        func faults(_ text: String, _ files: Set<String>) throws -> [String] { try self.faults(Data(text.utf8), files: files, steps: 2) }
+        #expect(try faults("{\(good)}", all) == [])
+        #expect(try faults("{\(good)}", all.subtracting(["bar-windows-dark-1.60-0.00.webp"])) == ["a needs bar-windows-dark-1.60-0.00.webp"])
+        #expect(try faults("{\(good),\"b\":[{\"ratio\":1}]}", all) == ["b can't be read"])
+        #expect(try faults("{\(good),\"b\":{\"x\":0.1,\"y\":0.1,\"w\":0.5,\"h\":0.5}}", all) == ["b is still of the older kind"])
     }
 }
