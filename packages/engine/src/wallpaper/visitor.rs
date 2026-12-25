@@ -6,14 +6,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{LARGEST, LARGEST_SIGN, PIECE, PlainJpeg, SIGN_SIDE, pieces};
 use crate::{
-    channel::{Channel, decode, sha256},
+    channel::{decode, sha256},
     error::Error,
-    keys::{SignReason, SigningKey, is_valid, proof},
-    message::{
-        DenialReason, Denied, HostAuth, MessageType, WallpaperAck, WallpaperAnswer,
-        WallpaperRequest,
-    },
+    keys::{SignReason, SigningKey, proof},
+    message::{DenialReason, Denied, MessageType, WallpaperAck, WallpaperAnswer, WallpaperRequest},
     peers::PeerStore,
+    reach::Met,
     viewer::soon,
 };
 
@@ -92,33 +90,20 @@ impl WallpaperVisitor {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        tokio::time::timeout(self.timeout, self.fetch(stream, host, have))
+        let all = async { self.ask(Met::over(stream).await?, host, have).await };
+        tokio::time::timeout(self.timeout, all)
             .await
             .unwrap_or(Err(Error::TimedOut))
     }
 
-    async fn fetch<S>(
+    /// The same over a connection from [`crate::reach`]. The caller looks after the time.
+    pub async fn ask(
         &self,
-        stream: S,
+        met: Met,
         expected: &[u8],
         have: Option<Vec<u8>>,
-    ) -> Result<WallpaperNews, Error>
-    where
-        S: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        let (mut channel, (kind, payload)) = soon(async {
-            let mut channel = Channel::connect(stream).await?;
-            let hello = channel.receiver.receive().await?;
-            Ok((channel, hello))
-        })
-        .await?;
-        if kind != MessageType::HostAuth {
-            return Err(Error::unexpected(kind));
-        }
-        let host: HostAuth = decode(&payload)?;
-        if !is_valid(&host.signature, &proof::host(&channel), &host.key) {
-            return Err(Error::HostNotGenuine);
-        }
+    ) -> Result<WallpaperNews, Error> {
+        let Met { mut channel, host } = met;
         if host.key != expected {
             return Err(Error::HostChanged);
         }

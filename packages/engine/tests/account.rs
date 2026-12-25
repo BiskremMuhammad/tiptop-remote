@@ -561,44 +561,124 @@ async fn a_computer_that_is_on_is_seen_as_soon_as_it_is_added_and_after_every_br
     }
 }
 
-/// What an app does: this network first, else the relay.
+/// What answers at an address. Returns its port.
+async fn answering<F: Future<Output = ()> + Send + 'static>(
+    answer: impl Fn(TcpStream) -> F + Send + 'static,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream));
+        }
+    });
+    port
+}
+
+/// What an app does: this network first, else the relay. Only the computer with the stored key counts, on either way.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_nearest_way_is_taken() {
+async fn the_nearest_way_with_the_stored_key_is_taken() {
     let server = Server::start().await;
     let (mac, _) = first(&server, "Studio").await;
     let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
     add(&phone, &mac).await;
-    let id = mac.id();
+    let (id, key) = (mac.id(), mac.device_key.public());
     let relay = || Some((&phone.account, id.as_str()));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let (near, closed) = {
+    let to = |port| Some(("127.0.0.1", port));
+
+    let closed = {
         let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        (
-            listener.local_addr().unwrap().port(),
-            other.local_addr().unwrap().port(),
-        )
+        other.local_addr().unwrap().port()
     };
-    assert_eq!(reach(None, relay()).await.err(), Some(Error::Away));
-    let refused = reach(Some(("127.0.0.1", closed)), relay()).await.err();
+    let as_host = |host: HostAuthenticator| {
+        let host = Arc::new(host);
+        answering(move |stream| {
+            let host = host.clone();
+            async move { drop(host.authenticate(stream).await) }
+        })
+    };
+    let near = as_host(host(&mac)).await;
+    let another = as_host(HostAuthenticator {
+        key: SoftwareKey::new(),
+        ..host(&mac)
+    })
+    .await;
+    let silent = answering(|stream| async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(stream);
+    })
+    .await;
+    let nonsense = answering(|mut stream| async move {
+        let _ = stream.write_all(&[7; 200]).await;
+    })
+    .await;
+
+    // Without a relay.
+    assert_eq!(reach(&key, None, relay()).await.err(), Some(Error::Away));
+    let refused = reach(&key, to(closed), relay()).await.err();
     assert!(matches!(refused, Some(Error::Unreachable { .. })));
+    for port in [another, nonsense] {
+        let error = reach(&key, to(port), relay()).await.err();
+        assert_eq!(error, Some(Error::HostNotGenuine));
+    }
+    assert!(reach(&key, to(near), relay()).await.is_ok());
+    assert!(phone.hosts.peer(&key).is_some(), "it stays on the list");
 
     mac.account.set_hosting(true);
     until("the phone sees that remote access is on", || {
         phone.account.is_ready(&id)
     })
     .await;
-    let calls = || mac.calls.lock().unwrap().len();
-    let _direct = reach(Some(("127.0.0.1", near)), relay()).await.unwrap();
-    let _accepted = listener.accept().await.unwrap();
-    assert_eq!(calls(), 0);
-    for address in [None, Some(("127.0.0.1", closed))] {
-        let before = calls();
-        let _far = reach(address, relay()).await.unwrap();
-        until("the Mac is called", || calls() == before + 1).await;
+    let (calls, called) = (mac.calls.clone(), Arc::new(AtomicUsize::new(0)));
+    let (count, far) = (called.clone(), Arc::new(host(&mac)));
+    tokio::spawn(async move {
+        loop {
+            let call = calls.lock().unwrap().pop();
+            if let Some(call) = call {
+                count.fetch_add(1, Ordering::SeqCst);
+                let far = far.clone();
+                tokio::spawn(async move { drop(far.authenticate(call).await) });
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let calls = || called.load(Ordering::SeqCst);
+    let picked = Picked::Known(key.clone());
+    let me = viewer(&phone, phone.viewer_key.clone());
+    let ways = [
+        None,
+        to(closed),
+        to(another),
+        to(nonsense),
+        to(silent),
+        to(near),
+    ];
+    for address in ways {
+        let (before, asked) = (calls(), phone.viewer_key.used());
+        let begun = Instant::now();
+        let met = reach(&key, address, relay()).await.unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(6), "{address:?}");
+        assert_eq!(phone.viewer_key.used(), asked, "nobody is asked before");
+        assert!(me.open(met, &picked).await.is_ok(), "{address:?}");
+        assert_eq!(phone.viewer_key.used(), asked + 1, "and then once");
+        let through_relay = usize::from(address != to(near));
+        assert_eq!(calls(), before + through_relay, "{address:?}");
     }
+
+    // A no is a no.
+    let before = calls();
+    phone.viewer_key.is_dismissed.store(true, Ordering::SeqCst);
+    let met = reach(&key, to(near), relay()).await.unwrap();
+    let no = me.open(met, &picked).await.err();
+    assert_eq!((no, calls()), (Some(Error::Cancelled), before));
+
+    // Through the relay the key counts just the same.
+    let other = SoftwareKey::new().public();
+    let error = reach(&other, None, relay()).await.err();
+    assert_eq!(error, Some(Error::HostNotGenuine));
     // A device this one doesn't know isn't looked for.
     let stranger = "0".repeat(32);
-    let nobody = reach(None, Some((&phone.account, &stranger))).await;
+    let nobody = reach(&key, None, Some((&phone.account, &stranger))).await;
     assert_eq!(nobody.err(), Some(Error::Away));
 }
 
