@@ -26,23 +26,23 @@ import VideoToolbox
         let trip = try await times(codec, VideoEncoder(width: 3024, height: 1964, codec: codec))
         guard Self.isAlone else { return }
         print("SPEED \(codec) \(trip)")
-        // GitHub's Macs only say what they measure, until enough runs there have shown which limit fits.
-        guard !Self.isGitHub else { return }
-        #expect(trip.median < .milliseconds(60))
         #expect(trip.added < Self.mostAdded)
+        // The whole trip says more about the machine than about our code, so it only counts on a real Mac.
+        if !Self.isGitHub { #expect(trip.median < .milliseconds(60)) }
     }
 
     /// The proof that the test above notices something: a sender that is slower by this much would fail it.
     @Test(.enabled(if: isAlone), arguments: [10, 20]) func aSlowSenderIsNoticed(milliseconds: Int) async throws {
         let trip = try await times(.hevc, SlowEncoder(milliseconds))
         print("SPEED hevc, \(milliseconds) ms slower on purpose: \(trip)")
-        if !Self.isGitHub { #expect(trip.added > Self.mostAdded) }
+        #expect(trip.added > Self.mostAdded)
     }
 
     private static let isAlone = ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"
     private static let isGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-    /// What encryption, sending, receiving and unpacking may add on a real Mac.
-    private static let mostAdded = Duration.milliseconds(8)
+    /// What encryption, sending, receiving and unpacking may add. A real Mac needs about 1 ms, GitHub's Macs 3 to 5 (measured on 25 December 2026).
+    /// Theirs is below their 3 ms and another 10, so that 10 ms more are noticed there too.
+    private static let mostAdded = Duration.milliseconds(isGitHub ? 10 : 8)
 
     private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
         private let pause: Double
