@@ -440,6 +440,8 @@ public final class AccountService {
             }
         } else if let join = joins.first(where: { $0.answer == nil && $0.declined != true && !dismissed.contains($0.id) }) {
             request = Request(id: join.id, platform: join.platform ?? "", commit: join.commit)
+            // On the question about the new device it would read like a warning.
+            if problem == Self.text(AccountError.onlyDevice) { problem = nil }
         }
     }
 
@@ -471,10 +473,10 @@ public final class AccountService {
 
     public var isOnlyDevice: Bool { log?.devices.count == 1 }
 
-    /// Takes this device off the account. The last device deletes the account instead, because nothing could open it again.
+    /// Takes this device off the account. The last one stays, because nothing could open the account again: its owner can only delete it.
     public func signOut() async {
-        guard let log else { forget(); return }
-        if log.devices.count == 1 { await deleteAccount(); return }
+        guard log != nil else { forget(); return }
+        problem = nil
         do {
             _ = try await send(.remove, deviceID: id, signedBy: deviceKey, reason: "")
             forget()
@@ -485,6 +487,7 @@ public final class AccountService {
 
     public func deleteAccount() async {
         guard let account, let id = Data(hex: account) else { return }
+        problem = nil
         do {
             let nonce = try await server.challenge()
             let signature = try await viewerKey.sign(server.message("tiptop delete v1", nonce, id), reason: "delete your account")
@@ -513,6 +516,11 @@ public final class AccountService {
             guard var log, era == self.era else { throw AccountError.notOnAccount }
             // It got there after all, and another change came on top.
             if let sent, log.entries.contains(sent) { return log }
+            // It has just left by itself, and that is all its owner wanted.
+            if action == .remove, !log.devices.contains(where: { $0.id == deviceID }) { return log }
+            // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try, because the others may leave
+            // at the same time.
+            if action == .remove, log.devices.count == 1 { throw AccountError.onlyDevice }
             let entry = try await log.entry(action, device: device, deviceID: deviceID, recoveryKey: recoveryKey, signedBy: key, reason: reason)
             try log.append(entry)
             do {

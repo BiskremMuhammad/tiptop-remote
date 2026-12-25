@@ -789,7 +789,12 @@ impl Inner {
                 let is_open = |join: &&Join| {
                     join.answer.is_none() && !join.declined && !state.dismissed.contains(&join.id)
                 };
-                state.request = joins.iter().find(is_open).map(|join| Request {
+                let new = joins.iter().find(is_open);
+                // On the question about the new device it would read like a warning.
+                if new.is_some() && state.problem == Some(AccountProblem::OnlyDevice) {
+                    state.problem = None;
+                }
+                state.request = new.map(|join| Request {
                     id: join.id,
                     platform: join.platform.chars().take(24).collect(),
                     commit: join.commit,
@@ -869,18 +874,16 @@ impl Inner {
     }
 
     async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
-        let devices = self.change(era, |state| {
+        let is_out = self.change(era, |state| {
             state.problem = None;
             state.is_leaving = true;
             if state.log.is_none() {
                 self.forget(state);
             }
-            Ok(state.log.as_ref().map_or(0, |log| log.devices().len()))
+            Ok(state.log.is_none())
         })?;
-        match devices {
-            0 => return Ok(()),
-            1 => return self.delete_account(era).await,
-            _ => {}
+        if is_out {
+            return Ok(());
         }
         match self
             .send(
@@ -942,6 +945,15 @@ impl Inner {
             // It was saved after all, and then someone else was quicker with the next one.
             if log.entries().iter().any(|entry| sent.contains(entry)) {
                 return Ok(log);
+            }
+            // It has just left by itself, and that is all its owner wanted.
+            if matches!(change, Change::Remove { device } if log.device(device).is_none()) {
+                return Ok(log);
+            }
+            // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try,
+            // because the others may leave at the same time.
+            if matches!(change, Change::Remove { .. }) && log.devices().len() == 1 {
+                return Err(Fault::Problem(AccountProblem::OnlyDevice));
             }
             let body = log.write(&change, now());
             // Only this device's own removal is signed without a person.
