@@ -24,6 +24,9 @@ foreach ($look in 'light', 'dark') {
     See "licences-$look" @('--look', $look) "press:Settings wait:700 press:Experience wait:700 press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look press:Done wait:900 shot:licences-left-$look press:Licences wait:700 press:Done wait:500 press:Done wait:700 press:Settings wait:500"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
+# The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
+See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
+See 'shadow-low' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 shot:shadow-low-look press:Done wait:900 shot:shadow-low press:Open wait:1300 shot:shadow-low-turned open press:Leave wait:1500'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'

@@ -91,6 +91,7 @@ static class DeviceArt
     static readonly ConcurrentDictionary<string, Task<BarPicture?>> bars = new();
     static readonly Rect middle = new(0.35, 0.35, 0.3, 0.3);
     static readonly Dictionary<string, Shape> shapes = ReadShapes();
+    static readonly Dictionary<string, double[]> floors = ReadFloors();
     static readonly Lazy<RealWallpaper?> copper = new(() =>
         HasScreens && EngineTools.OpenOwnPicture(Path.Combine(folder, "wall-mac.webp")) is { } picture ? new([], picture) : null);
 
@@ -146,6 +147,15 @@ static class DeviceArt
 
     /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
     public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : middle;
+
+    /// Where the middle of the shadow is under this picture of the turn, as a fraction of the picture's height.
+    public static double Shadow(DeviceLook look, int frame) => Floor.Shadow(floors.TryGetValue(look.Hint, out var edges) ? edges[frame] : null);
+
+    static Dictionary<string, double[]> ReadFloors()
+    {
+        try { return Floor.Read(File.ReadAllBytes(Path.Combine(folder, "floor.json")), Frames); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return []; }
+    }
 
     static Dictionary<string, Shape> ReadShapes()
     {

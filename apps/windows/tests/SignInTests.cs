@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Tiptop;
 
 // Signing in through the browser, with a pretend Google and a pretend browser on this computer. No account and no internet.
@@ -137,8 +139,32 @@ await Test("Licences: names, licences and paragraphs, with either line ends", ()
     }
     return Task.CompletedTask;
 });
+await Test("Shadow: under every shape, in every picture of its turn", () =>
+{
+    var pictures = Path.Combine(Here(), "../../mac/Resources/Devices");
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(pictures, "floor.json")), 16);
+    using var screens = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(pictures, "screens.json")));
+    Same(string.Join(' ', screens.RootElement.EnumerateObject().Select(shape => shape.Name).Order(StringComparer.Ordinal)), string.Join(' ', floors.Keys.Order(StringComparer.Ordinal)));
+    Same(36, floors.Count);
+    var tent = floors["laptop-tent"];
+    Same("0.883 0.608", FormattableString.Invariant($"{Floor.Shadow(tent[0]):0.000} {Floor.Shadow(tent[15]):0.000}"));
+    Same(0.895, Floor.Shadow(null));
+    return Task.CompletedTask;
+});
+await Test("Shadow: what can't be read is left out, and nothing else", () =>
+{
+    var good = string.Join(',', Enumerable.Repeat("0.9", 16));
+    var most = good[4..];
+    foreach (var broken in (string[])["", "nothing", "null", "7", "[]", $"[{good}]", $$"""{"laptop-pro":[{{good}}]""", $$"""{"\ud800":[{{good}}]}"""])
+        Same($"{broken}: 0", $"{broken}: {Floor.Read(Encoding.UTF8.GetBytes(broken), 16).Count}");
+    foreach (var row in (string[])["1", "null", "{}", "[]", $"[{most}]", $"[{good},0.9]", $"[{most},1.2]", $"[{most},0]", $"[{most},-0.9]", $"[{most},1e999]", $"[{most},null]", $"[{most},\"0.9\"]"])
+        Same($"{row}: laptop-slim", $"{row}: {string.Join(' ', Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":{{row}},"laptop-slim":[{{good}}]}"""), 16).Keys)}");
+    Same(1, Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":[{{most}},1]}"""), 16).Count);
+    return Task.CompletedTask;
+});
 return 0;
 
+static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
 static async Task Test(string name, Func<Task> work)
 {
