@@ -1,5 +1,6 @@
 package com.biskremer.tiptop
 
+import com.biskremer.tiptop.ui.wordsHeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,5 +24,11 @@ class NameWordsTest {
     @Test fun `a name is cut between two characters, never inside one`() {
         assertEquals("\uD83D\uDDA5".repeat(48), cleanName("\uD83D\uDDA5".repeat(60)))
         assertEquals("", cleanName("\u200B \u0007"))
+    }
+
+    @Test fun `the words on the card never get less than two lines`() {
+        assertEquals("They fit", 100, wordsHeight(all = 100, free = 120, least = 50))
+        assertEquals("They scroll", 120, wordsHeight(all = 300, free = 120, least = 50))
+        for (free in listOf(49, 0, -12)) assertEquals("The card scrolls", 300, wordsHeight(all = 300, free = free, least = 50))
     }
 }

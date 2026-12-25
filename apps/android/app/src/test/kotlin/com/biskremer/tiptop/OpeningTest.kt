@@ -12,6 +12,7 @@ import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.whyItEnded
 import com.biskremer.tiptop.ui.DeviceLook
 import java.lang.reflect.Proxy
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
@@ -41,6 +42,8 @@ class OpeningTest {
         var letGo = 0
         /** What the engine says after the yes, if it doesn't open. */
         var refusal: Exception? = null
+        /** What a new computer calls itself. Then the codes are compared first. */
+        var calls: String? = null
         fun host(id: String, name: String = id) = Opener.Host(id, name, id.toByteArray(), "laptop-slim")
         override var hosts = listOf("a", "b", "gone").map { host(it) }
         /** Which one was asked for, "new" for a pairing. */
@@ -53,7 +56,10 @@ class OpeningTest {
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
         override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener) = answer(host.id) { host }
-        override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) = answer("new") { host(nearby.id).also { hosts = hosts + it } }
+        override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) : Computer {
+            calls?.let { if (!prompts.confirmCode(it, "482913")) throw EngineException.CodeRejected() }
+            return answer("new") { host(nearby.id, calls ?: nearby.id).also { hosts = hosts + it } }
+        }
         private suspend fun answer(what: String, computer: () -> Opener.Host): Computer {
             questions++; atOnce++; asked += what
             mostAtOnce = maxOf(mostAtOnce, atOnce)
@@ -74,7 +80,7 @@ class OpeningTest {
 
     private fun test(patience: Long = 5_000, check: suspend (ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
         val asking = Asking()
-        val viewer = ViewerService(asking, settings(), this, patience)
+        val viewer = ViewerService(asking, settings(), this, patience, coroutineContext[ContinuationInterceptor]!!)
         viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim"), Nearby("b", "b", "", 2, "laptop-slim")))
         val (a, b) = viewer.devices.filter { it.isReachable }
         check(viewer, asking, a, b)
@@ -93,6 +99,25 @@ class OpeningTest {
         settle()
         assertNull(viewer.opening); assertNull(viewer.session)
         assertEquals(0, asking.atOnce)
+    }
+
+    @Test fun `the card has the name that was pressed and the one the computer gives itself, and only yes saves it`() = test { viewer, asking, _, _ ->
+        asking.calls = "Studio Mac"; asking.yes.complete(Unit)
+        val before = asking.hosts
+        suspend fun press() {
+            viewer.found(listOf(Nearby("c", "Office PC", "", 3, "laptop-slim")))
+            viewer.open(viewer.devices.first { it.id == "c" }); settle()
+            assertEquals(ViewerService.CodeCheck("Office PC", "Studio Mac", "482913"), viewer.codeCheck)
+            assertEquals("Nothing is paired before the answer", before, asking.hosts); assertEquals(0, asking.questions)
+        }
+        press(); viewer.answerCode(false); settle()
+        assertNull(viewer.codeCheck); assertNull(viewer.session); assertEquals(before, asking.hosts); assertEquals(0, asking.questions)
+        press(); viewer.cancel(); settle()
+        assertNull(viewer.codeCheck); assertNull(viewer.session); assertEquals(before, asking.hosts); assertEquals(0, asking.questions)
+        press(); viewer.answerCode(true); settle()
+        assertNull(viewer.codeCheck); assertNotNull(viewer.session)
+        assertEquals(listOf("c" to "Studio Mac"), (asking.hosts - before.toSet()).map { it.id to it.name })
+        assertEquals("Studio Mac", viewer.devices.first { it.id == "c" }.name)
     }
 
     @Test fun `with a computer open no other one is asked for`() = test { viewer, asking, a, b ->

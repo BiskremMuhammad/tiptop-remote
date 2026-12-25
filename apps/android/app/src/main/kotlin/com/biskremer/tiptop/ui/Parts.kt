@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -63,9 +66,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
 fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {
@@ -132,37 +137,62 @@ fun Card(title: String, note: String = "", content: @Composable () -> Unit) = Bo
     }
 }
 
-/** The same for words of any length: they scroll where they need to, and `content` always stays visible. In a low window it stands beside them. */
+/**
+ * The same for words of any length: they scroll where they need to, and `content` always stays visible. In a low window it stands beside them.
+ * Where that leaves the words less than two lines, as in half a phone, the whole card scrolls.
+ */
 @Composable
 fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = BoxWithConstraints(
     Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
 ) {
     val shape = RoundedCornerShape(26.dp)
     val isLow = maxHeight < 380.dp && maxWidth > 480.dp
-    val card = Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).heightIn(max = maxHeight)
-        .semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = if (isLow) 18.dp else 30.dp)
-    val words = @Composable { modifier: Modifier ->
-        val scroll = rememberScrollState()
-        val panel = Theme.colors.panel
-        Column(
-            modifier.drawWithContent {
-                drawContent()
-                // There is more below.
-                val high = 36.dp.toPx()
-                if (scroll.canScrollForward) drawRect(Brush.verticalGradient(listOf(panel.copy(alpha = 0f), panel), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
-            }.verticalScroll(scroll), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
-        ) {
-            Text(title, size = Theme.title * 0.72f, weight = FontWeight.SemiBold, align = TextAlign.Center)
-            if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+    val edge = if (isLow) 18.dp else 30.dp
+    val free = maxHeight - edge * 2
+    val size = Theme.title * 0.72f
+    Layout(
+        {
+            Column(Modifier.scrolls(rememberScrollState()), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                Text(title, size = size, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+            }
+            Column(Modifier, Arrangement.spacedBy(if (isLow) 6.dp else 12.dp), Alignment.CenterHorizontally) { content() }
+        },
+        Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).clip(shape).heightIn(max = maxHeight)
+            .scrolls(rememberScrollState()).semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = edge),
+    ) { (words, held), room ->
+        val gap = (if (isLow) 26.dp else 12.dp).roundToPx()
+        val wide = if (isLow) (room.maxWidth - gap) / 2 else room.maxWidth
+        val below = held.measure(Constraints(maxWidth = wide))
+        val high = wordsHeight(
+            words.maxIntrinsicHeight(wide), if (isLow) maxOf(free.roundToPx(), below.height) else free.roundToPx() - gap - below.height, (size.toPx() * 1.32f * 2).roundToInt(),
+        )
+        val above = words.measure(Constraints(maxWidth = wide, maxHeight = high))
+        if (isLow) {
+            val all = maxOf(above.height, below.height)
+            layout(room.maxWidth, all) {
+                above.place((wide - above.width) / 2, (all - above.height) / 2)
+                below.place(wide + gap + (wide - below.width) / 2, (all - below.height) / 2)
+            }
+        } else layout(room.maxWidth, above.height + gap + below.height) {
+            above.place((wide - above.width) / 2, 0)
+            below.place((wide - below.width) / 2, above.height + gap)
         }
     }
-    if (isLow) Row(card, Arrangement.spacedBy(26.dp), Alignment.CenterVertically) {
-        words(Modifier.weight(1f))
-        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { content() }
-    } else Column(card, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-        words(Modifier.weight(1f, fill = false))
-        content()
-    }
+}
+
+/** `all`: what the words need, `free`: what the rest leaves them. With less than `least` they get everything, and the whole card scrolls. */
+internal fun wordsHeight(all: Int, free: Int, least: Int) = if (all <= free || free < least) all else free
+
+/** Scrolls, and fades out where there is more below. That covers a third at most. */
+@Composable
+private fun Modifier.scrolls(state: ScrollState): Modifier {
+    val panel = Theme.colors.panel
+    return drawWithContent {
+        drawContent()
+        val high = minOf(36.dp.toPx(), size.height / 3)
+        if (state.canScrollForward) drawRect(Brush.verticalGradient(listOf(panel.copy(alpha = 0f), panel), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
+    }.verticalScroll(state)
 }
 
 /** Six digits both people compare. */

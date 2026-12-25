@@ -13,6 +13,7 @@ import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.ViewerPrompts
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -33,8 +34,10 @@ private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paire
 /** The same words as on the account. */
 const val NO_SERVER = "Can’t reach the Tiptop server. Check your internet connection."
 
-/** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
-class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000) {
+/** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. `main`: where the questions are asked. */
+class ViewerService(
+    private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000, private val main: CoroutineContext = Dispatchers.Main,
+) {
     data class Device(
         val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
         /** Not on this network, but connected to the account server. */
@@ -275,13 +278,13 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     fun answerCode(matches: Boolean) { answer?.complete(matches) }
 
     private val prompts = object : ViewerPrompts {
-        override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(Dispatchers.Main) {
+        override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(main) {
             val waiting = CompletableDeferred<PinAnswer>().also { pinAnswer = it }
             stage = Stage.Pin(question)
             try { waiting.await() } finally { pinAnswer = null }
         }
 
-        override suspend fun confirmCode(host: String, code: String): Boolean = withContext(Dispatchers.Main) {
+        override suspend fun confirmCode(host: String, code: String): Boolean = withContext(main) {
             val waiting = CompletableDeferred<Boolean>().also { answer = it }
             codeCheck = CodeCheck(opening?.name ?: host, host, code)
             try { waiting.await() } finally { answer = null; codeCheck = null }
