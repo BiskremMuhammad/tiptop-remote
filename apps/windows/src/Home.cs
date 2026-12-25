@@ -72,20 +72,17 @@ sealed partial class Home : Grid
     }
 
     Viewer Viewer => model.Viewer;
-    int Index
-    {
-        get
-        {
-            var found = Array.FindIndex(Viewer.Devices, device => device.Id == chosen);
-            return Math.Max(found >= 0 ? found : Array.FindIndex(Viewer.Devices, device => device is { IsPaired: true, IsReachable: true }), 0);
-        }
-    }
+    int Index => Row.InFront(Viewer.Devices, Viewer.Pressed?.Id, chosen, device => device.Id, device => device is { IsPaired: true, IsReachable: true });
     public Device? Device => Viewer.Devices.Length == 0 ? null : Viewer.Devices[Index];
     public bool IsBusy => Viewer.Opening != null || Viewer.Session != null || inside;
     public bool IsInside => session != null;
 
     /// Closes the open computer, or gives up on opening one.
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
+
+    /// Nothing else comes to the front while one is being opened or is open.
+    void Choose(string id) { if (!IsBusy) chosen = id; }
+    void Open(Device device) { Choose(device.Id); Viewer.Open(device); }
 
     bool Step(int by)
     {
@@ -109,7 +106,7 @@ sealed partial class Home : Grid
             if (!props.TryGetValue(one.Id, out var prop))
             {
                 var id = one.Id;
-                prop = props[id] = new Prop(() => { chosen = id; Update(); });
+                prop = props[id] = new Prop(() => { Choose(id); Update(); });
                 stage.Children.Add(prop);
             }
             prop.Show(one.Look, model.Wallpapers.On(one.Id, one.Runs));
@@ -234,16 +231,16 @@ sealed partial class Home : Grid
     UIElement Label(Device device)
     {
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
-        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
+        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
         named = device.Id;
-        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { chosen = device.Id; Viewer.Rename(device, typed); }, Update)
+        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { Choose(device.Id); Viewer.Rename(device, typed); }, Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!device.IsPaired && model.Account is { IsActive: false })
             return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
-                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => { chosen = device.Id; Viewer.Open(device); }));
+                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
         var remove = device is { IsPaired: true, IsOwnPair: true, IsReachable: false }
             ? Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device))) : null;
         return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);

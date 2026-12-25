@@ -12,5 +12,6 @@
     <Compile Include="../src/GoogleSignIn.cs" />
     <Compile Include="../src/LicenceText.cs" />
     <Compile Include="../src/Loopback.cs" />
+    <Compile Include="../src/Row.cs" />
   </ItemGroup>
 </Project>
