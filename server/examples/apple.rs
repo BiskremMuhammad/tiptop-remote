@@ -64,7 +64,7 @@ async fn main() {
             && of("redirect_uri") == back
             && of("response_type") == "code id_token"
             && of("response_mode") == "form_post"
-            && of("scope") == "name"
+            && of("scope") == "name email"
             && asked.len() == 7;
         if !is_right {
             return Err((StatusCode::BAD_REQUEST, format!("{asked:?}")));

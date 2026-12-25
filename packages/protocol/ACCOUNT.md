@@ -161,7 +161,7 @@ The server keeps: the provider's subject id, the log, and for each signed-in dev
 For devices without Apple's own button. Apple gives its answer only to a server, so ours passes it on. A server without this setting answers both calls, and `/apple/app`, like any unknown address.
 
 1. The app asks `GET /apple/app`: `404` means that this server doesn't do this, and the person is told before they sign in at Apple for nothing. It gets a nonce with `/challenge` and makes a random value and a secret, 32 bytes each.
-2. It opens `https://appleid.apple.com/auth/authorize` in the person's browser with `client_id` (the Services ID), `redirect_uri` (`https://` host `/v1/apple/return`), `response_type=code id_token`, `response_mode=form_post`, `scope=name`, `nonce` (the base64 nonce, whose `+`, `/` and `=` must be percent-encoded) and `state`:
+2. It opens `https://appleid.apple.com/auth/authorize` in the person's browser with `client_id` (the Services ID), `redirect_uri` (`https://` host `/v1/apple/return`), `response_type=code id_token`, `response_mode=form_post`, `scope=name email` (with `%20` for the space), `nonce` (the base64 nonce, whose `+`, `/` and `=` must be percent-encoded) and `state`:
 
    | App | `state` |
    |---|---|

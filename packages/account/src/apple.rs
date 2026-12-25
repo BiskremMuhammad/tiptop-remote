@@ -48,7 +48,7 @@ impl AppleSignIn {
         };
         let state = format!("{app}.{}.{}", self.state(), hex(&sha256(&[&self.secret])));
         let back = format!("{server}/v1/apple/return");
-        let mut page = "https://appleid.apple.com/auth/authorize?response_type=code%20id_token&response_mode=form_post&scope=name".to_owned();
+        let mut page = "https://appleid.apple.com/auth/authorize?response_type=code%20id_token&response_mode=form_post&scope=name%20email".to_owned();
         for (name, value) in [
             ("client_id", services_id),
             ("redirect_uri", &back),
@@ -123,7 +123,7 @@ mod tests {
             "https://api.example.com",
             "+/+=",
         );
-        assert!(page.starts_with("https://appleid.apple.com/auth/authorize?response_type=code%20id_token&response_mode=form_post&scope=name&client_id=com.example.web&"));
+        assert!(page.starts_with("https://appleid.apple.com/auth/authorize?response_type=code%20id_token&response_mode=form_post&scope=name%20email&client_id=com.example.web&"));
         assert!(page.contains(
             "&redirect_uri=https%3A%2F%2Fapi.example.com%2Fv1%2Fapple%2Freturn&nonce=%2B%2F%2B%3D&"
         ));
