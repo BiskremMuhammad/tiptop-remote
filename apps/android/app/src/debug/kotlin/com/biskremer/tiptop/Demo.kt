@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`: screenshots work everywhere |
+ * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
     fun isAsked(intent: Intent) = intent.hasExtra("demo")
@@ -60,7 +61,7 @@ object Demo {
         val mode = intent.getStringExtra("demo") ?: return null
         val settings = Settings(context, "demo")
         lateinit var viewer: ViewerService
-        val opener = DemoOpener(mode) { viewer.prompting() }
+        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air") { viewer.prompting() }
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it)) }
         viewer.account = account
@@ -97,9 +98,9 @@ private class PretendWallpapers(private val events: WallpaperEvents) : Wallpaper
     override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; events.changed() }
 }
 
-private class DemoOpener(private val mode: String, private val prompting: () -> Unit) : Opener {
+private class DemoOpener(private val mode: String, name: String, private val prompting: () -> Unit) : Opener {
     private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look, system = HostSystem.MAC)
-    override var hosts = if (mode == "empty") emptyList() else listOf(host("a", "MacBook Air", "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
+    override var hosts = if (mode == "empty") emptyList() else listOf(host("a", name, "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
     val found = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
 
     override var hasPin = true; private set

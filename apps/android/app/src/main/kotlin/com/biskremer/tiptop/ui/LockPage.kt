@@ -24,10 +24,8 @@ import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.security.AppLock
 import com.biskremer.tiptop.security.LockKeeper
 
-val PinQuestion.title get() = when (this) {
-    PinQuestion.First -> "Enter your PIN"
-    is PinQuestion.Wrong -> if (left == 1u) "Wrong PIN. 1 try left." else "Wrong PIN. $left tries left."
-}
+/** Null for the first try. */
+val PinQuestion.wrong get() = if (this !is PinQuestion.Wrong) null else if (left == 1u) "Wrong PIN. 1 try left." else "Wrong PIN. $left tries left."
 
 /** What the lock looks like. When it shows, and what opens it, is decided in [AppLock] and [LockKeeper]. */
 @Composable
@@ -55,7 +53,7 @@ private fun PinPage(question: PinQuestion, unlock: () -> Unit, typed: (String) -
     val air = ((maxHeight - 480.dp) / 3).coerceIn(12.dp, 60.dp)
     val keys = @Composable {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(question.title, Modifier.padding(bottom = 16.dp), weight = FontWeight.SemiBold)
+            Text(question.wrong ?: "Enter your PIN", Modifier.padding(bottom = 16.dp), weight = FontWeight.SemiBold)
             PinField("Your PIN", typed)
             LinkButton("Use fingerprint or face", Modifier.padding(top = 4.dp), action = unlock)
         }

@@ -132,7 +132,7 @@ class OpeningTest {
         viewer.open(a); settle()
         assertEquals(emptyList<String>(), asking.asked)
         assertNull(viewer.opening)
-        assertEquals("No longer paired. Pair again.", viewer.problem)
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
         // It is here as a new one now, and may be paired by pressing that.
         viewer.open(viewer.devices.first { it.id == "a" })
         assertEquals(listOf("new"), asking.asked)
@@ -162,7 +162,7 @@ class OpeningTest {
         viewer.send(files); settle()
         assertEquals(emptyList<String>(), asking.asked)
         assertNull(viewer.opening)
-        assertEquals("No longer paired. Pair again.", viewer.problem)
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
         viewer.problem = null
         viewer.send(files)
         assertNull("They are gone", viewer.problem)
@@ -176,7 +176,7 @@ class OpeningTest {
         viewer.send(files); settle()
         assertEquals(emptyList<String>(), asking.asked)
         assertNull(viewer.opening)
-        assertEquals("No longer paired. Pair again.", viewer.problem)
+        assertEquals("\u2068c\u2069 is no longer paired. Pair it again.", viewer.problem)
     }
 
     @Test fun `one that was paired only just now opens again by its key`() = test { viewer, asking, _, _ ->

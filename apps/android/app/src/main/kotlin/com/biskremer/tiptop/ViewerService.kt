@@ -23,6 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** A name in a sentence: in Arabic or Hebrew it doesn't turn the rest around. */
+fun isolated(name: String) = "\u2068$name\u2069"
+
+private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paired. Pair it again."
+
 /** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
 class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope) {
     data class Device(
@@ -117,7 +122,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         val account = account
         problem = null
         if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { problem = it } }
-        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error) }
+        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error, device.name) }
     }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
@@ -135,7 +140,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         session?.let { if (it.computer.key.contentEquals(key)) it.files.send(files); return }
         refresh()
         // By its key alone: what was pressed may have been new then, and paired only after that.
-        val host = opener.hosts.find { it.key.contentEquals(key) } ?: return removed()
+        val host = opener.hosts.find { it.key.contentEquals(key) } ?: return removed(pressed.name)
         val now = devices.find { it.id == host.id } ?: pressed
         start(now.copy(id = host.id, name = host.name, isPaired = true, nearby = now.nearby ?: pressed.nearby), host, files)
     }
@@ -145,12 +150,12 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         // The stored one, so that nothing else can answer in its place.
         val host = opener.hosts.find { it.id == device.id }
         // Pairing would be another question than the one that was pressed.
-        if (device.isPaired && host == null) return removed()
+        if (device.isPaired && host == null) return removed(device.name)
         start(device, host)
     }
 
     /** It was removed since it was pressed, or since the person went to pick files. */
-    private fun removed() { problem = "No longer paired. Pair again."; refresh() }
+    private fun removed(name: String) { problem = noLongerPaired(name); refresh() }
 
     /** Without a `host` it pairs, and then no files go along. */
     private fun start(device: Device, host: Opener.Host?, files: List<Picked> = emptyList()) {
@@ -175,7 +180,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
-                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error)
+                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error, device.name)
             } finally {
                 opening = null; codeCheck = null; attempt = null
                 refresh()
@@ -184,7 +189,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     }
 
     /** Null when the person changed their mind: there is nothing to explain. The same words as on the Mac. */
-    private fun explain(error: Exception): String? = when (error) {
+    private fun explain(error: Exception, name: String): String? = when (error) {
         is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
         is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
         is EngineException.Closed -> "That computer closed the connection."
@@ -198,7 +203,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
         is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
         is EngineException.Denied -> when (error.reason) {
-            DenialReason.UNKNOWN_DEVICE -> "No longer paired. Pair again."
+            DenialReason.UNKNOWN_DEVICE -> noLongerPaired(name)
             DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
             DenialReason.DECLINED -> "The other computer said no."
             DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."
