@@ -37,6 +37,12 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     Attempt? attempt;
     TaskCompletionSource<PinAnswer>? pin;
     TaskCompletionSource<bool>? code;
+    /// The person pressed Cancel. Also counts when the engine is done already and only this doesn't know yet.
+    bool isGivenUp;
+#if DEMO
+    /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
+    public Action? Preparing, Finished;
+#endif
 
     public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
     {
@@ -74,7 +80,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
-        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
+        // A new computer keeps the name it was pressed under, until that is over.
+        Device Named(Device one) => Pressed is { IsPaired: false } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
+        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).Select(Named).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;
         Notify();
@@ -131,6 +139,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             return;
         }
         (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, Step.Reaching, null, new Attempt());
+        isGivenUp = false;
         Refresh();
         Notify();
         var events = new Listener(Queue);
@@ -138,13 +147,25 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         {
             // The first time on this PC, this makes the key, and Windows Hello asks for that too.
             await pc.Prepare();
+#if DEMO
+            Preparing?.Invoke();
+#endif
             var opened = await pc.Open(key, device.Address, device.Port, attempt, new Prompts(this), events);
-            var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
-            session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
-            Session = session;
+#if DEMO
+            Finished?.Invoke();
+#endif
+            if (isGivenUp) opened.Leave();
+            else
+            {
+                var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
+                session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
+                Session = session;
+            }
         }
         // The person changed their mind; nothing to explain.
-        catch (EngineException error) when (error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        catch (Exception error) when (isGivenUp || error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        // Removed after it was pressed.
+        catch (EngineException.HostChanged) when (device.IsPaired && Peer(device) == null) { Problem = NameWords.Gone(device.Name); }
         catch (EngineException.Platform error)
         {
             // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
@@ -172,6 +193,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 
     public void Cancel()
     {
+        isGivenUp = true;
         AnswerPin(new PinAnswer.Cancel());
         AnswerCode(false);
         attempt?.Cancel();
