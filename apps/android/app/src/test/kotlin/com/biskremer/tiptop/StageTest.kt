@@ -6,6 +6,7 @@ import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.LETTERS
 import com.biskremer.tiptop.ui.LOOKS
+import com.biskremer.tiptop.ui.ONE_SHAPES
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
 import com.biskremer.tiptop.ui.besideKeyboard
@@ -14,6 +15,7 @@ import com.biskremer.tiptop.ui.looksRoom
 import com.biskremer.tiptop.ui.scrollFor
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.min
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,10 +96,25 @@ class StageTest {
         }
     }
 
-    /** Everything but the shapes takes 215. */
-    @Test fun `half a phone still shows a row of shapes`() {
-        for (shapes in listOf(5, 12)) for (free in listOf(290f, 350f, 450f)) assertTrue("$shapes in $free", looksRoom(shapes, hasSwitch = true, isPhone = true, free) - 215 >= 75)
-        assertEquals("Never more than there is", 250f, looksRoom(12, hasSwitch = true, isPhone = true, free = 250f), 0f)
+    /** The lowest half of a phone leaves about 230. */
+    @Test fun `half a phone shows a row of shapes under a computer that isn't too small`() {
+        for (free in listOf(225, 230, 280, 350, 359, 360, 450)) for (look in looks) {
+            val what = "$look with $free"
+            val high = 52 + 48 + free
+            val below = looksRoom(12, hasSwitch = true, isPhone = true, free.toFloat())
+            assertTrue("$what: no shapes", below >= ONE_SHAPES)
+            val all = edges.getValue(look)
+            val spot = Plan(DpSize(min(high, 411).dp, high.dp), 52f, 0f, 0f, 0f, below, 1f, high.toFloat()).spot(all, 0f)
+            assertTrue("$what: too small", all.rest.height * spot.box.height >= 59.9f)
+            assertTrue("$what: on the looks", spot.center.y + (all.rest.bottom - 0.5f) * spot.box.height <= high - below - 9.9f)
+            assertTrue("$what: under the top row", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= 100 - 0.1f)
+        }
+        assertEquals("Lower than that the shapes come first", ONE_SHAPES, looksRoom(12, hasSwitch = true, isPhone = true, free = 200f), 0f)
+    }
+
+    @Test fun `what scrolls along doesn't move the shapes away`() {
+        assertEquals(0, scrollFor(0, rows = 1, most = 100, room = 130, under = 139))
+        assertEquals(245, scrollFor(3, rows = 4, most = 363, room = 130, under = 139))
     }
 
     @Test fun `the chosen shape can be seen when the looks open`() {

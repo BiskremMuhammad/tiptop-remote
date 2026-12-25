@@ -187,16 +187,21 @@ internal const val LETTERS = 12.4f
 /** Under a computer that asks for the PIN, or for a new look. */
 internal const val PIN = 376f
 internal const val LOOKS = 352f
-/** The same with the shapes as low as one row of them, and the switch. */
+/** The same with the shapes as low as one row of them, and the switch. With less, colours and switch scroll too: see [LookPicker]. */
 internal const val LOW_LOOKS = 290f
+/** The kinds and one row of shapes, and nothing else. */
+internal const val ONE_SHAPES = 151f
+/** The least a computer has above the looks: 60 for itself, and 10 of air. */
+internal const val LEAST = 70f
 
 /**
  * How much the looks take: one row of shapes, or several and then the switch for the wallpaper as well. `free`: from under the
  * top row to the lower edge. The computer keeps 200 of that, and then the shapes scroll.
- * In a low window, such as half a phone, one row of shapes comes first and the computer gets what is left.
+ * In a low window, such as half a phone, the computer gets smaller first, but keeps [LEAST]. Then colours and switch scroll with
+ * the shapes. One row of shapes always shows. Only for that the computer has less still, in windows lower than any phone's half.
  */
 internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float) =
-    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(min(free, LOW_LOOKS), free - 200))
+    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST))))
 
 private const val TALLER = 1.12f
 

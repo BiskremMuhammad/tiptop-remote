@@ -11,6 +11,7 @@ import com.biskremer.tiptop.security.AppLock.Answer
 import com.biskremer.tiptop.security.LockKeeper
 import com.biskremer.tiptop.security.OwnQuestions
 import com.biskremer.tiptop.security.PhonePin
+import com.biskremer.tiptop.ui.LEAST
 import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.looksRoom
@@ -195,6 +196,8 @@ class RealWallpapersTest {
         assertEquals(516f, looksRoom(12, hasSwitch = false, isPhone = true, free = 800f))
         assertEquals(569f, looksRoom(12, hasSwitch = true, isPhone = true, free = 800f))
         assertEquals(400f, looksRoom(12, hasSwitch = true, isPhone = true, free = 600f))
-        assertEquals(200f, looksRoom(12, hasSwitch = true, isPhone = true, free = 300f))
+        assertEquals("In half a phone the computer gives way first", 290f, looksRoom(12, hasSwitch = true, isPhone = true, free = 400f))
+        assertEquals("But it keeps its least", 300f - LEAST, looksRoom(12, hasSwitch = true, isPhone = true, free = 300f))
+        for (free in 221..900) for (shapes in listOf(5, 12)) assertTrue("$shapes in $free", free - looksRoom(shapes, hasSwitch = true, isPhone = true, free.toFloat()) >= LEAST)
     }
 }
