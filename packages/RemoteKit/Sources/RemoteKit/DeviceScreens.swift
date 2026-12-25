@@ -120,10 +120,12 @@ public struct ScreenFace: @unchecked Sendable {
         context.fill(all)
         guard let image = context.makeImage() else { return nil }
 
+        // Enough that it is still more than a point of the display when the screen is drawn small.
+        let under = max(1, (size.height * 0.04).rounded())
         var cut: [Piece] = []
         for number in 0..<pieces {
             let from = (CGFloat(number) * size.width / CGFloat(pieces)).rounded(), to = (CGFloat(number + 1) * size.width / CGFloat(pieces)).rounded()
-            let left = number == 0 ? -CGFloat(edge) : from, right = number == pieces - 1 ? size.width + CGFloat(edge) : to + 1
+            let left = number == 0 ? -CGFloat(edge) : from, right = number == pieces - 1 ? size.width + CGFloat(edge) : min(size.width, to + under)
             let place = CGRect(x: left, y: -CGFloat(edge), width: right - left, height: size.height + 2 * CGFloat(edge))
             guard let part = image.cropping(to: place.offsetBy(dx: CGFloat(edge), dy: CGFloat(edge))) else { return nil }
             cut.append(Piece(image: part, place: place, flat: CGRect(x: from, y: 0, width: to - from, height: size.height)))

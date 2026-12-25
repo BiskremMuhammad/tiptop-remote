@@ -91,8 +91,8 @@ import Testing
         let green = try image(160, 100) { fill($0, CGRect(x: 0, y: 0, width: 160, height: 100), 0, 1, 0) }
         let face = try #require(ScreenFace(wallpaper: green, bar: nil, ratio: 2.4846, corner: 0.03, pieces: 12, height: 640))
         #expect(face.pieces.count == 12)
-        for (one, next) in zip(face.pieces, face.pieces.dropFirst()) { #expect(one.place.maxX == next.place.minX + 1 && one.flat.maxX == next.flat.minX) }
-        #expect(face.pieces.reduce(0) { $0 + $1.image.width } == Int((2.4846 * 640).rounded()) + 4 + 11, "Each lies a little under the next")
+        for (one, next) in zip(face.pieces, face.pieces.dropFirst()) { #expect(one.place.maxX == next.place.minX + 26 && one.flat.maxX == next.flat.minX) }
+        #expect(face.pieces.reduce(0) { $0 + $1.image.width } == Int((2.4846 * 640).rounded()) + 4 + 11 * 26, "Each lies a little under the next")
         #expect(ScreenFace(wallpaper: green, bar: nil, ratio: .nan, corner: 0, height: 100) == nil)
     }
 }
