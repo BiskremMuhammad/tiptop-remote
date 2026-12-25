@@ -191,6 +191,31 @@ impl Store {
         Ok(())
     }
 
+    /// Remembers which key the fingerprints of addresses are made with. False when it was another one until now:
+    /// then the new key does nothing until [`forget_addresses`](Self::forget_addresses).
+    pub fn use_address_key(&self, check_value: &Hash) -> rusqlite::Result<bool> {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        db.execute(
+            "INSERT INTO address_key (one, check_value) VALUES (1, ?1) ON CONFLICT DO NOTHING",
+            [check_value],
+        )?;
+        is_address_key(&db, check_value)
+    }
+
+    /// For when the key is lost. Sign-ins that belong to an account stay, and the server starts to note addresses again.
+    /// Also while the server runs: until its next start it then notes nothing.
+    pub fn forget_addresses(path: &Path) -> rusqlite::Result<()> {
+        let mut db =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(std::time::Duration::from_secs(30))?;
+        db.pragma_update(None, "secure_delete", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "UPDATE accounts SET address = NULL; UPDATE devices SET address = NULL; DELETE FROM address_key;",
+        )?;
+        tx.commit()
+    }
+
     /// Runs `work` in one transaction, away from the threads that serve the network. An error undoes it.
     pub async fn run<T: Send + 'static>(
         &self,
@@ -209,6 +234,14 @@ impl Store {
             .await
             .unwrap_or(Err(Fail::BROKEN))
     }
+}
+
+fn is_address_key(db: &Connection, check_value: &Hash) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM address_key WHERE check_value = ?1)",
+        [check_value],
+        |row| row.get(0),
+    )
 }
 
 /// Only the server's own user may read the file.

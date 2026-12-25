@@ -1,6 +1,7 @@
 //! The account server from `packages/protocol/ACCOUNT.md`. It keeps signed lists of devices and passes messages
 //! between them. It can't add a device, open one, or read what they send each other.
 
+mod address;
 mod api;
 mod apple;
 mod challenge;
@@ -15,6 +16,7 @@ mod relay;
 mod store;
 mod traffic;
 
+pub use address::AddressKey;
 pub use config::{Config, ProviderConfig, database, is_private};
 pub use store::Store;
 
@@ -35,6 +37,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use error::{Fail, Result};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use idtoken::Person;
 use limits::{Rule, Who};
 use patience::Patience;
 use serde::Deserialize;
@@ -101,6 +104,20 @@ pub async fn serve(
             config.database.display()
         )
     })?;
+    match &config.address_key {
+        None => tracing::warn!(
+            "Without TIPTOP_ADDRESS_KEY Apple and Google don't open the same account for the same address."
+        ),
+        Some(key) => {
+            let fits = store.use_address_key(&key.check_value());
+            if !fits.map_err(|error| format!("Can't read the database: {error}"))? {
+                tracing::error!(
+                    "TIPTOP_ADDRESS_KEY isn't the key this database was used with, so addresses are ignored. \
+                     Put the old key back. If it is lost, run --forget-addresses and start again."
+                );
+            }
+        }
+    }
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
@@ -291,7 +308,7 @@ impl App {
     }
 
     /// Who this person is, according to the provider.
-    async fn subject(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<String> {
+    async fn person(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<Person> {
         if provider == "test" && self.config.test_provider {
             #[derive(Deserialize)]
             struct TestToken {
@@ -301,7 +318,10 @@ impl App {
             }
             let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
             return if token.nonce == *nonce {
-                Ok(token.sub)
+                Ok(Person {
+                    subject: token.sub,
+                    address: None,
+                })
             } else {
                 Err(Fail::SIGN_IN)
             };
@@ -309,7 +329,7 @@ impl App {
         let provider = self.providers.iter().find(|known| known.name() == provider);
         provider
             .ok_or(Fail::bad("provider"))?
-            .subject(id_token, &BASE64_STANDARD.encode(nonce))
+            .person(id_token, &BASE64_STANDARD.encode(nonce))
             .await
     }
 }

@@ -1,5 +1,6 @@
 //! Checking who Apple or Google says a person is.
 use crate::{
+    address,
     config::ProviderConfig,
     error::{Fail, Result},
 };
@@ -40,6 +41,16 @@ struct Claims {
     /// A list of audiences isn't accepted: neither provider sends one.
     #[serde(rename = "aud")]
     _aud: String,
+    #[serde(flatten)]
+    address: address::Claims,
+}
+
+/// Who signed in. Never log this.
+pub struct Person {
+    /// The provider's own, unchanging id for them.
+    pub subject: String,
+    /// Only a confirmed one that counts. See [`address::Claims`].
+    pub address: Option<String>,
 }
 
 impl Provider {
@@ -67,11 +78,13 @@ impl Provider {
         self.config.name
     }
 
-    /// The provider's own, unchanging id for this person.
-    pub async fn subject(&self, token: &str, nonce: &str) -> Result<String> {
+    pub async fn person(&self, token: &str, nonce: &str) -> Result<Person> {
         let claims = self.claims(token).await?;
         if claims.nonce == nonce {
-            Ok(claims.sub)
+            Ok(Person {
+                address: claims.address.address(self.name()),
+                subject: claims.sub,
+            })
         } else {
             Err(REFUSED)
         }

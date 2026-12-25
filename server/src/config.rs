@@ -1,3 +1,5 @@
+use crate::address::AddressKey;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use std::{env, net::IpAddr, path::PathBuf, time::Duration};
 
 const GB: u64 = 1_000_000_000;
@@ -17,6 +19,8 @@ pub struct Config {
     pub loose_limits: bool,
     /// Whether someone who has no account here yet can start one.
     pub new_accounts: bool,
+    /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
+    pub address_key: Option<AddressKey>,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
@@ -80,6 +84,7 @@ impl Config {
             test_provider: false,
             loose_limits: false,
             new_accounts: true,
+            address_key: None,
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
@@ -110,6 +115,7 @@ impl Config {
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
+        config.address_key = address_key(&env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default());
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
         if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {
@@ -168,6 +174,18 @@ impl Config {
         }
         providers
     }
+}
+
+/// 32 bytes as base64. A wrong one must not keep everybody from signing in, so the server runs without it.
+fn address_key(text: &str) -> Option<AddressKey> {
+    let bytes = BASE64_STANDARD.decode(text.trim()).ok();
+    let key = bytes
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(AddressKey);
+    if key.is_none() && !text.trim().is_empty() {
+        tracing::error!("TIPTOP_ADDRESS_KEY isn't 32 bytes in base64, so it is ignored");
+    }
+    key
 }
 
 pub fn database() -> PathBuf {
