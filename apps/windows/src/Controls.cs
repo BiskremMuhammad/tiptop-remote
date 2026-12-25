@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -431,16 +432,32 @@ static class Ui
         return last > 0 ? last : height;
     }
 
+    /// `panel` with the shadow of cards under it, `lift`: 20 down, 90 wide. The one Windows draws by itself is narrow and has an edge.
+    public static Grid Lift(Border panel)
+    {
+        var under = new Border { IsHitTestVisible = false };
+        var compositor = ElementCompositionPreview.GetElementVisual(under).Compositor;
+        var (shape, shadow) = (compositor.CreateSpriteVisual(), compositor.CreateDropShadow());
+        (shadow.BlurRadius, shadow.Offset, shape.Shadow) = (90, new System.Numerics.Vector3(0, 20, 0), shadow);
+        ElementCompositionPreview.SetElementChildVisual(under, shape);
+        under.SizeChanged += (_, e) => shape.Size = new((float)e.NewSize.Width, (float)e.NewSize.Height);
+        void Colour() => (shadow.Color, shadow.Opacity) = Theme.Shade;
+        Colour();
+        under.Loaded += (_, _) => { Theme.Changed += Colour; Colour(); };
+        under.Unloaded += (_, _) => Theme.Changed -= Colour;
+        return new Grid { Children = { under, panel } };
+    }
+
     static Grid Card(string title, FrameworkElement inside, double around = 0)
     {
         var panel = new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Margin = new Thickness(around), Width = 400, Child = inside,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 64),
+            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Child = inside,
         };
+        var lifted = Lift(panel);
+        (lifted.Width, lifted.Margin, lifted.HorizontalAlignment, lifted.VerticalAlignment) = (400, new Thickness(around), HorizontalAlignment.Center, VerticalAlignment.Center);
         // The keyboard stays in the card, and no button is ready to be pressed by a key that was meant for something else.
-        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { panel } };
+        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { lifted } };
         card.Loaded += (_, _) => { if (!IsInside(FocusManager.GetFocusedElement(card.XamlRoot) as DependencyObject, card)) card.Focus(FocusState.Programmatic); };
         card.Tapped += (_, e) => e.Handled = true;
         AutomationProperties.SetName(panel, title);

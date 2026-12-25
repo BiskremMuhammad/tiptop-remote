@@ -530,11 +530,10 @@ sealed partial class LookPicker : UserControl
         }
 
         MaxWidth = 720;
-        Content = new Border
+        Content = Ui.Lift(new Border
         {
             Background = Theme.Panel, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 18, 22, 18), Child = Ui.Column(14, top, shapes, finishes, wallpapers.HasSwitches && device.IsPaired ? WallpaperRow(device.Id, wallpapers) : null),
-            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 48),
-        };
+        });
         // A UserControl has no such methods of its own.
         static void SetPlace(FrameworkElement element, int row, int column) { Grid.SetRow(element, row); Grid.SetColumn(element, column); }
     }

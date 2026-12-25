@@ -16,6 +16,8 @@ static class Theme
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
+    /// Of every shadow.
+    public static (Color Color, float Strength) Shade { get; private set; }
     static readonly UISettings system = new();
 
     /// How much bigger the person has made all text in Windows. 1 is normal.
@@ -46,7 +48,8 @@ static class Theme
         Set(AppleText, Hex(0xFFFFFF), Hex(0));
         Set(Accent, Hex(0x9F5437), Hex(0xDD9A76));
         Fade(Glow, IsDark ? Hex(0x241C18) : Hex(0xF8F5F1), 1);
-        Fade(Shadow, IsDark ? Hex(0) : Hex(0x4A3020), IsDark ? 0.42 : 0.2);
+        Shade = IsDark ? (Hex(0), 0.42f) : (Hex(0x4A3020), 0.2f);
+        Fade(Shadow, Shade.Color, Shade.Strength);
         Changed?.Invoke();
     }
 
