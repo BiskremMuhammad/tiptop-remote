@@ -26,6 +26,7 @@ use tokio::{
 };
 
 const WEB: &str = "com.biskremer.tiptop.web";
+const GOOGLE: &str = "tiptop.apps.googleusercontent.com";
 
 struct Server {
     address: String,
@@ -36,6 +37,15 @@ struct Server {
 
 impl Server {
     async fn start(knows_apple: bool) -> Self {
+        Self::start_with(|config| {
+            if !knows_apple {
+                config.apple_web = None;
+            }
+        })
+        .await
+    }
+
+    async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let database =
@@ -44,10 +54,15 @@ impl Server {
         let (_, keys_url) = keys::Keys::serve(&[keys::public(&key, Algorithm::RS256, "a")]).await;
         let mut config = Config::new(vec!["127.0.0.1".into()], database.clone());
         config.loose_limits = true;
-        config.apple_web = knows_apple.then(|| ProviderConfig {
-            keys_url,
+        config.apple_web = Some(ProviderConfig {
+            keys_url: keys_url.clone(),
             ..ProviderConfig::apple(vec![WEB.into()])
         });
+        config.providers = vec![ProviderConfig {
+            keys_url,
+            ..ProviderConfig::google(vec![GOOGLE.into()])
+        }];
+        change(&mut config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -193,6 +208,20 @@ impl AppleBrowser for Browser {
     }
 }
 
+/// Google's answer about someone, with our key as Google's.
+struct Google(Arc<Server>);
+
+#[async_trait::async_trait]
+impl IdTokens for Google {
+    async fn ask(&self, nonce: String) -> Result<String, PlatformError> {
+        let claims = serde_json::json!({
+            "iss": "https://accounts.google.com", "aud": GOOGLE, "sub": "1234567890",
+            "exp": get_current_timestamp() + 3600, "nonce": nonce,
+        });
+        Ok(encode(&keys::header(Algorithm::RS256, "a"), &claims, &self.0.key).unwrap())
+    }
+}
+
 fn browser(server: &Arc<Server>, does: Does) -> Arc<Browser> {
     Arc::new(Browser {
         server: server.clone(),
@@ -269,6 +298,31 @@ async fn a_server_that_doesnt_know_it_says_so_before_the_page_opens() {
         (AccountPhase::SignedOut, problem)
     );
     assert!(browser.opened.lock().unwrap().is_empty());
+}
+
+/// Not "try again": that never helps here.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_has_no_account_on_a_server_without_new_ones_hears_that() {
+    for takes_new in [false, true] {
+        let server = Arc::new(Server::start_with(|config| config.new_accounts = takes_new).await);
+        let (by_google, by_apple) = (
+            server.device(SoftwareKey::new()),
+            server.device(SoftwareKey::new()),
+        );
+        by_google
+            .sign_in("google".into(), Arc::new(Google(server.clone())))
+            .await;
+        by_apple
+            .sign_in_with_apple(WINDOWS, browser(&server, Does::SignsIn))
+            .await;
+        let wanted = match takes_new {
+            true => (AccountPhase::Active, None),
+            false => (AccountPhase::SignedOut, Some(AccountProblem::NoAccountHere)),
+        };
+        for state in [by_google.state(), by_apple.state()] {
+            assert_eq!((state.phase, state.problem), wanted);
+        }
+    }
 }
 
 /// "Not now" in the app holds for the whole sign-in.

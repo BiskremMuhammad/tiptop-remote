@@ -13,11 +13,11 @@ struct AppleSignInTests {
         let server: URL, page: URL
         private let process = Process(), input = Pipe()
 
-        init(isOn: Bool = true) throws {
+        init(isOn: Bool = true, takesNew: Bool = true) throws {
             let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), output = Pipe()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             process.executableURL = program
-            process.arguments = [folder.appending(path: "server.db").path] + (isOn ? [] : ["off"])
+            process.arguments = [folder.appending(path: "server.db").path] + (isOn ? [] : ["off"]) + (takesNew ? [] : ["closed"])
             process.standardInput = input
             process.standardOutput = output
             try process.run()
@@ -28,6 +28,16 @@ struct AppleSignInTests {
             (server, page) = (addresses[0], addresses[1])
         }
         deinit { process.terminate() }
+
+        /// Google's answer, with our key as Google's.
+        var google: AccountService.Provider {
+            .init(id: "google") { [page] nonce in
+                // Strictly: a + would arrive as a space.
+                let nonce = nonce.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+                let (token, _) = try await URLSession.shared.data(from: URL(string: "google?nonce=\(nonce)", relativeTo: page)!)
+                return .init(idToken: String(decoding: token, as: UTF8.self))
+            }
+        }
 
         /// The person signs in or says no, and the browser is led back.
         func signIn(_ address: URL, saysNo: Bool = false) async throws -> URL {
@@ -210,6 +220,17 @@ struct AppleSignInTests {
         let apple = try Apple(isOn: false), mac = try machine(apple)
         await mac.account.signIn(SignIn.appleInBrowser { address in Issue.record("opened"); return address })
         #expect(mac.account.phase == .signedOut && mac.account.problem == AccountError.noAppleHere.localizedDescription)
+    }
+
+    /// Not "try again": that never helps here.
+    @Test(arguments: [false, true]) func whoeverHasNoAccountOnAServerWithoutNewOnesHearsThat(takesNew: Bool) async throws {
+        let apple = try Apple(takesNew: takesNew)
+        for provider in [apple.google, SignIn.appleInBrowser { try await apple.signIn($0) }] {
+            let mac = try machine(apple)
+            await mac.account.signIn(provider)
+            #expect(mac.account.phase == (takesNew ? .active : .signedOut), "\(provider.id)")
+            #expect(mac.account.problem == (takesNew ? nil : "No account here with this sign-in. Try the one you used before."), "\(provider.id)")
+        }
     }
 }
 

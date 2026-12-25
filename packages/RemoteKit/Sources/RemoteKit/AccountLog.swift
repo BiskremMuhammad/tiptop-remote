@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum AccountError: LocalizedError, Equatable {
-    case untrustedList, needsUpdate, notOnAccount, signInFailed, declined, expired, wrongRecoveryCode, onlyDevice, busy, offline, noAppleHere, server(String)
+    case untrustedList, needsUpdate, notOnAccount, signInFailed, declined, expired, wrongRecoveryCode, onlyDevice, busy, offline, noAppleHere, noAccountHere, server(String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,6 +17,7 @@ public enum AccountError: LocalizedError, Equatable {
         case .busy: "Too many tries. Wait a minute, then try again."
         case .offline: "Can't reach the Tiptop server. Check your internet connection."
         case .noAppleHere: "Signing in with Apple doesn't work here yet. Try another way."
+        case .noAccountHere: "No account here with this sign-in. Try the one you used before."
         case .server: "The Tiptop server had a problem. Try again in a moment."
         }
     }
