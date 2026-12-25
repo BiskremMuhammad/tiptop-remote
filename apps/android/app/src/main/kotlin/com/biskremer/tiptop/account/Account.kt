@@ -31,6 +31,8 @@ interface Account {
     val phase: Phase
     val devices: List<Device>
     val request: Request?
+    /** This device still waits, but nobody can add it any more: another one said no, or it took too long. The recovery code still works. */
+    val requestEnded: Boolean
     /** Five groups of five characters, set once, right after it is made. Forgotten when the person says they saved it. */
     val recoveryCode: List<String>?
     /** Nobody saved the code that works now, and it can't be shown again. */

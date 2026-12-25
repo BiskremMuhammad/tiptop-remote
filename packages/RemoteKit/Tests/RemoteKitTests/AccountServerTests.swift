@@ -260,6 +260,34 @@ struct AccountServerTests {
         try await until("the lost Mac is out") { lost.account.phase == .signedOut }
     }
 
+    /// The "no" came before the code was typed. It ends the request, and the code still works.
+    @Test func sayingNoBeforeARecoveryDoesNotStopItEither() async throws {
+        let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { lost.account.request != nil }
+        lost.account.decline()
+        try await until("the new Mac hears it") { new.account.requestEnded }
+        await new.account.recover(with: RecoveryCode())
+        #expect(new.account.phase == .waiting(code: nil) && new.account.problem == AccountError.wrongRecoveryCode.localizedDescription)
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.problem == nil && new.account.request == nil)
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+    }
+
+    /// The server took it, but this device never heard so, and its owner gave up. Nobody has seen the code that counts, so signing in again makes another one.
+    @Test func leavingAfterTheServerAgreedLosesNothing() async throws {
+        let (lost, code) = try await first("Lost Mac"), network = try await LossyNetwork(to: testServer!), new = try Machine("New Mac", through: network.url)
+        await new.account.signIn(SignIn.test(name: person))
+        network.lose(4)
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .waiting(code: nil) && network.lost == 4)
+        try await until("the server took it") { lost.account.phase == .signedOut }
+        new.account.cancelJoining()
+        await new.account.signIn(SignIn.test(name: person))
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.recoveryCode != code, "\(new.account.problem ?? "")")
+    }
+
     /// "Not now" while the owner is being asked: nothing is recovered, and the code still works.
     @Test func leavingEndsARecovery() async throws {
         let (lost, code) = try await first("Lost Mac"), leaving = Leaving()
@@ -300,8 +328,10 @@ struct AccountServerTests {
         await stranger.account.signIn(SignIn.test(name: person))
         try await until("the request arrives") { mac.account.request != nil }
         mac.account.decline()
-        try await until("the stranger is told") { stranger.account.phase == .signedOut }
-        #expect(stranger.account.problem == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
+        try await until("the stranger is told") { stranger.account.requestEnded }
+        #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
+        stranger.account.cancelJoining()
+        #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
     }
 
     @Test func aRestartKeepsTheAccountAndDeletingForgetsIt() async throws {

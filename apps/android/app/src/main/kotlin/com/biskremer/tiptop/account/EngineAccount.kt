@@ -43,6 +43,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     }
     override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.ownName, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
     override val request get() = state.request?.let { Account.Request(it.id, it.platform, it.name, it.code) }
+    override val requestEnded get() = state.requestEnded
     override val recoveryCode get() = state.recoveryCode
     override val needsNewRecoveryCode get() = state.isRecoveryCodeUnsaved && state.recoveryCode == null
     override val person get() = state.person

@@ -85,16 +85,16 @@ fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = t
 }
 
 @Composable
-fun LinkButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.accent, modifier, action)
+fun LinkButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) = PlainButton(text, Theme.colors.accent, modifier, enabled, action)
 
 @Composable
-fun QuietButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.soft, modifier, action)
+fun QuietButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.soft, modifier, true, action)
 
 @Composable
-private fun PlainButton(text: String, color: Color, modifier: Modifier, action: () -> Unit) {
+private fun PlainButton(text: String, color: Color, modifier: Modifier, enabled: Boolean, action: () -> Unit) {
     val taps = remember { MutableInteractionSource() }
     val pressed by taps.collectIsPressedAsState()
-    Box(modifier.alpha(if (pressed) 0.6f else 1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(source = taps, action = action).padding(horizontal = 12.dp), Alignment.Center) {
+    Box(modifier.alpha(if (!enabled) 0.35f else if (pressed) 0.6f else 1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(enabled = enabled, source = taps, action = action).padding(horizontal = 12.dp), Alignment.Center) {
         Text(text, size = Theme.small, color = color, align = TextAlign.Center)
     }
 }

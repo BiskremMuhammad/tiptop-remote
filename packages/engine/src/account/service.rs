@@ -111,6 +111,9 @@ pub struct AccountState {
     pub phase: AccountPhase,
     pub devices: Vec<AccountDevice>,
     pub request: Option<JoinRequest>,
+    /// This device still waits, but nobody can add it any more: another one said no, or it took too long. The recovery code still
+    /// works, and `problem` says what happened.
+    pub request_ended: bool,
     /// Five groups of five characters. Set once, right after it is made, until `recovery_code_saved`. Never write it anywhere.
     pub recovery_code: Option<Vec<String>>,
     /// The person may never have seen the current code, and it can't be shown any more: offer `new_recovery_code`.
@@ -391,8 +394,18 @@ impl AccountService {
         self.finish(async move {
             let _turn = inner.turn.lock().await;
             let era = inner.era();
+            let recovers = |now| {
+                let _ = inner.change(era, |state| {
+                    state.is_recovering = now;
+                    Ok(())
+                });
+            };
+            recovers(true);
             let result = inner.recover(era, &code).await;
+            recovers(false);
             inner.report(era, result);
+            // Whatever came meanwhile and didn't count.
+            inner.wake.notify_one();
         })
         .await;
     }

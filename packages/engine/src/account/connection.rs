@@ -167,7 +167,11 @@ impl Inner {
                 Err(_) => return,
             };
             let result = match phase {
-                AccountPhase::Waiting { .. } => self.check_join(era).await,
+                AccountPhase::Waiting { .. } => match self.check_join(era).await {
+                    // It reports itself how it ends.
+                    Err(_) if self.lock().is_recovering => Ok(()),
+                    result => result,
+                },
                 AccountPhase::Active => self.check_account(era).await,
                 AccountPhase::SignedOut | AccountPhase::Working => Ok(()),
             };

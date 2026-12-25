@@ -145,6 +145,10 @@ private fun WaitingCard(account: Account, code: String?, recover: () -> Unit) {
         CodeText(code)
         MainButton("Yes, they match", enabled = !asking) { asking = true; scope.launch { matched = account.codesMatch(); asking = false } }
         LinkButton("No, cancel") { account.cancelJoining() }
+    } else if (account.requestEnded) Card("Nobody can add this $thisDevice now", "To ask again, cancel and sign in once more. Your recovery code still works.") {
+        Problem(account.problem)
+        LinkButton("I don’t have my other devices", action = recover)
+        LinkButton("Cancel") { account.cancelJoining() }
     } else Card(
         if (matched) "Now approve it there" else "One more step",
         if (matched) "This screen goes on by itself." else "Open Tiptop on a device you already use. It will ask if this $thisDevice is yours.",
@@ -164,7 +168,8 @@ private fun RecoverCard(account: Account, back: () -> Unit) = Card("Enter your r
     var busy by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    BackHandler(onBack = back)
+    // Not while the owner is asked: then it would go on without this card.
+    BackHandler { if (!busy) back() }
     Problem(account.problem)
     BasicTextField(
         typed, { typed = it.take(60) },
@@ -177,7 +182,7 @@ private fun RecoverCard(account: Account, back: () -> Unit) = Card("Enter your r
         },
     )
     MainButton("Continue", enabled = !busy && account.isRecoveryCode(typed)) { busy = true; scope.launch { account.recover(typed); busy = false } }
-    LinkButton("Back", action = back)
+    LinkButton("Back", enabled = !busy, action = back)
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 

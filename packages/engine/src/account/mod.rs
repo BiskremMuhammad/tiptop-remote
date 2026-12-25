@@ -218,6 +218,9 @@ struct State {
     introduction: Option<Introduction>,
     presence: Vec<Presence>,
     joining: Option<Joining>,
+    request_ended: bool,
+    /// While the account is being recovered it doesn't matter what others say to the request to join.
+    is_recovering: bool,
     held: Vec<Held>,
     request: Option<Request>,
     dismissed: HashSet<Id>,
@@ -249,6 +252,8 @@ impl Default for State {
             introduction: None,
             presence: vec![],
             joining: None,
+            request_ended: false,
+            is_recovering: false,
             held: vec![],
             request: None,
             dismissed: HashSet::new(),
@@ -380,6 +385,7 @@ impl Inner {
             phase: state.phase.clone(),
             devices: devices.collect(),
             request,
+            request_ended: state.request_ended,
             recovery_code: (state.recovery_code.as_ref())
                 .map(|code| code.groups().into_iter().map(Into::into).collect()),
             is_recovery_code_unsaved: state.recovery_code.is_none()
@@ -417,7 +423,7 @@ impl Inner {
         }
         state.phase = AccountPhase::Active;
         state.problem = None;
-        state.joining = None;
+        (state.joining, state.request_ended) = (None, false);
         self.connect(state);
         // Whoever was removed is out, even if the disk is full.
         self.trust(state).and(saved)
@@ -499,6 +505,25 @@ impl Inner {
             state.problem = fault.problem().filter(|_| !is_expected);
             Ok(())
         });
+    }
+
+    /// Nobody will add this device now. It goes on waiting, because its owner may still have the recovery code.
+    fn end_request(&self, era: u64, id: Id, problem: AccountProblem) -> Result<(), Fault> {
+        self.change(era, |state| {
+            let is_open = state.joining.as_ref().is_some_and(|mine| mine.id == id);
+            if !is_open || state.is_recovering {
+                return Ok(());
+            }
+            if problem == AccountProblem::Expired {
+                self.decline_later(id);
+            }
+            // Nor is it shown here as another device that asks.
+            state.dismissed.insert(id);
+            (state.joining, state.request_ended) = (None, true);
+            state.phase = AccountPhase::Waiting { code: None };
+            state.problem = Some(problem);
+            Ok(())
+        })
     }
 
     /// The end of something the person asked for. The account stays as it is, unless this device isn't on it any more.

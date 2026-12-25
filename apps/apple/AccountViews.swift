@@ -119,6 +119,12 @@ private struct WaitingCard: View {
                     .buttonStyle(MainButton()).disabled(asking)
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
+            } else if account.requestEnded {
+                Card("Nobody can add this \(ThisDevice.name) now", "To ask again, cancel and sign in once more. Your recovery code still works.") {
+                    Problem(text: account.problem)
+                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
+                    Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+                }
             } else {
                 Card(matched ? "Now approve it there" : "One more step", matched ? "This screen goes on by itself." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
                     Problem(text: account.problem)
@@ -155,7 +161,8 @@ private struct RecoverCard: View {
                 Task { await account.recover(with: code); busy = false }
             }
             .buttonStyle(MainButton()).disabled(code == nil || busy).keyboardShortcut(.defaultAction)
-            Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+            // Not while the owner is asked: then it would go on without this card.
+            Button("Back", action: back).buttonStyle(LinkButton()).disabled(busy).keyboardShortcut(.cancelAction)
         }
         .onAppear { focused = true }
     }

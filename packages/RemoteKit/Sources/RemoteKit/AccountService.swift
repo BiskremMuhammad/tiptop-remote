@@ -45,6 +45,9 @@ public final class AccountService {
     public private(set) var phase = Phase.signedOut
     public private(set) var devices: [Device] = []
     public private(set) var request: Request?
+    /// This device still waits, but nobody can add it any more: another one said no, or it took too long. The recovery code still works,
+    /// and `problem` says what happened.
+    public private(set) var requestEnded = false
     /// Set once, right after it is made. Forgotten when the person says they saved it.
     public private(set) var recoveryCode: RecoveryCode?
     /// Nobody ever saved the code that works now: the app was closed too soon, or the answer that would have shown it was lost.
@@ -137,6 +140,7 @@ public final class AccountService {
         guard phase == .signedOut else { return }
         // A sign-out that is still waiting could be saved later, and take the new sign-in away.
         guard !lists.isUnsaved else { problem = ListError.notYet.localizedDescription; return }
+        let era = era
         phase = .working
         problem = nil
         isUnwanted = false
@@ -159,10 +163,14 @@ public final class AccountService {
             }
             if signedIn.state == .new {
                 // Another device of the same person was a moment faster.
-                do { return try await startAccount(signedIn.account) } catch let refusal as AccountServer.Refusal where refusal.status == 409 { newCode = nil; unsavedCodes = [] }
+                do { return try await startAccount(signedIn.account) } catch let refusal as AccountServer.Refusal where refusal.status == 409 {
+                    guard era == self.era else { throw CancellationError() }
+                    newCode = nil; unsavedCodes = []
+                }
             }
             try await askToJoin()
-        } catch { fail(error) }
+        // Whoever left meanwhile may be signing in again already.
+        } catch { if era == self.era { fail(error) } }
     }
 
     private var asking: Task<Identity, Error>?
@@ -218,8 +226,10 @@ public final class AccountService {
     // MARK: This device is new
 
     private func askToJoin() async throws {
-        let nonce = Data.random(32), commit = JoinCode.commitment(nonce: nonce, record: record)
-        joining = Joining(id: try await server.ask(commit: commit), nonce: nonce, commit: commit)
+        let era = era, nonce = Data.random(32), commit = JoinCode.commitment(nonce: nonce, record: record), id = try await server.ask(commit: commit)
+        guard era == self.era else { throw CancellationError() }
+        joining = Joining(id: id, nonce: nonce, commit: commit)
+        requestEnded = false
         phase = .waiting(code: nil)
         connect()
     }
@@ -749,7 +759,7 @@ public final class AccountService {
         disconnect()
         server.use(nil)
         try? lists.remove(ListName.account)
-        log = nil; account = nil; person = nil; joining = nil; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
+        log = nil; account = nil; person = nil; joining = nil; requestEnded = false; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
@@ -759,6 +769,13 @@ public final class AccountService {
         let text = Self.isCancel(error) ? nil : Self.text(error)
         switch error {
         case AccountError.notOnAccount: forget()
+        // It goes on waiting, because its owner may still have the recovery code.
+        case AccountError.declined, AccountError.expired:
+            // Nor is it shown here as another device that asks.
+            if let old = joining?.id { dismissed.insert(old); server.declineAndGo(old) }
+            joining = nil
+            requestEnded = true
+            phase = .waiting(code: nil)
         case AccountError.untrustedList where log != nil, AccountError.needsUpdate where log != nil: break   // keep the last good list
         default: if phase != .active { cancelJoining() }
         }

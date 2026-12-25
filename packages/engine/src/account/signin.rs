@@ -176,6 +176,7 @@ impl Inner {
                 agreed: false,
                 started: Instant::now(),
             });
+            state.request_ended = false;
             state.phase = AccountPhase::Waiting { code: None };
             self.connect(state);
             Ok(())
@@ -218,7 +219,7 @@ impl Inner {
             return Ok(());
         }
         let mine = |state: &State| {
-            let joining = state.joining.as_ref()?;
+            let joining = state.joining.as_ref().filter(|_| !state.is_recovering)?;
             let is_new = joining.head.is_none();
             Some((joining.id, joining.nonce, joining.commit, is_new))
         };
@@ -233,7 +234,7 @@ impl Inner {
             _ => return Ok(()),
         };
         if join.as_ref().is_some_and(|join| join.declined) {
-            return Err(Fault::Problem(AccountProblem::Declined));
+            return self.end_request(era, id, AccountProblem::Declined);
         }
         if let Some(answer) = join.and_then(|join| join.answer)
             && is_new
@@ -256,6 +257,7 @@ impl Inner {
                 };
                 if let Some(joining) = &mut state.joining
                     && joining.head.is_none()
+                    && !state.is_recovering
                 {
                     joining.head = Some(answer.head);
                     let (nonce, record) = (&joining.nonce, &self.record);
@@ -276,7 +278,7 @@ impl Inner {
             Ok((agreed, is_late, state.account))
         })?;
         let not_yet = || match is_late {
-            true => Err(Fault::Problem(AccountProblem::Expired)),
+            true => self.end_request(era, id, AccountProblem::Expired),
             false => Ok(()),
         };
         let (Some(head), Some(account)) = (agreed, account) else {
@@ -290,7 +292,10 @@ impl Inner {
         if log.device(self.id).is_none() || !log.continues(&head, &self.record) {
             return Err(Fault::UNTRUSTED);
         }
-        self.change(era, |state| self.adopt(state, log))
+        self.change(era, |state| match mine(state) {
+            Some((now, ..)) if now == id => self.adopt(state, log),
+            _ => Ok(()),
+        })
     }
 
     pub(super) async fn recover(self: &Arc<Self>, era: u64, typed: &str) -> Result<(), Fault> {
@@ -359,6 +364,8 @@ impl Inner {
             }
             // Let go of it first: our own "no" must not look like someone else's.
             if let Some(joining) = state.joining.take() {
+                // Nor is it shown here as another device that asks.
+                state.dismissed.insert(joining.id);
                 self.decline_later(joining.id);
             }
             self.adopt(state, log).map(|()| true)

@@ -9,7 +9,7 @@ namespace Tiptop;
 /// The owner's account, as the engine sees it. It decides which devices are the owner's; opening one still asks, every time.
 sealed class AccountModel : Observable, AccountEvents
 {
-    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, null, false, null, null, null, false, null, null);
+    static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, false, null, false, null, null, null, false, null, null);
     public AccountState State { get; private set; } = nothing;
     public bool IsActive => State.Phase is AccountPhase.Active;
     public bool IsOnlyDevice => State.Devices.Length <= 1;
@@ -62,6 +62,7 @@ sealed class AccountModel : Observable, AccountEvents
     {
         var before = State.Request?.Id;
         State = service!.State();
+        if (State.Phase is not AccountPhase.Waiting) TypedCode = "";
         Notify();
         if (State.Request is { } request && request.Id != before) Asked?.Invoke();
     });
@@ -115,7 +116,21 @@ sealed class AccountModel : Observable, AccountEvents
     }
 
     public Task SignInForTesting() => Do(() => service?.SignIn("test", new TestTokens()));
-    public Task Recover(string code) => Do(() => service?.Recover(code));
+    /// What was typed so far. A new problem makes a new card, and it must not take the code away.
+    public string TypedCode { get; set; } = "";
+    public bool IsRecovering { get; private set; }
+    public async Task Recover(string code)
+    {
+        if (IsRecovering) return;
+        IsRecovering = true;
+        Notify();
+        try { await Do(() => service?.Recover(code)); }
+        finally
+        {
+            IsRecovering = false;
+            Notify();
+        }
+    }
     public Task Look(string request) => Do(() => service?.Look(request));
     public Task Approve() => Do(() => service?.Approve());
     /// An empty name takes it away.

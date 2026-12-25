@@ -682,6 +682,84 @@ async fn the_recovery_code_works_once_and_removes_everything_else() {
     );
 }
 
+/// Whoever has the lost device can say no to the request, but not to the recovery code. Neither before it is typed, nor while its
+/// owner is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_does_not_stop_a_recovery() {
+    for is_before in [true, false] {
+        let server = Server::start().await;
+        let (lost, code) = first(&server, "Lost Mac").await;
+        let lost = Arc::new(lost);
+        let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+        new.sign_in("me").await;
+        until("the request arrives", || lost.state().request.is_some()).await;
+        if is_before {
+            lost.account.decline();
+            until("the new Mac hears it", || new.state().request_ended).await;
+            let wrong = "00000-00000-00000-00000-00000";
+            new.account.recover(wrong.into()).await;
+            assert_eq!(
+                (new.phase(), new.state().problem),
+                (WAITING, Some(AccountProblem::WrongRecoveryCode))
+            );
+        } else {
+            let lost = lost.clone();
+            *new.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+                lost.account.decline();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }));
+        }
+        new.account.recover(code.clone()).await;
+        let state = new.state();
+        assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+        assert!(!state.request_ended && state.request.is_none());
+        assert_ne!(state.recovery_code.unwrap().join("-"), code);
+        until("the lost Mac is out", || lost.is_out()).await;
+    }
+}
+
+/// "Not now" while the owner is being asked: nothing is recovered, and the code still works.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_ends_a_recovery() {
+    let server = Server::start().await;
+    let (lost, code) = first(&server, "Lost Mac").await;
+    let new = Arc::new(Machine::new(&server, "New Mac", DevicePlatform::Mac));
+    new.sign_in("me").await;
+    let own = new.clone();
+    *new.viewer_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { own.account.cancel_joining() }));
+    new.account.recover(code.clone()).await;
+    assert_eq!((new.is_out(), new.state().problem), (true, None));
+    assert_eq!(lost.phase(), AccountPhase::Active);
+    new.sign_in("me").await;
+    new.account.recover(code).await;
+    assert_eq!(new.phase(), AccountPhase::Active);
+}
+
+/// The server took it, but this device never heard so, and its owner gave up. Nobody has seen the code that counts, so signing in
+/// again makes another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_after_the_server_agreed_loses_nothing() {
+    let server = Server::start().await;
+    let lose = |count| server.network.lose_replies.store(count, Ordering::SeqCst);
+    let (lost, code) = first(&server, "Lost Mac").await;
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    // Or it finds out by itself.
+    new.account.pause();
+    lose(u32::MAX);
+    new.account.recover(code.clone()).await;
+    assert_eq!(new.phase(), WAITING);
+    until("the server took it", || lost.is_out()).await;
+    new.account.cancel_joining();
+    lose(0);
+    new.account.resume();
+    new.sign_in("me").await;
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_ne!(state.recovery_code.unwrap().join("-"), code);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_recovery_code_replaces_the_old_one() {
     let server = Server::start().await;
@@ -709,11 +787,16 @@ async fn saying_no_stops_the_new_device() {
     until("the request arrives", || mac.state().request.is_some()).await;
     mac.account.decline();
     assert_eq!(mac.state().request, None);
-    until("the stranger is told", || stranger.is_out()).await;
-    assert_eq!(stranger.state().problem, Some(AccountProblem::Declined));
-    assert!(mac.trusted.all().is_empty());
+    until("the stranger is told", || stranger.state().request_ended).await;
+    assert_eq!(
+        (stranger.phase(), stranger.state().problem),
+        (WAITING, Some(AccountProblem::Declined))
+    );
+    assert!(!stranger.account.codes_match().await && mac.trusted.all().is_empty());
 
     // The other way round: the new device gives up, and the request goes away.
+    stranger.account.cancel_joining();
+    assert!(stranger.is_out() && !stranger.state().request_ended);
     stranger.sign_in("me").await;
     until("the request arrives", || mac.state().request.is_some()).await;
     stranger.account.cancel_joining();

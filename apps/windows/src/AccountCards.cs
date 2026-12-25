@@ -10,7 +10,7 @@ namespace Tiptop;
 /// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
 static class AccountCards
 {
-    enum Kind { SignIn, Waiting, Code, Recover, RecoveryCode, Unsaved, Request }
+    enum Kind { SignIn, Waiting, Ended, Code, Recover, RecoveryCode, Unsaved, Request }
     /// What the card shows. The same key keeps the card, with what was typed in it.
     sealed record Shown(Kind Kind, string Text, string? Problem, string? Code);
 
@@ -20,7 +20,8 @@ static class AccountCards
         if (state.RecoveryCode is { } groups) return new Shown(Kind.RecoveryCode, string.Join('-', groups), null, null);
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
         if (state.Phase is AccountPhase.Waiting waiting)
-            return isRecovering ? new Shown(Kind.Recover, "", problem, null) : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
+            return isRecovering ? new Shown(Kind.Recover, account.IsRecovering ? "working" : "", problem, null) : state.RequestEnded ? new Shown(Kind.Ended, "", problem, null)
+                : waiting.Code != null ? new Shown(Kind.Code, "", null, waiting.Code) : new Shown(Kind.Waiting, "", problem, null);
         if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "",
             account.IsLate ? Words.For(new AccountProblem.Expired()) : problem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
@@ -39,7 +40,9 @@ static class AccountCards
                 shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, comeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
             Kind.Code => Code(account, shown.Code!),
             Kind.Waiting => Waiting(account, "One more step", "Open Tiptop on a device you already use. It will ask if this PC is yours.", problem, () => recover(true)),
-            Kind.Recover => Recover(account, problem, () => recover(false)),
+            Kind.Ended => Ui.Card("Nobody can add this PC now", "To ask again, cancel and sign in once more. Your recovery code still works.", problem,
+                Ui.Link("I don’t have my other devices", () => recover(true)), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape)),
+            Kind.Recover => Recover(account, problem, shown.Text == "working", () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),
             // Nobody saved the code that works now, and it can't be shown again.
             Kind.Unsaved => Ui.Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.", problem,
@@ -77,21 +80,20 @@ static class AccountCards
     }
 
     /// Every other device is lost.
-    static Grid Recover(AccountModel account, UIElement? problem, Action back)
+    static Grid Recover(AccountModel account, UIElement? problem, bool isWorking, Action back)
     {
         var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
         (box.FontFamily, box.TextAlignment, box.CharacterCasing) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper);
-        Button? go = null;
-        go = Ui.Primary("Continue", async () =>
-        {
-            go!.IsEnabled = false;
-            await account.Recover(box.Text);
-            go.IsEnabled = EngineTools.IsRecoveryCode(box.Text);
-        }).On(VirtualKey.Enter);
-        go.IsEnabled = false;
-        box.TextChanged += (_, _) => go.IsEnabled = EngineTools.IsRecoveryCode(box.Text);
-        box.Loaded += (_, _) => box.Focus(FocusState.Programmatic);
-        return Ui.Card("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.", problem, box, go, Ui.Link("Back", back).On(VirtualKey.Escape));
+        (box.Text, box.IsReadOnly) = (account.TypedCode, isWorking);
+        // Neither of them while the owner is asked: it would go on without this card.
+        var leave = Ui.Link("Back", () => { account.TypedCode = ""; back(); }).On(VirtualKey.Escape);
+        leave.IsEnabled = !isWorking;
+        var go = Ui.Primary("Continue", async () => await account.Recover(box.Text)).On(VirtualKey.Enter);
+        void Look() => go.IsEnabled = !isWorking && EngineTools.IsRecoveryCode(box.Text);
+        Look();
+        box.TextChanged += (_, _) => { account.TypedCode = box.Text; Look(); };
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.Select(box.Text.Length, 0); };
+        return Ui.Card("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.", problem, box, go, leave);
     }
 
     static Grid Saved(AccountModel account, string code)
