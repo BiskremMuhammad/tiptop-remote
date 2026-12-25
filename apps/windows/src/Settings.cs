@@ -8,6 +8,8 @@ namespace Tiptop;
 sealed class Settings
 {
     public string Appearance { get; set; } = "auto";
+    /// The home screen shows the computers as a list. Only its button changes this.
+    public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
     /// Minutes, or 0 for never.

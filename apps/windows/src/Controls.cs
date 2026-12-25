@@ -432,13 +432,13 @@ static class Ui
         return last > 0 ? last : height;
     }
 
-    /// `panel` with the shadow of cards under it, `lift`: 20 down, 90 wide. The one Windows draws by itself is narrow and has an edge.
-    public static Grid Lift(Border panel)
+    /// `panel` with a shadow under it, by itself the one of cards, `lift`: 20 down, 90 wide. The one Windows draws by itself is narrow and has an edge.
+    public static Grid Lift(Border panel, float down = 20, float blur = 90)
     {
         var under = new Border { IsHitTestVisible = false };
         var compositor = ElementCompositionPreview.GetElementVisual(under).Compositor;
         var (shape, shadow) = (compositor.CreateSpriteVisual(), compositor.CreateDropShadow());
-        (shadow.BlurRadius, shadow.Offset, shape.Shadow) = (90, new System.Numerics.Vector3(0, 20, 0), shadow);
+        (shadow.BlurRadius, shadow.Offset, shape.Shadow) = (blur, new System.Numerics.Vector3(0, down, 0), shadow);
         ElementCompositionPreview.SetElementChildVisual(under, shape);
         under.SizeChanged += (_, e) => shape.Size = new((float)e.NewSize.Width, (float)e.NewSize.Height);
         void Colour() => (shadow.Color, shadow.Opacity) = Theme.Shade;
