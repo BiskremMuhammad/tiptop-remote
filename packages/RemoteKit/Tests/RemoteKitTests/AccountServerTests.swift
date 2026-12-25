@@ -275,6 +275,24 @@ struct AccountServerTests {
         await again.account.recover(with: code)
         #expect(again.account.phase == .active, "\(again.account.problem ?? "")")
     }
+    /// The first try counted, but its answer was lost. Whoever then leaves while being asked again isn't signed in without ever seeing the new code.
+    @Test func leavingEndsTheSecondTryToo() async throws {
+        let (_, code) = try await first("Lost Mac"), leaving = Leaving(), network = try await LossyNetwork(to: testServer!)
+        var key = SoftwareKey()
+        key.meanwhile = { await leaving.account?.cancelJoining() }
+        let new = try Machine("New Mac", through: network.url, viewerKey: key)
+        await new.account.signIn(SignIn.test(name: person))
+        network.lose(4)
+        await new.account.recover(with: code)
+        try #require(new.account.phase != .active && network.lost == 4)
+        leaving.account = new.account
+        await new.account.recover(with: code)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase == .signedOut && new.account.problem == nil)
+        leaving.account = nil
+        await new.account.signIn(SignIn.test(name: person))
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.request == nil, "\(new.account.problem ?? "")")
+    }
     @MainActor private final class Leaving { var account: AccountService? }
 
     @Test func sayingNoStopsTheNewDevice() async throws {
