@@ -6,10 +6,11 @@ namespace Tiptop;
 sealed class Front
 {
     [Flags]
-    enum Away { Nowhere = 0, Locked = 1, Elsewhere = 2, Asleep = 4 }
+    enum Away { Nowhere = 0, Locked = 1, Elsewhere = 2, Asleep = 4, Unknown = 8 }
 
     bool isActive, isShown;
-    Away away;
+    /// Nobody has said yet whether this PC is locked, so it counts as locked.
+    Away away = Away.Unknown;
 
     public bool Is { get; private set; }
     /// Told only when `Is` became another.
@@ -18,6 +19,19 @@ sealed class Front
     public void Activated(bool now) { isActive = now; Look(); }
     /// Not minimised, and not closed to the icon near the clock.
     public void Shown(bool now) { isShown = now; Look(); }
+
+    /// What Windows answered when the app started, which it may also do by itself behind the lock screen. Ask only after
+    /// listening for `Hear`, so that nothing gets lost in between. Null: no answer.
+    public void Started(bool? isLocked)
+    {
+        if (isLocked == true) away |= Away.Locked;
+        if (isLocked != null) away &= ~Away.Unknown;
+        Look();
+    }
+
+    /// Somebody clicked or typed in the window, which nobody can behind the lock screen. This only stands in for a missing
+    /// answer. It never overrules Windows. That the window became the active one says nothing: it does that behind the lock screen too.
+    public void Touched() { away &= ~Away.Unknown; Look(); }
 
     /// What Windows tells every window. A window may stay the active one behind the lock screen, so that alone isn't enough.
     public void Hear(uint message, nint what)

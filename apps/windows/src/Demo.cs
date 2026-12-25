@@ -235,7 +235,14 @@ static partial class Demo
             await Task.Delay(300);
             Must(model.Wallpapers.IsAsking == wanted, what);
         }
+        var isLocked = Native.IsLocked();
+        Log($"locked, says Windows: {isLocked?.ToString() ?? "no answer"}");
         window.ComeForward();
+        if (isLocked == null)
+        {
+            await Asks(false, "without an answer, nobody is asked");
+            window.Front.Touched();
+        }
         await Asks(true, "in front, other computers are asked for their wallpapers");
         ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
         await Asks(false, "minimised, nobody is asked");

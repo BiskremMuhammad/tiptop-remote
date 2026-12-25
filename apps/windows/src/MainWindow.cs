@@ -2,6 +2,7 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Graphics;
 using Windows.System;
@@ -52,6 +53,10 @@ sealed partial class MainWindow : Window
         Activated += (_, e) => { Front.Activated(e.WindowActivationState != WindowActivationState.Deactivated); Seen(); };
         AppWindow.Changed += (_, _) => Seen();
         void Seen() => Front.Shown(Native.IsWindowVisible(Handle) && !Native.IsIconic(Handle));
+
+        // Also what a button or a text field keeps for itself.
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Front.Touched()), true);
+        root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => Front.Touched()), true);
 
         root.Background = Theme.Base;
         root.Children.Add(new Rectangle { Fill = Theme.Glow });

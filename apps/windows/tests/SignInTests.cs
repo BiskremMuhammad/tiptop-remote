@@ -185,7 +185,7 @@ await Test("Wallpapers: other computers are asked only while the app is in front
     void Now(bool wanted, string when) => Same($"{when}: {wanted}", $"{when}: {front.Is}");
     Now(false, "at the start");
     front.Shown(true);
-    front.Hear(session, 8);
+    front.Started(false);
     Now(false, "started behind other windows");
     front.Activated(true);
     Now(true, "in front");
@@ -215,6 +215,35 @@ await Test("Wallpapers: other computers are asked only while the app is in front
     }
     front.Hear(session, 8);
     Now(true, "unlocked");
+    // Windows may start the app again behind the lock screen, and the window is the active one there.
+    Front Started(bool? isLocked)
+    {
+        var started = new Front();
+        front = started;
+        started.Shown(true);
+        started.Started(isLocked);
+        started.Activated(true);
+        return started;
+    }
+    Started(false);
+    Now(true, "started as usual");
+    foreach (var isLocked in (bool?[])[true, null])
+    {
+        Started(isLocked);
+        Now(false, $"started, locked: {isLocked}");
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"active again, locked: {isLocked}");
+        front.Touched();
+        Now(isLocked == null, $"touched, locked: {isLocked}");
+        front.Hear(session, 7);
+        front.Touched();
+        Now(false, $"locked and touched, locked: {isLocked}");
+        front.Hear(session, 8);
+        Now(true, $"unlocked, locked: {isLocked}");
+    }
+    Started(null).Hear(session, 8);
+    Now(true, "unlocked is an answer too");
     Same(true, told.Count % 2 == 1 && told.Select((now, i) => now == (i % 2 == 0)).All(isRight => isRight));
     return Task.CompletedTask;
 });

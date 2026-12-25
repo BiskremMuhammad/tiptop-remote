@@ -82,6 +82,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         tray.Left += () => model.Viewer.Session?.Leave();
         tray.Heard += window.Front.Hear;
         window.Front.Changed += () => model.Wallpapers.InFront(window.Front.Is);
+        window.Front.Started(Native.IsLocked());
         model.Host.Changed += tray.Update;
         // Requests that need an answer, even when the window is closed.
         model.Host.Asked += window.ComeForward;
