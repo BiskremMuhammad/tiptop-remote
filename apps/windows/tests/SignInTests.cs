@@ -30,7 +30,7 @@ _ = Task.Run(async () =>
 });
 
 var browser = new HttpClient();
-async Task<string> SignIn(Func<string, string, Task> person, CancellationToken stop = default)
+async Task<string> SignIn(Func<string, string, Task> person, CancellationToken stop = default, TimeSpan? patience = null)
 {
     var acting = Task.CompletedTask;
     var signIn = new GoogleSignIn("me", "sesame", page =>
@@ -38,6 +38,7 @@ async Task<string> SignIn(Func<string, string, Task> person, CancellationToken s
         asked = Read(page.Query[1..]);
         acting = person(asked["redirect_uri"], asked["state"]);
     }) { Page = new("https://accounts.google.com/o/oauth2/v2/auth"), Exchange = new(home + "token") };
+    if (patience is { } time) signIn.Patience = time;
     try { return await signIn.Ask("n+1/2=", stop); } finally { await acting; }
 }
 string Yes(string back, string state) => $"{back}?state={state}&iss=https%3A%2F%2Faccounts.google.com&code={Uri.EscapeDataString("4/0Ab+c d&é")}&scope=email+openid&authuser=0";
@@ -77,6 +78,7 @@ await Test("the person goes back to the app", async () =>
     await Cancelled(SignIn((address, _) => { back = address; stop.CancelAfter(100); return Task.CompletedTask; }, stop.Token));
     try { await browser.GetAsync(back); Same("closed", "still listening"); } catch (HttpRequestException) { }
 });
+await Test("it doesn't wait forever, and says so", () => TooLate(SignIn((_, _) => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
 await Test("Google has a problem", async () =>
 {
     try { await SignIn((back, state) => browser.GetAsync($"{back}?error=server_error&state={state}")); Same("an error", "none"); } catch (InvalidDataException) { }
@@ -125,7 +127,7 @@ await Test("Apple: the person goes back to the app", async () =>
     try { await browser.GetAsync(back + "?code=0f1e&state=ours"); Same("closed", "still listening"); } catch (HttpRequestException) { }
 });
 await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
-await Test("Apple: it doesn't wait forever", () => Cancelled(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
+await Test("Apple: it doesn't wait forever, and says so", () => TooLate(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
@@ -138,5 +140,10 @@ static async Task Cancelled(Task<string> work)
 {
     try { await work; } catch (OperationCanceledException) { return; }
     throw new Exception("It should have been cancelled");
+}
+static async Task TooLate(Task<string> work)
+{
+    try { await work; } catch (TimeoutException) { return; }
+    throw new Exception("It should have taken too long");
 }
 static void Same<T>(T wanted, T got) { if (!Equals(wanted, got)) throw new Exception($"wanted {wanted}, got {got}"); }
