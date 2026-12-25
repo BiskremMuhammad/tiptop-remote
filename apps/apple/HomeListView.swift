@@ -191,6 +191,8 @@ struct HomeListView: View {
         } message: { _ in Text("To open it again, pair with it again.") }
     }
 
+    private var start: CGFloat { plan.first - top + Self.above }
+
     private var list: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -203,11 +205,13 @@ struct HomeListView: View {
                 }
             }
             .frame(width: plan.wide).frame(maxWidth: .infinity)
-            .padding(.top, plan.first - top + Self.above).padding(.bottom, plan.below)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("list")).minY } action: { scroll.y = $0 }
+            .onGeometryChange(for: CGFloat.self) { [start] in $0.frame(in: .named("list")).minY - start } action: { scroll.y = $0 }
         }
+        // As margins and not as padding: a row that is brought into view then stands clear of the fades.
+        .contentMargins(.top, start, for: .scrollContent).contentMargins(.bottom, plan.below, for: .scrollContent)
         .coordinateSpace(.named("list"))
-        .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+        // Not only hidden: with a mouse a Mac would show the bar all the same, and it would push the rows aside.
+        .scrollBounceBehavior(.basedOnSize).scrollIndicators(.never)
         .mask {
             VStack(spacing: 0) {
                 TopFade(scroll: scroll).frame(height: Self.fade)

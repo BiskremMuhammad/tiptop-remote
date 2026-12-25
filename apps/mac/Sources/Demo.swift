@@ -41,6 +41,10 @@ struct Demo {
         view as? RemoteScreenView ?? view?.subviews.lazy.compactMap { screen(in: $0) }.first
     }
 
+    private static func list(in view: NSView?) -> NSScrollView? {
+        view as? NSScrollView ?? view?.subviews.lazy.compactMap { list(in: $0) }.first
+    }
+
     /// Plays TIPTOP_STEPS on our own window: "click:x,y type:123 wait:500 shot:name". A script outside takes the pictures.
     static func act() async {
         guard let steps = ProcessInfo.processInfo.environment["TIPTOP_STEPS"] else { return }
@@ -62,6 +66,19 @@ struct Demo {
                 for digit in part[1] {
                     NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: String(digit), charactersIgnoringModifiers: String(digit), isARepeat: false, keyCode: 18)!)
                     try? await Task.sleep(for: .milliseconds(50))
+                }
+            // The list, as far as the wheel would move it: "scroll:40". And the arrow keys, also held: "arrow:down,20".
+            case "scroll": if let list = list(in: window.contentView) {
+                let clip = list.contentView
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: (Double(part[1]) ?? 0) - clip.contentInsets.top), size: clip.bounds.size)).origin)
+                list.reflectScrolledClipView(clip)
+            } else { print("no list") }
+            case "arrow":
+                let n = part[1].split(separator: ","), key: (Int, UInt16) = switch n[0] { case "up": (NSUpArrowFunctionKey, 126); case "down": (NSDownArrowFunctionKey, 125); case "left": (NSLeftArrowFunctionKey, 123); default: (NSRightArrowFunctionKey, 124) }
+                let sign = String(UnicodeScalar(UInt16(key.0))!)
+                for i in 0..<(n.count > 1 ? Int(n[1]) ?? 1 : 1) {
+                    NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: i > 0, keyCode: key.1)!)
+                    try? await Task.sleep(for: .milliseconds(33))
                 }
             // Files dropped on the picture.
             case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
