@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -26,6 +27,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -125,6 +127,20 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); if (app.page.isIt(this)) app.lock.toFront() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
     override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
+    /**
+     * A swipe up to the recent apps doesn't pause the app: it is only not the first one any more, and goes on being drawn there.
+     * Beside another app it stays visible, whichever of the two is used.
+     */
+    override fun onTopResumedActivityChanged(isTop: Boolean) {
+        super.onTopResumedActivityChanged(isTop)
+        if (!app.page.isIt(this)) return
+        if (isTop) app.lock.toFront() else if (!isInMultiWindowMode) app.lock.behind()
+    }
+    /** Split screen begins in the recent apps, where the app was covered. */
+    override fun onMultiWindowModeChanged(isIn: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isIn, newConfig)
+        if (isIn && app.page.isIt(this) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) app.lock.toFront()
+    }
 
     /** Not visible any more: another app, the home screen, or the screen went off. */
     override fun onStop() {
