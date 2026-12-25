@@ -184,6 +184,8 @@ struct HomeListView: View {
     let looksAt: (ViewerService.Device) -> Void
     @State private var removing: ViewerService.Device?
     @State private var renaming: String?
+    /// Of the list itself, without what the keyboard covers.
+    @State private var height: CGFloat = 0
     /// Chosen with the arrow keys. Before that, Return opens nothing.
     @State private var marked: String?
     @AccessibilityFocusState private var heard: String?
@@ -199,7 +201,14 @@ struct HomeListView: View {
         ScrollViewReader { reader in
             list.onChange(of: marked) { if let marked { reader.scrollTo(marked) } }
                 // The keyboard is there a moment after the field. Only when the list itself has become lower can it scroll as far as it has to.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in if let renaming, keyboard > 0 { withAnimation { reader.scrollTo(renaming) } } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .task(id: height) {
+                    guard keyboard > 0, let name = renaming else { return }
+                    bring(name, reader)
+                    // An iPad's list can't scroll that far yet when the keyboard comes. If the row is there already, nothing moves.
+                    guard (try? await Task.sleep(for: .milliseconds(500))) != nil, renaming == name else { return }
+                    bring(name, reader)
+                }
                 .background { keys }
         }
         .padding(.top, top - Self.above).padding(.bottom, keyboard)
@@ -244,6 +253,13 @@ struct HomeListView: View {
                 LinearGradient(colors: [Theme.base.opacity(0), Theme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: plan.fade).allowsHitTesting(false)
             }
         }
+    }
+
+    /// A row that the keyboard would cover comes up, just as far as it has to.
+    private func bring(_ id: String, _ reader: ScrollViewProxy) {
+        guard let row = viewer.devices.firstIndex(where: { $0.id == id }) else { return }
+        let end = start + CGFloat(row + 1) * plan.row + scroll.y
+        if end > height { withAnimation { reader.scrollTo(id, anchor: .bottom) } }
     }
 
     /// On the Mac the arrow keys choose, and Return opens what was chosen.
