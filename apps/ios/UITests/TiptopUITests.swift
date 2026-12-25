@@ -890,6 +890,7 @@ final class TiptopUITests: XCTestCase {
     }
 
     func testMouse() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("only an iPad has a pointer") }
         try openTestComputer()
         at(0.6, 0.5).rightClick()
         at(0.5, 0.5).scroll(byDeltaX: 0, deltaY: -60)
