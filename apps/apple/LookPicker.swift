@@ -83,7 +83,7 @@ struct LookPicker: View {
         .padding(.horizontal, isNarrow ? 14 : 22).padding(.top, size.top).frame(maxWidth: 720)
         .background(Theme.panel, in: .rect(cornerRadius: isNarrow ? 26 : 22)).shadow(color: Theme.shadow, radius: 45, y: 20)
         .padding(.horizontal, isNarrow ? 12 : 24)
-        .accessibilityElement(children: .contain).accessibilityLabel("Change look")
+        .accessibilityElement(children: .contain).accessibilityLabel("Change look, \(device.name)")
     }
 
     private func grid(_ size: Size) -> some View {
