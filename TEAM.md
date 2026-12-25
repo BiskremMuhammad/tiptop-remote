@@ -28,9 +28,9 @@ The owner talks to the CTO. The CTO is the main session: listens, plans, hands o
 ## How a change travels
 
 1. **Task.** It is in Linear, says when it is done, who builds it and who reviews it. A new screen is drawn first, and the owner sees it. A change to keys, sign-in or the server goes to security as a plan first.
-2. **Build.** One engineer, one branch, one work copy. Tests come with it.
+2. **Build.** One engineer, one branch, one work copy. Tests come with it. GitHub only builds the iPhone app and never runs its UI tests. So whoever changes `apps/ios`, `apps/apple` or `packages/RemoteKit` runs all of them on a Mac, on the last commit. The report names that commit, how many passed, failed and were skipped, and why.
 3. **Review.** Everyone the table below asks for. A reviewer never wrote any of it, runs it instead of only reading it, and reports what they did not check. The rule about the Secure Enclave in `CLAUDE.md` holds for reviewers too, also in their own scripts.
-4. **CTO.** Reads the change and every review, and decides about each finding: fixed now, or a Linear task with a reason. Anything a reviewer calls serious goes back to step 2, and that reviewer looks again.
+4. **CTO.** Reads the change, the test numbers and every review, and decides about each finding: fixed now, or a Linear task with a reason. Anything a reviewer calls serious goes back to step 2, and that reviewer looks again.
 5. **Owner.** Gives the final OK. Only then it is merged.
 6. **Seen working** on a real device. Only then the task is Done.
 
