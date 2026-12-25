@@ -143,10 +143,41 @@ import Testing
     }
 
     @Test func itAsksAgainOnlyWhenNothingArrives() {
-        var patience = Patience(now: start), asked: [Int] = []
+        let whole = WholePicture()
+        var asked: [Int] = []
         // The first answer comes in for 10 seconds, and it can't be shown either.
-        for second in 1...16 where patience.asksAgain(piece: second < 2 ? nil : start + .seconds(min(second, 12)), now: start + .seconds(second)) { asked.append(second) }
+        for second in 1...16 where whole.asksAgain(piece: second < 2 ? nil : start + .seconds(min(second, 12)), isStuck: true, now: start + .seconds(second)) { asked.append(second) }
         #expect(asked == [1, 14, 16])
+        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: start + .seconds(60)), "Nothing is missing")
+    }
+
+    /// The encoder there gives up on the first one, and the screen is still. The old picture must not stay for ever.
+    @Test func aWholePictureThatNeverComesIsAskedForAgain() async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360), whole = WholePicture()
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20), trying: .milliseconds(100))
+        sender.submit(VideoTests().picture(640, 360, shade: 90))
+        #expect(try await viewer.receive().type == .videoConfig)
+        let first = try #require(VideoFrame(payload: try await viewer.receive().payload))
+        sender.confirm(first.sequence)
+        // Here showing it failed.
+        encoder.drops = .max
+        let failed = ContinuousClock.now
+        #expect(whole.isNeeded(now: failed) && !whole.isNeeded(now: failed), "Once")
+        sender.requestKeyframe()
+        await until { encoder.calls.value > 1 }
+        try await Task.sleep(for: .seconds(1))
+        let tried = encoder.calls.value
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(encoder.calls.value == tried, "It gave up")
+        encoder.drops = 0
+        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(1)))
+        #expect(whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(2)))
+        sender.requestKeyframe()
+        #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
+        #expect(VideoFrame(payload: try await viewer.receive().payload)?.isKeyframe == true)
+        whole.came()
+        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(60)))
+        viewer.close(); host.close()
     }
 
     @Test func noAnswerEndsItAfterTwentySeconds() {

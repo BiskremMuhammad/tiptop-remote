@@ -661,6 +661,53 @@ async fn a_decoder_that_starts_over_gets_a_keyframe_even_of_a_still_screen() {
     );
 }
 
+/// The host's encoder gave up on it, and the screen there is still. The old picture must not stay for ever.
+#[tokio::test(start_paused = true)]
+async fn a_whole_picture_that_never_comes_is_asked_for_again() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let send = |sender: &Sender, sequence: u8| {
+        sender
+            .send_json(MessageType::VideoConfig, &config())
+            .unwrap();
+        let picture = [0, 0, 0, sequence, 1, 0, 0, 0, 1, 7];
+        sender.send(MessageType::VideoFrame, &picture).unwrap();
+    };
+    send(&host.sender, 1);
+    let asked = AtomicUsize::new(0);
+    let answering = async {
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            match kind {
+                MessageType::Ping => host.sender.send(MessageType::Pong, &payload).unwrap(),
+                MessageType::KeyframeRequest => {
+                    if asked.fetch_add(1, Ordering::SeqCst) == 2 {
+                        send(&host.sender, 2);
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    let watching = async {
+        assert!(session.next_picture().await.is_some());
+        session.shown();
+        let failed = tokio::time::Instant::now();
+        session.restart_video();
+        let next = session.next_picture().await.expect("the session ended");
+        assert!(next.is_keyframe && next.sequence == 2);
+        assert!((4..=7).contains(&failed.elapsed().as_secs()));
+        // It came, so nobody asks any more.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+        session.leave();
+    };
+    let both = async { tokio::join!(answering, watching) };
+    timeout(Duration::from_secs(60), both)
+        .await
+        .expect("it waits for ever");
+}
+
 /// Otherwise the viewer would look at nothing until something moves there.
 #[tokio::test]
 async fn a_dropped_picture_of_a_still_screen_is_sent_again() {

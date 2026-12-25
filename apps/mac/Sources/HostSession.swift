@@ -24,7 +24,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         IOPMAssertionDeclareUserActivity("Tiptop viewer connected" as CFString, kIOPMUserActiveRemote, &activity)
         IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                     "Tiptop viewer connected" as CFString, &awake)
-        var stream: SCStream?
+        var capture: Capture?
         let files = FileTransfers(channel: channel, isHost: true, inbox: Inbox.folder) { progress in
             if case .stopped(let why) = progress.state { log.info("Files stopped: \(why.localizedDescription, privacy: .public)") }
         }
@@ -41,7 +41,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 end()
                 throw error
             }
-            stream = started.stream
+            capture = started
             let input = InputInjector(display: started.display)
             defer { input.releaseAll() }
             while true {
@@ -67,7 +67,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         }
         channel.close()
         await clipboard.stop()
-        try? await stream?.stopCapture()
+        // Nor does it always answer to this.
+        if let capture { try? await giveUp(after: .seconds(3)) { try await capture.stream.stopCapture() } }
         IOPMAssertionRelease(awake)
         IOPMAssertionRelease(activity)
     }
@@ -81,6 +82,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     private func startCapture() async throws -> Capture {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Too late: macOS would show that this Mac is being recorded.
+        guard !isOver else { throw StreamError.closed }
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { throw StreamError.closed }
         let mode = CGDisplayCopyDisplayMode(display.displayID)
         // Encoders need even sizes.

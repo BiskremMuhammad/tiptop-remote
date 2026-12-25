@@ -29,6 +29,9 @@ const PAUSE: Duration = Duration::from_millis(100);
 const TRIES: u32 = 20;
 /// For all of them together, because a broken encoder may take a second to fail.
 const TRYING: Duration = Duration::from_secs(5);
+/// A whole picture that was asked for may never come, because the host's encoder gave up. On a still screen no other one comes by
+/// itself. It may be large, so this counts from the last piece of something large.
+const ASK_AGAIN: Duration = Duration::from_secs(2);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
@@ -121,7 +124,8 @@ struct Waiting {
     current: Option<VideoConfig>,
     /// Nothing can be decoded until one arrives.
     needs_keyframe: bool,
-    asked: bool,
+    /// When the host was asked for one.
+    asked: Option<Instant>,
     /// When the first picture came that the app can show.
     begun: Option<Instant>,
     /// One is on the screen.
@@ -139,7 +143,7 @@ impl Pictures {
             useless_since: None,
             current: None,
             needs_keyframe: true,
-            asked: false,
+            asked: None,
             begun: None,
             is_shown: false,
             again: None,
@@ -181,6 +185,8 @@ impl Pictures {
     /// This device asks for H.264 after all, so the wait starts once more. Only once, or it could go on for ever.
     pub fn begin_again(&self) {
         let mut state = self.lock();
+        // It starts with a whole picture, which can get lost like any other.
+        (state.needs_keyframe, state.asked) = (true, Some(Instant::now()));
         if state.again.is_none() && !state.is_shown {
             state.again = Some(Instant::now());
             state.begun = None;
@@ -225,8 +231,8 @@ impl Pictures {
                     picture.config = state.config.clone();
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
-                    if !state.asked && state.useless_since.is_none() {
-                        state.asked = true;
+                    if state.asked.is_none() && state.useless_since.is_none() {
+                        state.asked = Some(Instant::now());
                         self.ask();
                     }
                     return;
@@ -278,10 +284,23 @@ impl Pictures {
             self.confirm(old.sequence);
         }
         state.needs_keyframe = true;
-        state.asked = true;
+        state.asked = Some(Instant::now());
         state.current = None;
         self.taken.notify_one();
         self.ask();
+    }
+
+    /// Call it every second, or the last picture could stay on the screen for ever.
+    pub fn ask_again(&self, arriving: Instant) {
+        let mut state = self.lock();
+        if state.needs_keyframe
+            && state.useless_since.is_none()
+            && let Some(asked) = state.asked
+            && asked.max(arriving).elapsed() >= ASK_AGAIN
+        {
+            state.asked = Some(Instant::now());
+            self.ask();
+        }
     }
 
     /// `false` if it was over already.

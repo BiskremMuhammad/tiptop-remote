@@ -67,6 +67,7 @@ public final class VideoSender: @unchecked Sendable {
                 encoder = other
                 needsKeyframe = true
                 latestIsSent = false
+                (tries, droppedSince) = (0, nil)
                 pump()
                 return
             }

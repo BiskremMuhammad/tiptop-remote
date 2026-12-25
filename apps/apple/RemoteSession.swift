@@ -22,6 +22,7 @@ final class RemoteSession {
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var patience = Patience()
+    @ObservationIgnored private let whole = WholePicture()
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
@@ -57,11 +58,9 @@ final class RemoteSession {
 
     private func read() {
         let renderer = screen.renderer, transfers = files.transfers
-        reader = Task.detached(priority: .userInitiated) { [channel, meter, weak self] in
+        reader = Task.detached(priority: .userInitiated) { [channel, meter, whole, weak self] in
             var assembler = VideoAssembler()
             var shown = false
-            // After a failure nothing can be shown before a whole picture comes.
-            var needsKeyframe = false
             do {
                 while true {
                     let (type, payload) = try await channel.receive()
@@ -75,12 +74,10 @@ final class RemoteSession {
                         if renderer.status == .failed { meter.countFailure() }
                         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
                             renderer.flush()
-                            if !frame.isKeyframe, !needsKeyframe { try channel.send(.keyframeRequest) }
-                            needsKeyframe = true
+                            if !frame.isKeyframe, whole.isNeeded() { try channel.send(.keyframeRequest) }
                         }
-                        if frame.isKeyframe { needsKeyframe = false }
-                        meter.waits(needsKeyframe)
-                        if !needsKeyframe, let sample = try assembler.sample(frame) {
+                        if frame.isKeyframe { whole.came() }
+                        if !whole.isMissing, let sample = try assembler.sample(frame) {
                             renderer.enqueue(sample)
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
@@ -106,10 +103,10 @@ final class RemoteSession {
     private func tick() {
         let isStuck = screen.renderer.status == .failed
         // On a still screen no other picture comes by itself.
-        if isStuck, patience.asksAgain(at: channel) { try? channel.send(.keyframeRequest) }
+        if whole.asksAgain(at: channel, isStuck: isStuck) { try? channel.send(.keyframeRequest) }
         // Asking forgets it, so always ask.
         let hasFailed = meter.hasFailed()
-        switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed) {
+        switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
         case .noPicture?: return end("That computer couldn’t show its screen. Try again.")
         case .noAnswer?: return end("That computer stopped answering. Try again.")
         case nil: break
@@ -139,16 +136,14 @@ struct WayOut: View {
 /// Frames per second and network round trip, for the bar above the picture.
 private final class Meter: @unchecked Sendable {
     private let lock = NSLock()
-    private var frames = 0, failures = 0, isWaiting = false
+    private var frames = 0, failures = 0
     private var roundTrip: Double?
 
     static func stamp() -> Data { withUnsafeBytes(of: DispatchTime.now().uptimeNanoseconds) { Data($0) } }
     /// The system couldn't show a picture.
     func countFailure() { lock.withLock { failures += 1 } }
-    /// For the next whole picture.
-    func waits(_ now: Bool) { lock.withLock { isWaiting = now } }
-    /// Whether that happened since the last time this was asked, or nothing can be shown until a whole picture comes.
-    func hasFailed() -> Bool { lock.withLock { defer { failures = 0 }; return failures > 0 || isWaiting } }
+    /// Whether that happened since the last time this was asked.
+    func hasFailed() -> Bool { lock.withLock { defer { failures = 0 }; return failures > 0 } }
     func countFrame() { lock.withLock { frames += 1 } }
     func countPong(_ payload: Data) {
         guard payload.count == 8 else { return }

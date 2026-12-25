@@ -250,6 +250,7 @@ async fn keep_reading(
                 if never_came || endless || pictures.stays_dark(receiver.arriving()) {
                     return Err(Error::NoPicture { allowed: true });
                 }
+                pictures.ask_again(receiver.arriving());
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
                 continue;
             }

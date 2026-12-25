@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// On the device that shows a computer: when to stop waiting for it. See "Never waiting for ever" in PROTOCOL.md.
 public struct Patience: Sendable {
@@ -17,19 +18,8 @@ public struct Patience: Sendable {
     /// When the first picture came, and when showing it last failed.
     private var begun: ContinuousClock.Instant?, failed: ContinuousClock.Instant?
     private var isShown = false
-    private var asked: ContinuousClock.Instant?
 
     public init(now: ContinuousClock.Instant = .now) { since = now; last = now }
-
-    /// Whether to ask for a whole picture once more, because the system can't go on with what came. It may be large, so not while something large
-    /// is still arriving, and not before the last one had time to begin.
-    public mutating func asksAgain(at channel: SecureChannel, now: ContinuousClock.Instant = .now) -> Bool { asksAgain(piece: channel.lastPiece, now: now) }
-
-    mutating func asksAgain(piece: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
-        if let latest = [asked, piece].compactMap({ $0 }).max(), now - latest < Self.settled { return false }
-        asked = now
-        return true
-    }
 
     /// Call it every second. A slow network may bring the first picture late, so the time counts from the last piece of something big.
     /// An answer to a ping only shows that the computer is there, so it doesn't count for the picture.
@@ -53,5 +43,39 @@ public struct Patience: Sendable {
             if !isShown, now - max(begun, since, piece ?? since) >= Self.picture || now - since >= Self.longest { return .noPicture }
         }
         return now - max(since, heard ?? since) >= Self.answer ? .noAnswer : nil
+    }
+}
+
+/// After a failure this device can't show anything before a whole picture comes. Used by whoever reads, and by whoever looks every second.
+public final class WholePicture: Sendable {
+    /// It may be large, so this counts from the last piece of something large.
+    static let pause = Duration.seconds(2)
+    private struct State { var isMissing = false, asked: ContinuousClock.Instant? }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    public init() {}
+    public var isMissing: Bool { state.withLock { $0.isMissing } }
+
+    /// Returns whether to ask for one now.
+    public func isNeeded(now: ContinuousClock.Instant = .now) -> Bool {
+        state.withLock {
+            guard !$0.isMissing else { return false }
+            $0 = State(isMissing: true, asked: now)
+            return true
+        }
+    }
+    public func came() { state.withLock { $0.isMissing = false } }
+
+    /// The one that was asked for may never come, because the other computer's encoder gave up. On a still screen no other one comes by itself,
+    /// and the old picture would stay for ever. `isStuck`: the system can't go on, and nobody noticed yet, because nothing came since.
+    public func asksAgain(at channel: SecureChannel, isStuck: Bool) -> Bool { asksAgain(piece: channel.lastPiece, isStuck: isStuck, now: .now) }
+
+    func asksAgain(piece: ContinuousClock.Instant?, isStuck: Bool, now: ContinuousClock.Instant) -> Bool {
+        state.withLock {
+            guard $0.isMissing || isStuck else { return false }
+            if let latest = [$0.asked, piece].compactMap({ $0 }).max(), now - latest < Self.pause { return false }
+            $0.asked = now
+            return true
+        }
     }
 }
