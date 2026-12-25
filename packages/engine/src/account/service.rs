@@ -100,6 +100,9 @@ pub enum AccountProblem {
     Offline,
     #[error("this server doesn't pass on what Apple says")]
     NoAppleHere,
+    /// The server takes no new people. Trying again doesn't help, but another way to sign in may.
+    #[error("nobody has an account here with this sign-in")]
+    NoAccountHere,
     #[error("the server had a problem: {code}")]
     Server { code: String },
     /// A key, the storage or a dialog on this device failed.

@@ -869,8 +869,13 @@ public final class AccountService {
         return error is CancellationError
     }
     private static func text(_ error: Error) -> String {
-        if let refusal = error as? AccountServer.Refusal { return (refusal.status == 401 ? AccountError.signInFailed : .server(refusal.code)).localizedDescription }
-        return error.localizedDescription
+        guard let refusal = error as? AccountServer.Refusal else { return error.localizedDescription }
+        let problem: AccountError = switch (refusal.status, refusal.code) {
+        case (401, _): .signInFailed
+        case (403, "noNewAccounts"): .noAccountHere
+        default: .server(refusal.code)
+        }
+        return problem.localizedDescription
     }
 
     /// What the ID token says, to show who is signed in. For the eye only; the server decides who it is.
