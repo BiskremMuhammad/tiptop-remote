@@ -270,11 +270,53 @@ struct AccountServerTests {
         try await until("the request arrives") { lost.account.request != nil }
         lost.account.decline()
         try await until("the new Mac hears it") { new.account.requestEnded }
+        #expect(new.account.problem == nil)
         await new.account.recover(with: RecoveryCode())
         #expect(new.account.phase == .waiting(code: nil) && new.account.problem == AccountError.wrongRecoveryCode.localizedDescription)
+        #expect(new.account.requestEnded && new.account.endReason == AccountError.declined.localizedDescription)
         await new.account.recover(with: code)
         try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
-        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.problem == nil && new.account.request == nil)
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.problem == nil && new.account.request == nil && new.account.endReason == nil)
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+    }
+
+    /// The "no" is heard right after the wrong code. Both are true, and neither takes the other's place.
+    @Test func sayingNoDoesNotHideThatTheCodeWasWrong() async throws {
+        let (lost, _) = try await first("Lost Mac"), asked = Asked()
+        var key = SoftwareKey()
+        key.meanwhile = { await lost.account.decline(); await asked.look() }
+        let new = try Machine("New Mac", viewerKey: key)
+        asked.account = new.account
+        await new.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { lost.account.request != nil }
+        await new.account.recover(with: RecoveryCode())
+        try await until("the new Mac hears it") { new.account.requestEnded }
+        #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && new.account.endReason == AccountError.declined.localizedDescription)
+        #expect(asked.was == true && !new.account.isOwnerAsked, "So the app doesn't offer to leave while it asks")
+    }
+    @MainActor private final class Asked {
+        var account: AccountService?, was: Bool?
+        func look() { was = account?.isOwnerAsked }
+    }
+
+    /// Whoever has the lost device says yes, and the codes are on the screen, or the person here already said that they match, or the server has this
+    /// device on the list. The recovery code works all the same, and removes that device.
+    @Test(arguments: [(false, false), (true, false), (false, true)]) func sayingYesDoesNotStopARecoveryEither(hasAgreed: Bool, isApproved: Bool) async throws {
+        let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { lost.account.request != nil }
+        await lost.account.look(at: lost.account.request!.id)
+        try await until("the old device shows a code") { lost.account.request?.code != nil }
+        try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
+        if hasAgreed { #expect(await new.account.codesMatch()) }
+        if isApproved { await lost.account.approve(); #expect(lost.account.devices.count == 2) }
+        await new.account.recover(with: RecoveryCode())
+        #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && lost.account.phase == .active)
+        #expect({ if case .waiting = new.account.phase { true } else { false } }())
+        #expect(new.account.requestEnded == isApproved && new.account.endReason == nil, "It had to leave the list for that, so the request is used up")
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.devices.map(\.name) == ["New Mac"] && new.account.request == nil && !new.account.requestEnded)
         try await until("the lost Mac is out") { lost.account.phase == .signedOut }
     }
 
@@ -332,7 +374,7 @@ struct AccountServerTests {
         try await until("the request arrives") { mac.account.request != nil }
         mac.account.decline()
         try await until("the stranger is told") { stranger.account.requestEnded }
-        #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
+        #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == nil && stranger.account.endReason == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
         stranger.account.cancelJoining()
         #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
     }

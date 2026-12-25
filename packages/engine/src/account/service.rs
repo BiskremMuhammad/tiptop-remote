@@ -111,9 +111,14 @@ pub struct AccountState {
     pub phase: AccountPhase,
     pub devices: Vec<AccountDevice>,
     pub request: Option<JoinRequest>,
-    /// This device still waits, but nobody can add it any more: another one said no, or it took too long. The recovery code still
-    /// works, and `problem` says what happened.
+    /// This device still waits, but nobody can add it any more. The recovery code still works. After `cancel_joining` it can sign in
+    /// and ask again.
     pub request_ended: bool,
+    /// `Declined` or `Expired`. Not a `problem`, because it stays true whatever goes wrong afterwards. `None` with `request_ended`:
+    /// this device took it back itself.
+    pub end_reason: Option<AccountProblem>,
+    /// This device asks its owner something right now. Leaving can wait until they answered.
+    pub is_owner_asked: bool,
     /// Five groups of five characters. Set once, right after it is made, until `recovery_code_saved`. Never write it anywhere.
     pub recovery_code: Option<Vec<String>>,
     /// The person may never have seen the current code, and it can't be shown any more: offer `new_recovery_code`.

@@ -124,6 +124,16 @@ impl Inner {
 
     /// The server has this device on a list that this device doesn't hold, for example because its files were lost.
     pub(super) async fn take_up(self: &Arc<Self>, era: u64, account: Id) -> Result<(), Fault> {
+        if self.take_own_list(era, account).await? {
+            return Ok(());
+        }
+        // The server's word isn't enough: leave, and ask to be added like any new device.
+        self.leave_unverified(era, account).await?;
+        self.ask_to_join(era).await
+    }
+
+    /// Whether this is the only device on the list, and is signed in with it now.
+    async fn take_own_list(self: &Arc<Self>, era: u64, account: Id) -> Result<bool, Fault> {
         let list = self.read_on(era, AccountLog::new(account)).await;
         if let Ok(log) = &list
             && matches!(log.devices(), [only] if only.id == self.id && only.record.viewer_key == self.viewer_public)
@@ -135,20 +145,29 @@ impl Inner {
             let change = Change::Recovery {
                 recovery_key: &code.key().public(),
             };
-            let entry = self
-                .viewer_entry(log.write(&change, now()), SignReason::NewRecoveryCode)
-                .await?;
+            let entry = self.viewer_entry(log.write(&change, now()), SignReason::NewRecoveryCode);
+            let entry = self.asking(entry).await?;
             self.hold(era, log.entries().len(), &entry, code)?;
             log.append(entry.clone())?;
             self.post(era, &entry).await?;
-            return self.change(era, |state| self.adopt(state, log));
+            return self.change(era, |state| {
+                if let Some(joining) = state.joining.take() {
+                    state.dismissed.insert(joining.id);
+                    self.decline_later(joining.id);
+                }
+                self.adopt(state, log).map(|()| true)
+            });
         }
         match list {
-            // Otherwise the server's word isn't enough: leave, and ask to be added like any new device.
             Ok(_)
-            | Err(Fault::Problem(AccountProblem::UntrustedList | AccountProblem::NeedsUpdate)) => {}
-            Err(fault) => return Err(fault),
+            | Err(Fault::Problem(AccountProblem::UntrustedList | AccountProblem::NeedsUpdate)) => {
+                Ok(false)
+            }
+            Err(fault) => Err(fault),
         }
+    }
+
+    async fn leave_unverified(&self, era: u64, account: Id) -> Result<(), Fault> {
         let Head { sequence, previous } = self.head(era).await?;
         let body = json!({
             "version": 1, "account": account, "sequence": sequence, "previous": text(previous), "time": now(),
@@ -156,8 +175,7 @@ impl Inner {
         });
         let entry = self.device_entry(body.to_string().into_bytes()).await?;
         self.post(era, &entry).await?;
-        self.renew(era).await?;
-        self.ask_to_join(era).await
+        self.renew(era).await.map(|_| ())
     }
 
     // MARK: This device is new
@@ -176,7 +194,7 @@ impl Inner {
                 agreed: false,
                 started: Instant::now(),
             });
-            state.request_ended = false;
+            (state.request_ended, state.end_reason) = (false, None);
             state.phase = AccountPhase::Waiting { code: None };
             self.connect(state);
             Ok(())
@@ -211,7 +229,8 @@ impl Inner {
     /// For what needs the owner but no signature of theirs.
     async fn owner_is_here(&self, reason: SignReason) -> Result<(), Fault> {
         let present = [b"tiptop present v1".as_slice(), &random::<32>()?].concat();
-        sign(&self.viewer_key, present, reason).await.map(|_| ())
+        let answer = self.asking(sign(&self.viewer_key, present, reason));
+        answer.await.map(|_| ())
     }
 
     pub(super) async fn check_join(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
@@ -284,7 +303,13 @@ impl Inner {
         let (Some(head), Some(account)) = (agreed, account) else {
             return not_yet();
         };
-        let log = match self.read_on(era, AccountLog::new(account)).await {
+        let list = self.read_on(era, AccountLog::new(account)).await;
+        // Whatever it says, the account may have been recovered meanwhile, and then it doesn't count.
+        let is_mine = |state: &State| mine(state).is_some_and(|(now, ..)| now == id);
+        if !self.change(era, |state| Ok(is_mine(state)))? {
+            return Ok(());
+        }
+        let log = match list {
             // The server shows the list only to devices that are on it.
             Err(fault) if fault.is_refusal(403) => return not_yet(),
             log => log?,
@@ -292,9 +317,9 @@ impl Inner {
         if log.device(self.id).is_none() || !log.continues(&head, &self.record) {
             return Err(Fault::UNTRUSTED);
         }
-        self.change(era, |state| match mine(state) {
-            Some((now, ..)) if now == id => self.adopt(state, log),
-            _ => Ok(()),
+        self.change(era, |state| match is_mine(state) {
+            true => self.adopt(state, log),
+            false => Ok(()),
         })
     }
 
@@ -313,8 +338,22 @@ impl Inner {
         if self.finish_recovery(era).await? {
             return Ok(());
         }
+        // The other device may have added this one meanwhile, and nobody on a list can recover it.
+        let is_listed = self.renew(era).await? == Standing::Active;
+        if is_listed && self.take_own_list(era, account).await? {
+            return Ok(());
+        }
         // The entry is signed by the code. This only makes sure that the owner is here.
         self.owner_is_here(SignReason::Recover).await?;
+        if is_listed {
+            self.is_still(era)?;
+            self.leave_unverified(era, account).await?;
+            // That "yes" is used up, and only the code helps now.
+            self.change(era, |state| {
+                self.let_go_of_request(state, None);
+                Ok(())
+            })?;
+        }
 
         let next = new_code()?;
         let Head { sequence, previous } = self.head(era).await?;

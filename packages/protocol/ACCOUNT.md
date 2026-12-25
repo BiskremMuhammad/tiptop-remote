@@ -95,6 +95,10 @@ The recovery key is the first valid P-256 private key from HKDF-SHA256(input = t
 
 The device signs `recover` on top of `GET /head`, then reads the list, and accepts it only if it is valid and ends with its own entry.
 
+Before that it asks for a new token. If the server then says that it is `active`, another device has added it meanwhile, and nobody on a list can recover it. It takes a list of only itself as after a sign-in, and otherwise removes itself with its device key first.
+
+A "no" or the end of its 10 minutes ends only the request to be added, never the wait: the code still works. During a recovery no answer to that request counts, neither a "no" nor an approval. Leaving always ends both.
+
 Recovering needs a sign-in **and** the code. It removes every other device and makes a new code. Neither the code nor its private key is ever stored or sent.
 
 A new code counts as soon as its entry is saved, even when the answer never comes back. So the app keeps a code in memory until the list says which one counts, shows it then, and remembers the public key of a code that nobody said they saved, to offer a new one.

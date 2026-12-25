@@ -312,6 +312,8 @@ async fn until(what: &str, check: impl Fn() -> bool) {
 }
 
 const WAITING: AccountPhase = AccountPhase::Waiting { code: None };
+/// A recovery code like any other, but nobody's.
+const WRONG: &str = "00000-00000-00000-00000-00000";
 
 async fn first(server: &Server, name: &str) -> (Machine, String) {
     let machine = Machine::new(server, name, DevicePlatform::Mac);
@@ -705,11 +707,16 @@ async fn a_no_does_not_stop_a_recovery() {
         if is_before {
             lost.account.decline();
             until("the new Mac hears it", || new.state().request_ended).await;
-            let wrong = "00000-00000-00000-00000-00000";
-            new.account.recover(wrong.into()).await;
+            assert_eq!(new.state().problem, None);
+            new.account.recover(WRONG.into()).await;
+            let state = new.state();
             assert_eq!(
-                (new.phase(), new.state().problem),
-                (WAITING, Some(AccountProblem::WrongRecoveryCode))
+                (state.phase, state.problem, state.end_reason),
+                (
+                    WAITING,
+                    Some(AccountProblem::WrongRecoveryCode),
+                    Some(AccountProblem::Declined)
+                )
             );
         } else {
             let (lost, own, seen) = (lost.clone(), new.clone(), seen.clone());
@@ -723,11 +730,66 @@ async fn a_no_does_not_stop_a_recovery() {
         if !is_before {
             let seen = seen.lock().unwrap().take().expect("nobody was asked");
             assert_eq!((seen.request_ended, seen.problem), (false, None));
+            assert!(seen.is_owner_asked, "so the app doesn't offer to leave");
         }
         let state = new.state();
         assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
-        assert!(!state.request_ended && state.request.is_none());
+        assert!(!state.request_ended && state.end_reason.is_none() && state.request.is_none());
+        assert!(!state.is_owner_asked);
         assert_ne!(state.recovery_code.unwrap().join("-"), code);
+        until("the lost Mac is out", || lost.is_out()).await;
+    }
+}
+
+/// The "no" is heard right after the wrong code. Both are true, and neither takes the other's place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_does_not_hide_that_the_code_was_wrong() {
+    let server = Server::start().await;
+    let (lost, _) = first(&server, "Lost Mac").await;
+    let lost = Arc::new(lost);
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    new.sign_in("me").await;
+    until("the request arrives", || lost.state().request.is_some()).await;
+    let other = lost.clone();
+    *new.viewer_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { other.account.decline() }));
+    new.account.recover(WRONG.into()).await;
+    until("the new Mac hears it", || new.state().request_ended).await;
+    let state = new.state();
+    assert_eq!(state.problem, Some(AccountProblem::WrongRecoveryCode));
+    assert_eq!(state.end_reason, Some(AccountProblem::Declined));
+}
+
+/// Whoever has the lost device says yes, and the codes are on the screen, or the person here already said that they match, or the
+/// server has this device on the list. The recovery code works all the same, and removes that device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_does_not_stop_a_recovery_either() {
+    for (has_agreed, is_approved) in [(false, false), (true, false), (false, true)] {
+        let server = Server::start().await;
+        let (lost, code) = first(&server, "Lost Mac").await;
+        let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+        compare(&new, &lost).await;
+        if has_agreed {
+            assert!(new.account.codes_match().await);
+        }
+        if is_approved {
+            lost.account.approve().await;
+            assert_eq!(lost.names(), ["Lost Mac", "New Mac"]);
+        }
+        new.account.recover(WRONG.into()).await;
+        let state = new.state();
+        assert_eq!(state.problem, Some(AccountProblem::WrongRecoveryCode));
+        assert!(matches!(state.phase, AccountPhase::Waiting { .. }));
+        // It had to leave the list for that, so the request is used up.
+        assert_eq!(state.request_ended, is_approved);
+        assert_eq!(state.end_reason, None);
+        assert_eq!(lost.phase(), AccountPhase::Active);
+        new.account.recover(code.clone()).await;
+        let state = new.state();
+        assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+        assert_ne!(state.recovery_code.unwrap().join("-"), code);
+        assert_eq!(new.names(), ["New Mac"]);
+        assert!(!state.request_ended && state.request.is_none());
         until("the lost Mac is out", || lost.is_out()).await;
     }
 }
@@ -804,8 +866,9 @@ async fn saying_no_stops_the_new_device() {
     until("the stranger is told", || stranger.state().request_ended).await;
     assert_eq!(
         (stranger.phase(), stranger.state().problem),
-        (WAITING, Some(AccountProblem::Declined))
+        (WAITING, None)
     );
+    assert_eq!(stranger.state().end_reason, Some(AccountProblem::Declined));
     assert!(!stranger.account.codes_match().await && mac.trusted.all().is_empty());
 
     // The other way round: the new device gives up, and the request goes away.
