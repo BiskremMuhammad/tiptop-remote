@@ -20,7 +20,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public Device[] Devices { get; private set; } = [];
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
-    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long.
+    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long, under that name.
     public Device? Pressed { get; private set; }
     public Step Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
@@ -41,7 +41,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     bool isGivenUp;
 #if DEMO
     /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
-    public Action? Preparing, Finished;
+    public Action? Preparing;
+    public Action<Peer>? Finished;
 #endif
 
     public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
@@ -80,8 +81,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
-        // A new computer keeps the name it was pressed under, until that is over.
-        Device Named(Device one) => Pressed is { IsPaired: false } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
+        Device Named(Device one) => Pressed is { } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
         Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).Select(Named).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;
@@ -152,12 +152,12 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 #endif
             var opened = await pc.Open(key, device.Address, device.Port, attempt, new Prompts(this), events);
 #if DEMO
-            Finished?.Invoke();
+            Finished?.Invoke(opened.Host());
 #endif
             if (isGivenUp) opened.Leave();
             else
             {
-                var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
+                var session = new RemoteSession(Queue, opened, device.Name, settings, events);
                 session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
                 Session = session;
             }
