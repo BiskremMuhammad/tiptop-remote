@@ -222,7 +222,8 @@ final class ViewerService {
                     problem = "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                 } else {
                     if let expected { try? store.remove(key: expected); wallpapers?.listChanged() }
-                    problem = AuthError.denied(.unknownDevice).localizedDescription
+                    // The marks keep a name in another direction of writing in its place.
+                    problem = "\u{2068}\(shown)\u{2069} is no longer paired. Pair it again."
                 }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }

@@ -24,6 +24,9 @@ final class TiptopUITests: XCTestCase {
         }
         app.buttons[button].tap()
     }
+    /// The name stands between marks that nobody sees, for names in another direction of writing.
+    private static func noLongerPaired(_ name: String) -> String { "\u{2068}\(name)\u{2069} is no longer paired. Pair it again." }
+    private func noLongerPaired(_ name: String) -> XCUIElement { app.staticTexts[Self.noLongerPaired(name)] }
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name; shot.lifetime = .keepAlways
@@ -317,7 +320,7 @@ final class TiptopUITests: XCTestCase {
         sleep(4)
         let message = air.value as? String ?? ""
         print("under message", message, before, air.frame, next.exists ? next.frame : .zero)
-        XCTAssert(message.contains("Pair again"), "The message is in its row: \(message)")
+        XCTAssertEqual(message, Self.noLongerPaired("MacBook Air"), "The message is in its row")
         picture("list-message")
         app.buttons["Show as carousel"].tap()
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 5) || app.buttons["Open"].exists)
@@ -326,7 +329,7 @@ final class TiptopUITests: XCTestCase {
     /// The computer goes from the list right after it couldn't be opened. What happened is still said, and every row can be reached.
     func testListMessageOfOneThatIsGone() {
         start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
-        let air = app.buttons["MacBook Air"], message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Pair again'")).firstMatch
+        let air = app.buttons["MacBook Air"], message = noLongerPaired("MacBook Air")
         XCTAssert(air.waitForExistence(timeout: 30))
         sleep(2)
         air.tap()
@@ -760,7 +763,7 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgain() {
         start(["TIPTOP_DEMO": "forgotten"])
         press("Open")
-        XCTAssert(app.staticTexts["No longer paired. Pair again."].waitForExistence(timeout: 30))
+        XCTAssert(noLongerPaired("MacBook Air").waitForExistence(timeout: 30))
         picture("forgotten")
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 10))
         press("Pair")
@@ -772,13 +775,14 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgainSignedOut() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_ACCOUNT": "signin"])
         press("Open")
-        let why = app.staticTexts["No longer paired. Pair again."], pair = app.buttons["Pair without an account"]
+        let why = noLongerPaired("MacBook Air"), pair = app.buttons["Pair without an account"]
         XCTAssert(why.waitForExistence(timeout: 30))
         XCTAssert(pair.waitForExistence(timeout: 10))
         sleep(2)
         picture("signed-out")
         XCTAssertGreaterThanOrEqual(why.frame.minY, pair.frame.maxY)
-        XCTAssertLessThan(why.frame.height, 30, "One line")
+        XCTAssertLessThan(why.frame.height, 48, "Two lines at most")
+        XCTAssertLessThan(why.frame.maxY, app.frame.maxY - 16)
     }
 
     /// Leaving the app closes the computer, and coming back asks again.
