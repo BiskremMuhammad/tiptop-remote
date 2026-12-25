@@ -235,8 +235,6 @@ private struct Screens: View {
                         if let way = Perspective(piece.flat.offsetBy(dx: -piece.place.minX, dy: -piece.place.minY), onto: corners) {
                             Image(decorative: piece.image, scale: 1).resizable().interpolation(.high).frame(width: piece.place.width, height: piece.place.height)
                                 .projectionEffect(ProjectionTransform(way))
-                                // Beside each other, two half covered points are one that is covered.
-                                .frame(width: size.width, height: size.height, alignment: .topLeading).blendMode(.plusLighter)
                         }
                     }
                 }

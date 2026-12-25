@@ -87,7 +87,8 @@ public struct Perspective: Equatable, Sendable {
 public struct ScreenFace: @unchecked Sendable {
     public struct Piece {
         public let image: CGImage
-        /// Where the image lies on the flat screen. A little larger than `flat`, with an empty edge that keeps it smooth.
+        /// Where the image lies on the flat screen. A little larger than `flat`: with an empty edge that keeps it smooth, and under the next piece,
+        /// so that nothing shows between them.
         public let place: CGRect
         public let flat: CGRect
     }
@@ -122,7 +123,7 @@ public struct ScreenFace: @unchecked Sendable {
         var cut: [Piece] = []
         for number in 0..<pieces {
             let from = (CGFloat(number) * size.width / CGFloat(pieces)).rounded(), to = (CGFloat(number + 1) * size.width / CGFloat(pieces)).rounded()
-            let left = number == 0 ? -CGFloat(edge) : from, right = number == pieces - 1 ? size.width + CGFloat(edge) : to
+            let left = number == 0 ? -CGFloat(edge) : from, right = number == pieces - 1 ? size.width + CGFloat(edge) : to + 1
             let place = CGRect(x: left, y: -CGFloat(edge), width: right - left, height: size.height + 2 * CGFloat(edge))
             guard let part = image.cropping(to: place.offsetBy(dx: CGFloat(edge), dy: CGFloat(edge))) else { return nil }
             cut.append(Piece(image: part, place: place, flat: CGRect(x: from, y: 0, width: to - from, height: size.height)))
