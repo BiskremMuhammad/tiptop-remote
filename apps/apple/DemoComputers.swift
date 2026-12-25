@@ -23,7 +23,7 @@ enum DemoComputers {
     private static let many = ProcessInfo.processInfo.environment["TIPTOP_COMPUTERS"].flatMap(Int.init).map { min(max($0, 0), 40) }
     private static let more: [(String, String, Bool, HostSystem)] = [
         ("Home server", "tower-mini", true, .windows), ("MacBook Air", "laptop-slim", true, .mac), ("MacBook Pro", "laptop-pro", true, .mac), ("Office PC", "desktop-curved", true, .windows),
-        ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "laptop-tough", false, .mac)]
+        ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "laptop-fold", false, .mac)]
     private static let away = ["Studio Mac", "Travel laptop"]
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
