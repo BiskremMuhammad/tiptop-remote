@@ -129,6 +129,7 @@ final class TiptopUITests: XCTestCase {
         picture("locked")
         press("Use PIN")
         XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 5))
+        sleep(1)
         picture("lock-pin")
         typePIN("111111")
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
@@ -147,7 +148,8 @@ final class TiptopUITests: XCTestCase {
         typePIN("111111")
         XCTAssert(unlock.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["Use PIN"].exists, "The PIN is used up")
-        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Too many tries.'")).firstMatch.exists)
+        XCTAssert(app.staticTexts["Too many wrong PINs."].exists)
+        sleep(1)
         picture("lock-used-up")
     }
 
@@ -162,6 +164,56 @@ final class TiptopUITests: XCTestCase {
         app.activate()
         XCTAssert(field.waitForExistence(timeout: 20))
         XCTAssertEqual(field.value as? String, "MacBook Air at home", "What was typed is still there")
+    }
+
+    /// The system never shows its question.
+    func testAQuestionThatNeverComes() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "never"])
+        press("Use PIN")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 10))
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+    }
+
+    /// Keys of a connected keyboard belong to the lock while it is there, not to the name behind it.
+    func testKeyboardOnTheLock() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        func unlock() {
+            press("Use PIN")
+            XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 10))
+            for digit in "246810" { app.buttons[String(digit)].tap() }
+        }
+        unlock()
+        press("MacBook Air")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.typeText(" at home")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20))
+        app.typeKey("x", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssert(app.buttons["Use PIN"].waitForExistence(timeout: 20))
+        sleep(2)
+        unlock()
+        XCTAssert(field.waitForExistence(timeout: 20), "It is still being typed")
+        XCTAssertEqual(field.value as? String, "MacBook Air at home")
+    }
+
+    /// Everything on the lock takes 20 times as long here, so this leaves while the icon glides and the keys fade in.
+    func testLeavingWhileTheIconGlides() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel", "TIPTOP_SLOW": "20"])
+        press("Use PIN")
+        if hasHomeButton {
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        } else {
+            openSwitcher()
+            picture("switcher-glide")
+            XCTAssertFalse(app.staticTexts["Enter your PIN"].exists || app.buttons["Unlock"].exists, "Covered at once")
+        }
+        app.activate()
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 20) || app.buttons["Unlock"].waitForExistence(timeout: 20))
     }
 
     func testNoPasscode() {
@@ -217,7 +269,12 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 20))
         sleep(1)
         lookAtSwitcher("keyboard") {
-            XCTAssert(app.keys["s"].waitForExistence(timeout: 10) && app.keys["s"].isHittable, "The keyboard is back")
+            let key = app.keys["s"]
+            XCTAssert(key.waitForExistence(timeout: 10), "The keyboard is back")
+            // It slides in.
+            var place = CGRect.null
+            for _ in 1...20 where key.frame != place { place = key.frame; usleep(300_000) }
+            XCTAssert(key.isHittable, "The keyboard stands still")
             app.keys["s"].tap()
             XCTAssertEqual(app.textFields.firstMatch.value as? String, "MacBook Airs", "Typing goes on")
             picture("typing-goes-on")

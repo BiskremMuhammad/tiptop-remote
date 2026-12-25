@@ -14,6 +14,10 @@ final class LockKeeper {
     /// What had the keys when it was covered.
     @ObservationIgnored private weak var typing: UIResponder?
     @ObservationIgnored private var isCovering = false
+    @ObservationIgnored private var shown = AppLock.Page.asking
+    @ObservationIgnored private var motion = LockPage.Motion()
+    /// Something on the page changed since it was last plain, and may still be moving.
+    @ObservationIgnored private var mayMove = false
     @ObservationIgnored private var question: LAContext?
     @ObservationIgnored private var listening: [any NSObjectProtocol] = []
     @ObservationIgnored private var isWatching = false
@@ -194,7 +198,7 @@ final class LockKeeper {
     // MARK: The window
 
     private func look(_ page: AppLock.Page) -> LockPage {
-        LockPage(page: page, canUsePIN: canUsePIN, pinIsUsedUp: pin.isSet && pin.isLocked,
+        LockPage(page: page, motion: motion, canUsePIN: canUsePIN, pinIsUsedUp: pin.isSet && pin.isLocked,
                  unlock: { [weak self] in guard let self else { return }; if let ticket = lock.ask() { ask(ticket) }; update() },
                  usePIN: { [weak self] in guard let self else { return }; lock.usePIN(); question?.invalidate(); update() },
                  typed: { [weak self] in self?.check($0) })
@@ -209,6 +213,11 @@ final class LockKeeper {
             putKeyboardAway(app)
             app.accessibilityElementsHidden = true
         }
+        if isNew || !lock.isActive {
+            // Covered at once, also in the middle of a movement: a new page instead of the old one, which would fade out.
+            if mayMove { motion.round += 1; mayMove = false }
+        } else if now != shown { mayMove = true }
+        change(to: now)
         page.rootView = look(now)
         window.layer.removeAllAnimations()
         window.alpha = 1
@@ -233,11 +242,19 @@ final class LockKeeper {
             guard let self, !isCovering, window === self.window else { return }
             window.isHidden = true
             // Plain already when it is needed next.
+            change(to: .covered)
             page?.rootView = look(.covered)
             typing?.bringKeyboardBack()
             typing = nil
             TypingPause.now.isOn = false
         }
+    }
+
+    private func change(to now: AppLock.Page) {
+        guard now != shown else { return }
+        if case .pin = shown { motion.cameFromPIN = true } else { motion.cameFromPIN = false }
+        motion.isStart = false
+        shown = now
     }
 
     /// It lies in a window of its own, above this one.
