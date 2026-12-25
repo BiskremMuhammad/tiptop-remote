@@ -26,6 +26,8 @@ import VideoToolbox
         let trip = try await times(codec, VideoEncoder(width: 3024, height: 1964, codec: codec))
         guard Self.isAlone else { return }
         print("SPEED \(codec) \(trip)")
+        // GitHub's Macs only say what they measure, until enough runs there have shown which limit fits.
+        guard !Self.isGitHub else { return }
         #expect(trip.median < .milliseconds(60))
         #expect(trip.added < Self.mostAdded)
     }
@@ -34,14 +36,13 @@ import VideoToolbox
     @Test(.enabled(if: isAlone), arguments: [10, 20]) func aSlowSenderIsNoticed(milliseconds: Int) async throws {
         let trip = try await times(.hevc, SlowEncoder(milliseconds))
         print("SPEED hevc, \(milliseconds) ms slower on purpose: \(trip)")
-        // Until ten runs there have shown which limit fits, GitHub's Macs only say what they measure.
         if !Self.isGitHub { #expect(trip.added > Self.mostAdded) }
     }
 
     private static let isAlone = ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"
     private static let isGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-    /// What encryption, sending, receiving and unpacking may add. The 8 ms are for a real Mac.
-    private static let mostAdded = Duration.milliseconds(isGitHub ? 100 : 8)
+    /// What encryption, sending, receiving and unpacking may add on a real Mac.
+    private static let mostAdded = Duration.milliseconds(8)
 
     private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
         private let pause: Double
