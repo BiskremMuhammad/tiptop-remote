@@ -131,6 +131,11 @@ static partial class Demo
                     // The new computer as it is announced, and as it calls itself when it answers. Nothing: as it really does.
                     case "picked": Announce(model.Viewer, value); break;
                     case "called": model.Viewer.Called = value == "" ? null : value; break;
+                    // Several new ones as well, so that the list has more than fits. "away": one of them isn't there any more.
+                    case "around": Crowd(model.Viewer, int.Parse(value)); break;
+                    case "away": ((NearbyEvents)model.Viewer).Found([.. model.Viewer.Devices.Where(device => device.Address != null && device.Name != value).Select(Near)]); break;
+                    case "over": await Over(window, value); break;
+                    case "listed": await Listed(window, model); break;
                     case "small":
                         var scale = Native.GetDpiForWindow(window.Handle) / 96.0;
                         window.AppWindow.Resize(new((int)(820 * scale), (int)(600 * scale)));
@@ -305,6 +310,66 @@ static partial class Demo
     /// Gives the new computer another name on the network.
     static void Announce(Viewer viewer, string name) => ((NearbyEvents)viewer).Found([.. viewer.Devices.Where(device => device.Address != null)
         .Select(device => new Nearby(device.Id, device.IsPaired ? device.Name : name, device.Look.Hint, device.Address!, device.Port))]);
+
+    static Nearby Near(Device device) => new(device.Id, device.Name, device.Look.Hint, device.Address!, device.Port);
+
+    /// Nobody answers at these. The first two are the longest name there can be, and one from right to left.
+    static void Crowd(Viewer viewer, int count)
+    {
+        string[] names = ["The quiet Windows PC on the desk in the big hall", "حاسوب غرفة المكتب الكبيرة", "Attic Mac", "Home server", "Kitchen laptop", "Music room", "Office PC", "Workshop PC", "Travel laptop", "Lab", "Old iMac", "Reception"];
+        string[] looks = ["desktop-curved", "laptop-tent", "desktop-frame", "tower-mini", "laptop-classic", "desktop-round", "desktop-wide", "tower-showcase", "laptop-pro", "tower-rack", "desktop-upright", "desktop-desk"];
+        ((NearbyEvents)viewer).Found([.. viewer.Devices.Where(device => device.Address != null).Select(Near),
+            .. Enumerable.Range(0, count).Select(i => new Nearby($"pretend{i}", names[i], looks[i], "127.0.0.1", 9))]);
+    }
+
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetCursorPos(int x, int y);
+
+    /// The real mouse goes to the middle of the button with this name, or out of the way.
+    static async Task Over(MainWindow window, string name)
+    {
+        window.ComeForward();
+        await Task.Delay(300);
+        if (name == "") { SetCursorPos(0, 0); return; }
+        var button = Find<ButtonBase>(window).First(one => NameOf(one) == name);
+        var spot = button.TransformToVisual(window.Content).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
+        var (scale, place, size) = (window.Content.XamlRoot.RasterizationScale, window.AppWindow.Position, window.AppWindow.Size);
+        // The window's own edges are outside of what it shows.
+        var edge = (size.Width - window.AppWindow.ClientSize.Width) / 2;
+        SetCursorPos((int)(place.X + edge + spot.X * scale), (int)(place.Y + spot.Y * scale));
+        await Task.Delay(500);
+    }
+
+    /// In the list, what was pressed first is what is asked about, and the keyboard opens only a row that it went to. With `--pin`.
+    static async Task Listed(MainWindow window, AppModel model)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        ButtonBase RowOf(Device device) => Find<ButtonBase>(window).Single(button => NameOf(button) == device.Name);
+        async Task Asked(Device device, string what)
+        {
+            await Until(viewer, () => viewer.Question != null && Find<TextBlock>(window).Any(text => text.Text == NameWords.Pin(device.Name)), $"No question for {device.Name}");
+            Must(viewer.Opening == device.Id && viewer.Session == null, what);
+            viewer.Cancel();
+            await Until(viewer, () => !home.IsBusy, "Never cancelled");
+            await Task.Delay(1500);
+            Must(viewer.Session == null && viewer.Opening == null, "cancelled, nothing opens");
+        }
+        window.ComeForward();
+        Press(window, "Show as list");
+        await Task.Delay(1500);
+        var (one, other) = (viewer.Devices[0], viewer.Devices[1]);
+        // Both before anything on the screen could change.
+        var (first, second) = (RowOf(other), RowOf(one));
+        Press(first);
+        Press(second);
+        await Asked(other, "a row pressed right after another doesn't take its place, and the question names the first");
+        RowOf(other).Focus(FocusState.Programmatic);
+        await Key(window, Windows.System.VirtualKey.Enter);
+        await Task.Delay(500);
+        Must(viewer.Opening == null && home.IsList, "Enter opens no row that nobody went to with the keys");
+        await Key(window, Windows.System.VirtualKey.Down);
+        await Key(window, Windows.System.VirtualKey.Enter);
+        await Asked(one, "the arrow goes to the first row, and Enter asks for that one");
+    }
 
     /// A new computer is announced under one name and gives another one when it answers.
     static async Task Names(MainWindow window, AppModel model)

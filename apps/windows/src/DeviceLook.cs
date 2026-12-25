@@ -37,12 +37,14 @@ sealed record DeviceLook(string Kind, string Shape, string Finish)
         return DeviceArt.Shapes(kind).OrderBy(Place).Select(id => (id, NameOf(kind, id))).ToArray();
     });
 
-    /// Not on the screen, but for screen readers and under the mouse.
+    /// The same names as in the Mac app.
     static string NameOf(string kind, string id) => (kind, id) switch
     {
         ("desktop", "frame") => "All-in-one",
         ("desktop", "duo") => "Mini",
-        ("desktop", "two") or ("laptop", "duo") => "Two screens",
+        ("laptop", "duo") => "Two",
+        ("tower", "drum") => "Round",
+        (_, "arena") or ("tower", "showcase") => "Gaming",
         ("laptop", "fold") => "Tablet",
         _ => char.ToUpperInvariant(id[0]) + id[1..],
     };
@@ -92,6 +94,7 @@ static class DeviceArt
     static readonly Rect middle = new(0.35, 0.35, 0.3, 0.3);
     static readonly Dictionary<string, Shape> shapes = ReadShapes();
     static readonly Dictionary<string, double[]> floors = ReadFloors();
+    static readonly Dictionary<string, Bounds> bounds = [];
     static readonly Lazy<RealWallpaper?> copper = new(() =>
         HasScreens && EngineTools.OpenOwnPicture(Path.Combine(folder, "wall-mac.webp")) is { } picture ? new([], picture) : null);
 
@@ -147,6 +150,13 @@ static class DeviceArt
 
     /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
     public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : middle;
+
+    /// Where the device itself is in its picture at rest, measured in the small one. The same for all finishes.
+    public static Bounds Outline(DeviceLook look, WriteableBitmap small)
+    {
+        if (bounds.TryGetValue(look.Hint, out var known)) return known;
+        return bounds[look.Hint] = Bounds.Of(small.PixelBuffer.ToArray(), small.PixelWidth, small.PixelHeight, Edge(look, 0));
+    }
 
     /// Where the middle of the shadow is under this picture of the turn, as a fraction of the picture's height.
     public static double Shadow(DeviceLook look, int frame) => Floor.Shadow(Edge(look, frame));

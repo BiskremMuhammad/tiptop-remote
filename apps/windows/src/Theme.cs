@@ -16,6 +16,8 @@ static class Theme
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
+    /// What scrolls out of a list fades away, at its top and at its bottom.
+    public static readonly LinearGradientBrush FadeAbove = Down(), FadeBelow = Down();
     /// Of every shadow.
     public static (Color Color, float Strength) Shade { get; private set; }
     static readonly UISettings system = new();
@@ -47,7 +49,11 @@ static class Theme
         Set(AppleFill, Hex(0), Hex(0xFFFFFF));
         Set(AppleText, Hex(0xFFFFFF), Hex(0));
         Set(Accent, Hex(0x9F5437), Hex(0xDD9A76));
-        Fade(Glow, IsDark ? Hex(0x241C18) : Hex(0xF8F5F1), 1);
+        var glow = IsDark ? Hex(0x241C18) : Hex(0xF8F5F1);
+        Fade(Glow, glow, 1);
+        // The ground up there, where a third of the light behind the computer is left. Slow at its end, or a dark device would show a straight edge there.
+        Fade(FadeAbove, Mix(Base.Color, glow, 0.33), (0, 1), (0.3, 0.88), (0.65, 0.45), (1, 0));
+        Fade(FadeBelow, Base.Color, (0, 0), (1, 0.9));
         Shade = IsDark ? (Hex(0), 0.42f) : (Hex(0x4A3020), 0.2f);
         Fade(Shadow, Shade.Color, Shade.Strength);
         Changed?.Invoke();
@@ -65,6 +71,20 @@ static class Theme
         Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = radius, RadiusY = radius,
     };
 
+    static LinearGradientBrush Down() => new() { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+
+    static Color Mix(Color one, Color other, double share)
+    {
+        byte Part(byte from, byte to) => (byte)Math.Round(from + (to - from) * share);
+        return Color.FromArgb(255, Part(one.R, other.R), Part(one.G, other.G), Part(one.B, other.B));
+    }
+
+    static void Fade(LinearGradientBrush brush, Color color, params (double At, double Strength)[] stops)
+    {
+        brush.GradientStops.Clear();
+        foreach (var (at, strength) in stops) brush.GradientStops.Add(new GradientStop { Offset = at, Color = Color.FromArgb((byte)(255 * strength), color.R, color.G, color.B) });
+    }
+
     static void Fade(RadialGradientBrush brush, Color color, double strength)
     {
         brush.GradientStops.Clear();
@@ -81,7 +101,7 @@ static class Theme
 /// Movement with the same curves as on the Mac.
 static class Motion
 {
-    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Light = (0, 0, 0.58, 1, 600);
+    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Glide = (0.3, 0.9, 0.3, 1, 500), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Light = (0, 0, 0.58, 1, 600);
 
     public static CompositeTransform Transform(UIElement element)
     {
@@ -90,13 +110,22 @@ static class Motion
         return (CompositeTransform)(element.RenderTransform = new CompositeTransform());
     }
 
-    /// Moves `path` of `target` to a value, from where it is now or from `start`.
-    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false, double? start = null)
+    /// Moves `path` of `target` to a value, from where it is now or from `start`. With a `start` it can also `wait` there for some milliseconds.
+    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false, double? start = null, int wait = 0)
     {
         var (x1, y1, x2, y2, ms) = curve;
         var move = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = false };
         var time = TimeSpan.FromMilliseconds(still || Theme.IsStill ? 0 : ms);
-        if (start is { } first && time > TimeSpan.Zero) move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = first });
+        if (start is { } first && time > TimeSpan.Zero)
+        {
+            move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = first });
+            if (wait > 0)
+            {
+                var begin = TimeSpan.FromMilliseconds(wait);
+                move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = begin, Value = first });
+                time += begin;
+            }
+        }
         move.KeyFrames.Add(new SplineDoubleKeyFrame
         {
             KeyTime = time, Value = value, KeySpline = new KeySpline { ControlPoint1 = new Point(x1, y1), ControlPoint2 = new Point(x2, y2) },
