@@ -1,0 +1,17 @@
+# Only for choosing the limit of the speed test. Taken out again before this branch is merged.
+name: Speed numbers
+on:
+  push: { branches: [speed-alone] }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 20
+    # Two at a time, because the other pull requests need Macs too.
+    strategy: { fail-fast: false, max-parallel: 2, matrix: { machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: swift build --build-tests --package-path packages/RemoteKit
+      - name: All tests first, as in the real check. What they find doesn't matter here.
+        run: swift test --skip-build --package-path packages/RemoteKit > /dev/null 2>&1 || true
+      - run: for i in 1 2 3; do sysctl -n vm.loadavg; make speed TESTS=.build; done
