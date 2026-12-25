@@ -24,8 +24,10 @@ pub enum WallpaperNews {
     NotOffered,
     /// There is none to show, or its owner turned that off.
     Nothing,
-    /// The one this device has already.
-    Same,
+    /// The picture this device has already. The bar of a Windows PC may have changed without it.
+    Same {
+        has_light_bar: bool,
+    },
     /// That computer doesn't know this device. Never a reason to forget the computer.
     UnknownHere,
     Picture(Arrived),
@@ -38,12 +40,17 @@ pub struct Arrived {
     pub(super) size: usize,
     /// How many of the last bytes are the Start sign of a Windows PC.
     pub(super) sign: Option<usize>,
-    pub(super) light_bar: bool,
+    /// Whether that PC's bar is light. Means nothing for other systems.
+    pub(super) has_light_bar: bool,
     /// The file, filled up with zeros.
     pub(super) bytes: Vec<u8>,
 }
 
 impl Arrived {
+    pub fn has_light_bar(&self) -> bool {
+        self.has_light_bar
+    }
+
     /// Steps 1 and 2 under "Wallpaper" in `PROTOCOL.md`. Both pictures are good, or neither counts.
     pub(super) fn opened(mut self) -> Option<(PlainJpeg, Option<PlainJpeg>)> {
         let filling = self.bytes.get(self.size..)?;
@@ -152,13 +159,15 @@ impl WallpaperVisitor {
         };
 
         let sign = answer.sign.map(|sign| sign as usize);
+        // Left out means light, as Windows itself has it.
+        let has_light_bar = answer.light_bar != Some(false);
         let (fingerprint, size) = match (answer.fingerprint, answer.size) {
-            // A sign belongs to a picture that follows, and the colour of the bar to a sign.
+            // It belongs to a picture that follows, and the bar to a picture.
             (_, None) if sign.is_some() => return Err(malformed()),
-            _ if sign.is_none() && answer.light_bar.is_some() => return Err(malformed()),
+            (None, _) if answer.light_bar.is_some() => return Err(malformed()),
             (None, None) => return Ok(WallpaperNews::Nothing),
             (Some(same), None) if request.have.as_ref() == Some(&same) => {
-                return Ok(WallpaperNews::Same);
+                return Ok(WallpaperNews::Same { has_light_bar });
             }
             (Some(new), Some(size)) if new.len() == 32 && request.have.as_ref() != Some(&new) => {
                 (new, size as usize)
@@ -190,7 +199,7 @@ impl WallpaperVisitor {
             fingerprint,
             size,
             sign,
-            light_bar: answer.light_bar == Some(true),
+            has_light_bar,
             bytes,
         }))
     }
