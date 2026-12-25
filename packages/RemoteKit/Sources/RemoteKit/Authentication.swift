@@ -1,15 +1,14 @@
 import Foundation
 
 public enum AuthError: LocalizedError {
-    case hostNotGenuine, hostChanged, notConfirmed, alreadyKnown, otherHost, codeRejected, pinDiffers, denied(DenialReason), timedOut
+    case hostNotGenuine, hostChanged, alreadyKnown, otherHost, codeRejected, pinDiffers, denied(DenialReason), timedOut
     /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
     case wasVisit
 
     public var errorDescription: String? {
         switch self {
-        case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
+        case .hostNotGenuine: "That computer couldn't prove who it is, so it was not opened."
         case .hostChanged: "This isn't the computer you paired with, so it was not opened."
-        case .notConfirmed: "That computer couldn't be confirmed, so it was not opened."
         case .alreadyKnown: "This computer is already on your list. Open it there."
         case .otherHost: "A different computer answered, so nothing was paired."
         case .codeRejected: "Pairing cancelled."
@@ -251,7 +250,7 @@ public struct ViewerAuthenticator: Sendable {
 
     /// For a connection that is there already.
     func authenticate(_ stream: any ByteStream, picked: Picked) async throws -> (SecureChannel, Peer) {
-        try await authenticate(ProvedHost.hear(stream, picked, hosts: hosts, patience: patience))
+        try await authenticate(ProvedHost.hear(stream, picked, hosts: hosts, limit: patience))
     }
 
     /// Asks the person, for exactly this connection. Whatever comes of it is final.

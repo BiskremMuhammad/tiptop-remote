@@ -185,7 +185,7 @@ public struct WallpaperVisitor: Sendable {
 
     /// For a connection that is there already.
     func visit(_ stream: any ByteStream, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
-        try await visit(ProvedHost.hear(stream, .known(host.key, name: host.name), hosts: hosts, patience: patience), have)
+        try await visit(ProvedHost.hear(stream, .known(host.key, name: host.name), hosts: hosts, limit: patience), have)
     }
 
     private func visit(_ proved: ProvedHost, _ have: Data?) async throws -> WallpaperNews {

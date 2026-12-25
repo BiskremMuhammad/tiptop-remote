@@ -6,11 +6,11 @@ import Network
 public struct ProvedHost: Sendable {
     let stream: any ByteStream, channel: SecureChannel, host: HostAuth, picked: Picked
 
-    /// Asks nobody. Closes the stream if it fails. `limit` is for everything together, `patience` for each answer.
-    static func hear(_ stream: any ByteStream, _ picked: Picked, hosts: PeerStore?, limit: Duration? = nil, patience: Duration) async throws -> ProvedHost {
-        try await closing(stream, after: limit ?? patience * 2) {
-            let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
-            let (type, payload) = try await closing(stream, after: patience) { try await channel.receive() }
+    /// Asks nobody. Closes the stream if it fails. `limit` is for the handshake and the proof together.
+    static func hear(_ stream: any ByteStream, _ picked: Picked, hosts: PeerStore?, limit: Duration) async throws -> ProvedHost {
+        try await closing(stream, after: limit) {
+            let channel = try await SecureChannel.connect(over: stream)
+            let (type, payload) = try await channel.receive()
             guard type == .hostAuth else { throw ChannelError.unexpected(type) }
             let host: HostAuth = try payload.decoded()
             guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
@@ -57,11 +57,11 @@ public struct Ways: Sendable {
     func prove(_ picked: Picked, hosts: PeerStore?, patience: Duration) async throws -> ProvedHost {
         guard let direct else {
             guard let relay else { throw StreamError.closed }
-            return try await ProvedHost.hear(relay(), picked, hosts: hosts, patience: patience)
+            return try await ProvedHost.hear(relay(), picked, hosts: hosts, limit: patience)
         }
         guard let relay else {
             let stream = try await direct(Self.connecting)
-            do { return try await ProvedHost.hear(stream, picked, hosts: hosts, patience: patience) } catch {
+            do { return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: patience) } catch {
                 try Task.checkCancellation()
                 throw Self.reason(error, picked)
             }
@@ -71,18 +71,18 @@ public struct Ways: Sendable {
             let stream = try await direct(directLimit)
             let left = end - .now
             guard left > .zero else { stream.close(); throw AuthError.timedOut }
-            return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: left, patience: patience)
+            return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: left)
         } catch {
             // Called off, so no other way is tried either.
             try Task.checkCancellation()
         }
-        return try await ProvedHost.hear(relay(), picked, hosts: hosts, patience: patience)
+        return try await ProvedHost.hear(relay(), picked, hosts: hosts, limit: patience)
     }
 
-    /// What the person hears when there is no other way. Of one on the list only that it wasn't confirmed, whatever went wrong.
+    /// What the person hears when there is no other way. Of one on the list only that it didn't prove who it is, whatever went wrong.
     private static func reason(_ error: any Error, _ picked: Picked) -> any Error {
         guard case .known = picked else { return error }
         if case ChannelError.wrongVersion = error { return error }
-        return AuthError.notConfirmed
+        return AuthError.hostNotGenuine
     }
 }

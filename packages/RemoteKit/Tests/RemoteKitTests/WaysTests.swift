@@ -110,13 +110,13 @@ import Testing
         #expect(near.opened.value == 0 && far.opened.value == 1 && viewerKey.used.value == 1)
     }
 
-    @Test(arguments: Answer.allCases) func withoutARelayItSaysThatItWasNotConfirmed(_ answer: Answer) async throws {
+    @Test(arguments: Answer.allCases) func withoutARelayItSaysThatItWasNotProved(_ answer: Answer) async throws {
         let near = End(), direct = wrong(answer, near)
         let ways = Ways(direct: { limit in #expect(limit == .seconds(10)); return try await direct() })
         do {
             _ = try await viewer(patience: answer == .nothing ? .milliseconds(300) : .seconds(15)).reach(picked, by: ways)
             Issue.record("It went on")
-        } catch AuthError.notConfirmed {}
+        } catch AuthError.hostNotGenuine {}
         #expect(await near.heard().isEmpty && near.calls.value == 1 && viewerKey.used.value == 0)
         #expect(hosts.peer(withKey: hostKey.publicKey) != nil, "It stays on the list")
     }
