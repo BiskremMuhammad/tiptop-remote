@@ -339,7 +339,12 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         let host = try End(h, isHost: true).listen()
         try v.send(.fileOffer, json: FileOffer(id: 1, items: [.init(path: ["a"], size: 10)]))
         try v.send(.fileData, Data([0, 0, 0, 1]) + noise(5))
-        try await until { host.hidden.count == 1 }
+        // The five bytes have to be there: a file that is only just being made would keep its folder from going.
+        try await until {
+            guard let folder = host.hidden.first.map({ host.inbox.appending(path: $0) }) else { return false }
+            let files = (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? []
+            return files.contains { (try? Data(contentsOf: folder.appending(path: $0)))?.count == 5 }
+        }
         try Data("mine".utf8).write(to: host.inbox.appending(path: ".tiptop-mine"))
         FileTransfers.removeLeftovers(in: host.inbox)
         #expect(host.hidden == [".tiptop-mine"])
