@@ -191,6 +191,7 @@ impl Channel {
                 limit: SMALL_FRAMES,
                 skipped: 0,
                 heard: Instant::now(),
+                arriving: Instant::now(),
                 closed: shared.closed.subscribe(),
                 shared,
             },
@@ -358,6 +359,9 @@ async fn write_frames<S: AsyncRead + AsyncWrite + Send + 'static>(
 
 // MARK: Receiving
 
+/// Pongs and the like are smaller.
+const LARGE: usize = 4096;
+
 /// Dropping it closes the connection.
 pub struct Receiver {
     stream: Option<Reader>,
@@ -368,6 +372,8 @@ pub struct Receiver {
     /// Messages of unknown types in a row.
     skipped: u32,
     heard: Instant,
+    /// When the last piece of a large message arrived.
+    arriving: Instant,
     closed: watch::Receiver<bool>,
     shared: Arc<Shared>,
 }
@@ -391,6 +397,11 @@ impl Receiver {
     /// When the last bytes arrived, also in the middle of a message.
     pub(crate) fn heard(&self) -> Instant {
         self.heard
+    }
+
+    /// The same, but only for pieces of a large message, such as a picture on a slow network.
+    pub(crate) fn arriving(&self) -> Instant {
+        self.arriving
     }
 
     async fn next(&mut self) -> Result<(MessageType, BytesMut), Error> {
@@ -434,6 +445,9 @@ impl Receiver {
                 return Err(Error::Closed);
             }
             self.heard = Instant::now();
+            if count > LARGE {
+                self.arriving = self.heard;
+            }
         }
         Ok(())
     }

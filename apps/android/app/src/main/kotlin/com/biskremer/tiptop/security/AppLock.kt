@@ -65,6 +65,8 @@ class AppLock(private val now: () -> Long) {
 
     /** Whether this unlocked it, with a yes that waited. */
     fun toFront(): Boolean {
+        // Android may say it twice. The wait for an answer doesn't begin again.
+        if (phase == Phase.Front) return false
         phase = Phase.Front
         frontAt = now()
         val age = frontAt - (yesAt ?: return false)

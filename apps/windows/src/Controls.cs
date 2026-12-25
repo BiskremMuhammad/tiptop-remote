@@ -74,14 +74,13 @@ static class Ui
     public static ControlTemplate PlainTemplate => plain.Value;
 
     /// Nothing but what is inside, with a radius for the background and the focus ring.
-    public static Button Bare(object content, Action pressed, double radius = 0)
+    public static Button Bare(object content, Action pressed, double radius = 0) => Bare(new Button(), content, pressed, radius);
+
+    public static Button Bare(Button button, object content, Action pressed, double radius)
     {
-        var button = new Button
-        {
-            Template = plain.Value, Content = content, Background = Theme.Clear, Foreground = Theme.Text, CornerRadius = new CornerRadius(radius), Padding = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            FocusVisualPrimaryBrush = Theme.Accent, FocusVisualSecondaryBrush = Theme.Clear, FocusVisualMargin = new Thickness(-3), MinWidth = 0, MinHeight = 0,
-        };
+        (button.Template, button.Content, button.Background, button.Foreground, button.CornerRadius, button.Padding) = (plain.Value, content, Theme.Clear, Theme.Text, new CornerRadius(radius), new Thickness(0));
+        (button.HorizontalContentAlignment, button.VerticalContentAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
+        (button.FocusVisualPrimaryBrush, button.FocusVisualSecondaryBrush, button.FocusVisualMargin, button.MinWidth, button.MinHeight) = (Theme.Accent, Theme.Clear, new Thickness(-3), 0, 0);
         button.Click += (_, _) => pressed();
         return button;
     }

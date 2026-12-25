@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import RemoteKit
 
-@Suite struct PINTests {
+@Suite(.timeLimit(.minutes(1))) struct PINTests {
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
     let devices: PeerStore, hosts: PeerStore
     init() throws {

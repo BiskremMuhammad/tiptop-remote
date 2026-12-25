@@ -55,7 +55,12 @@ struct HomeView: View {
             .animation(Theme.settle, value: viewer.opening)
             .animation(Theme.settle, value: asksPIN)
         }
-        .overlay { if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) } }
+        .overlay {
+            if let session = viewer.session {
+                SessionView(session: session).opacity(uncovered ? 1 : 0)
+                if !uncovered { WayOut(session: session).padding(.bottom, 24).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+            }
+        }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
@@ -282,7 +287,7 @@ struct HomeView: View {
     }
 
     private var emptyHelp: String {
-        if viewer.isBlocked { return "Tiptop may not look for computers on this network. Turn on Local Network for it." }
+        if viewer.isBlocked { return "Tiptop Remote may not look for computers on this network. Turn on Local Network for it." }
         return switch account?.phase {
         case nil: "On the computer you want to open, turn on “Let my devices open this Mac” in Settings, then add a device there."
         case .active: "On the computer you want to open, sign in and turn on “Let my devices open this Mac” in Settings."
@@ -319,7 +324,7 @@ private struct OpeningPanel: View {
         }
         .buttonStyle(LinkButton())
         .padding(.horizontal, 24)
-        .opacity(viewer.session == nil ? 1 : 0)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 
     private func title(_ question: PINQuestion) -> String {

@@ -17,6 +17,7 @@
 //!     codec.getInputBuffer(index)!!.put(session.readPicture()!!)
 //!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
 //! }
+//! session.shown()                                         // once the first one is on the screen, or the session ends
 //! ```
 //!
 //! The owner's account, so that devices find each other without pairing:
@@ -433,7 +434,8 @@ impl Session {
         self.inner.host.clone()
     }
 
-    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate` and `NoPicture`.
+    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`,
+    /// `NoPicture`, also when none came for 15 seconds, and `TimedOut` when the other computer stopped answering.
     pub fn problem(&self) -> Option<Error> {
         self.inner.problem()
     }
@@ -461,6 +463,12 @@ impl Session {
     pub fn read_picture(&self) -> Option<Vec<u8>> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         current.take().map(|picture| picture.data.into())
+    }
+
+    /// Call it when the first picture is on the screen; again does no harm. If that takes more than 15 seconds from its
+    /// arrival, the session ends with `NoPicture`.
+    pub fn shown(&self) {
+        self.inner.shown();
     }
 
     /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.
