@@ -55,13 +55,13 @@ sealed partial class SettingsView : UserControl
             case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
                 content.Show((tab, unsaved, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved), () => SecurityPage(hasPin), isStill: isStill);
                 break;
-            default: content.Show((tab, unsaved), ExperiencePage, isStill: isStill); break;
+            default: content.Show((tab, unsaved, model.Host.ClipboardNote), ExperiencePage, isStill: isStill); break;
         }
     }
 
@@ -97,7 +97,7 @@ sealed partial class SettingsView : UserControl
         var (settings, wallpapers) = (model.Settings, model.Wallpapers);
         return Ui.Column(24, Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
             wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
-            Ui.Row(clipboard, Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, settings.TryShareClipboard(on)))),
+            Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
             Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));
     }
@@ -153,11 +153,11 @@ sealed partial class SettingsView : UserControl
     {
         const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in", wallpaper = "Share my wallpaper";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
-        toggle = Ui.Switch(title, host.IsOn, async on =>
+        toggle = Ui.Switch(title, host.IsChosen, async on =>
         {
             await host.SetOn(on);
             // Windows Hello may have said no.
-            toggle!.IsChecked = host.IsOn;
+            toggle!.IsChecked = host.IsChosen;
             Fill();
         });
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
