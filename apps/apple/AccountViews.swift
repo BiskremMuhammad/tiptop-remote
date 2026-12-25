@@ -147,7 +147,7 @@ private struct RecoverCard: View {
                 #if os(iOS)
                 .textInputAutocapitalization(.characters).keyboardType(.asciiCapable).submitLabel(.done)
                 #endif
-                .autocorrectionDisabled().focused($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
+                .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
                 .accessibilityLabel("Recovery code")
             Button("Continue") {
                 guard let code else { return }

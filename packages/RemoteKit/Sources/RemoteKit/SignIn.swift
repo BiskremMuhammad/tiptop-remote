@@ -123,7 +123,9 @@ private var frontWindow: ASPresentationAnchor {
     #if os(macOS)
     NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? .init()
     #else
-    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? .init()
+    // The app's own window. The lock's may have the keys, and it goes away with everything on it.
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.filter { $0.windowLevel == .normal && !$0.isHidden }
+    return windows.first { $0.isKeyWindow } ?? windows.first ?? .init()
     #endif
 }
 
@@ -134,16 +136,25 @@ private final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASA
     private var controller: ASAuthorizationController?
 
     func ask(_ nonce: String) async throws -> AccountService.Identity {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            let request = ASAuthorizationAppleIDProvider().createRequest()
-            request.requestedScopes = [.email, .fullName]
-            request.nonce = nonce
-            let controller = ASAuthorizationController(authorizationRequests: [request])
-            controller.delegate = self
-            controller.presentationContextProvider = self
-            self.controller = controller
-            controller.performRequests()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled { return continuation.resume(throwing: IdentityError.cancelled) }
+                self.continuation = continuation
+                let request = ASAuthorizationAppleIDProvider().createRequest()
+                request.requestedScopes = [.email, .fullName]
+                request.nonce = nonce
+                let controller = ASAuthorizationController(authorizationRequests: [request])
+                controller.delegate = self
+                controller.presentationContextProvider = self
+                self.controller = controller
+                controller.performRequests()
+            }
+        } onCancel: {
+            // A sheet that got lost never answers, so this doesn't wait for it.
+            Task { @MainActor in
+                self.finish(.failure(IdentityError.cancelled))
+                self.controller?.cancel()
+            }
         }
     }
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { frontWindow }
