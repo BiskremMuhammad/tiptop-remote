@@ -257,7 +257,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val lit = device?.let { wallpapers.on(it.id, it.system) }
 
     LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
-    LaunchedEffect(viewer.opening) {
+    // Not again when it gets its own name meanwhile.
+    LaunchedEffect(viewer.opening?.id) {
         val opened = viewer.opening
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
@@ -313,8 +314,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val row = remember { Animatable(index.toFloat()) }
         LaunchedEffect(index, devices.size) { if (abs(row.targetValue - index) > 1.01f) row.snapTo(index.toFloat()) else row.animateTo(index.toFloat(), Theme.settle()) }
         val alone by animateFloatAsState(if (busy || page != Page.Home) 0f else 1f, Theme.settle(), label = "alone")
-        /** Very large letters in a small window leave it no room. */
-        val seen by animateFloatAsState(if (asksPin && !pinRoom.keepsComputer) 0f else 1f, Theme.settle(), label = "seen")
+        /** Very large letters in a small window leave it no room. And on a phone on its side only its foot would stick out below the card with the code. */
+        val seen by animateFloatAsState(if ((asksPin && !pinRoom.keepsComputer) || (onSide && viewer.codeCheck != null)) 0f else 1f, Theme.settle(), label = "seen")
         val currentIndex by rememberUpdatedState(index)
         val canSwipe by rememberUpdatedState(!busy && page == Page.Home && devices.isNotEmpty())
         val unit = LocalDensity.current.density

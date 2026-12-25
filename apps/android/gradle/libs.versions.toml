@@ -12,6 +12,7 @@ compose-bom = "androidx.compose:compose-bom:2026.09.00"
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 activity = "androidx.activity:activity-compose:1.13.1"
 coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+coroutines-test = "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"
 # The generated bindings call the engine through it.
 jna = "net.java.dev.jna:jna:5.19.1"
 credentials = "androidx.credentials:credentials:1.6.0"

@@ -18,11 +18,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -65,9 +68,12 @@ class PicturesTest {
         assertNull(picture.before)
     }
 
-    /** Sixty pictures a second, as a screen gives them. */
-    private val screen = object : MonotonicFrameClock {
-        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R { delay(16); return onFrame(System.nanoTime()) }
+    /** Sixty pictures a second, as a screen gives them. Time only goes on when everything waits for it, so it doesn't matter how busy the computer is. */
+    private fun onScreen(check: suspend CoroutineScope.() -> Unit) = runTest {
+        val clock = testScheduler
+        withContext(object : MonotonicFrameClock {
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R { delay(16); return onFrame(clock.currentTime * 1_000_000) }
+        }) { check() }
     }
 
     @Test fun `at the start one that comes in a moment is the first to be seen`() = runBlocking {
@@ -80,7 +86,7 @@ class PicturesTest {
         assertTrue(picture.now == "lit" && picture.before == null)
     }
 
-    @Test fun `at the start one that takes longer fades in over the dark one`() = runBlocking(screen) {
+    @Test fun `at the start one that takes longer fades in over the dark one`() = onScreen {
         val picture = Still(null, after, waits = true) { "dark" }
         val big = CompletableDeferred<String?>()
         val showing = launch { picture.show(after) { big.await() } }
@@ -99,7 +105,7 @@ class PicturesTest {
         assertEquals("dark", picture.now)
     }
 
-    @Test fun `another wallpaper fades in over the old one`() = runBlocking(screen) {
+    @Test fun `another wallpaper fades in over the old one`() = onScreen {
         val picture = Still("dark", null) { null }
         val fading = launch { picture.show(after) { "lit" } }
         delay(200)
@@ -108,7 +114,7 @@ class PicturesTest {
         assertTrue(picture.now == "lit" && picture.before == null && picture.far == 1f)
     }
 
-    @Test fun `when one comes after the other the last one stays`() = runBlocking(screen) {
+    @Test fun `when one comes after the other the last one stays`() = onScreen {
         val picture = Still("dark", null) { null }
         val first = launch { picture.show(before) { "first" } }
         delay(100)
