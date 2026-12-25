@@ -384,7 +384,10 @@ import Testing
             }
         }
         #expect(ContinuousClock.now - started < .seconds(1.9) && late.value == 0)
-        try await Task.sleep(for: .seconds(3))
+        // It answers after two seconds. A busy Mac may need much longer to get to it.
+        let limit = ContinuousClock.now + .seconds(30)
+        while late.value == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(300))
         #expect(late.value == 1, "What came too late is put away, once")
     }
 

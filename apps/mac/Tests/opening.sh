@@ -1,5 +1,5 @@
 #!/bin/sh
-# make test-opening: the computer that was pressed is the one that opens.
+# make test-opening: the computer that was pressed is the one that opens, in the list and in the carousel.
 # $1: the finished debug app. It presses its own window, behind all others, and prints what the window says.
 set -eu
 app=$1; folder=$(mktemp -d); result=0; count=0
@@ -19,7 +19,11 @@ try() {
     echo "FAILED $1: asked for \"$asked\", then $opened"; result=1
 }
 
-then="says:Touch_ID_to_open says:fps"
-try "Return on the one in front" 0 "arrow:right,1 wait:800 return $then" "Studio_Mac"
-try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 arrow:left,1 wait:800 return $then" "MacBook_Air"
+both="MacBook_Air MacBook_Pro"; then="says:Touch_ID_to_open says:fps"
+try "two rows at the same moment" 1 "press:MacBook_Air,MacBook_Pro $then" "$both"
+try "and the other way round" 1 "press:MacBook_Pro,MacBook_Air $then" "$both"
+try "Return on the row that is marked" 1 "arrow:down,3 return $then" "MacBook_Pro"
+try "Return after going back up" 1 "arrow:down,3 arrow:up,1 return $then" "MacBook_Air"
+try "Return on the one in front" 0 "arrow:right,2 wait:800 return $then" "MacBook_Pro"
+try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 return $then" "MacBook_Air"
 exit $result
