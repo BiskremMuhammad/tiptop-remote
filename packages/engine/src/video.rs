@@ -23,6 +23,9 @@ pub const HEVC: &str = "hevc";
 pub const H264: &str = "h264";
 /// How long pictures in the wrong codec may still come after asking for another one.
 const SWITCH: Duration = Duration::from_secs(5);
+/// A picture the encoder dropped is tried again, because on a still screen no other one comes.
+const PAUSE: Duration = Duration::from_millis(100);
+const TRIES: u32 = 20;
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
@@ -158,7 +161,8 @@ impl Pictures {
             .is_some_and(|since| since.elapsed() > SWITCH)
     }
 
-    /// Waits only if the host ignores the window, which pushes back on it through the network.
+    /// Waits while [`WINDOW`] pictures haven't been taken, which only happens if the host ignores the window. Nothing is read
+    /// meanwhile, no matter what it is, and that pushes back on the host through the network.
     pub async fn put(&self, mut picture: Picture) {
         loop {
             {
@@ -292,6 +296,9 @@ struct Slot<P> {
     codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
     latest_is_sent: bool,
+    /// How often the encoder dropped the latest one, and when it is tried again.
+    drops: u32,
+    pause: Option<Instant>,
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
     sequence: u32,
@@ -304,6 +311,8 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             codecs: None,
             latest: None,
             latest_is_sent: true,
+            drops: 0,
+            pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
             sequence: 0,
@@ -324,7 +333,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
     pub fn submit(&self, picture: P) {
         self.0.change(|slot| {
             slot.latest = Some(Arc::new(picture));
-            slot.latest_is_sent = false;
+            slot.send_latest();
         });
     }
 
@@ -356,7 +365,21 @@ impl<P> Drop for VideoSender<P> {
 impl<P> Slot<P> {
     fn start_over(&mut self) {
         self.needs_keyframe = true;
+        self.send_latest();
+    }
+
+    fn send_latest(&mut self) {
         self.latest_is_sent = self.latest.is_none();
+        (self.drops, self.pause) = (0, None);
+    }
+
+    /// Tries it again a little later, unless there is something newer to send anyway.
+    fn dropped(&mut self) {
+        if self.latest_is_sent && self.drops < TRIES {
+            self.latest_is_sent = self.latest.is_none();
+            self.drops += 1;
+            self.pause = Some(Instant::now() + PAUSE);
+        }
     }
 }
 
@@ -403,6 +426,7 @@ impl<P> Desk<P> {
                     let mut slot = self.lock();
                     slot.unconfirmed.retain(|sent| *sent != sequence);
                     slot.needs_keyframe |= keyframe;
+                    slot.dropped();
                 }
             }
         }
@@ -410,19 +434,27 @@ impl<P> Desk<P> {
 
     /// Waits until there is a new picture and room for it.
     fn next(&self) -> Option<Work<P>> {
-        let mut slot = self
-            .changed
-            .wait_while(self.lock(), |slot| {
-                !slot.over
-                    && slot.codecs.is_none()
-                    && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW)
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        if slot.over {
-            return None;
-        }
-        if let Some(codecs) = slot.codecs.take() {
-            return Some(Work::Use(codecs));
+        let mut slot = self.lock();
+        loop {
+            if slot.over {
+                return None;
+            }
+            if let Some(codecs) = slot.codecs.take() {
+                return Some(Work::Use(codecs));
+            }
+            if slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW {
+                let changed = self.changed.wait(slot);
+                slot = changed.unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            let pause = slot.pause.map_or(Duration::ZERO, |end| {
+                end.saturating_duration_since(Instant::now())
+            });
+            if pause.is_zero() {
+                break;
+            }
+            let changed = self.changed.wait_timeout(slot, pause);
+            slot = changed.unwrap_or_else(PoisonError::into_inner).0;
         }
         let picture = slot.latest.clone()?;
         slot.sequence = slot.sequence.wrapping_add(1);

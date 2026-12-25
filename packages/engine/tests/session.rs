@@ -5,7 +5,7 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -96,7 +96,7 @@ impl SessionEvents for Events {
 /// "Encodes" a number as one NAL unit. Remembers what it was asked to encode.
 struct FakeEncoder {
     encoded: Arc<Mutex<Vec<(u32, bool)>>>,
-    drops_next: Arc<AtomicBool>,
+    drops: Arc<AtomicUsize>,
     padding: usize,
     codec: &'static str,
 }
@@ -110,7 +110,9 @@ impl Encoder for FakeEncoder {
     }
     fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
         self.encoded.lock().unwrap().push((*picture, keyframe));
-        if self.drops_next.swap(false, Ordering::SeqCst) {
+        let one_less = |left: usize| left.checked_sub(1);
+        let (set, get) = (Ordering::SeqCst, Ordering::SeqCst);
+        if self.drops.fetch_update(set, get, one_less).is_ok() {
             return None;
         }
         let nal = [&picture.to_be_bytes()[..], &vec![7; self.padding]].concat();
@@ -138,22 +140,22 @@ fn config() -> VideoConfig {
 struct Studio {
     video: Arc<VideoSender<u32>>,
     encoded: Arc<Mutex<Vec<(u32, bool)>>>,
-    drops_next: Arc<AtomicBool>,
+    drops: Arc<AtomicUsize>,
 }
 
 impl Studio {
     fn new(sender: Sender, padding: usize) -> Self {
-        let (encoded, drops_next) = (Arc::default(), Arc::default());
+        let (encoded, drops) = (Arc::default(), Arc::default());
         let encoder = FakeEncoder {
             encoded: Arc::clone(&encoded),
-            drops_next: Arc::clone(&drops_next),
+            drops: Arc::clone(&drops),
             padding,
             codec: HEVC,
         };
         Self {
             video: Arc::new(VideoSender::start(encoder, sender).unwrap()),
             encoded,
-            drops_next,
+            drops,
         }
     }
     fn encoded(&self) -> Vec<(u32, bool)> {
@@ -435,16 +437,44 @@ async fn a_decoder_that_starts_over_gets_a_keyframe_even_of_a_still_screen() {
     studio.video.submit(2);
     until(|| studio.encoded().len() == 2).await;
     // The encoder drops the first attempt at a keyframe: it must try again.
-    studio.drops_next.store(true, Ordering::SeqCst);
+    studio.drops.store(1, Ordering::SeqCst);
     viewer.restart_video();
-    until(|| studio.encoded().len() == 3).await;
-    studio.video.submit(3);
     let picture = soon(viewer.next_picture()).await.unwrap();
-    assert!(picture.is_keyframe && picture.config.is_some() && number(&picture) == 3);
+    assert!(picture.is_keyframe && picture.config.is_some() && number(&picture) == 2);
     assert_eq!(
         studio.encoded(),
-        [(1, true), (2, false), (2, true), (3, true)]
+        [(1, true), (2, false), (2, true), (2, true)]
     );
+}
+
+/// Otherwise the viewer would look at nothing until something moves there.
+#[tokio::test]
+async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let video = studio.video.clone();
+    tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    studio.drops.store(1, Ordering::SeqCst);
+    studio.video.submit(1);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(picture.is_keyframe && number(&picture) == 1);
+    // Also one that isn't a keyframe, or the viewer would keep an old picture.
+    studio.drops.store(1, Ordering::SeqCst);
+    studio.video.submit(2);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(!picture.is_keyframe && number(&picture) == 2);
+
+    // An encoder that never makes one isn't asked for ever, but a new picture gets its chance.
+    studio.drops.store(usize::MAX, Ordering::SeqCst);
+    studio.video.submit(3);
+    until(|| studio.encoded().len() == 4 + 21).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(studio.encoded().len(), 4 + 21);
+    studio.drops.store(0, Ordering::SeqCst);
+    studio.video.submit(4);
+    assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 4);
 }
 
 /// Input goes the other way, so a picture stuck in the network can't hold it up.
