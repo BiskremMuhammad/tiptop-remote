@@ -74,6 +74,8 @@ pub struct WallpaperVisits {
     longest: Duration,
     /// The outer `None`: not ready yet. The inner one: there is none to show.
     file: watch::Sender<Option<Option<Arc<WallpaperFile>>>>,
+    /// Tells all visits that they are over.
+    over: watch::Sender<()>,
     state: Mutex<State>,
 }
 
@@ -105,6 +107,7 @@ impl WallpaperVisits {
         Self {
             longest,
             file: watch::Sender::default(),
+            over: watch::Sender::default(),
             state: Mutex::default(),
         }
     }
@@ -124,6 +127,11 @@ impl WallpaperVisits {
             }
             is_none
         });
+    }
+
+    /// Ends all that are going on. Later ones aren't touched.
+    pub fn end_all(&self) {
+        self.over.send_replace(());
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -155,10 +163,12 @@ impl WallpaperVisits {
         if !prompts.visit_may_go_on() {
             return Err(Error::Closed);
         }
+        let mut over = self.over.subscribe();
         let _visitor = self.begin(&known.key).ok_or(Error::Closed)?;
         tokio::select! {
             biased;
             () = devices.removal(&known.key) => Err(Error::Closed),
+            _ = over.changed() => Err(Error::Closed),
             result = timeout(self.longest, self.answer(&mut channel, request.have, &known, devices)) => {
                 result.unwrap_or(Err(Error::TimedOut))
             }

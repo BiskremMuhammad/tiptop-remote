@@ -587,6 +587,22 @@ async fn removed_or_with_another_key_it_ends() {
     assert_eq!(next(&mut channel).await, None);
 }
 
+/// The owner doesn't want to share the wallpaper any more.
+#[tokio::test]
+async fn turned_off_all_visits_end_at_once() {
+    let studio = Studio::new();
+    let (mut channel, ended) = studio.halfway().await;
+    studio.visits.show(None);
+    studio.visits.end_all();
+    assert_eq!(error(ended).await, Error::Closed);
+    assert_eq!(next(&mut channel).await, None);
+    // The next one hears that there is none, and later ones get the picture again.
+    let (answer, bytes) = studio.fetch(None).await.unwrap();
+    assert!(answer.fingerprint.is_none() && bytes.is_empty());
+    studio.visits.show(Some(wallpaper()));
+    assert!(!studio.fetch(None).await.unwrap().1.is_empty());
+}
+
 /// Its owner removes the device while somebody types the PIN on it.
 #[tokio::test]
 async fn a_device_that_is_removed_while_it_types_is_sent_away() {
