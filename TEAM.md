@@ -1,10 +1,31 @@
 # The team
 
-The owner talks to the CTO. The CTO is the main session. Everyone else is an agent with written rules in `.claude/agents/`. They remember nothing between tasks, so Linear and this repo are the memory.
+The owner talks to the CTO. The CTO is the main session: listens, plans, hands out the work, checks it, and answers for it. Everyone else is an agent with a name, an area and written rules in `.claude/agents/`. They remember nothing between tasks, so Linear and this repo are the memory.
+
+| Who | Owns |
+|---|---|
+| CTO | The plan, the order, every merge, and the word with the owner |
+| `project-manager` | Linear, the team board, and that every status is true |
+| `product-designer` | Every screen, every movement, every word. Figma |
+| `apple-engineer` | Mac, iPhone, iPad |
+| `engine-engineer` | Protocol, engine, server |
+| `android-engineer` | Android |
+| `windows-engineer` | Windows |
+| `security-engineer` | Keys, sign-in, everything from outside. Can say no |
+| `quality-engineer` | Breaking it, measuring it. The last look |
+
+## How the team talks
+
+- **The owner's wish** goes to the CTO, who turns it into tasks the same day and says who does what.
+- **Whoever works, reports** at four moments: started, blocked, ready for review, done. Each one moves its issue in Linear, or tells the project manager when it has no connection there.
+- **A report says** the commit, what was checked, and what was not. "Done" without proof is not done.
+- **Members ask each other directly**: the engineer asks the designer about a measure and security about a rule. What they agree goes into the issue. A change of plan goes to the CTO.
+- **The board** `STATUS.md`, in the owner's Tiptop folder outside this repo, shows on one page who does what now. The project manager keeps it equal to Linear and GitHub.
+- **Four at most work at the same time,** and heavy builds take turns: it is the owner's own Mac.
 
 ## How a change travels
 
-1. **Task.** It is in Linear, says when it is done, who builds it and who reviews it.
+1. **Task.** It is in Linear, says when it is done, who builds it and who reviews it. A new screen is drawn first, and the owner sees it. A change to keys, sign-in or the server goes to security as a plan first.
 2. **Build.** One engineer, one branch, one work copy. Tests come with it.
 3. **Review.** Everyone the table below asks for. A reviewer never wrote any of it, runs it instead of only reading it, and reports what they did not check. The rule about the Secure Enclave in `CLAUDE.md` holds for reviewers too, also in their own scripts.
 4. **CTO.** Reads the change and every review, and decides about each finding: fixed now, or a Linear task with a reason. Anything a reviewer calls serious goes back to step 2, and that reviewer looks again.
