@@ -218,6 +218,11 @@ struct State {
     introduction: Option<Introduction>,
     presence: Vec<Presence>,
     joining: Option<Joining>,
+    request_ended: bool,
+    end_reason: Option<AccountProblem>,
+    is_owner_asked: bool,
+    /// While the account is being recovered it doesn't matter what others say to the request to join.
+    is_recovering: bool,
     held: Vec<Held>,
     request: Option<Request>,
     dismissed: HashSet<Id>,
@@ -249,6 +254,10 @@ impl Default for State {
             introduction: None,
             presence: vec![],
             joining: None,
+            request_ended: false,
+            end_reason: None,
+            is_owner_asked: false,
+            is_recovering: false,
             held: vec![],
             request: None,
             dismissed: HashSet::new(),
@@ -380,6 +389,9 @@ impl Inner {
             phase: state.phase.clone(),
             devices: devices.collect(),
             request,
+            request_ended: state.request_ended,
+            end_reason: state.end_reason.clone(),
+            is_owner_asked: state.is_owner_asked,
             recovery_code: (state.recovery_code.as_ref())
                 .map(|code| code.groups().into_iter().map(Into::into).collect()),
             is_recovery_code_unsaved: state.recovery_code.is_none()
@@ -417,7 +429,7 @@ impl Inner {
         }
         state.phase = AccountPhase::Active;
         state.problem = None;
-        state.joining = None;
+        (state.joining, state.request_ended, state.end_reason) = (None, false, None);
         self.connect(state);
         // Whoever was removed is out, even if the disk is full.
         self.trust(state).and(saved)
@@ -501,6 +513,43 @@ impl Inner {
             state.problem = fault.problem().filter(|_| !is_expected);
             Ok(())
         });
+    }
+
+    /// Nobody will add this device now. It goes on waiting, because its owner may still have the recovery code.
+    fn end_request(&self, era: u64, id: Id, reason: AccountProblem) -> Result<(), Fault> {
+        self.change(era, |state| {
+            let is_open = state.joining.as_ref().is_some_and(|mine| mine.id == id);
+            if !is_open || state.is_recovering {
+                return Ok(());
+            }
+            self.let_go_of_request(state, Some(reason));
+            Ok(())
+        })
+    }
+
+    fn let_go_of_request(&self, state: &mut State, reason: Option<AccountProblem>) {
+        if let Some(joining) = state.joining.take() {
+            if reason != Some(AccountProblem::Declined) {
+                self.decline_later(joining.id);
+            }
+            // Nor is it shown here as another device that asks.
+            state.dismissed.insert(joining.id);
+        }
+        (state.request_ended, state.end_reason) = (true, reason);
+        state.phase = AccountPhase::Waiting { code: None };
+    }
+
+    /// Around a question to the owner of this device, so that the app knows when one is on the screen.
+    async fn asking<T>(&self, question: impl Future<Output = T>) -> T {
+        let note = |now| {
+            let mut state = self.lock();
+            state.is_owner_asked = now;
+            self.publish(&state);
+        };
+        note(true);
+        let answer = question.await;
+        note(false);
+        answer
     }
 
     /// The end of something the person asked for. The account stays as it is, unless this device isn't on it any more.

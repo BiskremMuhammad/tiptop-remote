@@ -31,8 +31,8 @@ static partial class Demo
             new("2", "Travel Mac", "MacBook Air", DevicePlatform.Mac, "laptop-slim", false, true, true, ago(0)),
             new("3", "iPhone", "iPhone", DevicePlatform.Ios, null, false, false, false, ago(3)),
         ];
-        var active = new AccountState(new AccountPhase.Active(), devices, null, null, false, "you@example.com", "Alex Morgan", null, true, ago(0), null);
-        var outside = new AccountState(new AccountPhase.SignedOut(), [], null, null, false, null, null, null, false, null, null);
+        var active = new AccountState(new AccountPhase.Active(), devices, null, false, null, false, null, false, "you@example.com", "Alex Morgan", null, true, ago(0), null);
+        var outside = new AccountState(new AccountPhase.SignedOut(), [], null, false, null, false, null, false, null, null, null, false, null, null);
         return scene switch
         {
             "waiting" => outside with { Phase = new AccountPhase.Waiting(null) },

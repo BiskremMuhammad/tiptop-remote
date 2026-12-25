@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -19,6 +20,8 @@ pub struct SoftwareKey {
     used: AtomicUsize,
     /// The person dismisses the prompt.
     pub is_dismissed: AtomicBool,
+    /// Happens once, while someone is asked.
+    pub meanwhile: Mutex<Option<Pin<Box<dyn Future<Output = ()> + Send>>>>,
 }
 
 impl SoftwareKey {
@@ -32,6 +35,7 @@ impl SoftwareKey {
             key: p256::ecdsa::SigningKey::from_slice(secret).unwrap(),
             used: AtomicUsize::new(0),
             is_dismissed: AtomicBool::new(false),
+            meanwhile: Mutex::new(None),
         })
     }
     pub fn public(&self) -> Vec<u8> {
@@ -58,6 +62,10 @@ impl SigningKey for SoftwareKey {
     }
     async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>, PlatformError> {
         self.used.fetch_add(1, Ordering::SeqCst);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
         if self.is_dismissed.load(Ordering::SeqCst) {
             return Err(PlatformError::Cancelled);
         }

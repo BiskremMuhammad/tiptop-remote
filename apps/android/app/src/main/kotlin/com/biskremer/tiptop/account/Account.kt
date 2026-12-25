@@ -31,6 +31,12 @@ interface Account {
     val phase: Phase
     val devices: List<Device>
     val request: Request?
+    /** This device still waits, but nobody can add it any more. The recovery code still works. After `cancelJoining` it can sign in and ask again. */
+    val requestEnded: Boolean
+    /** Another device said no, or it took too long. Null with `requestEnded`: this device took it back itself. */
+    val endReason: String?
+    /** This device asks its owner something right now. Leaving can wait until they answered. */
+    val isOwnerAsked: Boolean
     /** Five groups of five characters, set once, right after it is made. Forgotten when the person says they saved it. */
     val recoveryCode: List<String>?
     /** Nobody saved the code that works now, and it can't be shown again. */
