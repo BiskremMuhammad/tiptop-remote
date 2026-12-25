@@ -11,7 +11,7 @@ use bytes::BytesMut;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::{
-    Opened,
+    OPEN_TIMEOUT, Opened, PATIENCE,
     channel::{Receiver, Sender, decode},
     error::{Error, PlatformError},
     files::{FileNews, FileProgress, FileTransfers},
@@ -125,8 +125,14 @@ impl ViewerSession {
         self.pictures.next().await
     }
 
+    /// Call it when the first picture is on the screen. The session ends when that takes 15 seconds from its arrival.
+    pub fn shown(&self) {
+        self.pictures.shown();
+    }
+
     /// The decoder can't cope with HEVC after all. Computers too old to know this keep sending it.
     pub fn show_only_h264(&self) {
+        self.pictures.begin_again();
         let codecs = vec![H264.into()];
         let _ = (self.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs });
     }
@@ -235,6 +241,13 @@ async fn keep_reading(
                 }
                 if pictures.is_useless() {
                     return Err(Error::NeedsUpdate);
+                }
+                // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
+                let since = pictures.began_again().unwrap_or(started);
+                let nothing_new = since.max(receiver.arriving()).elapsed() > PATIENCE;
+                let too_long = nothing_new || since.elapsed() > OPEN_TIMEOUT;
+                if (too_long && !pictures.has_begun()) || pictures.stays_dark() {
+                    return Err(Error::NoPicture { allowed: true });
                 }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
                 continue;

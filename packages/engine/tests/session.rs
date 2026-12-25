@@ -5,14 +5,18 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use support::*;
 use tiptop_engine::{message::*, *};
-use tokio::{io::DuplexStream, sync::mpsc, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+    sync::mpsc,
+    time::timeout,
+};
 
 /// Opens for real, over a pipe that holds `size` bytes.
 async fn opened(size: usize) -> (Opened, Opened) {
@@ -22,6 +26,14 @@ async fn opened(size: usize) -> (Opened, Opened) {
 
 /// The same, with the viewer's list of computers and the host's list of devices.
 async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
+    let (near, far) = tokio::io::duplex(size);
+    opened_over(near, far).await
+}
+
+async fn opened_over(
+    near: DuplexStream,
+    far: DuplexStream,
+) -> (Opened, Opened, Arc<PeerStore>, Arc<PeerStore>) {
     let (host_key, viewer_key) = (SoftwareKey::new(), SoftwareKey::new());
     let (devices, hosts) = (no_devices(), no_devices());
     devices
@@ -48,7 +60,6 @@ async fn opened_with_lists(size: usize) -> (Opened, Opened, Arc<PeerStore>, Arc<
         prompts: Person::typing(&[]),
         timeout: OPEN_TIMEOUT,
     };
-    let (near, far): (DuplexStream, DuplexStream) = tokio::io::duplex(size);
     let opening = tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far));
     let (viewer, host) = opening.unwrap();
     (viewer, host, hosts, devices)
@@ -96,7 +107,7 @@ impl SessionEvents for Events {
 /// "Encodes" a number as one NAL unit. Remembers what it was asked to encode.
 struct FakeEncoder {
     encoded: Arc<Mutex<Vec<(u32, bool)>>>,
-    drops_next: Arc<AtomicBool>,
+    drops: Arc<AtomicUsize>,
     padding: usize,
     codec: &'static str,
 }
@@ -110,7 +121,9 @@ impl Encoder for FakeEncoder {
     }
     fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
         self.encoded.lock().unwrap().push((*picture, keyframe));
-        if self.drops_next.swap(false, Ordering::SeqCst) {
+        let left = self.drops.load(Ordering::SeqCst);
+        if left > 0 {
+            self.drops.store(left - 1, Ordering::SeqCst);
             return None;
         }
         let nal = [&picture.to_be_bytes()[..], &vec![7; self.padding]].concat();
@@ -138,22 +151,22 @@ fn config() -> VideoConfig {
 struct Studio {
     video: Arc<VideoSender<u32>>,
     encoded: Arc<Mutex<Vec<(u32, bool)>>>,
-    drops_next: Arc<AtomicBool>,
+    drops: Arc<AtomicUsize>,
 }
 
 impl Studio {
     fn new(sender: Sender, padding: usize) -> Self {
-        let (encoded, drops_next) = (Arc::default(), Arc::default());
+        let (encoded, drops) = (Arc::default(), Arc::default());
         let encoder = FakeEncoder {
             encoded: Arc::clone(&encoded),
-            drops_next: Arc::clone(&drops_next),
+            drops: Arc::clone(&drops),
             padding,
             codec: HEVC,
         };
         Self {
             video: Arc::new(VideoSender::start(encoder, sender).unwrap()),
             encoded,
-            drops_next,
+            drops,
         }
     }
     fn encoded(&self) -> Vec<(u32, bool)> {
@@ -338,11 +351,22 @@ async fn whoever_goes_silent_is_gone() {
     let (events, mut heard) = Events::new();
     let started = tokio::time::Instant::now();
     let session = ViewerSession::start(viewer, events);
-    // A host that answers stays, however little it sends.
-    for _ in 0..60 {
+    let picture = [&1u32.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    assert!(session.next_picture().await.is_some());
+    session.shown();
+    // With a picture on the screen a host that answers stays, however little it sends.
+    let mut pings = 0;
+    while pings < 60 {
         let (kind, payload) = host.receiver.receive().await.unwrap();
-        assert_eq!(kind, MessageType::Ping);
-        host.sender.send(MessageType::Pong, &payload).unwrap();
+        if kind != MessageType::VideoAck {
+            assert_eq!(kind, MessageType::Ping);
+            host.sender.send(MessageType::Pong, &payload).unwrap();
+            pings += 1;
+        }
     }
     assert!(started.elapsed() >= Duration::from_secs(59));
     let silent = tokio::time::Instant::now();
@@ -362,6 +386,142 @@ async fn whoever_goes_silent_is_gone() {
     assert_eq!(why, Error::TimedOut);
     assert_eq!(*released.lock().unwrap(), ["release all"]);
     assert!((19..=22).contains(&silent.elapsed().as_secs()));
+}
+
+/// Whether it still answers or not, the person would look at nothing.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_never_sends_a_picture_is_given_up() {
+    for answers in [true, false] {
+        let (viewer, host) = opened(1 << 20).await;
+        let mut host = host.into_channel();
+        let (events, mut heard) = Events::new();
+        let started = tokio::time::Instant::now();
+        let session = ViewerSession::start(viewer, events);
+        let answering = async {
+            while let Ok((kind, payload)) = host.receiver.receive().await {
+                if answers && kind == MessageType::Ping {
+                    host.sender.send(MessageType::Pong, &payload).unwrap();
+                }
+            }
+        };
+        let both = async { tokio::join!(answering, session.next_picture()).1 };
+        let picture = timeout(Duration::from_secs(60), both).await;
+        assert!(picture.expect("it waits for ever").is_none());
+        assert!((15..=17).contains(&started.elapsed().as_secs()));
+        let allowed = true;
+        assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+        while heard.recv().await.unwrap() != Event::Ended {}
+    }
+}
+
+/// Such as a decoder that takes everything and gives nothing.
+#[tokio::test(start_paused = true)]
+async fn pictures_that_never_reach_the_screen_end_the_session() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::start(viewer, events);
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    let started = tokio::time::Instant::now();
+    // The host sends one for each ping, about one a second.
+    let sending = async {
+        let mut sequence = 0u32;
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            if kind == MessageType::Ping {
+                sequence += 1;
+                let picture = [&sequence.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+                host.sender.send(MessageType::Pong, &payload).unwrap();
+                host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+            }
+        }
+    };
+    let taking = async {
+        let mut taken = 0;
+        while session.next_picture().await.is_some() {
+            taken += 1;
+        }
+        taken
+    };
+    let both = async { tokio::join!(sending, taking).1 };
+    let taken = timeout(Duration::from_secs(60), both).await;
+    assert!(taken.expect("it waits for ever") > 10);
+    assert!((15..=17).contains(&started.elapsed().as_secs()));
+    let allowed = true;
+    assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+    while heard.recv().await.unwrap() != Event::Ended {}
+}
+
+/// Such as a Windows PC whose HEVC decoder fails. H.264 gets its own time, but only once.
+#[tokio::test(start_paused = true)]
+async fn asking_for_another_codec_starts_the_wait_once_more() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let started = tokio::time::Instant::now();
+    // HEVC comes at once and goes on, and H.264 after 20 seconds.
+    let sending = async {
+        let mut pings = 0u32;
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            if kind != MessageType::Ping {
+                continue;
+            }
+            pings += 1;
+            let codec = if pings <= 20 { HEVC } else { H264 }.into();
+            let picture = [&pings.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+            host.sender.send(MessageType::Pong, &payload).unwrap();
+            host.sender
+                .send_json(MessageType::VideoConfig, &VideoConfig { codec, ..config() })
+                .unwrap();
+            host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+        }
+    };
+    let taking = async { while session.next_picture().await.is_some() {} };
+    let asking = async {
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            session.show_only_h264();
+        }
+    };
+    let all = async { tokio::join!(sending, taking, asking) };
+    timeout(Duration::from_secs(90), all)
+        .await
+        .expect("it waits for ever");
+    assert!((34..=38).contains(&started.elapsed().as_secs()));
+    let allowed = true;
+    assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+}
+
+/// On a slow network the first picture may take longer than that, as long as more of it keeps coming.
+#[tokio::test(start_paused = true)]
+async fn a_first_picture_that_is_still_arriving_is_waited_for() {
+    let ((near, slow_near), (slow_far, far)) = (tokio::io::duplex(4096), tokio::io::duplex(4096));
+    let (mut from_viewer, mut to_viewer) = tokio::io::split(slow_near);
+    let (mut from_host, mut to_host) = tokio::io::split(slow_far);
+    tokio::spawn(async move { tokio::io::copy(&mut from_viewer, &mut to_host).await });
+    tokio::spawn(async move {
+        let mut piece = [0; 4096];
+        while let Ok(count @ 1..) = from_host.read(&mut piece).await {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if to_viewer.write_all(&piece[..count]).await.is_err() {
+                return;
+            }
+        }
+    });
+    let (viewer, host, ..) = opened_over(near, far).await;
+    let host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let started = tokio::time::Instant::now();
+    let nal = vec![7; 100_000];
+    let picture = [&[0, 0, 0, 1, 1][..], &100_000u32.to_be_bytes(), &nal].concat();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    let picture = timeout(Duration::from_secs(60), session.next_picture()).await;
+    assert!(picture.expect("it never came").is_some());
+    assert!(started.elapsed() > Duration::from_secs(20));
 }
 
 /// For example by the owner, from a third device. It must not take a new session for that to count.
@@ -435,16 +595,48 @@ async fn a_decoder_that_starts_over_gets_a_keyframe_even_of_a_still_screen() {
     studio.video.submit(2);
     until(|| studio.encoded().len() == 2).await;
     // The encoder drops the first attempt at a keyframe: it must try again.
-    studio.drops_next.store(true, Ordering::SeqCst);
+    studio.drops.store(1, Ordering::SeqCst);
     viewer.restart_video();
-    until(|| studio.encoded().len() == 3).await;
-    studio.video.submit(3);
     let picture = soon(viewer.next_picture()).await.unwrap();
-    assert!(picture.is_keyframe && picture.config.is_some() && number(&picture) == 3);
+    assert!(picture.is_keyframe && picture.config.is_some() && number(&picture) == 2);
     assert_eq!(
         studio.encoded(),
-        [(1, true), (2, false), (2, true), (3, true)]
+        [(1, true), (2, false), (2, true), (2, true)]
     );
+}
+
+/// Otherwise the viewer would look at nothing until something moves there.
+#[tokio::test]
+async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
+    let (viewer, host) = opened(1 << 20).await;
+    let viewer = ViewerSession::start(viewer, Events::new().0);
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let video = studio.video.clone();
+    tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    studio.drops.store(1, Ordering::SeqCst);
+    studio.video.submit(1);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(picture.is_keyframe && number(&picture) == 1);
+    // Also one that isn't a keyframe, or the viewer would keep an old picture.
+    studio.drops.store(1, Ordering::SeqCst);
+    studio.video.submit(2);
+    let picture = soon(viewer.next_picture()).await.unwrap();
+    assert!(!picture.is_keyframe && number(&picture) == 2);
+
+    // An encoder that never makes one isn't asked for ever, but a new picture gets its chance.
+    studio.drops.store(usize::MAX, Ordering::SeqCst);
+    studio.video.submit(3);
+    let mut tried = 0;
+    while studio.encoded().len() - 4 != tried {
+        tried = studio.encoded().len() - 4;
+        assert!(tried <= 21);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(tried > 1);
+    studio.drops.store(0, Ordering::SeqCst);
+    studio.video.submit(4);
+    assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 4);
 }
 
 /// Input goes the other way, so a picture stuck in the network can't hold it up.

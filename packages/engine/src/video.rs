@@ -10,6 +10,7 @@ use bytes::{Buf, BytesMut};
 use tokio::{sync::Notify, time::Instant};
 
 use crate::{
+    PATIENCE,
     channel::{Sender, start_frame},
     error::Error,
     message::{MessageType, VideoAck, VideoConfig},
@@ -23,6 +24,11 @@ pub const HEVC: &str = "hevc";
 pub const H264: &str = "h264";
 /// How long pictures in the wrong codec may still come after asking for another one.
 const SWITCH: Duration = Duration::from_secs(5);
+/// A picture the encoder dropped is tried again, because on a still screen no other one comes.
+const PAUSE: Duration = Duration::from_millis(100);
+const TRIES: u32 = 20;
+/// For all of them together, because a broken encoder may take a second to fail.
+const TRYING: Duration = Duration::from_secs(5);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
@@ -116,6 +122,12 @@ struct Waiting {
     /// Nothing can be decoded until one arrives.
     needs_keyframe: bool,
     asked: bool,
+    /// When the first picture came that the app can show.
+    begun: Option<Instant>,
+    /// One is on the screen.
+    is_shown: bool,
+    /// When the app gave up on HEVC before anything was on the screen. Only pictures in H.264 count from then on.
+    again: Option<Instant>,
     over: bool,
 }
 
@@ -128,6 +140,9 @@ impl Pictures {
             current: None,
             needs_keyframe: true,
             asked: false,
+            begun: None,
+            is_shown: false,
+            again: None,
             over: false,
         };
         Self {
@@ -158,7 +173,37 @@ impl Pictures {
             .is_some_and(|since| since.elapsed() > SWITCH)
     }
 
-    /// Waits only if the host ignores the window, which pushes back on it through the network.
+    /// There was a picture the app can show.
+    pub fn has_begun(&self) -> bool {
+        self.lock().begun.is_some()
+    }
+
+    /// This device asks for H.264 after all, so the wait starts once more. Only once, or it could go on for ever.
+    pub fn begin_again(&self) {
+        let mut state = self.lock();
+        if state.again.is_none() && !state.is_shown {
+            state.again = Some(Instant::now());
+            state.begun = None;
+        }
+    }
+
+    pub fn began_again(&self) -> Option<Instant> {
+        self.lock().again
+    }
+
+    /// The app has put one on the screen.
+    pub fn shown(&self) {
+        self.lock().is_shown = true;
+    }
+
+    /// They come, but this device doesn't get any of them on its screen.
+    pub fn stays_dark(&self) -> bool {
+        let state = self.lock();
+        !state.is_shown && state.begun.is_some_and(|begun| begun.elapsed() > PATIENCE)
+    }
+
+    /// Waits while [`WINDOW`] pictures haven't been taken, which only happens if the host ignores the window. Nothing is read
+    /// meanwhile, no matter what it is, and that pushes back on the host through the network.
     pub async fn put(&self, mut picture: Picture) {
         loop {
             {
@@ -183,6 +228,10 @@ impl Pictures {
                 }
                 if state.pictures.len() < WINDOW {
                     state.pictures.push_back(picture);
+                    let codec = state.config.as_ref().map(|config| config.codec.as_str());
+                    if state.again.is_none() || codec == Some(H264) {
+                        state.begun.get_or_insert_with(Instant::now);
+                    }
                     self.arrived.notify_one();
                     return;
                 }
@@ -292,6 +341,10 @@ struct Slot<P> {
     codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
     latest_is_sent: bool,
+    /// How often the encoder dropped the latest one, since when, and when it is tried again.
+    drops: u32,
+    dropped_since: Option<Instant>,
+    pause: Option<Instant>,
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
     sequence: u32,
@@ -304,6 +357,9 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             codecs: None,
             latest: None,
             latest_is_sent: true,
+            drops: 0,
+            dropped_since: None,
+            pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
             sequence: 0,
@@ -324,7 +380,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
     pub fn submit(&self, picture: P) {
         self.0.change(|slot| {
             slot.latest = Some(Arc::new(picture));
-            slot.latest_is_sent = false;
+            slot.send_latest();
         });
     }
 
@@ -356,7 +412,25 @@ impl<P> Drop for VideoSender<P> {
 impl<P> Slot<P> {
     fn start_over(&mut self) {
         self.needs_keyframe = true;
+        self.send_latest();
+    }
+
+    fn send_latest(&mut self) {
         self.latest_is_sent = self.latest.is_none();
+        (self.drops, self.dropped_since, self.pause) = (0, None, None);
+    }
+
+    /// Tries it again a little later, unless there is something newer to send anyway.
+    fn dropped(&mut self) {
+        if !self.latest_is_sent {
+            return;
+        }
+        let since = *self.dropped_since.get_or_insert_with(Instant::now);
+        if self.drops < TRIES && since.elapsed() < TRYING {
+            self.latest_is_sent = self.latest.is_none();
+            self.drops += 1;
+            self.pause = Some(Instant::now() + PAUSE);
+        }
     }
 }
 
@@ -403,6 +477,7 @@ impl<P> Desk<P> {
                     let mut slot = self.lock();
                     slot.unconfirmed.retain(|sent| *sent != sequence);
                     slot.needs_keyframe |= keyframe;
+                    slot.dropped();
                 }
             }
         }
@@ -410,19 +485,27 @@ impl<P> Desk<P> {
 
     /// Waits until there is a new picture and room for it.
     fn next(&self) -> Option<Work<P>> {
-        let mut slot = self
-            .changed
-            .wait_while(self.lock(), |slot| {
-                !slot.over
-                    && slot.codecs.is_none()
-                    && (slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW)
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        if slot.over {
-            return None;
-        }
-        if let Some(codecs) = slot.codecs.take() {
-            return Some(Work::Use(codecs));
+        let mut slot = self.lock();
+        loop {
+            if slot.over {
+                return None;
+            }
+            if let Some(codecs) = slot.codecs.take() {
+                return Some(Work::Use(codecs));
+            }
+            if slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW {
+                let changed = self.changed.wait(slot);
+                slot = changed.unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            let pause = slot.pause.map_or(Duration::ZERO, |end| {
+                end.saturating_duration_since(Instant::now())
+            });
+            if pause.is_zero() {
+                break;
+            }
+            let changed = self.changed.wait_timeout(slot, pause);
+            slot = changed.unwrap_or_else(PoisonError::into_inner).0;
         }
         let picture = slot.latest.clone()?;
         slot.sequence = slot.sequence.wrapping_add(1);
@@ -431,5 +514,35 @@ impl<P> Desk<P> {
         slot.latest_is_sent = true;
         let keyframe = std::mem::take(&mut slot.needs_keyframe);
         Some(Work::Encode(picture, sequence, keyframe))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The number of tries has a test in `tests/session.rs`.
+    #[test]
+    fn trying_a_dropped_picture_again_ends_after_some_seconds() {
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
+        for (dropped_since, tries_again) in [(None, true), (ago(4), true), (ago(6), false)] {
+            let mut slot = Slot {
+                codecs: None,
+                latest: Some(Arc::new(1)),
+                latest_is_sent: true,
+                drops: 2,
+                dropped_since,
+                pause: None,
+                needs_keyframe: false,
+                unconfirmed: vec![],
+                sequence: 0,
+                over: false,
+            };
+            slot.dropped();
+            assert_eq!(!slot.latest_is_sent, tries_again);
+            // A newer one always gets its chance.
+            slot.send_latest();
+            assert!(!slot.latest_is_sent && slot.dropped_since.is_none());
+        }
     }
 }
