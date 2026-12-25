@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -111,6 +112,9 @@ private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> U
     BackHandler(onBack = close)
     val activity = LocalActivity.current
     var linksAreOff by remember { mutableStateOf(false) }
+    // Back from Android's settings, where that may have changed.
+    val isInFront = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(isInFront) { if (isInFront && linksAreOff && activity != null) linksAreOff = !SignIn.getsLinks(activity) }
     fun signIn(provider: Account.Provider) { linksAreOff = false; SignIn.apple?.run { problemSeen(); lateSeen() }; scope.launch { account.signIn(provider) } }
     Problem(when {
         linksAreOff -> "First let Tiptop open its supported links."
