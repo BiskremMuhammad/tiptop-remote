@@ -6,6 +6,7 @@ import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.LETTERS
 import com.biskremer.tiptop.ui.LOOKS
+import com.biskremer.tiptop.ui.LookParts
 import com.biskremer.tiptop.ui.ONE_SHAPES
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
@@ -16,7 +17,6 @@ import com.biskremer.tiptop.ui.looksRoom
 import com.biskremer.tiptop.ui.scrollFor
 import java.io.File
 import java.security.MessageDigest
-import kotlin.math.min
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,29 +102,53 @@ class StageTest {
         for (free in listOf(225, 230, 280, 350, 359, 360, 450)) for (look in looks) {
             val what = "$look with $free"
             val high = 52 + 48 + free
-            val below = looksRoom(12, hasSwitch = true, isPhone = true, free.toFloat())
+            val below = looksRoom(12, hasSwitch = true, isPhone = true, free.toFloat(), isHalf = high < 500)
             assertTrue("$what: no shapes", below >= ONE_SHAPES)
             val all = edges.getValue(look)
-            val spot = Plan(DpSize(min(high, 411).dp, high.dp), 52f, 0f, 0f, 0f, below, 1f, high.toFloat()).spot(all, 0f)
+            val spot = Plan(DpSize(411.dp, high.dp), 52f, 0f, 0f, 0f, below, 1f, high.toFloat(), isLook = true).spot(all, 0f)
             assertTrue("$what: too small", all.rest.height * spot.box.height >= 59.9f)
             assertTrue("$what: on the looks", spot.center.y + (all.rest.bottom - 0.5f) * spot.box.height <= high - below - 9.9f)
-            assertTrue("$what: under the top row", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= 100 - 0.1f)
+            assertTrue("$what: too high", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= (if (high < 500) 60 else 100) - 0.1f)
         }
         assertEquals("Lower than that the shapes come first", ONE_SHAPES, looksRoom(12, hasSwitch = true, isPhone = true, free = 200f), 0f)
     }
 
     @Test fun `the looks stand where both have room in a small window`() {
-        fun plan(wide: Int, high: Int, isLook: Boolean = true) = Plan(DpSize(wide.dp, high.dp), 24f, 0f, 0f, 0f, looksRoom(5, hasSwitch = true, isPhone = true, high - 72f), 1f, high.toFloat(), isLook)
+        fun plan(wide: Int, high: Int, isLook: Boolean = true, shapes: Int = 5) = Plan(DpSize(wide.dp, high.dp), 24f, 0f, 0f, 0f, looksRoom(shapes, hasSwitch = true, isPhone = true, high - 72f), 1f, high.toFloat(), isLook)
         for ((wide, high) in listOf(411 to 440, 411 to 385, 360 to 310, 360 to 293)) assertTrue("$wide x $high", plan(wide, high).isPhone && plan(wide, high).panel.width == wide.toFloat())
         for ((wide, high) in listOf(411 to 255, 360 to 267)) {
             val low = plan(wide, high)
-            assertTrue("$wide x $high", !low.isPhone && low.panel.width >= SIDE_LOOKS && low.coversTop)
+            assertTrue("$wide x $high", !low.isPhone && low.panel.width >= SIDE_LOOKS)
             assertTrue("$wide x $high: no computer", low.panel.left >= 48)
         }
-        // Sideways, and without the looks, nothing changes.
+        assertEquals("A floating window narrower than the looks", 0f, plan(300, 200).panel.left)
+        // Sideways only large phones stay as they are. On a small one the looks need more than their half.
         assertEquals(891 * 0.54f, plan(891, 411).panel.left)
-        assertTrue(!plan(891, 411).coversTop && !plan(411, 385, isLook = false).isPhone)
+        assertEquals(328f, plan(640, 360).panel.left)
+        assertEquals("And without the looks", 640 * 0.54f, plan(640, 360, isLook = false).panel.left)
+        assertEquals("Twelve shapes too", 891 * 0.54f, plan(891, 411, shapes = 12).panel.left)
+        assertTrue(!plan(411, 385, isLook = false).isPhone)
         assertEquals(411 * 0.54f, plan(411, 255, isLook = false).panel.left)
+    }
+
+    @Test fun `the lower edge of the looks cuts through something, never between two rows`() {
+        for (wide in listOf(300f, 320f, 360f, 411f)) for (shapes in listOf(5, 12)) for (fonts in listOf(1f, 1.3f, 2f)) for (hasSwitch in listOf(true, false)) {
+            val parts = LookParts(wide, shapes, hasSwitch, isNarrow = true, fonts)
+            for (room in 140..600) {
+                val edge = parts.edge(room.toFloat())
+                val what = "$shapes shapes, $wide wide, letters $fonts, $room high: $edge"
+                assertTrue(what, edge <= room)
+                if (room >= parts.all) assertEquals(what, room.toFloat(), edge)
+                else if (parts.isLow(room.toFloat())) assertTrue(what, parts.seen.any { edge >= it.start + 5.9f && edge <= it.endInclusive - 3.9f })
+            }
+        }
+        // 360 by 640 in half, on Android 10: the shapes, and the upper part of the colours.
+        val small = LookParts(360f, 5, hasSwitch = true, isNarrow = true, fonts = 1f)
+        val edge = small.edge(looksRoom(5, hasSwitch = true, isPhone = true, free = 236f, isHalf = true))
+        assertTrue("$edge", edge > small.seen[1].start && edge < small.seen[1].endInclusive)
+        // With large letters the whole switch fits in half of a larger one.
+        val large = LookParts(411f, 5, hasSwitch = true, isNarrow = true, fonts = 2f)
+        assertTrue(looksRoom(5, hasSwitch = true, isPhone = true, free = 354f, isHalf = true) >= large.all)
     }
 
     @Test fun `what scrolls along doesn't move the shapes away`() {

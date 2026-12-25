@@ -102,11 +102,11 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     /** An upright phone: the computer, its name and the button are one group in the middle between the top row and the dots. */
     val isPhone = !onSide && width < 500
     val panel: Rect
-    /** Beside the computer in a low window: the looks reach up to the row at the top, and have a "Done" of their own. */
-    val coversTop: Boolean
     private val box: Size
     private val center: Offset
     private val above = top + if (onSide) 10 else 48
+    /** While a look is picked there is nothing in the top row. In half a phone the computer goes up there, for the looks. */
+    private val roof = if (isPhone && isLook && height < 500) above - TOP_ROOM else above
     /** The lower edge of the dots on a phone, and the upper edge of what opens from below. */
     private val dots = height - bottom - DOTS
     private val shelf = height - bottom - below
@@ -133,8 +133,7 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) width - right - 12 - SIDE_LOOKS else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
-        coversTop = onSide && isLook && panel.height < 350
+        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) max(0f, width - right - 12 - SIDE_LOOKS) else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f
@@ -164,14 +163,14 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
         val name = lerp(14f, 24f, air)
         if (floor > lowest - name) {
             floor = lowest - name
-            val fits = min(1f, max(60f, floor - above - 6) / high)
+            val fits = min(1f, max(60f, floor - roof - 6) / high)
             wide *= fits; high *= fits
         }
         // It only makes way for what opens from below when there is no other room for that.
         val gap = 10 + lerp(0f, 10f, air) * pin
         if (floor > shelf - gap) {
             floor = shelf - gap
-            val fits = min(1f, max(60f, floor - above) / high)
+            val fits = min(1f, max(60f, floor - roof) / high)
             wide *= fits; high *= fits
         }
         // Facing you, it is somewhere else in its picture. So that it stays where it is, the picture moves.
@@ -196,6 +195,8 @@ internal const val LOW_LOOKS = 290f
 internal const val ONE_SHAPES = 151f
 /** The least a computer has above the looks: 60 for itself, and 10 of air. */
 internal const val LEAST = 70f
+/** What the empty top row gives them in half a phone. The other 8 stay as air. */
+internal const val TOP_ROOM = 40f
 /** How wide the looks are at least, beside a computer: all five colours. */
 internal const val SIDE_LOOKS = 300f
 
@@ -209,10 +210,10 @@ internal fun isOnSide(width: Float, height: Float, free: Float, isLook: Boolean)
  * How much the looks take: one row of shapes, or several and then the switch for the wallpaper as well. `free`: from under the
  * top row to the lower edge. The computer keeps 200 of that, and then the shapes scroll.
  * In a low window, such as half a phone, the computer gets smaller first, but keeps [LEAST]. Then colours and switch scroll with
- * the shapes. One row of shapes always shows. In a window too low for both they stand beside each other: see [isOnSide].
+ * the shapes. One row of shapes always shows. `isHalf`: they have the top row too. In a window too low for both they stand beside each other: see [isOnSide].
  */
-internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float) =
-    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST))))
+internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float, isHalf: Boolean = false) =
+    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST)) + if (isHalf) TOP_ROOM else 0f))
 
 private const val TALLER = 1.12f
 
@@ -243,6 +244,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val asksPin = viewer.opening != null && viewer.stage is ViewerService.Stage.Pin
     val lit = device?.let { wallpapers.on(it.id, it.system) }
 
+    LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
     LaunchedEffect(viewer.opening) {
         val opened = viewer.devices.find { it.id == viewer.opening }
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
@@ -272,7 +274,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val keyboard = if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
         val free = maxHeight.value - keyboard
         val direction = LocalLayoutDirection.current
-        val room = looksRoom(device?.look?.kind?.shapes?.size ?: 0, hasSwitch(device, wallpapers), isPhone, (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value - 48)
+        val shapes = device?.look?.kind?.shapes?.size ?: 0
+        val room = looksRoom(shapes, hasSwitch(device, wallpapers), isPhone, (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value - 48, isHalf = isPhone && isLook && maxHeight < 500.dp)
+            .let { if (isPhone) LookParts(maxWidth.value, shapes, hasSwitch(device, wallpapers), true, LocalDensity.current.fontScale).edge(it) else it }
         val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
@@ -293,7 +297,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
         val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift) }
         LaunchedEffect(device?.id, device?.look, lit, busy) {
-            val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect
+            val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
             // Not while somebody is swiping.
             delay(1000)
@@ -424,7 +428,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         if (!busy) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
             if (page == Page.Home) ThemeSwitch(settings)
-            if (device != null && !plan.coversTop) QuietButton(if (page == Page.Look) "Done" else "Change look") { go(if (page == Page.Look) Page.Home else Page.Look) }
+            // The looks have a "Done" of their own.
+            if (device != null && page != Page.Look) QuietButton("Change look") { go(Page.Look) }
             if (page != Page.Look) QuietButton("Settings") { go(Page.Settings) }
         }
     }

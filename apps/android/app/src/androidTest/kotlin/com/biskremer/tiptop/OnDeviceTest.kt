@@ -24,12 +24,14 @@ import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.DeviceKey
 import com.biskremer.tiptop.security.SealedStorage
 import com.biskremer.tiptop.security.ViewerKey
+import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.ScreenPlace
 import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.lightScreens
 import com.biskremer.tiptop.engine.screenPictureOf
 import com.biskremer.tiptop.ui.DeviceArt
+import com.biskremer.tiptop.ui.Lit
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -105,6 +107,22 @@ class OnDeviceTest {
         assertEquals(listOf("1.60-0.10", null), new.bars)
         assertTrue(new.places.size == DeviceArt.FRAMES && new.places.all { it.size == 2 && it[0].points.size == 8 })
         assertTrue(new.screen.left == 0.1f && new.screen.top == 0.2f && new.screen.right == 0.6f && new.screen.bottom == 0.6f)
+    }
+
+    /** The list that the app comes with. In the new form every screen has its place in each step, and every bar it names is there. */
+    @Test fun everyShapeCanBeReadAndHasItsBars() {
+        val files = context.assets.list("")!!.toSet()
+        val shapes = DeviceArt.readShapes(context.assets.open("screens.json").bufferedReader().use { it.readText() })
+        assertTrue(shapes.isNotEmpty())
+        for ((name, shape) in shapes.filterValues { it.places.isNotEmpty() }) {
+            assertEquals(name, DeviceArt.FRAMES, shape.places.size)
+            for (screens in shape.places) {
+                assertEquals(name, shape.bars.size, screens.size)
+                for (screen in screens) assertTrue(name, screen.ratio > 0 && screen.points.size >= 8 && screen.points.size % 4 == 0 && screen.points.all { it in -0.1f..1.1f })
+            }
+            val every = listOf(Lit(null, HostSystem.MAC), Lit(null, HostSystem.LINUX), Lit(null, HostSystem.WINDOWS), Lit(null, HostSystem.WINDOWS, hasLightBar = false))
+            for (bar in shape.bars.filterNotNull()) for (lit in every) assertTrue("$name: ${lit.bar(bar)}", lit.bar(bar) in files)
+        }
     }
 
     @Test fun aPickedFileIsReadOnceAndToItsEnd() {

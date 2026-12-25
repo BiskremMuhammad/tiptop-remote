@@ -118,6 +118,29 @@ mod tests {
         assert_eq!(lit[55 * 4..][..4], [0, 0, 188, 255]);
     }
 
+    /// The thinnest one that may arrive. It is never made as big as the screen needs it: each pixel looks up its own place in it.
+    #[test]
+    fn a_wallpaper_as_thin_as_a_line_fills_any_screen() {
+        for (width, height) in [(1, 1280), (1280, 1)] {
+            let line = Pixels::new(width, height, [200, 100, 0].repeat(1280)).unwrap();
+            let file = PlainJpeg::from_pixels(line).unwrap();
+            assert_eq!(file.size(), (width, height));
+            let wallpaper = open_screen_picture(file.data().to_vec());
+            assert!(wallpaper.is_some());
+            for ratio in [0.25, 1.6, 4.0] {
+                let wide = ScreenPlace { ratio, ..screen() };
+                let black = [0, 0, 0, 255].repeat(100);
+                let paper = wallpaper.clone();
+                let lit = light_screens(10, 10, black, vec![wide], paper, vec![None]);
+                for pixel in lit.as_chunks::<4>().0 {
+                    let near = |(found, right): (&u8, u8)| found.abs_diff(right) < 6;
+                    let is_right = pixel.iter().zip([188, 94, 0, 255]).all(near);
+                    assert!(is_right, "{width} x {height} on {ratio}: {pixel:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn what_is_no_picture_is_refused() {
         assert!(screen_picture_of(4, 4, vec![0; 63]).is_none());

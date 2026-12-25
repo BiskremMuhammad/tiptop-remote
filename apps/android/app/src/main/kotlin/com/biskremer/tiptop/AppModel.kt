@@ -74,6 +74,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             // Nobody is asked for a wallpaper before the pictures have a screen to put it on.
             val make: (WallpaperEvents) -> Wallpapers = tiptop::wallpapers
             val wallpapers = RealWallpapers(art.hasScreens, scope, { tiptop.hosts().map { it.id() } }, make.takeIf { art.hasScreens })
+            wallpapers.whenKept = art::keep
             // Computers may also say on a visit which system they run.
             wallpapers.whenChanged = service::refresh
             return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }) { title ->
