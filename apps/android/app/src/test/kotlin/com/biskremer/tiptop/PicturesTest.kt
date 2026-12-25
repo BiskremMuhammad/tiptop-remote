@@ -1,6 +1,13 @@
 package com.biskremer.tiptop
 
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.Composition
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.InternalException
@@ -12,6 +19,7 @@ import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
 import com.biskremer.tiptop.ui.ifItFits
 import com.biskremer.tiptop.ui.litOrDark
+import com.biskremer.tiptop.ui.pictureOf
 import com.biskremer.tiptop.ui.unlessItBreaks
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
@@ -281,6 +289,47 @@ class PicturesTest {
             assertNull(turn.image("a", look))
             turn.goBack(); turn.finished()
         }
+        coroutineContext.cancelChildren()
+    }
+
+    // MARK: The small pictures in the looks
+
+    /** Holds nothing: only what is composed counts here. */
+    private class NoTree : AbstractApplier<Unit>(Unit) {
+        override fun insertTopDown(index: Int, instance: Unit) {}
+        override fun insertBottomUp(index: Int, instance: Unit) {}
+        override fun remove(index: Int, count: Int) {}
+        override fun move(from: Int, to: Int, count: Int) {}
+        override fun onClear() {}
+    }
+
+    @Test fun `a place in the looks is empty until its own picture is there`() = runBlocking {
+        val server = DeviceLook(DeviceLook.Kind.Tower, "server", DeviceLook.Finish.Sand)
+        val easel = DeviceLook(DeviceLook.Kind.Desktop, "easel", DeviceLook.Finish.Sand)
+        val olive = easel.copy(finish = DeviceLook.Finish.Olive)
+        val coming = listOf(server, easel, olive).associateWith { CompletableDeferred<String?>() }
+        var place by mutableStateOf(server)
+        var shown: String? = null
+        val recomposer = Recomposer(coroutineContext + screen)
+        launch(screen) { recomposer.runRecomposeAndApplyChanges() }
+        val composition = Composition(NoTree(), recomposer)
+        composition.setContent { shown = pictureOf(place, null) { look, _ -> coming.getValue(look).await() } }
+        // More than once: what arrives meanwhile has to be told too.
+        suspend fun seen(): String? { repeat(4) { Snapshot.sendApplyNotifications(); delay(40) }; return shown }
+
+        assertNull(seen())
+        coming.getValue(server).complete("server")
+        assertEquals("server", seen())
+        place = easel
+        assertNull("A server under the name of an easel", seen())
+        coming.getValue(easel).complete("easel")
+        assertEquals("easel", seen())
+        place = olive
+        assertEquals("Another finish: the old one stays for the moment", "easel", seen())
+        coming.getValue(olive).complete("olive")
+        assertEquals("olive", seen())
+        composition.dispose()
+        recomposer.cancel()
         coroutineContext.cancelChildren()
     }
 }
