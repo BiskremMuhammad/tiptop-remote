@@ -191,6 +191,49 @@ final class TiptopUITests: XCTestCase {
         sleep(2)
     }
 
+    /// On every size, upright and on its side: rows that don't touch, a long name that ends before the dots, and the last row above the keyboard while it gets a new name.
+    /// TEST_RUNNER_TIPTOP_SIDE=1 turns the device, TEST_RUNNER_TIPTOP_COMPUTERS says how many there are; the last one has to be paired, as with 7.
+    func testListRoom() {
+        let given = ProcessInfo.processInfo.environment, side = given["TIPTOP_SIDE"] != nil, count = given["TIPTOP_COMPUTERS"] ?? "7"
+        XCUIDevice.shared.orientation = side ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        var environment = ["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": count]
+        if let devices = given["TIPTOP_DEVICES"] { environment["TIPTOP_DEVICES"] = devices; environment["TIPTOP_WALLPAPERS"] = given["TIPTOP_WALLPAPERS"] ?? "1" }
+        start(environment)
+        let list = app.buttons["Show as list"], server = app.buttons["Home server"], last = app.buttons["Workshop PC"], title = side ? "side" : "room"
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
+        if list.exists { list.tap() }
+        XCTAssert(server.waitForExistence(timeout: 10))
+        sleep(2)
+        let names = ["Home server", "MacBook Air", "MacBook Pro", "Office PC", "Studio Mac", "Travel laptop", "Workshop PC"]
+        let frames = names.map { app.buttons[$0].frame }
+        print("under", title, app.frame.size, "rows", frames.map { "\(Int($0.minX)) \(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" })
+        XCTAssertGreaterThanOrEqual(frames[0].minY, app.buttons["Settings"].frame.maxY - 1, "Clear of the buttons at the top")
+        for (one, next) in zip(frames, frames.dropFirst()) { XCTAssertEqual(one.maxY, next.minY, accuracy: 1) }
+        for one in frames { XCTAssert(one.minX >= 0 && one.maxX <= app.frame.width && one.width <= 640.5 && one.height >= 95.5, "\(one)") }
+        picture("list-\(title)")
+        for _ in 0..<4 where !last.isHittable || last.frame.maxY > app.frame.maxY - 16 { app.swipeUp() }
+        sleep(1)
+        XCTAssertGreaterThanOrEqual(app.frame.maxY - last.frame.maxY, 15)
+        last.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -28, dy: 0)).tap()
+        press("Rename")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5))
+        sleep(2)
+        let keys = app.keyboards.firstMatch
+        print("under", title, "field", field.frame, "keyboard", keys.exists ? keys.frame : .zero)
+        XCTAssert(field.isHittable)
+        if keys.exists { XCTAssertLessThanOrEqual(field.frame.maxY, keys.frame.minY, "Above the keyboard") }
+        picture("list-\(title)-typing")
+        field.typeText(" on the long table by the window, second floor\n")
+        let long = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Workshop PC on'")).firstMatch
+        XCTAssert(long.waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertLessThanOrEqual(long.frame.width, frames[0].width + 0.5)
+        XCTAssertLessThanOrEqual(long.frame.height, frames[0].height + 0.5, "A long name stays on one line")
+        picture("list-\(title)-long")
+    }
+
     /// A message takes the place of the state, and another tap tries again.
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
@@ -199,8 +242,12 @@ final class TiptopUITests: XCTestCase {
         list.tap()
         XCTAssert(air.waitForExistence(timeout: 5))
         sleep(2)
+        let next = app.buttons["Studio Mac"], before = air.frame.height
         air.tap()
         sleep(4)
+        let message = air.value as? String ?? ""
+        print("under message", message, before, air.frame, next.exists ? next.frame : .zero)
+        XCTAssertGreaterThan(message.count, 30, "The message is in its row")
         picture("list-message")
         app.buttons["Show as carousel"].tap()
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 5) || app.buttons["Open"].exists)
