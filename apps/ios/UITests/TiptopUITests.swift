@@ -1,4 +1,5 @@
 import XCTest
+import notify
 
 /// Real touches and keys. The first tests use the demo's own computers. The others need a computer that listens on this Mac and logs
 /// what it gets: run them with TEST_RUNNER_TIPTOP_HOST=<port>.
@@ -115,6 +116,257 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
         for digit in "246810" { app.buttons[String(digit)].tap() }
         XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+
+    /// Nothing of the app can be reached before the owner was there: not at the start, and not after leaving it.
+    func testLock() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        let unlock = app.buttons["Unlock"], open = app.buttons["Open"]
+        func typePIN(_ pin: String) { for digit in pin { app.buttons[String(digit)].tap() } }
+        XCTAssert(unlock.waitForExistence(timeout: 30))
+        sleep(2)
+        XCTAssertFalse(open.exists || app.buttons["MacBook Air"].exists, "Behind the lock")
+        picture("locked")
+        press("Use PIN")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("lock-pin")
+        typePIN("111111")
+        XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+        typePIN("246810")
+        XCTAssert(open.waitForExistence(timeout: 20))
+        XCTAssertFalse(unlock.exists)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(unlock.waitForExistence(timeout: 20))
+        XCTAssertFalse(open.exists, "Locked again")
+        press("Use PIN")
+        for left in ["4 tries", "3 tries", "2 tries", "1 try"] {
+            typePIN("111111")
+            XCTAssert(app.staticTexts["Wrong PIN. \(left) left."].waitForExistence(timeout: 20))
+        }
+        typePIN("111111")
+        XCTAssert(unlock.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Use PIN"].exists, "The PIN is used up")
+        XCTAssert(app.staticTexts["Too many wrong PINs."].exists)
+        sleep(1)
+        picture("lock-used-up")
+    }
+
+    func testUnlocking() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        press("MacBook Air")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.typeText(" at home")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(field.waitForExistence(timeout: 20))
+        XCTAssertEqual(field.value as? String, "MacBook Air at home", "What was typed is still there")
+    }
+
+    /// The system never shows its question.
+    func testAQuestionThatNeverComes() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "never"])
+        press("Use PIN")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 10))
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+    }
+
+    /// Keys of a connected keyboard belong to the lock while it is there, not to the name behind it.
+    func testKeyboardOnTheLock() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        func unlock() {
+            press("Use PIN")
+            XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 10))
+            for digit in "246810" { app.buttons[String(digit)].tap() }
+        }
+        unlock()
+        press("MacBook Air")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.typeText(" at home")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20))
+        app.typeKey("x", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssert(app.buttons["Use PIN"].waitForExistence(timeout: 20))
+        sleep(2)
+        unlock()
+        XCTAssert(field.waitForExistence(timeout: 20), "It is still being typed")
+        XCTAssertEqual(field.value as? String, "MacBook Air at home")
+    }
+
+    /// Everything on the lock takes 20 times as long here, so this leaves while the icon glides and the keys fade in.
+    func testLeavingWhileTheIconGlides() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel", "TIPTOP_SLOW": "20"])
+        press("Use PIN")
+        if hasHomeButton {
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        } else {
+            openSwitcher()
+            picture("switcher-glide")
+            XCTAssertFalse(app.staticTexts["Enter your PIN"].exists || app.buttons["Unlock"].exists, "Covered at once")
+        }
+        app.activate()
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 20) || app.buttons["Unlock"].waitForExistence(timeout: 20))
+    }
+
+    func testNoPasscode() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "nopasscode"])
+        XCTAssert(app.staticTexts["Tiptop can’t start"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Open"].exists)
+        picture("no-passcode")
+    }
+
+    // MARK: The lock and the system. For these the simulator pretends to have Face ID or Touch ID.
+
+    private let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private var hasHomeButton: Bool { app.frame.height < 700 }
+
+    private func enroll() {
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, 1)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+    }
+    private func ownerLooks() { notify_post(hasHomeButton ? "com.apple.BiometricKit_Sim.fingerTouch.match" : "com.apple.BiometricKit_Sim.pearl.match") }
+    private func pull(_ x: Double, from: Double, to: Double) {
+        system.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
+    }
+
+    private func openSwitcher() {
+        system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            .press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 1)
+        sleep(2)
+    }
+    /// The switcher straight from the app, and again after leaving it, when it shows the picture that the system took.
+    private func lookAtSwitcher(_ name: String, inBetween: () -> Void = {}) {
+        // With a Home button the test can't press fast enough: it only leaves. There, look at what iOS saves in Library/SplashBoard/Snapshots.
+        if !hasHomeButton {
+            openSwitcher()
+            picture("switcher-\(name)")
+            app.activate()
+            sleep(2)
+            inBetween()
+        }
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        if !hasHomeButton { openSwitcher(); picture("switcher-\(name)-left") }
+        app.activate()
+    }
+
+    /// Look at its pictures: no computer, no name, no screen in any of them.
+    func testSwitcher() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes"])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        lookAtSwitcher("home")
+        press("MacBook Air")
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 20))
+        sleep(1)
+        lookAtSwitcher("keyboard") {
+            let key = app.keys["s"]
+            XCTAssert(key.waitForExistence(timeout: 10), "The keyboard is back")
+            // It slides in.
+            var place = CGRect.null
+            for _ in 1...20 where key.frame != place { place = key.frame; usleep(300_000) }
+            XCTAssert(key.isHittable, "The keyboard stands still")
+            app.keys["s"].tap()
+            XCTAssertEqual(app.textFields.firstMatch.value as? String, "MacBook Airs", "Typing goes on")
+            picture("typing-goes-on")
+        }
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 20))
+        XCTAssert(app.keys["s"].waitForExistence(timeout: 10))
+        app.keys["s"].tap()
+        app.textFields.firstMatch.typeText("\n")
+        XCTAssert(app.buttons[hasHomeButton ? "MacBook Airs" : "MacBook Airss"].waitForExistence(timeout: 10), "Also after the lock")
+        press("Open")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+        press("Keyboard")
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        lookAtSwitcher("session") {
+            XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 10), "Only covered: the computer stays open")
+            sleep(1)
+            XCTAssertFalse(app.keys["s"].exists, "The keyboard is closed, not half open")
+            press("Keyboard")
+            XCTAssert(app.keys["s"].waitForExistence(timeout: 10) && app.keys["s"].isHittable, "And opens again")
+            sleep(1)
+            picture("session-goes-on")
+        }
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssertFalse(screen.exists, "It closed the computer")
+    }
+
+    func testSwitcherOnThePINPages() {
+        start(["TIPTOP_DEMO": "pin", "TIPTOP_LOCK": "yes"])
+        press("Open")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
+        lookAtSwitcher("computer-pin")
+        app.terminate()
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
+        press("Use PIN")
+        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
+        lookAtSwitcher("lock-pin")
+        XCTAssert(app.buttons["Unlock"].waitForExistence(timeout: 20))
+    }
+
+    func testSwitcherDuringFaceID() {
+        enroll()
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "yes", "TIPTOP_ASKS": "1"])
+        press("Open")
+        sleep(3)
+        picture("asks-to-open")
+        lookAtSwitcher("asks-to-open")
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        XCTAssertFalse(screen.exists)
+        app.terminate()
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "real"])
+        sleep(4)
+        picture("asks-to-unlock")
+        lookAtSwitcher("asks-to-unlock")
+        sleep(3)
+        XCTAssertFalse(app.buttons["Open"].exists)
+        ownerLooks()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20), "It asked again after coming back")
+    }
+
+    /// The system's own question: once to unlock, once for each opening, and nothing on its own in between.
+    func testAskingForReal() {
+        enroll()
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "real", "TIPTOP_ASKS": "1"])
+        sleep(4)
+        XCTAssertFalse(app.buttons["Open"].exists)
+        ownerLooks()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        for time in 1...2 {
+            press("Open")
+            sleep(4)
+            XCTAssertFalse(app.buttons["Leave"].exists, "It asks, time \(time)")
+            ownerLooks()
+            XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+            press("Leave")
+        }
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        // What only lies over the app for a moment doesn't lock it.
+        for (name, x) in hasHomeButton ? [("notifications", 0.3)] : [("control-centre", 0.95), ("notifications", 0.3)] {
+            pull(x, from: 0.001, to: 0.7)
+            sleep(2)
+            picture("under-\(name)")
+            if hasHomeButton { XCUIDevice.shared.press(.home) } else { pull(0.5, from: 0.999, to: 0.3) }
+            sleep(3)
+            picture("after-\(name)")
+            // iOS counts the page with the notifications as leaving, and then it asks once. Control Centre isn't leaving.
+            let isAway = !app.buttons["Open"].exists
+            XCTAssertFalse(isAway && name == "control-centre")
+            if isAway { ownerLooks() }
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20), "after \(name)")
+            sleep(4)
+            XCTAssert(app.buttons["Open"].exists, "It doesn't ask again")
+        }
     }
 
     /// Its name on the home screen is where you change it.

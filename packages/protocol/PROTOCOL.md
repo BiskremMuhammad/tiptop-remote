@@ -71,6 +71,7 @@ The fallback when the biometric prompt is dismissed or can't be used. Six digits
 - The PIN is never enough alone. `pinRequest` must be signed by the device key learned when that device paired or last used the biometric.
 - The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives.
 - Stored encrypted with a key bound to the device's own hardware.
+- **The lock of the phone apps** checks the PIN on the phone alone: a signature by the PIN key over `"tiptop app lock v1"` and 32 fresh random bytes, checked against the phone's own record. Nothing is sent. The phone counts the tries itself, also on disk first, and the biometric or the phone's passcode clears them. This opens only the app. Opening a computer asks again, and there the computer counts.
 
 **Why not a PAKE:** the viewer proves who the host is, and that it holds this same PIN's record, before sending a proof. So a proof only reaches a computer that could already check guesses. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
 

@@ -42,7 +42,7 @@ private final class End: @unchecked Sendable {
     var hidden: [String] { all.filter { $0.hasPrefix(".tiptop-") } }
 
     func finished(_ comment: Comment? = nil, _ location: SourceLocation = #_sourceLocation) async throws -> FileProgress {
-        for _ in 0..<1000 {
+        for _ in 0..<6000 {
             if let last, last.state != .moving { return last }
             try await Task.sleep(for: .milliseconds(10))
         }

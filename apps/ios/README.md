@@ -5,7 +5,7 @@ Opens your computers with Face ID or Touch ID; never controlled itself. SwiftUI 
 - `project.yml` makes the Xcode project: `xcodegen generate`. The device pictures come from `apps/mac/Resources/Devices`.
 - Signing and the account server go in `Config/*.local.xcconfig`, which git ignores, as on the Mac.
 - `Sources/RemoteScreenView.swift` is the remote screen: touches, mouse and keyboard to messages. `Viewport.swift` is zoom and position.
-- Going to the background closes the open computer. Opening it again asks again.
+- Going to the background closes the open computer and locks the app. Coming back asks for Face ID, our PIN or the passcode, and opening a computer asks again. The rules are in RemoteKit's `AppLock`, the window that covers everything is `LockKeeper.swift`, its look `LockPage.swift`. In the app switcher only the icon shows.
 - The keys are files in the app's own folder, not in the keychain as on the Mac. No other app can read them there, they stay out of backups, and they go when the app is deleted. Things in the keychain would stay. The lists of devices are plain files there for the same reason.
 - The clipboard is only read when the person pastes (⌘V or the paste button), because iOS asks otherwise.
 
@@ -17,6 +17,7 @@ Debug builds take these from the environment (in `xcrun simctl launch`, put `SIM
 |---|---|
 | `TIPTOP_DEMO=1` | three pretend computers with software keys; `pin` goes straight to the PIN (246810); `empty` has none |
 | `TIPTOP_ACCOUNT=signin` | an account screen: `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `devices` |
+| `TIPTOP_LOCK=cancel` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nopasscode`, or `real` to ask the system |
 | `TIPTOP_COPY=name` | the real app with software keys, for accounts with a development server in `TIPTOP_SERVER` |
 
 `UITests` opens the demo, types the PIN and checks that leaving the app closes the computer.
