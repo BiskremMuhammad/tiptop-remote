@@ -48,8 +48,8 @@ use crate::FileContent;
 use crate::{
     AccountEvents, AccountService, AccountSetup, DevicePlatform, Error, H264, HEVC, HostPlatform,
     HostSession, HostSetup, Hosting, OPEN_TIMEOUT, Outgoing, Peer, PeerStore, Picture, PinStore,
-    RelayStream, SessionEvents, SigningKey, Storage, Stream, ViewerAuthenticator, ViewerPrompts,
-    ViewerSession,
+    RelayStream, SessionEvents, SigningKey, Storage, Stream, Verdict, ViewerAuthenticator,
+    ViewerPrompts, ViewerSession,
     message::{Button, Key, Scroll},
     reach, remove_leftovers,
 };
@@ -303,6 +303,31 @@ impl Tiptop {
                 })?
         })
         .await
+    }
+
+    /// Too many wrong ones, so the PIN is off until the biometric.
+    pub fn is_pin_locked(&self) -> bool {
+        self.pin.is_locked()
+    }
+
+    /// Whether this is the owner's PIN, for the lock of the app on a phone. Checked on this device alone, and the try counts
+    /// before it is checked. Whatever goes wrong is a no.
+    pub async fn is_the_pin(&self, pin: String) -> Verdict {
+        let store = self.pin.clone();
+        run(async move {
+            tokio::task::spawn_blocking(move || store.is_the_pin(&pin))
+                .await
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })
+        })
+        .await
+        .unwrap_or(Verdict::Locked)
+    }
+
+    /// Clears the wrong tries. Only call it right after the biometric or this device's own passcode unlocked the app.
+    pub fn forgive_pin(&self) -> Result<(), Error> {
+        self.pin.forgive()
     }
 
     /// Opens one of `hosts`. `address`: where it was found on this network, if it was: its advertisement carries `Peer.id`.

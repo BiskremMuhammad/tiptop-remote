@@ -269,25 +269,32 @@ fn wrong_tries_survive_a_restart() {
     assert!(PinStore::open(storage).is_err());
 }
 
+struct Full(Memory, std::sync::atomic::AtomicBool);
+impl Full {
+    /// Has room until its switch is on.
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Memory::default(), false.into()))
+    }
+}
+impl Storage for Full {
+    fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
+        self.0.load(name)
+    }
+    fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
+        if self.1.load(Ordering::SeqCst) {
+            Err(PlatformError::Failed {
+                why: "disk full".into(),
+            })
+        } else {
+            self.0.save(name, bytes)
+        }
+    }
+}
+
 /// Quitting or a full disk can't win extra guesses: no count, no check.
 #[test]
 fn a_try_that_cannot_be_counted_is_not_checked() {
-    struct Full(Memory, std::sync::atomic::AtomicBool);
-    impl Storage for Full {
-        fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
-            self.0.load(name)
-        }
-        fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError> {
-            if self.1.load(Ordering::SeqCst) {
-                Err(PlatformError::Failed {
-                    why: "disk full".into(),
-                })
-            } else {
-                self.0.save(name, bytes)
-            }
-        }
-    }
-    let storage = Arc::new(Full(Memory::default(), false.into()));
+    let storage = Full::new();
     let (store, record) = (
         PinStore::open(storage.clone()).unwrap(),
         quick_record("246810", 0.0),
@@ -504,4 +511,45 @@ async fn a_device_removed_while_it_types_stays_out() {
     let reason = DenialReason::UnknownDevice;
     assert_eq!(host.err(), Some(Error::Denied { reason }));
     assert_eq!(viewer.err(), Some(Error::Denied { reason }));
+}
+
+// The lock of the app on a phone, where no computer has to be near.
+
+#[test]
+fn on_the_phone_only_the_right_pin_is_right() {
+    let store = pins(quick_record("246810", 0.0));
+    assert_eq!(store.is_the_pin("246811"), Verdict::Wrong { left: 4 });
+    assert_eq!(store.is_the_pin("246810"), Verdict::Right);
+    assert_eq!(store.is_the_pin("000000"), Verdict::Wrong { left: 4 });
+    assert_eq!(no_pin().is_the_pin("246810"), Verdict::Locked);
+}
+
+#[test]
+fn five_wrong_pins_on_the_phone_turn_it_off_until_the_owner_was_there() {
+    let storage = Arc::new(Memory::default());
+    let store = PinStore::open(storage.clone()).unwrap();
+    store.adopt(Some(quick_record("246810", 0.0))).unwrap();
+    for left in [4, 3, 2, 1] {
+        assert_eq!(store.is_the_pin("000000"), Verdict::Wrong { left });
+    }
+    // Quitting the app in between wins nothing.
+    let reopened = PinStore::open(storage.clone()).unwrap();
+    assert_eq!(reopened.is_the_pin("000000"), Verdict::Locked);
+    assert_eq!(reopened.is_the_pin("246810"), Verdict::Locked);
+    let again = PinStore::open(storage).unwrap();
+    assert_eq!(again.is_the_pin("246810"), Verdict::Locked);
+    again.forgive().unwrap();
+    assert_eq!(again.is_the_pin("246810"), Verdict::Right);
+}
+
+/// Also when it is the right one.
+#[test]
+fn a_try_on_the_phone_that_cannot_be_counted_is_a_no() {
+    let storage = Full::new();
+    let store = PinStore::open(storage.clone()).unwrap();
+    store.adopt(Some(quick_record("246810", 0.0))).unwrap();
+    storage.1.store(true, Ordering::SeqCst);
+    assert_eq!(store.is_the_pin("246810"), Verdict::Wrong { left: 5 });
+    storage.1.store(false, Ordering::SeqCst);
+    assert_eq!(store.is_the_pin("246810"), Verdict::Right);
 }

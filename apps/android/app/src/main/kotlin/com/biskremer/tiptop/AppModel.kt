@@ -13,6 +13,7 @@ import com.biskremer.tiptop.account.EngineAccount
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.DeviceKey
+import com.biskremer.tiptop.security.PhonePin
 import com.biskremer.tiptop.security.SealedStorage
 import com.biskremer.tiptop.security.ViewerKey
 import com.biskremer.tiptop.ui.DeviceArt
@@ -24,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** What the screens work with. Lives as long as the app, not as long as one window. */
-class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val account: Account?, val scope: CoroutineScope, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
+class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerService, val account: Account?, val scope: CoroutineScope, val pin: PhonePin, private val finder: Finder?, private val isOwner: suspend (String) -> Boolean) {
     /** Someone holding an unlocked device must not be able to give themselves a way back in. Asks for the fingerprint, face or device PIN. */
     suspend fun ownerIsHere(title: String) = isOwner(title)
 
@@ -67,7 +68,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
             service.account = account
             if (account != null) scope.launch(Dispatchers.Main) { account.read() }
-            return AppModel(settings, DeviceArt(context), service, account, scope, Finder(context, service::found)) { title ->
+            return AppModel(settings, DeviceArt(context), service, account, scope, opener, Finder(context, service::found)) { title ->
                 try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
             }
         }

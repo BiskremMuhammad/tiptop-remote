@@ -82,7 +82,6 @@ import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.PinAnswer
-import com.biskremer.tiptop.engine.PinQuestion
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -274,7 +273,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // MARK: Tapping the computer itself
         val outline by rememberUpdatedState(device?.look?.let { art.small(it) }?.asAndroidBitmap())
-        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && keyboard == 0f })
+        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && canTap(isPhone, renaming, keyboard) })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
@@ -445,6 +444,9 @@ private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alph
 /** How much of the button shows. It goes and comes with the keyboard, which is `high` now, whoever puts it away. */
 internal fun besideKeyboard(high: Float) = 1 - (high / 120).coerceIn(0f, 1f)
 
+/** Whether a tap on the computer may open it. Where the keyboard makes no room for itself, not while a name is typed. */
+internal fun canTap(isPhone: Boolean, renaming: Boolean, keyboard: Float) = keyboard == 0f && (isPhone || !renaming)
+
 /** Whether the computer itself is there, and not the air around it. `at` in fractions of the picture's width. */
 private fun Bitmap.has(at: Offset): Boolean {
     val (x, y) = (at.x * width).toInt() to (at.y * width).toInt()
@@ -476,8 +478,7 @@ private fun Empty(viewer: ViewerService, account: Account?, isBlocked: Boolean, 
 private fun OpeningPanel(viewer: ViewerService, name: String) = Column(Modifier.padding(horizontal = 24.dp).alpha(if (viewer.session == null) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
     when (val stage = viewer.stage) {
         is ViewerService.Stage.Pin -> {
-            val question = stage.question
-            Text(if (question is PinQuestion.Wrong) (if (question.left == 1u) "Wrong PIN. 1 try left." else "Wrong PIN. ${question.left} tries left.") else "Enter your PIN", weight = FontWeight.SemiBold)
+            Text(stage.question.title, weight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             PinField("Your PIN") { viewer.answerPin(PinAnswer.Pin(it)) }
             Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp)) {
