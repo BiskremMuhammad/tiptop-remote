@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import LocalAuthentication
+import os
 
 public protocol SigningKey: Sendable {
     /// P-256, X9.63 (65 bytes).
@@ -31,16 +32,25 @@ public enum IdentityError: LocalizedError, Equatable {
 
 /// What this device calls its biometric, for sentences.
 public enum Biometric {
-    public static var name: String {
-        #if os(macOS)
-        "Touch ID"
-        #else
-        let context = LAContext()
-        // The type is only known after asking.
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
-        #endif
+    #if os(macOS)
+    public static let name = "Touch ID"
+    #else
+    private static let known = OSAllocatedUnfairLock(initialState: "Face ID")
+    public static var name: String { known.withLock { $0 } }
+
+    /// Asks the system, and says whether the biometric can be used now. Never on the main thread: it waits for a system service, and when that one is
+    /// slow the whole app would stand still.
+    @discardableResult public static func isUsable() async -> Bool {
+        await Task.detached {
+            let context = LAContext()
+            // The type is only known after asking.
+            let isUsable = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            let name = switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
+            known.withLock { $0 = name }
+            return isUsable
+        }.value
     }
+    #endif
 }
 
 /// A key that never leaves this device's Secure Enclave. What is stored is only a blob this one chip can use.

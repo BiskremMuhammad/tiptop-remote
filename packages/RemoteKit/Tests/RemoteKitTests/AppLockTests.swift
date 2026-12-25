@@ -228,6 +228,21 @@ private final class Phone {
         #expect(shown(lock) == .asking)
     }
 
+    /// Not even how many digits were typed, or that the PIN is used up. Coming straight back, it is where it was.
+    @Test func theAppSwitcherShowsOnlyThePlainPage() throws {
+        let lock = try cancelled()
+        #expect(shown(lock) == .choices)
+        lock.becameInactive()
+        #expect(shown(lock) == .asking)
+        lock.becameActive()
+        lock.usePIN()
+        #expect(shown(lock) == .pin(.first))
+        lock.becameInactive()
+        #expect(shown(lock) == .asking && lock.shows(ownQuestion: true) == .asking)
+        lock.becameActive()
+        #expect(shown(lock) == .pin(.first) && lock.isLocked)
+    }
+
     @Test func nothingIsAskedOnceItIsOpen() throws {
         let lock = try unlocked()
         lock.usePIN()

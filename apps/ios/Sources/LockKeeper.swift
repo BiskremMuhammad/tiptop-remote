@@ -54,7 +54,7 @@ final class LockKeeper {
         if scene.activationState == .foregroundActive { lock.becameActive(); model.cameBack() }
         update()
         isUp = true
-        if isOff { model.unlocked() }
+        if isOff { Task { await Biometric.isUsable() }; model.unlocked() }
     }
 
     /// The app locks exactly when it closes the open computer.
@@ -146,12 +146,13 @@ final class LockKeeper {
 
     /// Face ID, and after it our PIN. The device's own passcode when there is no PIN to use, or no Face ID.
     private static func answer(_ context: LAContext, offersPIN: Bool) async -> AppLock.Answer {
+        let hasBiometric = await Biometric.isUsable()
         #if DEBUG
         if let answer = await PretendOwner.answer() { return answer }
         #endif
         context.touchIDAuthenticationAllowableReuseDuration = 0
         var policy = LAPolicy.deviceOwnerAuthentication
-        if offersPIN, context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) {
+        if offersPIN, hasBiometric {
             policy = .deviceOwnerAuthenticationWithBiometrics
             context.localizedFallbackTitle = "Use PIN"
         }
