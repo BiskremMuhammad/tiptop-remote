@@ -161,6 +161,8 @@ private struct HomeView: View {
     // MARK: Devices on stage
 
     private func stage(_ size: CGSize, _ rows: HomeList) -> some View {
+        // Read here and not in the ForEach, which asks again on its own: with reduced motion the pictures of the view that fades away would jump to the new places.
+        let isList = isList, showsRows = showsRows, atRest = atRest
         let room = CGSize(width: size.width, height: size.height - 176)
         let width = min(size.width * 0.62, room.height * 1.28), box = CGSize(width: width, height: width * 0.8)
         let center = CGPoint(x: size.width / 2, y: room.height / 2 + box.height * 0.04)

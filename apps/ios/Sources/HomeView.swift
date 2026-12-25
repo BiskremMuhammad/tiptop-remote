@@ -256,6 +256,8 @@ struct HomeView: View {
     }
 
     private func stage(_ plan: Plan, _ rows: HomeList) -> some View {
+        // Read here and not in the ForEach, which asks again on its own: with reduced motion the pictures of the view that fades away would jump to the new places.
+        let isList = isList, showsRows = showsRows, atRest = atRest
         let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(of: device?.id))
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
