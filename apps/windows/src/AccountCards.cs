@@ -40,7 +40,7 @@ static class AccountCards
                 shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, comeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
             Kind.Code => Code(account, shown.Code!),
             Kind.Waiting => Waiting(account, "One more step", "Open Tiptop on a device you already use. It will ask if this PC is yours.", problem, () => recover(true)),
-            Kind.Ended => Ui.Card("Nobody can add this PC now", "To ask again, cancel and sign in once more. Your recovery code still works.", problem,
+            Kind.Ended => Ui.Card("Not added", "Cancel to ask again. Your recovery code still works.", problem,
                 Ui.Link("I don’t have my other devices", () => recover(true)), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape)),
             Kind.Recover => Recover(account, problem, shown.Text == "working", () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),

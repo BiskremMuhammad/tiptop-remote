@@ -145,7 +145,7 @@ private fun WaitingCard(account: Account, code: String?, recover: () -> Unit) {
         CodeText(code)
         MainButton("Yes, they match", enabled = !asking) { asking = true; scope.launch { matched = account.codesMatch(); asking = false } }
         LinkButton("No, cancel") { account.cancelJoining() }
-    } else if (account.requestEnded) Card("Nobody can add this $thisDevice now", "To ask again, cancel and sign in once more. Your recovery code still works.") {
+    } else if (account.requestEnded) Card("Not added", "Cancel to ask again. Your recovery code still works.") {
         Problem(account.problem)
         LinkButton("I don’t have my other devices", action = recover)
         LinkButton("Cancel") { account.cancelJoining() }

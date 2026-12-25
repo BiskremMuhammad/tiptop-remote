@@ -120,7 +120,7 @@ private struct WaitingCard: View {
                     Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
                 }
             } else if account.requestEnded {
-                Card("Nobody can add this \(ThisDevice.name) now", "To ask again, cancel and sign in once more. Your recovery code still works.") {
+                Card("Not added", "Cancel to ask again. Your recovery code still works.") {
                     Problem(text: account.problem)
                     Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
                     Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
