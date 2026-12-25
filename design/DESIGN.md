@@ -1,0 +1,157 @@
+# Design
+
+One look for Mac, iPhone, iPad, Android, Windows and the website. Screens use only the values and parts below. If something is missing, change this file first, for all platforms.
+
+**The idea:** one computer centre stage, its name, one button. Warm, deep, quiet. Few words.
+
+## Colours
+
+Light / dark. The names are the same in every `Theme` file.
+
+| Name | Light | Dark | For |
+|---|---|---|---|
+| `base` | `EFEAE4` | `171210` | The ground of every page |
+| `glow` | `F8F5F1` | `241C18` | The light behind the computer, centre 38 % from the top |
+| `text` | `241D19` | `F5EEE7` | What matters |
+| `soft` | `695E56` | `AB9D92` | What explains |
+| `accent` | `9F5437` | `DD9A76` | Links, the chosen one, problems |
+| `button` / `buttonText` | `2A211C` / `FBF7F2` | `F3E9DF` / `231A15` | The main button |
+| `panel` | `FBF9F6` | `2A211D` | Cards, sheets, groups of settings |
+| `raised` | `FFFFFF` | `4A3D36` | The chosen one in a group, menus |
+| `fill` | `463022` 7 % | `FFEBDC` 8 % | Fields, number keys, what the mouse is over |
+| `line` | `3C281C` 10 % | `FFEBDC` 9 % | Lines between rows |
+| `shadow` | `4A3020` 20 % | `000000` 42 % | All shadows |
+| `online` | `6FA36B` | `6FA36B` | Only the dot beside "Online" |
+
+- `soft` and `accent` reach 4.5 : 1 on `base`, `glow` and `panel`. On `fill`, words are `text`; `soft` only there where it also reaches 4.5.
+- A state is never told by colour alone. No red: a problem is `accent` and says what to do.
+
+## Text
+
+The system's own font. Sizes follow the system's text size on every platform.
+
+| Name | Mac, Windows | iPhone, iPad | Android | Weight | For |
+|---|---|---|---|---|---|
+| `title` | 28 | 30 | 30 | semibold | The one title of a page, a computer's name on the stage |
+| `heading` | 20 | 22 | 22 | semibold | Title of a card, a person's name, the recovery code (monospaced) |
+| `body` | 15 | 17 | 16 | regular; medium in rows, semibold on buttons | Everything else |
+| `small` | 13 | 15 | 14 | regular | Notes, links, top row, messages |
+| `code` | 44 | 44 | 44 | semibold, monospaced | Six digits that two people compare |
+
+Nothing is smaller than `small`. The digits on number keys are 26. The website uses larger titles, but the same colours and buttons.
+
+## Space, corners, shadows
+
+**Space:** 4, 8, 12, 16, 24, 32, 48. Page edge 16 on phones, 24 elsewhere. Text never runs wider than 420, settings never wider than 560.
+
+| Corner | For |
+|---|---|
+| 10 | Something inside something else: one choice of a group, a menu entry, a key |
+| 14 | A field, a tile, a group of choices, a menu |
+| 20 | A group of settings, a row of the list, a message |
+| 26 | A card, a sheet |
+| capsule | Buttons |
+
+| Shadow | Down | Blur (CSS, Android, Windows) | Radius (SwiftUI) | For |
+|---|---|---|---|---|
+| `ground` | under the device | 68 | 34 | The computer on the stage; smaller in a row |
+| `lift` | 20 | 90 | 45 | Cards and sheets |
+| `float` | 8 | 36 | 18 | Messages |
+
+Always wide and faded. If a shadow has a visible edge, it is wrong. Everything else has none.
+
+## Movement
+
+| Name | Time | Curve | For |
+|---|---|---|---|
+| `press` | 0.15 s | ease out | A button gives way to 97 % |
+| `quick` | 0.25 s | ease out | Fading in and out, pages, cards |
+| `glide` | 0.5 s | 0.3, 0.9, 0.3, 1 | Carousel to list, the device turning to face you |
+| `settle` | 0.6 s | 0.3, 0.9, 0.3, 1 | Things that find their place |
+| `dive` | 0.8 s | 0.65, 0, 0.2, 1 | Into a computer's screen and out |
+
+With reduced motion, all of it is one crossfade of 0.2 s.
+
+## Parts
+
+**Main button.** Capsule, `button`, height 44 (phones and tablets 50), at least 132 wide, 32 inside at each side. One on a screen. Off: 35 %. While it works, it stays in place and can't be pressed again.
+
+**Link button.** `accent`, `small`, no ground. At most two under a main button: the other way, then the way out.
+
+**Quiet button.** `soft`, `small`. Only in the top row: Change look, Settings, Done, Leave.
+
+Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside.
+
+**Page with one question.** For the first start, adding a device and opening. The device or the code in the middle, below it `title`, at most one note, one main button, at most two links. The way out never moves.
+
+**Card.** Asks something while the rest waits. Width 400, 32 inside (phones 24), 12 between parts, corner 26, `lift`, over `base` at 70 %. From top to bottom: heading, note, content, main button, links. The words scroll when they are long, the buttons stay visible.
+
+**Row.** Name in `body`, note in `small` with `soft`, one control at the end. At least 56 high, 64 with a note, 12 above and below. A note is one line; it says what the name doesn't.
+
+**Group.** Rows on `panel`, corner 20, 16 inside at each side, a `line` between them and around them. Its name above in `small`, medium, `soft`.
+
+**Row of the home list.** No ground and no lines. The device, its name, its state, "…". Pressed or under the mouse: `fill`, corner 20.
+
+**Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10.
+
+**Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
+
+**PIN.** Six dots, 12 wide, 16 apart. On phones our own number keys, 88 x 52, 8 apart. They look the same while pressed.
+
+**Sheet.** From the bottom, `panel`, corner 26, `lift`. "Done" at its end of the top line. While it is open, the top row of the page is gone.
+
+**Message.** One thing went wrong or right. On the stage it takes the place of the state below the name, and in the list the place of the state in the row. Elsewhere it floats: `panel`, corner 20, `float`, away after 10 seconds or a press. With a screen reader only after a press.
+
+**Dialog that asks "Are you sure?"** The system's own on Apple devices, our card on Android and Windows. The button repeats the deed: "Remove", never "OK".
+
+**Icons.** The system's own set, one weight: 18 with a mouse, 20 to touch. Devices are always rendered pictures, never drawn.
+
+## States every screen has
+
+| State | What shows |
+|---|---|
+| Empty | What to do next, as one sentence and one button |
+| Waiting | Nothing for 1 second, then a small spinner and what we wait for: "Connecting…". Always with "Cancel". |
+| Off or away | The device at 45 %, "Offline" |
+| Failed | What happened, in at most 10 words, and a button that helps: "Try again" |
+| No network | "No internet. Your network still works." Nothing that still works is blocked. |
+
+"Touch ID to open…" shows only while the system really asks.
+
+## Words
+
+- Short, plain, in the present. A title has at most 6 words, a note at most 12. No "please", "error", "session", "host" or numbers nobody asked for.
+- The same thing has the same name everywhere: computer, device, PIN, Open, Pair, Leave, Done, Cancel, Not now.
+- "This Mac", "this PC", "this iPhone", "this phone". When we don't know what the other one is: "that computer".
+- The question names the computer: "Touch ID to open Studio Mac", "PIN to open Studio Mac".
+- Apostrophes and quotes are curly: ’ “ ”.
+
+## For everyone
+
+- Large text: words wrap and the device gets smaller. The main button and the way out always stay visible.
+- Screen readers: the title is a heading, a row is one element, a new state is said once.
+- Right to left: use start and end, never left and right. The row of computers, "…" and "Done" change sides. Devices, codes, the PIN and the picture of the other computer do not. Names stand between direction marks.
+
+## Same product, native habits
+
+| | Mac | iPhone, iPad | Android | Windows |
+|---|---|---|---|---|
+| Way back | Esc, "Done" | "Done" | Back gesture, "Done" | Esc, "Done" |
+| Asks for you | Touch ID | Face ID or Touch ID | Fingerprint, face | Windows Hello |
+| Switch | the system's | the system's | ours, 48 x 28 | ours, 42 x 24 |
+| Settings | pages side by side | one long page | one long page | pages side by side |
+| Menu | the system's | the system's | the system's | ours, corner 14 |
+
+The top row is the same everywhere, from start to end: Change look, list or carousel, light or dark, Settings. On Windows it ends before the window's buttons.
+
+## What it is called in the code
+
+| Here | `apps/apple` | `apps/android` | `apps/windows` |
+|---|---|---|---|
+| Colours | `Theme.soft` | `Theme.colors.soft` | `Theme.Soft` |
+| Text, corners, space | `Theme.title`, `Theme.corner.card` | `Theme.title`, `Theme.corner.card` | `Theme.Title`, `Theme.Corner.Card` |
+| Movement | `Theme.settle` | `Theme.settle()` | `Motion.Settle` |
+| Buttons | `MainButton`, `LinkButton`, `QuietButton` | the same | `Ui.Primary`, `Ui.Link`, `Ui.Quiet` |
+| Card, group, row, choice | `Card`, `Panel`, `Row`, `Choice` | `Card`, `Panel`, `SettingRow`, `Choice` | `Ui.Card`, `Ui.Panel`, `Ui.Row`, `Ui.Choice` |
+
+Corners are called `inner` 10, `field` 14, `group` 20, `card` 26. Space is `s4` to `s48`. A bare number for a text size, corner or shadow in a screen is a mistake. The measures of the stage, the list and the pictures of the devices belong to those views.
