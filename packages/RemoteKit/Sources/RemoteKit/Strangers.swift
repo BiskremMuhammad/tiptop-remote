@@ -14,7 +14,20 @@ public struct Strangers {
         if same.count >= Self.mostFromOne { giveWay(same) } else if all.count >= Self.most { giveWay(Self.crowd(all.map(\.address))) }
         all.append((address, stream, nil))
     }
-    public mutating func remove(_ stream: any ByteStream) { all.removeAll { $0.stream === stream } }
+
+    /// Returns false if it was sent away meanwhile. Then it must not go on, whatever it proved.
+    @discardableResult public mutating func remove(_ stream: any ByteStream) -> Bool {
+        let count = all.count
+        all.removeAll { $0.stream === stream }
+        return all.count < count
+    }
+
+    /// Turned off, all of them have to come again.
+    public mutating func leaveAll() {
+        let over = all
+        all = []
+        over.forEach { $0.stream.close() }
+    }
 
     /// One such place for each device, or a stolen one could keep everybody else out. Its older one is closed.
     public mutating func isTypingPIN(_ stream: any ByteStream, device: Data) {

@@ -127,6 +127,42 @@ import Testing
         }
     }
 
+    // MARK: The computer that is shown
+
+    @Test func aSilentViewerIsGone() async throws {
+        // Not even a first ping.
+        let (viewer, host) = try await channels(), started = ContinuousClock.now
+        let watching = Task { await host.closeWhenSilent(for: .milliseconds(500), look: .milliseconds(20), slept: .seconds(5)) }
+        await #expect(throws: (any Error).self) { try await host.receive() }
+        await watching.value
+        #expect(ContinuousClock.now - started >= .milliseconds(500))
+        viewer.close()
+    }
+
+    @Test func aViewerThatPingsStays() async throws {
+        let (viewer, host) = try await channels()
+        let reading = Task { var count = 0; while (try? await host.receive()) != nil { count += 1 }; return count }
+        let watching = Task { await host.closeWhenSilent(for: .seconds(2), look: .milliseconds(20), slept: .seconds(5)) }
+        for _ in 0..<30 { try viewer.send(.ping, Data(count: 8)); try await Task.sleep(for: .milliseconds(100)) }
+        watching.cancel()
+        await watching.value
+        try host.send(.pong, Data(count: 8))
+        #expect(try await viewer.receive().type == .pong, "Still open after three seconds")
+        viewer.close(); host.close()
+        #expect(await reading.value >= 29)
+    }
+
+    /// The check takes longer than usual because the computer slept. Then the time starts anew.
+    @Test func aComputerThatSleptWaitsOnceMore() async throws {
+        let (viewer, host) = try await channels()
+        let watching = Task { await host.closeWhenSilent(for: .milliseconds(100), look: .milliseconds(200), slept: .milliseconds(1)) }
+        try await Task.sleep(for: .seconds(1))
+        try viewer.send(.ping, Data(count: 8))
+        #expect(try await host.receive().type == .ping)
+        watching.cancel()
+        viewer.close(); host.close()
+    }
+
     // MARK: The first picture
 
     let start = ContinuousClock.now
@@ -174,7 +210,8 @@ import Testing
         var asked: [Int] = []
         // The first answer comes in for 10 seconds, and it can't be shown either.
         for second in 1...16 where whole.look(heard: start + .seconds(second), piece: second < 2 ? nil : start + .seconds(min(second, 12)), isStuck: true, now: start + .seconds(second)) == .ask { asked.append(second) }
-        #expect(asked == [1, 14, 16])
+        // After ten seconds also while something arrives, because that may be anything.
+        #expect(asked == [1, 11, 14, 16])
         whole.came()
         #expect(whole.look(heard: start + .seconds(60), piece: nil, isStuck: false, now: start + .seconds(60)) == .wait, "Nothing is missing")
     }
@@ -219,6 +256,33 @@ import Testing
         #expect(missing(within: 100, heard: { $0 }, asleep: 5..<65).end == 74)
         // One that is still arriving may take longer.
         #expect(missing(within: 60, heard: { $0 }, piece: { min($0, 30) }).end == 45)
+    }
+
+    /// Nobody can tell the pieces of a file from those of a picture.
+    @Test func aLongFileDoesNotKeepAnOldPicture() {
+        let end = missing(within: 300, heard: { $0 }, piece: { $0 })
+        #expect(end.asked == Array(stride(from: 10, to: 120, by: 10)) && end.end == 120)
+    }
+
+    /// Whole pictures come, and the system can't show any of them.
+    @Test func onlyAPictureThatStaysOnTheScreenCounts() {
+        let whole = WholePicture()
+        /// One comes right before the look at `second`, and fails a moment later.
+        func fails(_ second: Int) -> WholePicture.Next {
+            whole.came(now: start + .seconds(second))
+            let next = whole.look(heard: start + .seconds(second), piece: nil, isStuck: false, now: start + .seconds(second))
+            _ = whole.isNeeded(now: start + .milliseconds(second * 1000 + 300))
+            return next
+        }
+        func isFine(_ seconds: ClosedRange<Int>) -> Bool {
+            seconds.allSatisfy { whole.look(heard: start + .seconds($0), piece: nil, isStuck: false, now: start + .seconds($0)) == .wait }
+        }
+        // Ten seconds like that, and then one works. The next failure has its whole time.
+        #expect((1...10).allSatisfy { fails($0) != .giveUp })
+        whole.came(now: start + .seconds(11))
+        #expect(isFine(11...20))
+        let end = (21...60).first { fails($0) == .giveUp }
+        #expect((34...37).contains(end ?? 0), "\(String(describing: end))")
     }
 
     /// The encoder there gives up on the first one, and the screen is still. The old picture must not stay for ever.

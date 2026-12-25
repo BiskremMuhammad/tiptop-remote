@@ -142,6 +142,7 @@ final class HostService {
         hostingChanged?(isChosen)
         settingsChanged()
         guard !isChosen else { sharingProblem = nil; return }
+        strangers.leaveAll()
         closePairing()
         visits.endAll()
         disconnectViewer()
@@ -163,7 +164,8 @@ final class HostService {
                                               isTypingPIN: { await self.isTypingPIN(stream, $0) }) { prompt in await self.askToPair(prompt) }
         do {
             let (channel, peer) = try await authenticator.authenticate(stream)
-            strangers.remove(stream)
+            // Turned off at the last moment, and perhaps on again.
+            guard strangers.remove(stream) else { return channel.close() }
             devices = store.all
             await serve(peer, channel)
         } catch AuthError.wasVisit {
@@ -176,8 +178,8 @@ final class HostService {
 
     /// It comes from a known device, so it gives its place back: visits must not push out somebody who is typing a PIN.
     private func letVisitGoOn(_ stream: any ByteStream) -> Bool {
-        strangers.remove(stream)
-        return control.isChosen
+        // Not there any more: it was turned off, and perhaps on again.
+        strangers.remove(stream) && control.isChosen
     }
 
     private func isTypingPIN(_ stream: any ByteStream, _ device: Data) {

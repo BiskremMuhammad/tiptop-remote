@@ -5,7 +5,7 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU16, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -27,6 +27,8 @@ struct Pretend {
     changes: AtomicUsize,
     /// What it was last told, and 0 for off.
     port: AtomicU16,
+    is_chosen: AtomicBool,
+    has_relay: AtomicBool,
     shown: Mutex<Vec<String>>,
 }
 
@@ -34,6 +36,12 @@ struct Pretend {
 impl HostPlatform for Pretend {
     fn changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+    fn chosen(&self, on: bool) {
+        self.is_chosen.store(on, Ordering::SeqCst);
+    }
+    fn has_relay(&self) -> bool {
+        self.has_relay.load(Ordering::SeqCst)
     }
     fn listening(&self, port: Option<u16>) {
         self.port.store(port.unwrap_or(0), Ordering::SeqCst);
@@ -182,6 +190,53 @@ async fn only_devices_the_owner_allowed_see_this_screen() {
     assert!(office.is_open(&laptop).await.is_ok());
 }
 
+/// Another program has the port, and maybe nobody sits here. The relay goes on, and it listens as soon as it can.
+#[tokio::test(start_paused = true)]
+async fn a_taken_port_is_tried_again_and_the_relay_goes_on() {
+    let (other, office) = (Computer::new(), Computer::new());
+    office.hosting.stop();
+    assert!(!office.platform.is_chosen.load(Ordering::SeqCst));
+    office.platform.has_relay.store(true, Ordering::SeqCst);
+    let port = other.port();
+    office.hosting.start(port);
+    assert!(office.platform.is_chosen.load(Ordering::SeqCst));
+    let state = office.hosting.state();
+    assert!(state.is_on && state.problem.unwrap().starts_with("Only over the internet"));
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), 0);
+    // It is let in like over the network.
+    let (near, far) = duplex(1 << 16);
+    office.hosting.welcome(far, "relay".into());
+    assert!(!is_sent_away(&mut { near }).await);
+
+    // A short break changes nothing, a longer one does.
+    office.platform.has_relay.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(office.hosting.state().is_on);
+    let changes = office.platform.changes.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let state = office.hosting.state();
+    assert!(!state.is_on && state.problem.unwrap().starts_with("Couldn't start"));
+    assert!(office.platform.changes.load(Ordering::SeqCst) > changes);
+
+    other.hosting.stop();
+    tokio::time::sleep(Duration::from_secs(62)).await;
+    let state = office.hosting.state();
+    assert!(state.is_on && state.problem.is_none());
+    assert_eq!(office.hosting.port(), Some(port));
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), port);
+
+    // Turned off, nothing tries any more.
+    office.hosting.stop();
+    other.hosting.start(port);
+    office.hosting.start(port);
+    office.hosting.stop();
+    assert_eq!(office.hosting.state().problem, None);
+    other.hosting.stop();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(office.hosting.port(), None);
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_problem_is_gone_once_it_is_turned_off() {
     let (first, second) = (Computer::new(), Computer::new());
@@ -240,11 +295,14 @@ async fn strangers_cant_lock_the_owner_out() {
     }
     assert!(!is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[1]).await);
     assert!(is_sent_away(&mut idle[2]).await && is_sent_away(&mut idle[3]).await);
+    // Off sends everyone away for good, also when it is on again at once.
     office.hosting.stop();
+    office.hosting.start(0);
     for stream in &mut idle {
         assert!(is_sent_away(stream).await);
     }
     // Off means off, also for the relay.
+    office.hosting.stop();
     let (mut near, far) = duplex(4096);
     office.hosting.welcome(far, "relay".into());
     assert!(is_sent_away(&mut near).await);
@@ -315,14 +373,31 @@ async fn somebody_typing_the_pin_gives_way_last() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
-    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
-    let phone = known(&office);
+    visits_push_nobody_out(&Computer::with_pin(pins(quick_record("246810", 0.0)))).await;
+}
+
+/// Another program has the port, so everybody comes through the relay.
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_work_while_there_is_only_the_relay() {
+    let (other, office) = (
+        Computer::new(),
+        Computer::with_pin(pins(quick_record("246810", 0.0))),
+    );
+    office.hosting.stop();
+    office.platform.has_relay.store(true, Ordering::SeqCst);
+    office.hosting.start(other.port());
+    assert_eq!(office.hosting.port(), None);
+    visits_push_nobody_out(&office).await;
+}
+
+async fn visits_push_nobody_out(office: &Computer) {
+    let phone = known(office);
     let noise = (0..300_000u32).map(|number| (number.wrapping_mul(2_654_435_761) >> 24) as u8);
     let picture = Pixels::new(400, 250, noise.collect()).unwrap();
     let file = WallpaperFile::new(&PlainJpeg::from_pixels(picture).unwrap());
     office.hosting.show_wallpaper(Some(file));
     // All through the relay, so from one address.
-    let mut owner = typing(&office, &phone, "relay").await;
+    let mut owner = typing(office, &phone, "relay").await;
     /// Has the first piece, and stays.
     async fn visit(office: &Computer, key: &SoftwareKey) -> Option<Channel> {
         let (near, far) = duplex(1 << 16);
@@ -345,10 +420,10 @@ async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
         }
         Some(channel)
     }
-    let (one, two) = (known(&office), known(&office));
+    let (one, two) = (known(office), known(office));
     let mut visits = [
-        visit(&office, &one).await.unwrap(),
-        visit(&office, &two).await.unwrap(),
+        visit(office, &one).await.unwrap(),
+        visit(office, &two).await.unwrap(),
     ];
     // Together with the visits these would be too many.
     let mut idle: Vec<DuplexStream> = vec![];
@@ -358,7 +433,7 @@ async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
         idle.push(near);
     }
     assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
-    assert!(visit(&office, &known(&office)).await.is_none(), "a third");
+    assert!(visit(office, &known(office)).await.is_none(), "a third");
     assert!(office.platform.shown.lock().unwrap().is_empty());
     assert!(office.hosting.state().viewer.is_none());
 

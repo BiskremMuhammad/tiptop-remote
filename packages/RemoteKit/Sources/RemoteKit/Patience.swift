@@ -52,13 +52,22 @@ public final class WholePicture: Sendable {
 
     /// It may be large, so this counts from the last piece of something large.
     static let pause = Duration.seconds(2)
+    /// Also while something large arrives, because it may be a file. Nobody can tell before all of it is there.
+    static let busyPause = Duration.seconds(10)
     /// Something has to arrive this long after a request before the next one. On a silent line they would only pile up.
     static let answer = Duration.seconds(1)
     private struct State {
         var isMissing = false
         var asked: ContinuousClock.Instant?, looked: ContinuousClock.Instant?
-        /// How long, without the time in which the other computer was silent.
-        var missed = Duration.zero
+        /// When a whole one came, until it is certain that it stays on the screen.
+        var came: ContinuousClock.Instant?
+        /// How long, without the time in which the other computer was silent: since the last piece of something large, and in all.
+        var missed = Duration.zero, lacked = Duration.zero
+
+        mutating func settle(_ now: ContinuousClock.Instant) {
+            guard let since = came, now - since >= Patience.settled else { return }
+            (came, missed, lacked) = (nil, .zero, .zero)
+        }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -69,11 +78,15 @@ public final class WholePicture: Sendable {
     public func isNeeded(now: ContinuousClock.Instant = .now) -> Bool {
         state.withLock {
             guard !$0.isMissing else { return false }
-            $0 = State(isMissing: true, asked: now, looked: now)
+            $0.settle(now)
+            // Unless the last one failed as well: then the time goes on.
+            if $0.came == nil { ($0.looked, $0.missed, $0.lacked) = (now, .zero, .zero) }
+            ($0.isMissing, $0.asked, $0.came) = (true, now, nil)
             return true
         }
     }
-    public func came() { state.withLock { ($0.isMissing, $0.missed) = (false, .zero) } }
+    /// Others may follow every second. The first one counts, until something fails.
+    public func came(now: ContinuousClock.Instant = .now) { state.withLock { if $0.isMissing { ($0.isMissing, $0.came) = (false, now) } } }
 
     /// Call it every second. The one that was asked for may never come, because the other computer's encoder gave up. On a still screen no other
     /// one comes by itself, and the old picture would stay for ever: it looks live, and somebody goes on typing into it.
@@ -84,17 +97,41 @@ public final class WholePicture: Sendable {
         state.withLock {
             let before = $0.looked ?? now
             $0.looked = now
-            guard $0.isMissing || isStuck else { $0.missed = .zero; return .wait }
+            $0.settle(now)
+            guard $0.isMissing || isStuck || $0.came != nil else { ($0.missed, $0.lacked) = (.zero, .zero); return .wait }
+            if let heard, heard > before {
+                // Not the time this device slept either.
+                let time = min(now - before, Self.pause)
+                $0.lacked += time
+                $0.missed += time
+            }
             if let piece, piece > before { $0.missed = .zero }
-            // Not the time this device slept either.
-            else if let heard, heard > before { $0.missed += min(now - before, Self.pause) }
-            if $0.missed >= Patience.picture { return .giveUp }
+            if $0.missed >= Patience.picture || $0.lacked >= Patience.longest { return .giveUp }
+            guard $0.isMissing || isStuck else { return .wait }
             if let asked = $0.asked {
-                guard now - max(asked, piece ?? asked) >= Self.pause, let heard, heard - asked >= Self.answer else { return .wait }
+                guard now - max(asked, piece ?? asked) >= Self.pause || now - asked >= Self.busyPause, let heard, heard - asked >= Self.answer else { return .wait }
             }
             // Or whoever reads would ask at once for the same one.
-            ($0.isMissing, $0.asked) = (true, now)
+            ($0.isMissing, $0.asked, $0.came) = (true, now, nil)
             return .ask
+        }
+    }
+}
+
+public extension SecureChannel {
+    /// On the computer that is shown: every viewer there ever was sends a ping each second, so one that is silent for 20 seconds is gone, for
+    /// example without its network. Counts from the call, not from the first ping. Returns when it closed the channel, or is cancelled.
+    func closeWhenSilent() async { await closeWhenSilent(for: Patience.answer, look: .seconds(1), slept: Patience.slept) }
+
+    internal func closeWhenSilent(for limit: Duration, look: Duration, slept: Duration) async {
+        var since = ContinuousClock.now, last = since
+        while (try? await Task.sleep(for: look)) != nil {
+            let now = ContinuousClock.now
+            // This computer slept, and what came meanwhile is only read now.
+            if now - last > slept { since = now }
+            last = now
+            guard now - max(since, lastHeard ?? since) >= limit else { continue }
+            return close()
         }
     }
 }

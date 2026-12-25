@@ -252,7 +252,7 @@ sealed partial class Home : Grid
     UIElement Nothing()
     {
         var (isOn, account) = (model.Host.IsOn, model.Account);
-        var help = account is null or { IsActive: true } && model.Host.IsChosen && !isOn ? "This PC can’t be opened right now. Settings says why."
+        var help = account is null or { IsActive: true } && model.Host.IsChosen && !isOn ? "Your devices may not reach this PC right now. Settings says why."
             : account == null
             ? isOn ? "This PC is ready to be opened. Go to your other computer and click Pair there."
                 : "Want to open this PC from another computer? Turn it on in Settings.\nWant to open another computer? Do the same on that one."

@@ -114,16 +114,14 @@ public final class HostingControl {
     /// It goes on by itself, when there is a network again or the owner allows it.
     public func waits(isNotAllowed: Bool) {
         guard isChosen else { return }
-        listener = isNotAllowed ? .notAllowed : .noNetwork
-        check()
+        became(isNotAllowed ? .notAllowed : .noNetwork)
     }
 
     /// This one doesn't go on by itself, and maybe nobody sits at this Mac. So it tries again, less often each time.
     public func failed(_ error: any Error) {
         guard isChosen else { return }
         stopListening?()
-        listener = .failed(error.localizedDescription)
-        check()
+        became(.failed(error.localizedDescription))
         let wait = min(pause * (1 << min(failures, 10)), Self.longestPause)
         failures += 1
         retry?.cancel()
@@ -139,6 +137,13 @@ public final class HostingControl {
         retry.cancel()
         self.retry = nil
         beginToListen()
+    }
+
+    /// It says something new, so that counts more than what went wrong with a device before.
+    private func became(_ now: Listener) {
+        if now != listener { failure = nil }
+        listener = now
+        check()
     }
 
     public func relay(isConnected: Bool) {

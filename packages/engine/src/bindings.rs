@@ -209,8 +209,15 @@ impl HostPlatform for Linked {
     fn changed(&self) {
         self.1.changed();
     }
+    fn chosen(&self, on: bool) {
+        self.0.set_hosting(on);
+        self.1.chosen(on);
+    }
+    fn has_relay(&self) -> bool {
+        let account = self.0.account().upgrade();
+        account.is_some_and(|account| account.state().is_connected)
+    }
     fn listening(&self, port: Option<u16>) {
-        self.0.set_hosting(port.is_some());
         self.1.listening(port);
     }
     async fn show(&self, session: HostSession) {
