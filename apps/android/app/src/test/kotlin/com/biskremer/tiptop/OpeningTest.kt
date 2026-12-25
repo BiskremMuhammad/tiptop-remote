@@ -150,6 +150,10 @@ class OpeningTest {
         asking.yes.complete(Unit); settle()
         assertNull(viewer.session)
         assertEquals("This computer is already on your list. Open it there.", viewer.problem)
+        asking.refusal = EngineException.OtherHost()
+        viewer.open(ViewerService.Device("c", "c", Nearby("c", "c", "", 3, "laptop-slim"), false, DeviceLook.fallback)); settle()
+        assertEquals(listOf("new", "new"), asking.asked)
+        assertEquals("A different computer answered, so nothing was paired.", viewer.problem)
     }
 
     @Test fun `one that was removed while it opens says so, and another one in its place too`() = test { viewer, asking, a, _ ->
