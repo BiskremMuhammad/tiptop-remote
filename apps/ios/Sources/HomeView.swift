@@ -24,6 +24,8 @@ struct HomeView: View {
     @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
     @State private var asked: String?        // the last one that somebody tried to open
+    /// What the status bar takes. It is away while a computer is open, but the list has to stay where it was, or it would come back scrolled less far.
+    @State private var listTop: CGFloat = 0
     @State private var extra: CGFloat = 0    // how much higher a row is because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -41,12 +43,12 @@ struct HomeView: View {
             let (size, safe) = room(space)
             let hasHomeBar = (home ?? safe.bottom) > 0
             let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
-            let rows = HomeList(.phone, in: plan.size, top: safe.top + 52, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extra)
+            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extra)
             ZStack {
                 ZStack {
                     stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: safe.top + 52, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
                                      extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {
@@ -80,6 +82,7 @@ struct HomeView: View {
             .contentShape(.rect)
             .gesture(swipe(plan), including: isList ? .subviews : .all)
             .ignoresSafeArea()
+            .onChange(of: safe.top, initial: true) { listTop = max(listTop, $1) }.onChange(of: size.width) { listTop = safe.top }
             .animation(still ? nil : Theme.settle, value: page)
             .animation(still ? .easeInOut(duration: 0.2) : Theme.glide, value: isList)
             .animation(still ? nil : Theme.settle, value: viewer.opening)

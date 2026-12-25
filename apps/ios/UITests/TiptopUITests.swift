@@ -283,6 +283,22 @@ final class TiptopUITests: XCTestCase {
         sleep(2)
     }
 
+    /// Scrolled to its end, the list is where it was after a computer was open.
+    func testListStaysWhereItWas() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "7", "TIPTOP_LIST": "1"])
+        let last = app.buttons["Workshop PC"]
+        XCTAssert(last.waitForExistence(timeout: 30))
+        sleep(2)
+        for _ in 0..<3 { app.swipeUp(); sleep(1) }
+        let before = last.frame
+        XCTAssertLessThanOrEqual(before.maxY, app.frame.maxY - 16)
+        last.tap()
+        press("Leave")
+        XCTAssert(last.waitForExistence(timeout: 20))
+        sleep(3)
+        XCTAssertEqual(before.minY, last.frame.minY, accuracy: 1)
+    }
+
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
         let list = app.buttons["Show as list"], air = app.buttons["MacBook Air"]
