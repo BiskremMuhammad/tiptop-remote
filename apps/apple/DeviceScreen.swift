@@ -46,7 +46,7 @@ final class RealWallpapers {
         isRead = rounds == nil
         guard rounds != nil else { return }
         // One that is here already is there at once. If it takes longer, the screens are dark until then.
-        Task { try? await Task.sleep(for: .milliseconds(400)); isRead = true }
+        Task { try? await Task.sleep(for: .milliseconds(400)); self.isRead = true }
     }
 
     /// With pictures that have no black screens there is nothing to ask for, and nothing to switch.
@@ -89,9 +89,9 @@ final class RealWallpapers {
                 }
                 return found
             }.value
-            guard mine == latest else { return }
-            kept = found
-            isRead = true
+            guard mine == self.latest else { return }
+            self.kept = found
+            self.isRead = true
         }
     }
 }
@@ -131,7 +131,7 @@ private enum ScreenFaces {
         func draw(_ need: Need) -> Drawn? {
             if let ready = ScreenFaces.ready(need) { return ready }
             guard !Task.isCancelled, let screens = DeviceArt.screens.shapes[need.shape]?.screens else { return nil }
-            let image = need.wallpaper.flatMap(image)
+            let image = need.wallpaper.flatMap { self.image($0) }
             let faces = screens.compactMap { screen in
                 let bar = image == nil ? nil : need.wallpaper.flatMap { wallpaper in screen.bar.flatMap { DeviceArt.load("bar-\(wallpaper.system.rawValue)-\($0)") } }
                 return ScreenFace(wallpaper: image, bar: bar, ratio: screen.ratio, corner: screen.corner, pieces: screen.pieces, height: need.isSmall ? 160 : 640)
@@ -144,7 +144,7 @@ private enum ScreenFaces {
 
         private func image(_ wallpaper: Wallpaper) -> CGImage? {
             if let open, open.wallpaper == wallpaper { return open.image }
-            guard let image = wallpaper.file.map(read) ?? DeviceArt.load("wall-mac") else { return nil }
+            guard let image = wallpaper.file.map(self.read) ?? DeviceArt.load("wall-mac") else { return nil }
             open = (wallpaper, image)
             return image
         }

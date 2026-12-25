@@ -46,7 +46,7 @@ struct LookPicker: View {
     }
 
     var body: some View {
-        let size = size
+        let size = self.size
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 kinds(size.kinds)
