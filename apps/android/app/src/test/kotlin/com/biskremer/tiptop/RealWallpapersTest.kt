@@ -92,6 +92,16 @@ class RealWallpapersTest {
         assertArrayEquals(byteArrayOf(1), on("pc", HostSystem.WINDOWS)!!.wallpaper)
     }
 
+    @Test fun `whoever keeps pictures hears which files are left`() = test(files = mapOf("pc" to byteArrayOf(1))) {
+        var here = listOf<ByteArray>()
+        whenKept = { here = it.toList() }
+        assertTrue("At once", here.single() === on("pc", HostSystem.WINDOWS)!!.wallpaper)
+        engine.arrives("pc", 2)
+        soon("The new one") { here.singleOrNull().contentEquals(byteArrayOf(2)) }
+        engine.files.clear(); engine.setOn(true)
+        soon("Gone") { here.isEmpty() }
+    }
+
     /** Here the main thread hears of it at once, in the middle of making it. */
     @Test fun `the engine may call before it is ready`() {
         val made = RealWallpapers(true, scope, { listOf("pc") }) { events -> events.changed(); Engine(events).also { it.files["pc"] = byteArrayOf(1) } }

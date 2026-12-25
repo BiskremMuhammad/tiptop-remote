@@ -30,6 +30,9 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
     /** One may have come or gone, or a computer said for the first time which system it runs. */
     var whenChanged: () -> Unit = {}
     private var now by mutableStateOf(Now(true, emptySet(), emptyMap()))
+    /** Hears which files are here, at once and before anything is drawn with a new one. */
+    var whenKept: (Collection<ByteArray>) -> Unit = {}
+        set(value) { field = value; value(now.kept.values) }
     // Only after those, because the engine may call before it is even here.
     private val events = object : WallpaperEvents { override fun changed() { scope.launch { whenChanged(); look() } } }
     private val engine = try { make?.invoke(events) } catch (_: EngineException) { null }
@@ -67,7 +70,7 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
         val own = ++latest
         val before = now.kept
         val found = withContext(work) { read(engine, before) }
-        if (own == latest) now = found
+        if (own == latest) { whenKept(found.kept.values); now = found }
     }
 
     private fun read(engine: WallpapersInterface, before: Map<String, ByteArray>): Now {

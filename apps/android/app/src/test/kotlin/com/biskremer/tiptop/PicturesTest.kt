@@ -6,9 +6,11 @@ import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.InternalException
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.Lamp
+import com.biskremer.tiptop.ui.LastFew
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Still
 import com.biskremer.tiptop.ui.TurnPlayer
+import com.biskremer.tiptop.ui.ifItFits
 import com.biskremer.tiptop.ui.litOrDark
 import com.biskremer.tiptop.ui.unlessItBreaks
 import java.lang.reflect.Proxy
@@ -145,6 +147,38 @@ class PicturesTest {
         assertNull(litOrDark<String, String>("wallpaper") { throw InternalException("panicked") })
         assertNull(unlessItBreaks<String> { throw InternalException("panicked") })
         assertThrows(CancellationException::class.java) { litOrDark<String, String>("wallpaper") { throw CancellationException("gone") } }
+    }
+
+    @Test fun `without enough memory there is no picture, and the app goes on`() {
+        assertNull(ifItFits<String> { throw OutOfMemoryError() })
+        assertThrows(OutOfMemoryError::class.java) { litOrDark<String, String>("wallpaper") { throw OutOfMemoryError() } }
+    }
+
+    @Test fun `nothing stays that was drawn with a file that is gone`() {
+        val (old, new) = byteArrayOf(1) to byteArrayOf(1)
+        val pictures = LastFew<Lit, String>(3) { it.wallpaper }
+        fun of(file: ByteArray?) = Lit(file, HostSystem.MAC)
+        pictures.keep(listOf(old, new))
+        for (file in listOf(old, new, null)) pictures[of(file)] = "picture"
+        pictures.keep(listOf(new))
+        assertNull("It has the same in it, but it is another file", pictures[of(old)])
+        assertTrue(pictures[of(new)] != null && pictures[of(null)] != null)
+        pictures[of(old)] = "drawn while it went"
+        assertNull(pictures[of(old)])
+    }
+
+    @Test fun `the picture that wasn't used the longest goes first`() {
+        val pictures = LastFew<Int, String>(2) { null }
+        pictures[1] = "one"; pictures[2] = "two"
+        assertEquals("one", pictures[1])
+        pictures[3] = "three"
+        assertEquals(listOf("one", null, "three"), listOf(pictures[1], pictures[2], pictures[3]))
+    }
+
+    @Test fun `a wallpaper that is gone doesn't stay on the screen`() = runBlocking {
+        val picture = Still("old", before) { if (it == after) "dark" else "old" }
+        picture.show(after) { null }
+        assertTrue(picture.now == "dark" && picture.before == null)
     }
 
     @Test fun `another computer with the same look stays as it is`() = runBlocking {

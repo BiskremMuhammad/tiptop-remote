@@ -1,5 +1,6 @@
 package com.biskremer.tiptop.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -81,6 +82,20 @@ internal inline fun <W : Any, P : Any> litOrDark(wallpaper: W?, draw: (W?) -> P)
     return null
 }
 
+/** Null when there isn't enough memory for it. That is no Exception, and would end the app. */
+internal inline fun <T> ifItFits(work: () -> T?): T? = try { work() } catch (_: OutOfMemoryError) { null }
+
+/** The last few pictures. What was drawn with a file that isn't `here` any more goes too, and isn't taken when it only comes later. */
+internal class LastFew<K, V>(private val most: Int, private val file: (K) -> ByteArray?) {
+    private val all = object : LinkedHashMap<K, V>(16, 0.75f, true) { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > most }
+    private var here = emptyList<ByteArray>()
+    @Synchronized operator fun get(key: K): V? = all[key]
+    @Synchronized operator fun set(key: K, value: V) { if (isHere(key)) all[key] = value }
+    @Synchronized fun keep(files: Collection<ByteArray>) { here = files.toList(); all.keys.toList().filterNot(::isHere).forEach { all.remove(it) } }
+    @Synchronized fun clear() = all.clear()
+    private fun isHere(key: K) = file(key).let { mine -> mine == null || here.any { it === mine } }
+}
+
 /**
  * Loads the rendered pictures, which Gradle takes from the Mac app. With nothing `lit` the screens in them are dark.
  * The engine draws what is on the screens, never on the main thread.
@@ -89,16 +104,18 @@ class DeviceArt(context: Context) {
     private data class Key(val look: DeviceLook, val lit: Lit?)
 
     private val assets = context.applicationContext.assets
-    /** The last few. Each has almost six megabytes, and up to five are on the home page at once. */
-    private val stills = LruCache<Key, ImageBitmap>(6)
+    private val isSmall = context.getSystemService(ActivityManager::class.java).run { isLowRamDevice || ActivityManager.MemoryInfo().also(this::getMemoryInfo).totalMem < 3L shl 30 }
+    /** Each has almost six megabytes, and up to five are on the home page at once. */
+    private val stills = LastFew<Key, ImageBitmap>(if (isSmall) 3 else 6) { it.lit?.wallpaper }
     /** Apart, so that choosing a look doesn't push out the big ones. */
-    private val thumbnails = LruCache<Key, ImageBitmap>(48)
+    private val thumbnails = LastFew<Key, ImageBitmap>(if (isSmall) 20 else 48) { it.lit?.wallpaper }
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
-    private val resting = Lamp(2)
-    private val turning = Lamp(2)
+    private val resting = Lamp(if (isSmall) 1 else 2)
+    private val turning = if (isSmall) resting else Lamp(2)
     /** By their file, or by the name of ours. */
-    private val wallpapers = object : LruCache<Any, ScreenPicture>(3) {
-        override fun create(key: Any) = if (key is ByteArray) unlessItBreaks { openScreenPicture(key) } else read(key as String, ::screenPictureOf)
+    private val wallpapers = LastFew<Any, ScreenPicture>(if (isSmall) 1 else 3) { it as? ByteArray }
+    private fun opened(file: ByteArray?) = (file ?: OURS).let { key ->
+        wallpapers[key] ?: (if (file != null) unlessItBreaks { openScreenPicture(file) } else read(OURS, ::screenPictureOf))?.also { wallpapers[key] = it }
     }
     private val bars = object : LruCache<String, BarPicture>(4) { override fun create(key: String) = read(key, ::barPictureOf) }
 
@@ -113,9 +130,12 @@ class DeviceArt(context: Context) {
     private val edges by lazy { readEdges(assets.open("edges.txt").bufferedReader().use { it.readText() }) }
     fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
+    /** Only these files are left. Nothing stays that was drawn with another one. */
+    fun keep(files: Collection<ByteArray>) { stills.keep(files); thumbnails.keep(files); wallpapers.keep(files) }
+
     fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
-    suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) }?.also { stills.put(Key(look, lit), it) }
-    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) }?.also { thumbnails.put(Key(look, lit), it) }
+    suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) { stills[Key(look, lit)] = it } }
+    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
     /** For the moment until the big one is there. */
     fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
@@ -124,13 +144,22 @@ class DeviceArt(context: Context) {
     /** One step of the computer turning to face you. Large, so nobody keeps them all longer than needed. */
     suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = turning.light { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
 
-    /** Straight to the graphics memory, unless there are screens to light first. */
-    private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?): ImageBitmap? {
+    /** Dark when there isn't enough memory for its screens. That one isn't kept, so the next time may do better. */
+    private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?, keep: (ImageBitmap) -> Unit = {}): ImageBitmap? {
+        ifItFits { light(name, look, step, lit) }?.let { keep(it); return it }
+        wallpapers.clear()
+        return ifItFits { asItIs(name) }
+    }
+
+    /** Straight to the graphics memory. */
+    private fun asItIs(name: String) = decode("$name.webp") { inPreferredConfig = Bitmap.Config.HARDWARE }?.asImageBitmap()
+
+    private fun light(name: String, look: DeviceLook, step: Int, lit: Lit?): ImageBitmap? {
         val shape = shapes[look.hint]
         val places = shape?.places?.getOrNull(step).orEmpty()
-        if (shape == null || places.isEmpty()) return decode("$name.webp") { inPreferredConfig = Bitmap.Config.HARDWARE }?.asImageBitmap()
+        if (shape == null || places.isEmpty()) return asItIs(name)
         val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true } ?: return null
-        val wallpaper = lit?.let { wallpapers[it.wallpaper ?: OURS] }
+        val wallpaper = lit?.let { opened(it.wallpaper) }
         val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars["bar-${lit.system.name.lowercase()}-$it.webp"] } }
         val pixels = litOrDark(wallpaper) { lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, it, over) }
         if (pixels != null) picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
@@ -226,18 +255,19 @@ fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring
 fun stillOf(art: DeviceArt, look: DeviceLook, lit: Lit?, id: String = ""): Still<ImageBitmap> {
     // Only at first. Another look for the same computer shows at once.
     val isNew = remember(id) { booleanArrayOf(true) }
-    val still = remember(id, look) { Still(art.ready(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, lit) }.also { isNew[0] = false } }
+    val still = remember(id, look) { Still(art.ready(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, it) }.also { isNew[0] = false } }
     LaunchedEffect(still, lit) { still.show(lit) { art.still(look, lit) } }
     return still
 }
 
 /**
  * Begins with the big picture if it is there already, or else the small one, and keeps that when the big one never comes.
+ * It never stays with a wallpaper that isn't the right one any more.
  * `waits`: the small one has nothing on its screen, so it only comes when the big one takes longer than a moment, which then fades in.
  */
 @Stable
-class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, private val small: () -> T?) {
-    var now by mutableStateOf(ready ?: if (waits) null else small()); private set
+class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, private val small: (Lit?) -> T?) {
+    var now by mutableStateOf(ready ?: if (waits) null else small(lit)); private set
     private var isDark = false
     /** What was there before, while `now` fades in over it. */
     var before by mutableStateOf<T?>(null); private set
@@ -249,7 +279,7 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, p
     suspend fun show(lit: Lit?, big: suspend () -> T?) = coroutineScope {
         val coming = async { big() }
         if (now == null) withTimeoutOrNull(MOMENT) { coming.await() }
-        if (now == null && !coming.isCompleted) { now = small(); isDark = true }
+        if (now == null && !coming.isCompleted) { now = small(lit); isDark = true }
         val next = coming.await()
         if (next != null) {
             if (next !== now) {
@@ -258,7 +288,7 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, p
             }
             isDark = false
             this@Still.lit = lit
-        } else if (now == null) now = small()
+        } else if (now == null || lit != this@Still.lit) { now = small(lit); before = null; isDark = true; this@Still.lit = lit }
         // Also what another change cut off half way.
         if (fade.value < 1f) fade.animateTo(1f, tween(600))
         before = null
@@ -301,6 +331,8 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
         }
     }
     suspend fun finished() { playing?.join() }
+    /** There is no computer any more. */
+    fun forget() { playing?.cancel(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
     fun goBack() {
         playing?.cancel()
         playing = scope.launch {

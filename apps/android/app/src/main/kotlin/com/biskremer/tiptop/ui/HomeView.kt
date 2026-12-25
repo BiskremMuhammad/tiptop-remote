@@ -293,7 +293,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
         val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift) }
         LaunchedEffect(device?.id, device?.look, lit, busy) {
-            val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect
+            val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
             // Not while somebody is swiping.
             delay(1000)
