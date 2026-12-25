@@ -14,13 +14,19 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
     path::PathBuf,
-    sync::{Arc, Mutex, Once},
+    pin::Pin,
+    sync::{
+        Arc, Mutex, Once,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 use tiptop_account::*;
 use tiptop_server::{Config, PushService};
 use tokio::{
-    net::TcpListener,
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::{TcpListener, TcpStream},
     sync::{Notify, mpsc},
     time::{sleep, timeout},
 };
@@ -57,6 +63,39 @@ fn logged() -> String {
 
 // MARK: Our own Apple
 
+/// Counts what comes in.
+struct Counted(TcpStream, Arc<AtomicU64>);
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context,
+        buffer: &mut ReadBuf,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        let polled = Pin::new(&mut self.0).poll_read(context, buffer);
+        let read = buffer.filled().len() - before;
+        self.1.fetch_add(read as u64, Ordering::Relaxed);
+        polled
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(context, bytes)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(context)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(context)
+    }
+}
+
 #[derive(Clone)]
 enum Does {
     Answer(u16, String),
@@ -88,6 +127,10 @@ struct Apple {
     rang: mpsc::UnboundedReceiver<Rang>,
     /// For each address, one after the other. The last one stays. Without any it says yes.
     does: Arc<Mutex<HashMap<String, Vec<Does>>>>,
+    /// How many bytes came in on all connections, encrypted as they are.
+    got: Arc<AtomicU64>,
+    /// As many connections it ends before anything is said.
+    refuses: Arc<AtomicU64>,
 }
 
 fn signing_key() -> (EncodingKey, Vec<u8>) {
@@ -116,11 +159,21 @@ impl Apple {
         let (heard, rang) = mpsc::unbounded_channel();
         let does: Arc<Mutex<HashMap<String, Vec<Does>>>> = Arc::default();
         let script = does.clone();
+        let (got, refuses) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (counter, refused) = (got.clone(), refuses.clone());
         tokio::spawn(async move {
             let mut connection = 0;
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
                 connection += 1;
+                let one_less = |left: u64| left.checked_sub(1);
+                if refused
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, one_less)
+                    .is_ok()
+                {
+                    continue;
+                }
+                let stream = Counted(stream, counter.clone());
                 let (tls, heard, script) = (tls.clone(), heard.clone(), script.clone());
                 tokio::spawn(async move {
                     let Ok(stream) = tls.accept(stream).await else {
@@ -151,6 +204,8 @@ impl Apple {
             signing_key: signing_key().0,
             rang,
             does,
+            got,
+            refuses,
         }
     }
 
@@ -298,6 +353,26 @@ async fn decline(server: &Server, app: &App, join: &str) {
 async fn yes(server: &Server, owner: &mut App, new: &App) {
     let record = new.record.clone();
     owner.change(server, Change::Add { record: &record }).await;
+}
+
+/// With the recovery code. Only this device is on the list afterwards.
+async fn recover(server: &Server, phone: &App, code: &RecoveryCode) {
+    let (_, head) = phone.get(server, "head").await;
+    let entry = write_recover(
+        phone.log.account(),
+        head["sequence"].as_u64().unwrap(),
+        &bytes(&head["previous"]),
+        &phone.record,
+        &RecoveryCode::new(&random()).key().public(),
+        0,
+    );
+    let entry = Entry {
+        signature: code.key().sign(&entry_message(&entry)),
+        signer: code.key().public(),
+        body: entry,
+    };
+    let recovered = phone.post(server, "entries", json!(entry)).await;
+    assert_eq!(recovered, (OK, json!({})));
 }
 
 async fn remove(server: &Server, owner: &mut App, device: Id) {
@@ -611,22 +686,7 @@ async fn a_yes_or_the_recovery_code_ends_the_silence() {
     phone.sign_in(&server, "sam").await;
     ask_again(&server, &mac, &phone).await;
     assert!(apple.is_quiet().await);
-    let (_, head) = phone.get(&server, "head").await;
-    let entry = write_recover(
-        phone.log.account(),
-        head["sequence"].as_u64().unwrap(),
-        &bytes(&head["previous"]),
-        &phone.record,
-        &RecoveryCode::new(&random()).key().public(),
-        0,
-    );
-    let entry = Entry {
-        signature: code.key().sign(&entry_message(&entry)),
-        signer: code.key().public(),
-        body: entry,
-    };
-    let recovered = phone.post(&server, "entries", json!(entry)).await;
-    assert_eq!(recovered, (OK, json!({})));
+    recover(&server, &phone, &code).await;
     rings_at(&server, &phone, &[2; 32]).await;
     asks(&server, &phone, "sam").await;
     assert_eq!(
@@ -652,6 +712,86 @@ async fn a_device_that_stops_asking_by_itself_is_not_a_no() {
     ask_again(&server, &mac, &last.unwrap()).await;
     assert_eq!(apple.all().await.len(), 1);
     assert_eq!(count(&server, "rings WHERE what = 'no'"), 0);
+}
+
+#[tokio::test]
+async fn a_no_counts_only_while_the_new_device_waits() {
+    let mut apple = Apple::start().await;
+    let server = apple.server().await;
+    let noes = || count(&server, "rings WHERE what IN ('no', 'silent')");
+
+    // The Mac says yes, and the phone a moment later no.
+    let mut mac = owner(&server, "sam", &[1; 32]).await;
+    let mut phone = App::new("Phone", Platform::Ios);
+    mac.add(&server, &mut phone, "sam").await;
+    let (new, join) = asks(&server, &mac, "sam").await;
+    yes(&server, &mut mac, &new).await;
+    decline(&server, &phone, &join).await;
+    assert_eq!(noes(), 0);
+
+    // The app takes back its own request after it came in with the recovery code.
+    let mut old = App::new("Mac", Platform::Mac);
+    let code = old.start(&server, "kim").await;
+    let (new, join) = asks(&server, &old, "kim").await;
+    recover(&server, &new, &code).await;
+    decline(&server, &new, &join).await;
+    assert_eq!(noes(), 0);
+
+    // So one real no doesn't make either of them silent.
+    apple.all().await;
+    rings_at(&server, &new, &[2; 32]).await;
+    for app in [&mac, &new] {
+        let person = if app.id() == mac.id() { "sam" } else { "kim" };
+        later(&server, 3 * MINUTE);
+        let (_, join) = asks(&server, app, person).await;
+        decline(&server, app, &join).await;
+        later(&server, 3 * MINUTE);
+        asks(&server, app, person).await;
+        assert_eq!(apple.all().await.len(), 2, "{person}");
+    }
+    assert_eq!(noes(), 2);
+}
+
+#[tokio::test]
+async fn a_yes_to_one_device_does_not_let_a_declined_one_ring() {
+    let mut apple = Apple::start().await;
+    let server = apple.server().await;
+    let mut mac = owner(&server, "sam", &[1; 32]).await;
+    let (declined, join) = asks(&server, &mac, "sam").await;
+    decline(&server, &mac, &join).await;
+    let (new, _) = asks(&server, &mac, "sam").await;
+    yes(&server, &mut mac, &new).await;
+    apple.all().await;
+    later(&server, 11 * MINUTE);
+    ask_again(&server, &mac, &declined).await;
+    assert!(apple.is_quiet().await);
+    later(&server, DAY);
+    ask_again(&server, &mac, &declined).await;
+    assert_eq!(apple.all().await.len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_key_nothing_is_kept_about_answers() {
+    let apple = Apple::start().await;
+    let server = Server::start_with(|config| config.loose_limits = true).await;
+    let mut mac = App::new("Mac", Platform::Mac);
+    mac.start(&server, "sam").await;
+    for _ in 0..2 {
+        let (_, join) = asks(&server, &mac, "sam").await;
+        decline(&server, &mac, &join).await;
+    }
+    let (new, _) = asks(&server, &mac, "sam").await;
+    yes(&server, &mut mac, &new).await;
+    assert_eq!(count(&server, "rings"), 0);
+
+    // With one, a yes adds nothing either. It only settles the no.
+    let server = apple.again(server).await;
+    let (_, join) = asks(&server, &mac, "sam").await;
+    decline(&server, &mac, &join).await;
+    let (new, _) = asks(&server, &mac, "sam").await;
+    yes(&server, &mut mac, &new).await;
+    assert_eq!(count(&server, "rings"), 1);
+    assert_eq!(count(&server, "rings WHERE what = 'settled'"), 1);
 }
 
 // MARK: What Apple says
@@ -722,6 +862,60 @@ async fn a_connection_that_ended_is_made_again_once() {
     }
     // The first two on one, then a new one, which lasts until the next cut.
     assert_eq!(connections, [1, 1, 2, 2, 3]);
+}
+
+#[tokio::test]
+async fn apple_hears_nothing_while_nothing_happens() {
+    let mut apple = Apple::start().await;
+    let server = apple.server().await;
+    let mac = owner(&server, "sam", &[1; 32]).await;
+    let mut connections = vec![];
+    // Minutes between two notifications. The clock jumps, all else is real.
+    for minutes in [0, 4, 4, 6, 59] {
+        sleep(Duration::from_millis(100)).await;
+        let before = apple.got.load(Ordering::Relaxed);
+        tokio::time::pause();
+        for _ in 0..minutes * 6 {
+            tokio::time::advance(Duration::from_secs(10)).await;
+            // For whatever wants to be sent now to get there.
+            for _ in 0..5 {
+                tokio::task::yield_now().await;
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+        tokio::time::resume();
+        let got = apple.got.load(Ordering::Relaxed) - before;
+        assert_eq!(got, 0, "bytes in {minutes} minutes");
+        asks(&server, &mac, "sam").await;
+        connections.push(apple.next().await.connection);
+        later(&server, DAY);
+    }
+    assert_eq!(connections, [1, 1, 1, 2, 3], "a new one after five minutes");
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_come_about_is_tried_twice() {
+    let mut apple = Apple::start().await;
+    let server = apple.server().await;
+    let mac = owner(&server, "sam", &[1; 32]).await;
+    apple.refuses.store(1, Ordering::Relaxed);
+    asks(&server, &mac, "sam").await;
+    assert_eq!(apple.next().await.connection, 2);
+
+    // Not a third time. The next request begins anew.
+    let mac = owner(&server, "kim", &[2; 32]).await;
+    apple.will(&[2; 32], &[Does::Cut]);
+    asks(&server, &mac, "kim").await;
+    apple.all().await;
+    later(&server, 3 * MINUTE);
+    apple.will(&[2; 32], &[Does::Answer(200, String::new())]);
+    apple.refuses.store(2, Ordering::Relaxed);
+    asks(&server, &mac, "kim").await;
+    assert!(apple.is_quiet().await);
+    assert_eq!(apple.refuses.load(Ordering::Relaxed), 0);
+    later(&server, 3 * MINUTE);
+    asks(&server, &mac, "kim").await;
+    assert_eq!(apple.all().await, [hex(&[2; 32])]);
 }
 
 #[tokio::test]

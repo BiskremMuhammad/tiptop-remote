@@ -77,8 +77,9 @@ With a key from Apple, the owner's iPhone and Mac ring when a new device asks to
    ```
 
    The team's id is there only once, also with a second key for the sandbox (`TIPTOP_PUSH_SANDBOX_KEY_ID`, `TIPTOP_PUSH_SANDBOX_KEY`).
-3. "Change a setting" above. `docker logs --since 5m tiptop-server 2>&1 | grep -e notified -e TIPTOP_PUSH` finds nothing. A line there means that the key isn't used. Then delete the file.
+3. "Change a setting" above. `docker logs --since 5m tiptop-server 2>&1 | grep -e notified -e TIPTOP_PUSH` finds nothing. A line there means that the key can't be read. No line only means that it can: a wrong id, a revoked key or a closed port shows at the first notification.
 4. The server calls `api.push.apple.com` on port 443, so the machine must let that out.
+5. Try it. The owner's iPhone has the app and allowed notifications. Let a new device sign in and ask to be added: the iPhone rings, and `docker logs --since 5m tiptop-server 2>&1 | grep notified` shows `notified` with `sent=1` or more, and no `not notified`. Then delete the file from Apple.
 
 **Stolen or seen by somebody:** revoke it at Apple, make a new one, put it in place of the old one and apply. **To turn it off,** take the lines out and apply.
 

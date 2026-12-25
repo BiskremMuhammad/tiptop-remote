@@ -613,7 +613,7 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
     }
     for new in (log.devices().iter()).filter(|device| !before.contains(&device.id)) {
         join_sign_in(db, log.account(), new.id)?;
-        note_yes(db, log.account(), new.id)?;
+        settle_noes(db, log.account())?;
     }
     for gone in before.into_iter().filter(|id| log.device(*id).is_none()) {
         let here = "device = ?1 AND device IN (SELECT id FROM devices WHERE account = ?2)";
@@ -772,7 +772,7 @@ pub fn may_ring(db: &Transaction, account: Id, device: Id, reaches: Reaches) -> 
     let may = db.query_row(
         "SELECT NOT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND (
                 what = 'silent' AND at > ?3
-                OR what = 'no' AND device = ?2 AND at > ?4
+                OR what IN ('no', 'settled') AND device = ?2 AND at > ?4
                 OR what = 'rang' AND device = ?2 AND at > ?5
                 OR what = 'rang' AND at > ?6))
             AND (SELECT count(*) FROM rings WHERE account = ?1 AND what = 'rang' AND at > ?4) < ?7",
@@ -796,8 +796,7 @@ pub fn may_ring(db: &Transaction, account: Id, device: Id, reaches: Reaches) -> 
 /// A device on the list said no. The second one without a yes in between makes the account silent.
 pub fn note_no(db: &Transaction, account: Id, device: Id) -> Result<()> {
     let is_second: bool = db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND what = 'no' AND at > ?2 AND rowid >
-            (SELECT coalesce(max(rowid), 0) FROM rings WHERE account = ?1 AND what = 'yes'))",
+        "SELECT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND what = 'no' AND at > ?2)",
         params![account.0, now() - WEEK],
         |row| row.get(0),
     )?;
@@ -808,12 +807,18 @@ pub fn note_no(db: &Transaction, account: Id, device: Id) -> Result<()> {
     Ok(())
 }
 
-fn note_yes(db: &Transaction, account: Id, device: Id) -> Result<()> {
+/// After a yes or the recovery code the account isn't silent, and the noes before count only for the devices that got them. The yes
+/// itself isn't kept.
+fn settle_noes(db: &Transaction, account: Id) -> Result<()> {
     db.execute(
         "DELETE FROM rings WHERE account = ?1 AND what = 'silent'",
         [account.0],
     )?;
-    note(db, account, device, "yes")
+    db.execute(
+        "UPDATE rings SET what = 'settled' WHERE account = ?1 AND what = 'no'",
+        [account.0],
+    )?;
+    Ok(())
 }
 
 fn note(db: &Transaction, account: Id, device: Id, what: &str) -> Result<()> {

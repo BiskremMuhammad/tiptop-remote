@@ -38,4 +38,6 @@ aws-lc-rs = "1"
 http-body-util = "0.1"
 p256 = { version = "0.14", default-features = false, features = ["std", "ecdsa"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+# With a clock that tests can move.
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.29"

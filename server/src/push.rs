@@ -11,7 +11,7 @@ use axum::{
     http::{HeaderValue, Method, Request, StatusCode, header::AUTHORIZATION},
 };
 use hyper::client::conn::http2::{Builder, SendRequest};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use jsonwebtoken::{Algorithm, Header};
 use serde::Deserialize;
 use serde_json::json;
@@ -24,7 +24,12 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tiptop_account::Id;
-use tokio::{net::TcpStream, sync::mpsc, task::JoinSet, time::timeout};
+use tokio::{
+    net::TcpStream,
+    sync::mpsc,
+    task::JoinSet,
+    time::{Instant, timeout},
+};
 use tokio_rustls::{
     TlsConnector,
     rustls::{
@@ -43,6 +48,9 @@ const ONE_AT_A_TIME: &str = "request";
 const QUEUE: usize = 64;
 /// For connecting, and then for each answer.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// A connection that rested longer may be dead without anybody noticing. Apple doesn't want to be asked before an hour, so the next
+/// one is new.
+const REST: Duration = Duration::from_secs(5 * 60);
 const LARGEST_ANSWER: usize = 4 * 1024;
 /// Apple refuses a signature older than an hour, and a new one more often than every 20 minutes.
 const SIGNATURE_LIFETIME: Duration = Duration::from_secs(40 * 60);
@@ -134,7 +142,8 @@ struct Apple {
     service: PushService,
     tls: TlsConnector,
     signature: Option<(SystemTime, HeaderValue)>,
-    connection: Option<SendRequest<Body>>,
+    /// And when it was last used.
+    connection: Option<(Instant, SendRequest<Body>)>,
 }
 
 /// What became of one notification.
@@ -185,11 +194,12 @@ impl Apple {
             return vec![];
         };
         let (mut sent, mut problems, mut gone) = (0, BTreeMap::new(), vec![]);
-        // A connection may have ended since the last time, so once more on a new one. Nothing else is tried again: Apple wants
-        // 15 minutes before that, and a request lives 10.
+        // A connection may have ended since the last time, or not come about, so once more on a new one. Nothing that was refused or
+        // had no answer is tried again: Apple wants 15 minutes before that, and a request lives 10.
         for last in [false, true] {
             let connection = match self.connection().await {
                 Ok(connection) => connection,
+                Err(_) if !last => continue,
                 Err(problem) => {
                     *problems.entry(problem.to_owned()).or_insert(0) += left.len();
                     break;
@@ -261,13 +271,18 @@ impl Apple {
     }
 
     async fn connection(&mut self) -> Result<SendRequest<Body>, &'static str> {
-        if let Some(connection) = self.connection.as_ref().filter(|open| !open.is_closed()) {
+        if let Some((used, connection)) = &mut self.connection
+            && !connection.is_closed()
+            && used.elapsed() < REST
+        {
+            *used = Instant::now();
             return Ok(connection.clone());
         }
+        self.connection = None;
         let connection = timeout(PATIENCE, self.connect())
             .await
             .unwrap_or(Err("can't connect in time"))?;
-        self.connection = Some(connection.clone());
+        self.connection = Some((Instant::now(), connection.clone()));
         Ok(connection)
     }
 
@@ -283,12 +298,7 @@ impl Apple {
         if stream.get_ref().1.alpn_protocol() != Some(b"h2") {
             return Err("no HTTP/2");
         }
-        // It stays open for days. Without asking now and then, nobody would notice that it is dead until something is lost on it.
         let (connection, driver) = Builder::new(TokioExecutor::new())
-            .timer(TokioTimer::new())
-            .keep_alive_interval(Duration::from_secs(60))
-            .keep_alive_timeout(PATIENCE)
-            .keep_alive_while_idle(true)
             .handshake(TokioIo::new(stream))
             .await
             .map_err(|_| "no HTTP/2")?;
