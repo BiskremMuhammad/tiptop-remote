@@ -113,7 +113,7 @@ jobs:
           docker logs tiptop-server 2>&1 | grep 'no new accounts' # From server.env, through the environment.
           database=$(docker volume inspect -f '{{.Mountpoint}}' tiptop_data)/tiptop.db
           # With an entry, because an account without any is cleaned away.
-          sudo sqlite3 "$database" "INSERT INTO accounts VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x'')"
+          sudo sqlite3 "$database" "INSERT INTO accounts (id, provider, subject) VALUES (x'01', 'test', 'first'); INSERT INTO entries VALUES (x'01', 0, x'', x'', x'')"
 
           sudo ./tiptop-backup && sudo ./tiptop-backup
           [ "$(accounts "backups/tiptop-$(date +%F).db")" = first ]
