@@ -204,10 +204,11 @@ struct HomeListView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .task(id: height) {
                     guard keyboard > 0, let name = renaming else { return }
-                    bring(name, reader)
-                    // An iPad's list can't scroll that far yet when the keyboard comes. If the row is there already, nothing moves.
-                    guard (try? await Task.sleep(for: .milliseconds(500))) != nil, renaming == name else { return }
-                    bring(name, reader)
+                    // Lower already, the list may still not scroll that far for a moment, longer on a busy device. So this asks until the row is there.
+                    for _ in 0..<10 {
+                        bring(name, reader)
+                        guard (try? await Task.sleep(for: .milliseconds(300))) != nil, renaming == name else { return }
+                    }
                 }
                 .background { keys }
         }
