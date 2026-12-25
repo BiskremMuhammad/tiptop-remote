@@ -6,7 +6,8 @@ import Testing
 /// Needs `cargo build -p tiptop-server --example apple`.
 private let program = RustPeer.example("apple")
 
-@MainActor @Suite(.enabled(if: program != nil), .timeLimit(.minutes(2)))
+/// One after the other, because each one starts a server, and that makes an RSA key first.
+@MainActor @Suite(.serialized, .enabled(if: program != nil), .timeLimit(.minutes(2)))
 struct AppleSignInTests {
     /// Our server together with "Apple's page". Both end with the test.
     @MainActor final class Apple {
@@ -21,8 +22,7 @@ struct AppleSignInTests {
             process.standardInput = input
             process.standardOutput = output
             try process.run()
-            // On a thread of its own. All these tests start a server at the same moment, and each one makes a key first: waiting for them here, one after the
-            // other, held up every test that needs the main thread.
+            // On a thread of its own. The server makes a key first, and waiting for that here held up every test that needs the main thread.
             let file = output.fileHandleForReading
             let said = await withCheckedContinuation { said in
                 Thread.detachNewThread {
