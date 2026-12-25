@@ -36,7 +36,7 @@ final class LockKeeper {
             // Not yet. Until then nothing of the app is there.
             Task { [weak app] in
                 try? await Task.sleep(for: .milliseconds(20))
-                if let app, window == nil { start(over: app) }
+                if let app, self.window == nil { start(over: app) }
             }
             return
         }
