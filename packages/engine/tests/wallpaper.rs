@@ -1087,7 +1087,7 @@ impl WallpaperWays for Ways {
     fn reachable(&self) -> Vec<String> {
         self.reachable.lock().unwrap().clone()
     }
-    async fn reach(&self, _: &str) -> Result<Box<dyn Stream>, Error> {
+    async fn reach(&self, _: &Peer) -> Result<Met, Error> {
         self.reached.fetch_add(1, SEQ);
         let (near, far) = duplex(1 << 20);
         let host = self.studio.host();
@@ -1113,7 +1113,7 @@ impl WallpaperWays for Ways {
             }
         });
         self.hosts.lock().unwrap().push(task);
-        Ok(Box::new(near))
+        Met::over(near).await
     }
     fn changed(&self) {
         self.changes.fetch_add(1, SEQ);
@@ -1225,8 +1225,9 @@ async fn after_a_session_it_asks_again() {
         hosts: phone.hosts.clone(),
         ..visitor(&studio.phone, &studio.phone_device)
     };
-    let stream = phone.ways.reach(&phone.id).await.unwrap();
-    let news = own.visit(stream, &studio.key.public(), None).await;
+    let peer = phone.hosts.peer(&studio.key.public()).unwrap();
+    let met = phone.ways.reach(&peer).await.unwrap();
+    let news = own.ask(met, &peer.key, None).await;
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
     assert!(store.take(news.unwrap(), &phone.id, now));
     phone.rounds.set_in_use(true);
