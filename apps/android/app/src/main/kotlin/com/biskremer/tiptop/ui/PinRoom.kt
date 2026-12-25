@@ -21,7 +21,8 @@ internal class PinWords(val titleSize: TextUnit, val title: Float, val message: 
  */
 internal class PinRoom(title: Float, val message: Float, buttons: Float, free: Float, computer: Float) {
     private val full = title + 2 * NEXT + message + 20 + 20 + 4 * 54 + 3 * 8 + 4 + buttons
-    val keepsComputer = full - MOST <= free - computer
+    /** Beside the words it takes nothing from them. */
+    val keepsComputer = computer == 0f || full - MOST <= free - computer
     private val less = ((full - (if (keepsComputer) free - computer else free)) / MOST).coerceIn(0f, 1f)
     val all = full - MOST * less
     /** From the dots to the keys, between two keys, one key, and from there to the buttons. */

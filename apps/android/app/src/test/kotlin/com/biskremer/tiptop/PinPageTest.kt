@@ -9,6 +9,7 @@ import com.biskremer.tiptop.ui.LEAST
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.PinRoom
 import com.biskremer.tiptop.ui.Plan
+import com.biskremer.tiptop.ui.SIDE_PIN
 import com.biskremer.tiptop.ui.pinTitle
 import com.biskremer.tiptop.ui.titleSize
 import com.biskremer.tiptop.ui.wrong
@@ -50,6 +51,17 @@ class PinPageTest {
         assertTrue(!half.keepsComputer)
         assertTrue(half.all <= 440.1f)
         assertTrue("Beside the computer", room(1f, titles = 1, free = 312f, computer = 0f).all <= 312.1f)
+    }
+
+    @Test fun `on a small phone that lies on its side all keys fit beside the computer, and it stays`() {
+        for (bar in listOf(0f, 48f)) {
+            val plan = Plan(DpSize(640.dp, 360.dp), 24f, 48 - bar, 0f, bar, 420f, 1f, 360f, isPin = true, keys = 1f)
+            assertTrue("$bar: ${plan.panel.width}", plan.panel.width >= SIDE_PIN - 0.1f)
+            assertTrue("$bar: ${plan.panel.left}", plan.panel.left >= 240)
+            val room = room(1f, titles = 1, free = 360 - 24 - (48 - bar), computer = 0f)
+            assertTrue("$bar: ${room.all}", room.all <= 360 - 24 - (48 - bar) + 0.1f)
+        }
+        assertTrue(room(2f, titles = 2, free = 288f, computer = 0f).keepsComputer)
     }
 
     /** From the top of the screen to 10 above the title. */
