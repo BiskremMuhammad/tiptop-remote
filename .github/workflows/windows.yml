@@ -51,7 +51,8 @@ jobs:
           "MEDIA=$($install.Id)" >> $env:GITHUB_ENV
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.0.x
+          # Exactly this one: it decides which .NET goes into the app, and the page of licences names that.
+          global-json-file: global.json
       - name: Signing in with a pretend Google and a pretend browser
         run: dotnet run --project apps\windows\tests
       - name: The app with pretend computers

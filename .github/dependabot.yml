@@ -9,6 +9,12 @@ updates:
   - package-ecosystem: rust-toolchain
     directory: /
     schedule: { interval: weekly }
+  # .NET for the Windows app, from global.json, with its security fixes. The Windows run then has the new page of licences: see VERSIONING.md.
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule: { interval: weekly }
+    # The next big one also needs a change in the project.
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
