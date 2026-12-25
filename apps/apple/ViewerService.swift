@@ -96,6 +96,7 @@ final class ViewerService {
 
     #if DEBUG
     struct Nearby { let id: String, name: String, look: String; let endpoint: () -> NWEndpoint? }
+    func pretendGone(_ id: String) { nearby[id] = nil; refresh() }
     func pretend(_ found: [Nearby]) {
         for item in found { if let endpoint = item.endpoint() { nearby[item.id] = (item.name, endpoint, item.look) } }
         refresh()

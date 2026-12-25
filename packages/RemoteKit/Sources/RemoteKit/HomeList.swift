@@ -21,17 +21,19 @@ public struct HomeList: Equatable, Sendable {
     public let fade: CGFloat
     /// Where the first row is before anybody scrolls, and what stays free below the last one. Scrolled to the end, that one stands clear of the fade.
     public let first: CGFloat, below: CGFloat
+    /// What always stays free at the bottom of the screen.
+    public let least: CGFloat
     public let scrolls: Bool
     public let count: Int
 
     /// `top`: where the first row may begin. `safe`: what the system keeps for itself at the bottom.
     /// `extra`: how much higher the rows are together because of a long message in one of them.
     public init(_ kind: Kind, in size: CGSize, top: CGFloat, safe: CGFloat, count: Int, extra: CGFloat = 0) {
-        let isMac = kind == .mac, smallest: CGFloat = isMac ? 84 : 96, largest: CGFloat = isMac ? 104 : 116
-        let least = max(16, safe), room = max(0, size.height - least - top)
+        let isMac = kind == .mac, least = max(16, safe), smallest: CGFloat = isMac ? 84 : 96, largest: CGFloat = isMac ? 104 : 116
+        let room = max(0, size.height - least - top)
         let q = min(1, max(0, (room / CGFloat(max(1, count)) - smallest) / (largest - smallest)))
         func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * q }
-        self.q = q; self.count = count
+        self.q = q; self.count = count; self.least = least
         row = between(smallest, largest)
         slot = isMac ? between(104, 128) : between(104, 124)
         device = isMac ? CGSize(width: between(88, 112), height: between(60, 76)) : CGSize(width: between(92, 112), height: between(66, 82))

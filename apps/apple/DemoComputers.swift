@@ -53,6 +53,15 @@ enum DemoComputers {
         }
     }
 
+    /// TIPTOP_DEMO=leaves: as with =forgotten, and the computer that couldn't be opened is then gone from the network too.
+    static func leave(_ viewer: ViewerService) async {
+        while viewer.opening == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        let id = viewer.opening
+        while viewer.opening != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .seconds(1))
+        if let id { viewer.pretendGone(id) }
+    }
+
     /// Stripes from top to bottom, so that it is easy to see whether they stay straight on a screen that turns.
     private static func wallpaper(_ system: HostSystem) -> WallpaperFile? {
         // A real picture instead of the stripes.

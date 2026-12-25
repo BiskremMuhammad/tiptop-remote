@@ -301,6 +301,25 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 5) || app.buttons["Open"].exists)
     }
 
+    /// The computer goes from the list right after it couldn't be opened. What happened is still said, and every row can be reached.
+    func testListMessageOfOneThatIsGone() {
+        start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        let air = app.buttons["MacBook Air"], message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Pair again'")).firstMatch
+        XCTAssert(air.waitForExistence(timeout: 30))
+        sleep(2)
+        air.tap()
+        XCTAssert(air.waitForNonExistence(timeout: 20), "It goes from the list")
+        XCTAssert(message.waitForExistence(timeout: 5), "What happened is still said")
+        sleep(1)
+        picture("list-message-gone")
+        XCTAssert(app.frame.contains(message.frame), "\(message.frame)")
+        for _ in 0..<3 { app.swipeUp() }
+        sleep(1)
+        let last = app.buttons.allElementsBoundByIndex.filter { $0.frame.height > 80 }.map(\.frame.maxY).max() ?? 0
+        picture("list-message-gone-end")
+        XCTAssertLessThan(last, message.frame.minY, "The last row stands clear of it")
+    }
+
     private func place(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
     /// Above the name of the computer in front, in widths of the screen: the computer stands there at the same place on every phone.
     private func above(_ name: String, _ x: Double, _ up: Double) -> XCUICoordinate {

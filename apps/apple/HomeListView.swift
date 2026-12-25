@@ -189,6 +189,8 @@ struct HomeListView: View {
     /// Chosen with the arrow keys. Before that, Return opens nothing.
     @State private var marked: String?
     @AccessibilityFocusState private var heard: String?
+    /// How much room the message of a computer that isn't in the list any more takes at the bottom.
+    @State private var lostHeight: CGFloat = 0
 
     /// The list begins a little above its first row, and what scrolls up there fades away over this height.
     #if os(macOS)
@@ -239,7 +241,7 @@ struct HomeListView: View {
             .onGeometryChange(for: CGFloat.self) { [start] in $0.frame(in: .named("list")).minY - start } action: { scroll.y = $0 }
         }
         // As margins and not as padding: a row that is brought into view then stands clear of the fades.
-        .contentMargins(.top, start, for: .scrollContent).contentMargins(.bottom, plan.below, for: .scrollContent)
+        .contentMargins(.top, start, for: .scrollContent).contentMargins(.bottom, plan.below + lostHeight, for: .scrollContent)
         .coordinateSpace(.named("list"))
         // Not only hidden: with a mouse a Mac would show the bar all the same, and it would push the rows aside.
         .scrollBounceBehavior(.basedOnSize).scrollIndicators(.never)
@@ -253,6 +255,18 @@ struct HomeListView: View {
             if plan.scrolls {
                 LinearGradient(colors: [Theme.base.opacity(0), Theme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: plan.fade).allowsHitTesting(false)
             }
+        }
+        .overlay(alignment: .bottom) { lost }
+    }
+
+    /// A message stands in the row of its computer. When that one is gone from the list, it stands at the bottom, and every row can still be scrolled clear of it.
+    @ViewBuilder private var lost: some View {
+        if let problem = viewer.problem, !viewer.devices.contains(where: { $0.id == asked }) {
+            Text(problem).font(.system(size: plan.state)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: 20)).shadow(color: Theme.shadow, radius: 18, y: 8)
+                .frame(maxWidth: 420).padding(.horizontal, 16).padding(.bottom, plan.least)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lostHeight = $0 }
+                .onDisappear { lostHeight = 0 }
         }
     }
 

@@ -6,7 +6,7 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 fills the app with pretend computers, so every screen can be seen in the simulator, which has no Face ID for keys.
 /// TIPTOP_DEMO=pin acts as if the Face ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this device any more,
-/// and with =gone the only one can't be found. TIPTOP_ACCOUNT shows an account screen.
+/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. TIPTOP_ACCOUNT shows an account screen.
 /// TIPTOP_LIST=0 begins in the carousel and =1 in the list. Without it the choice from before stays.
 /// TIPTOP_ASKS=1 asks for Face ID with the system's own question before a computer opens.
 /// TIPTOP_HOST=<port> shows only a computer that listens on this Mac, to try a real connection from the simulator.
@@ -28,7 +28,7 @@ struct Demo {
         try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
-        if mode != "forgotten" { _ = try trusted.trust(key: me.publicKey, name: "iPhone", deviceKey: mine.publicKey) }
+        if mode != "forgotten", mode != "leaves" { _ = try trusted.trust(key: me.publicKey, name: "iPhone", deviceKey: mine.publicKey) }
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: ThisDevice.name, platform: .ios) }
 
         let found: [ViewerService.Nearby]
@@ -38,7 +38,7 @@ struct Demo {
         viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
         viewer.account = account
         let viewer = viewer
-        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found) }
+        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); if mode == "leaves" { await DemoComputers.leave(viewer) } }
     }
 }
 
