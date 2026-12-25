@@ -278,8 +278,8 @@ sealed partial class Home : Grid
         if (Viewer.Session != null) return new Grid();
         if (Viewer.Stage == Viewer.Step.Pin)
         {
-            var title = Viewer.Question is PinQuestion.Wrong wrong ? wrong.Left == 1 ? "Wrong PIN. 1 try left." : $"Wrong PIN. {wrong.Left} tries left." : "Enter your PIN";
-            return Ui.Column(6, Ui.Text(title, 15, null, FontWeights.SemiBold), new PinField("Your PIN", pin => Viewer.AnswerPin(new PinAnswer.Pin(pin))).With(new Thickness(0, 6, 0, 6)),
+            var wrong = Viewer.Question is PinQuestion.Wrong { Left: var left } ? Ui.Text(left == 1 ? "Wrong PIN. 1 try left." : $"Wrong PIN. {left} tries left.", 13, Theme.Accent) : null;
+            return Ui.Column(6, Ui.Text($"PIN to open {name}", 15, null, FontWeights.SemiBold), wrong, new PinField($"PIN to open {name}", pin => Viewer.AnswerPin(new PinAnswer.Pin(pin))).With(new Thickness(0, 6, 0, 6)),
                 Ui.Across(0, Ui.Link("Use Windows Hello", () => Viewer.AnswerPin(new PinAnswer.Biometric())), cancel).With(across: HorizontalAlignment.Center));
         }
         if (Viewer.Stage == Viewer.Step.Hello && Viewer.CodeCheck == null)

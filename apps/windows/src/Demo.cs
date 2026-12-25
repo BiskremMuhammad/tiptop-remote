@@ -243,6 +243,9 @@ static partial class Demo
         {
             await Until(() => viewer.Question != null && Find<PinField>(window).Any(), "No question");
             Must(viewer.Opening == device.Id && home.Device?.Id == device.Id && viewer.Session == null, what);
+            // The page follows a moment after the list.
+            await Until(() => Find<TextBlock>(window).Any(text => text.Text == $"PIN to open {home.Device!.Name}"), "The question names another computer");
+            Log("ok: and the question names it");
         }
         async Task Type() { foreach (var digit in "246810") { Find<PinField>(window).Single().Press(digit); await Task.Delay(40); } }
 
