@@ -127,7 +127,8 @@ struct RustInteropTests {
 
     /// The Rust host session: pictures come in order, input gets through, and a ping is answered.
     @Test func swiftWatchesRustsScreen() async throws {
-        let rust = try RustPeer(scenario(knowsMe: true, pictures: 40))
+        // Only the newest picture is ever sent. Beside other tests a few would all be over before ten of them could arrive.
+        let rust = try RustPeer(scenario(knowsMe: true, pictures: 2000))
         let (channel, _) = try await open(rust, hosts: knowingRust())
         try channel.send(.ping, Data("stamp".utf8))
         try channel.send(.pointer, json: Pointer(x: 0.5, y: 1))
