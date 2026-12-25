@@ -9,6 +9,7 @@ import com.biskremer.tiptop.ui.LEAST
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.PinRoom
 import com.biskremer.tiptop.ui.Plan
+import com.biskremer.tiptop.ui.SIDE_PIN
 import com.biskremer.tiptop.ui.pinTitle
 import com.biskremer.tiptop.ui.titleSize
 import com.biskremer.tiptop.ui.wrong
@@ -52,6 +53,31 @@ class PinPageTest {
         assertTrue("Beside the computer", room(1f, titles = 1, free = 312f, computer = 0f).all <= 312.1f)
     }
 
+    @Test fun `on a small phone that lies on its side all keys fit beside the computer, and it stays`() {
+        for (bar in listOf(0f, 48f)) {
+            val plan = Plan(DpSize(640.dp, 360.dp), 24f, 48 - bar, 0f, bar, 420f, 1f, 360f, isPin = true, keys = 1f)
+            assertTrue("$bar: ${plan.panel.width}", plan.panel.width >= SIDE_PIN - 0.1f)
+            assertTrue("$bar: ${plan.panel.left}", plan.panel.left >= 240)
+            val room = room(1f, titles = 1, free = 360 - 24 - (48 - bar), computer = 0f)
+            assertTrue("$bar: ${room.all}", room.all <= 360 - 24 - (48 - bar) + 0.1f)
+        }
+        assertTrue(room(2f, titles = 2, free = 288f, computer = 0f).keepsComputer)
+    }
+
+    @Test fun `on its side with letters at 200 % the title and all keys fit once the title is smaller`() {
+        val (message, buttons, free) = Triple(37f, 96f, 288f)
+        fun toTheKeys(title: Float) = PinRoom(title, message, buttons, free, 0f).also { assertTrue(!it.fits) }.all - buttons
+        assertTrue("Two large lines", toTheKeys(2 * 37f) > free)
+        assertTrue("Two normal lines", toTheKeys(2 * 21.12f) < free - 8)
+        assertTrue("Normal letters", room(1f, titles = 1, free = free, computer = 0f).fits)
+    }
+
+    @Test fun `in half a phone the page has the top row too`() {
+        fun high(isPin: Boolean) = Plan(DpSize(360.dp, 440.dp), 24f, 48f, 0f, 0f, 360f, 2f, 440f, isPin = isPin).panel.height
+        assertEquals(440f - 24 - 48, high(true), 0.1f)
+        assertTrue(high(false) < high(true))
+    }
+
     /** From the top of the screen to 10 above the title. */
     @Test fun `the computer stands above it, however much it needs`() {
         for (line in File("src/main/assets/edges.txt").readText().let(DeviceArt::readEdges)) for (below in listOf(PIN, 397f, 450f, 522f)) {
@@ -65,7 +91,8 @@ class PinPageTest {
 
     @Test fun `a title gets smaller for two lines, but not smaller than it is normally`() {
         val large = Density(3f, 2f)
-        assertEquals(32f, with(large) { titleSize { true }.toDp().value }, 0.01f)
+        // Android enlarges big letters less than small ones: at 200 % it makes 28 of 16, not 32.
+        assertEquals(28f, with(large) { titleSize { true }.toDp().value }, 0.01f)
         assertEquals(25f, with(large) { titleSize { it.toDp().value <= 25.5f }.toDp().value }, 0.01f)
         assertEquals(16f, with(large) { titleSize { false }.toDp().value }, 0.01f)
         assertEquals(16f, with(Density(3f, 1f)) { titleSize { false }.toDp().value }, 0.01f)

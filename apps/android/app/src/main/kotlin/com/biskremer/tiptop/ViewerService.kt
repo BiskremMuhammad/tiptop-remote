@@ -20,16 +20,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A name in a sentence: in Arabic or Hebrew it doesn't turn the rest around. */
 fun isolated(name: String) = "\u2068$name\u2069"
 
 private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paired. Pair it again."
 
+/** The same words as on the account. */
+const val NO_SERVER = "Can’t reach the Tiptop server. Check your internet connection."
+
 /** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
-class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope) {
+class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000) {
     data class Device(
         val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
         /** Not on this network, but connected to the account server. */
@@ -157,12 +162,34 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     /** It was removed since it was pressed, or since the person went to pick files. */
     private fun removed(name: String) { problem = noLongerPaired(name); refresh() }
 
-    /** Without a `host` it pairs, and then no files go along. */
+    /**
+     * While the person picks files the app is away from the network and from the account. Coming back takes a moment, and until then nobody seems to be there.
+     * Returns where the computer is on this network, null over the internet. It is found by its key, and only for a while.
+     */
+    private suspend fun comesBack(host: Opener.Host): Nearby? {
+        var found: Device? = null
+        withTimeoutOrNull(patience) {
+            while (found == null) {
+                if (opener.hosts.none { it.key.contentEquals(host.key) }) throw IllegalStateException(noLongerPaired(host.name))
+                found = devices.find { it.id == host.id && it.isReachable }
+                if (found == null) delay(100)
+            }
+        }
+        val there = found ?: throw when {
+            !host.isFromAccount -> EngineException.Unreachable("it is not on this network")
+            account?.isConnected == false -> IllegalStateException(NO_SERVER)
+            else -> EngineException.Away()
+        }
+        return there.nearby
+    }
+
+    /** Without a `host` it pairs, and then no files go along. With files it waits for a computer that isn't there yet. */
     private fun start(device: Device, host: Opener.Host?, files: List<Picked> = emptyList()) {
         val near = device.nearby
-        // What was pressed decides, never whether something was found for it.
-        val isThere = if (device.isPaired) host != null && (near != null || device.isRemote) else near != null
-        if (!isThere) return
+        val isThere = near != null || (device.isPaired && device.isRemote)
+        // What was pressed decides, never whether something was found for it. Only files wait, and they only go to a paired one.
+        val waits = device.isPaired && files.isNotEmpty()
+        if ((device.isPaired && host == null) || (!isThere && !waits)) return
         opening = device
         last = device
         held = if (devices.any { it.id == device.id }) devices.map { if (it.id == device.id) device else it } else devices + device
@@ -173,10 +200,13 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
-                session.start(if (device.isPaired) opener.open(host!!, near, prompts, session) else opener.pair(near!!, prompts, session))
+                session.start(
+                    if (device.isPaired) opener.open(host!!, if (isThere) near else comesBack(host), prompts, session)
+                    else opener.pair(near!!, prompts, session),
+                )
                 if (session.isOver) problem = session.reason else {
                     this@ViewerService.session = session
-                    if (host != null && files.isNotEmpty()) session.files.send(files)
+                    if (device.isPaired && files.isNotEmpty()) session.files.send(files)
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.

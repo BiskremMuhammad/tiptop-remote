@@ -52,7 +52,8 @@ class PressTest {
     }
 
     private fun key(action: Int, code: Int) {
-        test.runOnMainSync { view.dispatchKeyEvent(KeyEvent(action, code)) }
+        // Through the window, as from a keyboard: only that way Tab finds the first button.
+        test.sendKeySync(KeyEvent(action, code))
         settle()
     }
 

@@ -100,8 +100,8 @@ import kotlinx.coroutines.launch
 /** Where a picture stands. The computer itself ends at `floor`. */
 internal class Spot(val box: Size, val center: Offset, val floor: Float)
 
-/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. `isPin`: while the PIN is asked for. */
-internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false, isPin: Boolean = false) {
+/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. `isPin`: while the PIN is asked for. `keys`: from 0 to 1, how far the words beside the computer have made room for the keys. */
+internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false, isPin: Boolean = false, keys: Float = 0f) {
     private val width = size.width.value
     private val height = size.height.value
     private val onSide = isOnSide(width, height, height - top - bottom - 48, isLook)
@@ -139,7 +139,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) max(0f, width - right - 12 - SIDE_LOOKS) else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        // Nothing stands in the top row while the PIN is asked for, and with very large letters in half a phone the page needs it.
+        panel = if (isPhone) Rect(0f, if (isPin) top else above, width, height - bottom) else if (onSide) Rect(if (isLook) min(width * 0.54f, max(0f, width - right - 12 - SIDE_LOOKS)) else lerp(width * 0.54f, besideForPin(width, right), keys), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f
@@ -207,6 +208,10 @@ internal const val LEAST = 70f
 internal const val TOP_ROOM = 40f
 /** How wide the looks are at least, beside a computer: all five colours. */
 internal const val SIDE_LOOKS = 300f
+/** The same for the PIN: three keys, and 24 on either side. */
+internal const val SIDE_PIN = 3 * 88f + 2 * 8 + 2 * 24
+/** Where the words begin beside the computer while the PIN is asked for. On a small phone the keys need more than the usual share. */
+internal fun besideForPin(width: Float, right: Float) = min(width * 0.54f, max(0f, width - right - 12 - SIDE_PIN))
 
 /**
  * Whether the words stand beside the computer. In half a phone, which may be wider than high, the looks need the whole width.
@@ -287,16 +292,21 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val height = (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value
         val onSide = !isPhone && isOnSide(maxWidth.value, maxHeight.value, height - 48, isLook)
         val name = viewer.last?.name.orEmpty()
-        val pinWidth = if (onSide) maxWidth.value * 0.46f - insets.calculateEndPadding(direction).value - 12 else maxWidth.value
-        val pinWords = pinWords(pinTitle(name), min(pinWidth - 48, 420f))
-        val pinRoom = PinRoom(pinWords.title, pinWords.message, pinWords.buttons, height, if (onSide) 0f else if (isPhone) LEAST else LEAST + PIN_AIR)
+        val end = insets.calculateEndPadding(direction).value
+        val pinWidth = if (onSide) maxWidth.value - end - 12 - besideForPin(maxWidth.value, end) else maxWidth.value
+        fun roomFor(words: PinWords) = PinRoom(words.title, words.message, words.buttons, height, if (onSide) 0f else if (isPhone) LEAST else LEAST + PIN_AIR)
+        val usual = pinWords(pinTitle(name), min(pinWidth - 48, 420f))
+        // A phone on its side is low: with large letters the title gives way first, so that it and all keys are there without scrolling.
+        val pinWords = if (onSide && !roomFor(usual).fits) pinWords(pinTitle(name), min(pinWidth - 48, 420f), lines = 1) else usual
+        val pinRoom = roomFor(pinWords)
         val below by animateFloatAsState(if (asksPin) pinRoom.all + (if (isPhone) 0f else PIN_AIR) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
+        val keys by animateFloatAsState(if (asksPin) 1f else 0f, Theme.settle(), label = "keys")
         /** Also while it goes away again. */
         val isPin = remember { booleanArrayOf(false) }
         if (asksPin) isPin[0] = true else if (page == Page.Look) isPin[0] = false
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
-            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook, isPin[0],
+            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook, isPin[0], keys,
         )
 
         // MARK: Computers on stage
@@ -331,7 +341,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
         var ring by remember { mutableStateOf<Ring?>(null) }
-        val taps = Modifier.pointerInput(device?.id) {
+        // As with the buttons: another computer, or another meaning for the same one, ends the press.
+        val taps = Modifier.pointerInput(device?.id, main?.name) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val at = down.position / size.width.toFloat()
