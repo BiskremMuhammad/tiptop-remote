@@ -14,6 +14,7 @@ use crate::{
         WallpaperRequest,
     },
     peers::PeerStore,
+    viewer::soon,
 };
 
 /// How a visit ended.
@@ -105,8 +106,12 @@ impl WallpaperVisitor {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let mut channel = Channel::connect(stream).await?;
-        let (kind, payload) = channel.receiver.receive().await?;
+        let (mut channel, (kind, payload)) = soon(async {
+            let mut channel = Channel::connect(stream).await?;
+            let hello = channel.receiver.receive().await?;
+            Ok((channel, hello))
+        })
+        .await?;
         if kind != MessageType::HostAuth {
             return Err(Error::unexpected(kind));
         }
@@ -133,7 +138,8 @@ impl WallpaperVisitor {
         channel
             .sender
             .send_json(MessageType::WallpaperRequest, &request)?;
-        let (kind, payload) = channel.receiver.receive().await?;
+        // Longer than the computer waits for a picture that isn't ready yet.
+        let (kind, payload) = soon(channel.receiver.receive()).await?;
         let answer: WallpaperAnswer = match kind {
             MessageType::Wallpaper => decode(&payload)?,
             MessageType::Denied => {
@@ -167,7 +173,7 @@ impl WallpaperVisitor {
         let count = pieces(size);
         let mut bytes = Vec::with_capacity(count * PIECE);
         for piece in 1..=count {
-            let (kind, payload) = channel.receiver.receive().await?;
+            let (kind, payload) = soon(channel.receiver.receive()).await?;
             if kind != MessageType::WallpaperData {
                 return Err(Error::unexpected(kind));
             }

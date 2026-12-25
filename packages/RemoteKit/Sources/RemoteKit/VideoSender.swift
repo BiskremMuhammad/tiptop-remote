@@ -16,9 +16,19 @@ public final class VideoSender: @unchecked Sendable {
     private var latest: CVPixelBuffer?
     private var latestIsSent = true
     private var needsKeyframe = true
+    /// How often the last picture was sent again because the encoder dropped it.
+    private var tries = 0
+    static let mostTries = 20
+    private let pause: DispatchTimeInterval
+    /// For all of them together, because a broken encoder may take a second to fail.
+    private let trying: Duration
+    private var droppedSince: ContinuousClock.Instant?
 
-    public init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
-        self.encoder = encoder; self.channel = channel; self.window = window
+    public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
+        self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
+    }
+    init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, trying: Duration = .seconds(5)) {
+        self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.trying = trying
     }
 
     public func submit(_ image: CVPixelBuffer) {
@@ -26,6 +36,7 @@ public final class VideoSender: @unchecked Sendable {
         queue.async { [self] in
             latest = image
             latestIsSent = false
+            (tries, droppedSince) = (0, nil)
             pump()
         }
     }
@@ -42,6 +53,7 @@ public final class VideoSender: @unchecked Sendable {
             // The screen may be still, so send the last picture again.
             needsKeyframe = true
             latestIsSent = false
+            (tries, droppedSince) = (0, nil)
             pump()
         }
     }
@@ -55,6 +67,7 @@ public final class VideoSender: @unchecked Sendable {
                 encoder = other
                 needsKeyframe = true
                 latestIsSent = false
+                (tries, droppedSince) = (0, nil)
                 pump()
                 return
             }
@@ -84,6 +97,18 @@ public final class VideoSender: @unchecked Sendable {
         queue.async { [self] in
             unconfirmed.remove(number)
             if keyframe { needsKeyframe = true }
+            // A newer one waits for this place.
+            guard latestIsSent else { return pump() }
+            // On a still screen no newer one comes, and the viewer would see nothing.
+            let now = ContinuousClock.now, since = droppedSince ?? now
+            droppedSince = since
+            guard number == sequence, tries < Self.mostTries, now - since < trying else { return }
+            tries += 1
+            queue.asyncAfter(deadline: .now() + pause) { [weak self] in
+                guard let self, latestIsSent, number == sequence else { return }
+                latestIsSent = false
+                pump()
+            }
         }
     }
 }

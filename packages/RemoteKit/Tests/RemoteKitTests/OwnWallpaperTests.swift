@@ -150,7 +150,9 @@ import UniformTypeIdentifiers
         }
         let large = try #require(wallpaper("", screen: CGSize(width: 2560, height: 1440)).drawn(try picture(3000, 2000, .jpeg)))
         #expect(large.width == 1280 && large.height == 720)
-        #expect(wallpaper("").drawn(Data("not a picture".utf8)) == nil && wallpaper("", screen: .zero).drawn(try picture(4, 4)) == nil)
+        #expect(wallpaper("").drawn(Data("not a picture".utf8)) == nil)
+        let tiny = try picture(4, 4)
+        #expect(wallpaper("", screen: .zero).drawn(tiny) == nil)
     }
 
     /// Black, with one bit for each point, so that even a huge one is a small file.

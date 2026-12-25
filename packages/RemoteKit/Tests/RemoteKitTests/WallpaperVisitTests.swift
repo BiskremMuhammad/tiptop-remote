@@ -518,7 +518,13 @@ import Testing
 
     /// Whoever confirms nothing is out after the time for one visit, not after the longer one for typing a PIN.
     @Test func aVisitHasItsOwnTimeLimit() async throws {
-        let visits = WallpaperVisits(longest: .milliseconds(300)), (near, far) = try await connectedPair()
+        // Nor does it wait that long for one confirmation.
+        for visits in [WallpaperVisits(longest: .milliseconds(300)), WallpaperVisits(patience: .milliseconds(300))] { try await confirmingNothingEnds(visits) }
+        #expect(WallpaperVisits().longest == .seconds(60) && WallpaperVisitor.longest == .seconds(60) && WallpaperVisits().patience == .seconds(15))
+    }
+
+    func confirmingNothingEnds(_ visits: WallpaperVisits) async throws {
+        let (near, far) = try await connectedPair()
         visits.show(wallpaper)
         async let ended = answer(far, HostAuthenticator(key: hostKey, name: "Studio", devices: devices, pin: pin, timeout: .seconds(30), visits: visits) { _ in nil })
         let (channel, _) = try await call(near), started = ContinuousClock.now
@@ -526,8 +532,23 @@ import Testing
         let error = await ended
         #expect({ if case AuthError.timedOut = error { true } else { false } }(), "\(error)")
         #expect(ContinuousClock.now - started < .seconds(5))
-        #expect(WallpaperVisits().longest == .seconds(60) && WallpaperVisitor.longest == .seconds(60))
         near.close()
+    }
+
+    /// Neither before it says who it is, nor after the question.
+    @Test(arguments: [false, true]) func aSilentComputerIsGivenUpSoon(saysWho: Bool) async throws {
+        let (near, far) = try await connectedPair(), started = ContinuousClock.now
+        let silent = Task { [hostKey] in
+            let channel = try await SecureChannel.accept(over: far)
+            if saysWho { try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true)) }
+            while true { _ = try await channel.receive() }
+        }
+        let visitor = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, patience: .milliseconds(300))
+        let error = await #expect(throws: (any Error).self) { _ = try await visitor.visit(near, host: me, have: nil) }
+        #expect({ if case AuthError.timedOut? = error { true } else { false } }(), "\(String(describing: error))")
+        #expect(ContinuousClock.now - started < .seconds(10) && WallpaperVisitor(viewerKey: Data(), deviceKey: deviceKey).patience == .seconds(15))
+        _ = await silent.result
+        far.close()
     }
 
     // MARK: Beside an opened computer

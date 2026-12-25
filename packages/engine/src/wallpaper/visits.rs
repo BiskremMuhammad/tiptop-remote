@@ -20,6 +20,7 @@ use crate::{
     keys::{is_valid, proof},
     message::{DenialReason, MessageType, WallpaperAck, WallpaperAnswer, WallpaperRequest},
     peers::{Peer, PeerStore},
+    viewer::soon,
 };
 
 const MOST_AT_A_TIME: usize = 2;
@@ -223,7 +224,7 @@ impl WallpaperVisits {
             let mut bytes = rest[..rest.len().min(PIECE)].to_vec();
             bytes.resize(PIECE, 0);
             channel.sender.send(MessageType::WallpaperData, &bytes)?;
-            let (kind, payload) = channel.receiver.receive().await?;
+            let (kind, payload) = soon(channel.receiver.receive()).await?;
             if kind != MessageType::WallpaperAck {
                 return Err(Error::unexpected(kind));
             }

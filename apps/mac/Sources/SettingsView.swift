@@ -88,9 +88,9 @@ private struct ThisMacPage: View {
         VStack(spacing: 22) {
             Panel {
                 Row("Let my devices open this Mac", host.problem ?? "See and use this Mac from your other devices. Each time, they first ask for your fingerprint, your face or your PIN.") {
-                    Switch("Let my devices open this Mac", Binding { host.isOn } set: { host.setOn($0) })
+                    Switch("Let my devices open this Mac", Binding { host.control.isChosen } set: { host.setOn($0) })
                 }
-                if host.isOn {
+                if host.control.isChosen {
                     if !host.canCapture { Line(); Row("Allow screen recording", host.askedForCapture ? "Not in the list? Click + there and choose Tiptop Remote." : "So your devices can see this Mac") { Button("Allow…", action: host.askForCapture).buttonStyle(LinkButton()) } }
                     if !host.canControl { Line(); Row("Allow control", "So they can use its mouse and keyboard") { Button("Allow…", action: host.askForControl).buttonStyle(LinkButton()) } }
                     Line()
@@ -101,7 +101,7 @@ private struct ThisMacPage: View {
                     Row("Share my wallpaper", host.sharingProblem ?? "With my own devices") { Switch("Share my wallpaper", Binding { host.sharesWallpaper } set: { host.setSharesWallpaper($0) }) }
                 }
             }
-            if host.isOn, !hasAccount || !paired.isEmpty {
+            if host.control.isChosen, !hasAccount || !paired.isEmpty {
                 Panel("Paired without an account") {
                     ForEach(paired) { device in Row(device.name) { Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()) }; if device != paired.last || !hasAccount { Line() } }
                     if !hasAccount {
@@ -111,8 +111,8 @@ private struct ThisMacPage: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.2), value: host.isOn)
-        .onChange(of: host.isOn) { opensAtLogin = LoginItem.isOn }
+        .animation(.easeOut(duration: 0.2), value: host.control.isChosen)
+        .onChange(of: host.control.isChosen) { opensAtLogin = LoginItem.isOn }
         .onChange(of: staysAwake) { host.settingsChanged() }
     }
 }

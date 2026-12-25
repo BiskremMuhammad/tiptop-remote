@@ -254,7 +254,10 @@ pub fn play(
             Err(error) => {
                 failures += 1;
                 decoder = None;
-                if failures <= 5 {
+                // Each one takes a whole picture, which can be long on a slow network. While nothing was ever on the screen, HEVC may just
+                // not work here.
+                let tries = if is_hevc && announced == (0, 0) { 1 } else { 5 };
+                if failures <= tries {
                     restart();
                 } else if is_hevc {
                     (gave_up, failures) = (Some((Instant::now(), error)), 0);

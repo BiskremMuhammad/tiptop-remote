@@ -99,7 +99,7 @@ sealed partial class SettingsView : UserControl
             wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
             Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
             Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on)))),
-            Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft));
+            Ui.Across(10, Ui.Text($"Tiptop Remote {Version}", 12, Theme.Soft), new LicencesLink(() => window.Go(Page.Licences))).With(across: HorizontalAlignment.Center));
     }
 
     // MARK: PIN
