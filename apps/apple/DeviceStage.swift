@@ -160,6 +160,8 @@ final class TurnPlayer {
     /// Which computer it is. Another one may look the same.
     private var id: String?
     private var frame = 0
+    /// Where the middle of the device is in its picture once it faces you, from left to right.
+    private(set) var middle: CGFloat = 0.5
     @ObservationIgnored private var playing: Task<Void, Never>?
 
     /// The one that turns right now.
@@ -171,7 +173,9 @@ final class TurnPlayer {
         playing?.cancel()
         playing = Task {
             let loaded = await DeviceArt.turn(device.look)
+            let middle = await Task.detached(priority: .userInitiated) { DeviceShape(loaded.last).bounds.midX }.value
             guard !Task.isCancelled, loaded.count == DeviceArt.frames else { return }
+            self.middle = middle
             id = device.id; frames = loaded; frame = 0
             if still { frame = loaded.count - 1 } else { await play(to: loaded.count - 1) }
         }

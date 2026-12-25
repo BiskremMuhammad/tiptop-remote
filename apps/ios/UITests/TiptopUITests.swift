@@ -480,6 +480,17 @@ final class TiptopUITests: XCTestCase {
         press("No")
     }
 
+    /// On an upright phone it stands below the name, and the bar stays as high as it was.
+    func testSlowConnection() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LATE": "400"])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["Slow connection"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("slow-connection")
+        XCTAssert(app.buttons["Leave"].isHittable && app.buttons["Keyboard"].isHittable)
+    }
+
     /// The card with the code says both names when they differ, and its buttons are there also on its side. A long name fits above the keys.
     func testNamesOnTheQuestions() {
         defer { XCUIDevice.shared.orientation = .portrait }

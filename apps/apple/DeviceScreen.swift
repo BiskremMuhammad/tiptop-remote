@@ -226,15 +226,28 @@ private struct Screens: View {
             ForEach(Array(zip(screens, drawn.faces).enumerated()), id: \.offset) { _, both in
                 if both.0.pieces == both.1.pieces.count {
                     ForEach(both.1.pieces.indices, id: \.self) { number in
-                        let piece = both.1.pieces[number], corners = both.0.corners(ofPiece: number, step: step).map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
-                        if let way = Perspective(piece.flat.offsetBy(dx: -piece.place.minX, dy: -piece.place.minY), onto: corners) {
-                            Image(decorative: piece.image, scale: 1).resizable().interpolation(.high).frame(width: piece.place.width, height: piece.place.height)
-                                .projectionEffect(ProjectionTransform(way))
-                        }
+                        let piece = both.1.pieces[number]
+                        Image(decorative: piece.image, scale: 1).resizable().interpolation(.high).frame(width: piece.place.width, height: piece.place.height)
+                            .modifier(OnGlass(flat: piece.flat.offsetBy(dx: -piece.place.minX, dy: -piece.place.minY), corners: both.0.corners(ofPiece: number, step: step), size: size))
                     }
                 }
             }
         }
+    }
+}
+
+/// Lays a flat picture onto a screen. While the device changes its size, this is worked out anew for each frame: a finished projection would be
+/// at the end at once, and the wallpaper beside its screen until the device is there too.
+private struct OnGlass: GeometryEffect {
+    let flat: CGRect
+    /// As fractions of the whole picture, which is as large as `size`.
+    let corners: [CGPoint]
+    var size: CGSize
+    var animatableData: CGSize.AnimatableData { get { size.animatableData } set { size.animatableData = newValue } }
+
+    func effectValue(size _: CGSize) -> ProjectionTransform {
+        // Without a size there is nothing to see.
+        Perspective(flat, onto: corners.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }).map(ProjectionTransform.init) ?? ProjectionTransform(CGAffineTransform(scaleX: 0, y: 0))
     }
 }
 

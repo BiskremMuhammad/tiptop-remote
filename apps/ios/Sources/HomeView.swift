@@ -252,22 +252,22 @@ struct HomeView: View {
             return DeviceShape.of(look).picture(within: largest)
         }
         /// The middle of its picture, `place` computers away from the front, where it is `scale` as large.
-        /// `step`: which picture of the turn it is. At rest the device isn't in the middle of its picture, and facing you it is. Its lower edge moves as well.
-        func center(_ look: DeviceLook, place: CGFloat = 0, scale: CGFloat = 1, step turn: Int = 0) -> CGPoint {
+        /// `step`: which picture of the turn it is. The device isn't in the middle of its picture, and facing you it is somewhere else: from left to right at `middle`.
+        func center(_ look: DeviceLook, place: CGFloat = 0, scale: CGFloat = 1, step turn: Int = 0, middle: CGFloat = 0.5) -> CGPoint {
             let box = box(look), away = min(1, abs(place))
             guard isUpright else {
                 // Beside the words it stays where it is. Above them it must not come too near.
                 return CGPoint(x: center.x + place * step, y: center.y + box.height * (0.1 * away + (onSide ? 0 : DeviceArt.shift(look, step: turn))))
             }
             let device = DeviceShape.of(look).bounds, turned = CGFloat(turn) / CGFloat(DeviceArt.frames - 1), edge = turn == 0 ? device.maxY : DeviceArt.floor(look, step: turn) ?? device.maxY
-            return CGPoint(x: size.width / 2 + place * step - (device.midX - 0.5) * (1 - turned) * box.width * scale, y: ground - away * size.width * 0.14 - (edge - 0.5) * box.height * scale)
+            return CGPoint(x: size.width / 2 + place * step - (device.midX + (middle - device.midX) * turned - 0.5) * box.width * scale, y: ground - away * size.width * 0.14 - (edge - 0.5) * box.height * scale)
         }
     }
 
     private func stage(_ plan: Plan, _ rows: HomeList) -> some View {
         // Read here and not in the ForEach, which asks again on its own: with reduced motion the pictures of the view that fades away would jump to the new places.
         let isList = isList, showsRows = showsRows, atRest = atRest
-        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, step: turn.step(of: device?.id))
+        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, step: turn.step(of: device?.id), middle: turn.middle)
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(plan.picture.width / (screen.width * box.width), plan.picture.height / (screen.height * box.height)) : 1
@@ -283,7 +283,7 @@ struct HomeView: View {
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0))
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)
