@@ -6,6 +6,8 @@ import android.content.SharedPreferences
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.EngineException
+import com.biskremer.tiptop.engine.PinAnswer
+import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
@@ -16,9 +18,12 @@ import java.lang.reflect.Proxy
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -43,6 +48,8 @@ class OpeningTest {
         var letGo = 0
         /** What the engine says after the yes, if it doesn't open. */
         var refusal: Exception? = null
+        /** What the last one could ask with, also after it was cancelled. */
+        var prompts: ViewerPrompts? = null
         /** What a new computer calls itself. Then the codes are compared first. */
         var calls: String? = null
         fun host(id: String, name: String = id) = Opener.Host(id, name, id.toByteArray(), "laptop-slim")
@@ -56,8 +63,9 @@ class OpeningTest {
         override suspend fun setPin(pin: String) {}
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
-        override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener) = answer(host.id) { host }
+        override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer { this.prompts = prompts; return answer(host.id) { host } }
         override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) : Computer {
+            this.prompts = prompts
             calls?.let { if (!prompts.confirmCode(it, "482913")) throw EngineException.CodeRejected() }
             return answer("new") { host(nearby.id, calls ?: nearby.id).also { hosts = hosts + it } }
         }
@@ -79,7 +87,7 @@ class OpeningTest {
         })
     }
 
-    private fun test(patience: Long = 5_000, check: suspend (ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
+    private fun test(patience: Long = 5_000, check: suspend CoroutineScope.(ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
         val asking = Asking()
         val viewer = ViewerService(asking, settings(), this, patience, coroutineContext[ContinuationInterceptor]!!)
         viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim"), Nearby("b", "b", "", 2, "laptop-slim")))
@@ -136,6 +144,29 @@ class OpeningTest {
         assertEquals(List(3) { "Studio Mac" }, names())
         asking.refusal = EngineException.Denied(DenialReason.UNKNOWN_DEVICE); asking.yes.complete(Unit); settle()
         assertEquals("\u2068Studio Mac\u2069 is no longer paired. Pair it again.", viewer.problem)
+    }
+
+    @Test fun `a question that comes after Cancel is a no, and the next try asks as always`() = test { viewer, asking, a, _ ->
+        suspend fun ViewerPrompts.areRefused(what: String) {
+            assertEquals(what, PinAnswer.Cancel, withTimeoutOrNull(500) { askPin("a", PinQuestion.First) })
+            assertEquals(what, false, withTimeoutOrNull(500) { confirmCode("a", "482913") })
+            assertNull(what, viewer.codeCheck); assertTrue(what, viewer.stage !is ViewerService.Stage.Pin); assertNull(what, viewer.session)
+        }
+        val before = asking.hosts
+        viewer.open(a); val late = asking.prompts!!
+        viewer.cancel()
+        late.areRefused("Just cancelled")
+        settle(); assertNull(viewer.opening)
+        late.areRefused("Nothing is being opened")
+        viewer.open(a); val next = asking.prompts!!
+        late.areRefused("Another try goes on")
+        assertEquals(before, asking.hosts); assertEquals(2, asking.questions)
+        val typed = async { next.askPin("a", PinQuestion.First) }; settle()
+        assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)
+        viewer.answerPin(PinAnswer.Pin("246810"))
+        assertEquals(PinAnswer.Pin("246810"), typed.await())
+        asking.yes.complete(Unit); settle()
+        assertNotNull(viewer.session)
     }
 
     @Test fun `with a computer open no other one is asked for`() = test { viewer, asking, a, b ->

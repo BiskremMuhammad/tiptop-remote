@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -72,6 +73,7 @@ class ViewerService(
     var account: Account? = null
     private var nearby = emptyMap<String, Nearby>()
     private var attempt: Job? = null
+    private var questions: Questions? = null
     /** The one that is open, or was last. */
     var last by mutableStateOf<Device?>(null); private set
     /** All of them as they were when that one was pressed. */
@@ -202,6 +204,7 @@ class ViewerService(
         refusal = null
         // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val prompts = Questions(coroutineContext.job).also { questions = it }
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
                 session.start(
@@ -224,7 +227,7 @@ class ViewerService(
                     else -> explain(error, name)
                 }
             } finally {
-                opening = null; codeCheck = null; attempt = null
+                opening = null; codeCheck = null; attempt = null; questions = null
                 refresh()
             }
         }
@@ -284,17 +287,23 @@ class ViewerService(
         waiting.complete(matches)
     }
 
-    private val prompts = object : ViewerPrompts {
+    /** The questions of one attempt. Once it was cancelled or is over they are answered with no, also while another one goes on. */
+    private inner class Questions(private val attempt: Job) : ViewerPrompts {
+        private val isOn get() = questions === this && attempt.isActive && opening != null
+
         override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(main) {
+            if (!isOn) return@withContext PinAnswer.Cancel
             val waiting = CompletableDeferred<PinAnswer>().also { pinAnswer = it }
             stage = Stage.Pin(question)
-            try { waiting.await() } finally { pinAnswer = null }
+            try { waiting.await() } finally { if (pinAnswer === waiting) pinAnswer = null }
         }
 
         override suspend fun confirmCode(host: String, code: String): Boolean = withContext(main) {
+            val pressed = opening
+            if (!isOn || pressed == null) return@withContext false
             val waiting = CompletableDeferred<Boolean>().also { answer = it }
-            codeCheck = CodeCheck(opening?.name ?: host, host, code)
-            try { waiting.await() } finally { answer = null; codeCheck = null }
+            codeCheck = CodeCheck(pressed.name, host, code)
+            try { waiting.await() } finally { if (answer === waiting) { answer = null; codeCheck = null } }
         }
     }
 }
