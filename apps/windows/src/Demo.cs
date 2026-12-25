@@ -229,6 +229,11 @@ static partial class Demo
         (settings.IdleMinutes, settings.Looks["a"]) = (60, "laptop-pro-sand");
         settings.Save();
         Must(Settings.Read(file) is { IdleMinutes: 60, ShareClipboard: true } again && again.Looks["a"] == "laptop-pro-sand", "settings are kept");
+        // A folder is in the way, so nothing can be written.
+        Directory.CreateDirectory(file + ".new");
+        Must(!settings.TryShareWallpaper(false) && settings.ShareWallpaper && Settings.Read(file).ShareWallpaper, "a switch that can't be saved goes back");
+        Directory.Delete(file + ".new");
+        Must(settings.TryShareWallpaper(false) && !settings.ShareWallpaper && !Settings.Read(file).ShareWallpaper, "and one that can stays");
         File.WriteAllText(file, "{ broken");
         Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
         File.Delete(file);

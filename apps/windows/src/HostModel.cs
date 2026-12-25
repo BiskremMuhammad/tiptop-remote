@@ -10,6 +10,8 @@ sealed class HostModel : Observable, HostEvents
     public HostState State { get; private set; } = new(false, null, null, [], false, null);
     /// Why the last thing the person asked for didn't happen.
     public string? Note { get; private set; }
+    /// Why the switch for the wallpaper went back.
+    public string? SharingNote { get; private set; }
     public bool IsOn => State.IsOn;
     /// Somebody has to answer, so the window should come up.
     public event Action? Asked;
@@ -73,7 +75,7 @@ sealed class HostModel : Observable, HostEvents
 
     public async Task SetOn(bool on)
     {
-        Note = null;
+        (Note, SharingNote) = (null, null);
         if (on)
         {
             if (!await Owner("Let your devices open this PC")) return;
@@ -92,10 +94,10 @@ sealed class HostModel : Observable, HostEvents
 
     public void ShareWallpaper(bool on)
     {
-        app.Settings.ShareWallpaper = on;
-        app.Settings.Save();
+        SharingNote = app.Settings.TryShareWallpaper(on) ? null : "Couldn’t save this. Try again.";
         // While this PC can't be opened, nobody could get it. `TurnOn` says it then.
-        if (app.Settings.HostEnabled) host?.ShareWallpaper(on);
+        if (app.Settings.HostEnabled) host?.ShareWallpaper(app.Settings.ShareWallpaper);
+        Notify();
     }
 
     async Task<bool> Owner(string reason)

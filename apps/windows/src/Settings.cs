@@ -30,16 +30,28 @@ sealed class Settings
         return found;
     }
 
-    public void Save()
+    /// Whether it worked. Without a file, as with the pretend computers, there is nothing to do.
+    public bool Save()
     {
-        if (file == null) return;
+        if (file == null) return true;
         try
         {
             // Whole or not at all.
             File.WriteAllBytes(file + ".new", JsonSerializer.SerializeToUtf8Bytes(this));
             File.Move(file + ".new", file, true);
+            return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// When it can't be saved it stays as it was: otherwise it would look turned off, and be on again after a restart.
+    public bool TryShareWallpaper(bool on)
+    {
+        var before = ShareWallpaper;
+        ShareWallpaper = on;
+        if (Save()) return true;
+        ShareWallpaper = before;
+        return false;
     }
 }
 

@@ -53,7 +53,7 @@ sealed partial class SettingsView : UserControl
             case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsOn, host.State.Problem ?? host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
@@ -150,9 +150,16 @@ sealed partial class SettingsView : UserControl
         });
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
         if (!host.IsOn) return Ui.Panel("", main);
+        Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? share = null;
+        share = Ui.Switch(wallpaper, model.Settings.ShareWallpaper, on =>
+        {
+            host.ShareWallpaper(on);
+            // Also when it fails twice in a row, it has to go back.
+            share!.IsChecked = model.Settings.ShareWallpaper;
+        });
         var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
             Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })),
-            Ui.Row(wallpaper, "With my own devices", Ui.Switch(wallpaper, model.Settings.ShareWallpaper, host.ShareWallpaper)));
+            Ui.Row(wallpaper, host.SharingNote ?? "With my own devices", share));
         var hasAccount = model.Account?.IsActive == true;
         if (hasAccount && devices.Length == 0) return rows;
         var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();
