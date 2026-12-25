@@ -218,6 +218,7 @@ class PicturesTest {
         turn.face("a", look, still = false)
         delay(100)
         assertSame(first, turn.image("a", look))
+        assertEquals("The shadow is where this picture needs it", listOf(1, 0), listOf("a", "b").map { turn.step(it, look) })
         coroutineContext.cancelChildren()
     }
 

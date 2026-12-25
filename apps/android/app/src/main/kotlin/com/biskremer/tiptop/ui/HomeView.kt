@@ -215,7 +215,8 @@ internal fun isOnSide(width: Float, height: Float, free: Float, isLook: Boolean)
 internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float, isHalf: Boolean = false) =
     (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST)) + if (isHalf) TOP_ROOM else 0f))
 
-private const val TALLER = 1.12f
+/** How much higher than the picture itself its place is, for the shadow under the lowest computer. */
+internal const val TALLER = 1.18f
 
 /** What the main button does now. The computer above it does the same. */
 private class MainAction(val name: String, val isOn: Boolean, val run: () -> Unit)
@@ -380,7 +381,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                 val resting = stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id)
                 val turning = turn.image(item.id, item.look)
                 val spot = plan.spot(art.edges(item.look), turn.turned(item.id, item.look), lift)
-                DevicePicture(turning ?: resting.now, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
+                DevicePicture(turning ?: resting.now, art.shadow(item.look, if (turning == null) 0 else turn.step(item.id, item.look)), place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
                     val size = (0.36f + 0.64f * near) * if (i == index) give else 1f
@@ -392,7 +393,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     alpha = if (i == index) lerp(1f, shown, alone) else shown * alone
                 }.then(if (i == index && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }) { resting.far }
             }
-            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, place(front).alpha(0.45f))
+            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, art.shadow(DeviceLook.empty, 0), place(front).alpha(0.45f))
         }
 
         // MARK: Below it
