@@ -47,7 +47,7 @@ final class AppModel {
         let name = UIDevice.current.name
         let sealingKey = try EnclaveSealer.key("storage.key", in: keys, chip: chip), hosts = try PeerStore(file: folder.appending(path: "hosts.json"))
         pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: sealingKey)
-        // It asks for wallpapers only while `wallpapers.isInUse`. The app lock has to say so, when it is open: until then this phone never asks.
+        // It asks for wallpapers only while `LockKeeper` says that the app is in front and open.
         viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey),
                                wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
         account = try AccountSetup.server.flatMap {
@@ -93,7 +93,7 @@ final class AppModel {
         var task = UIBackgroundTaskIdentifier.invalid
         func done() { UIApplication.shared.endBackgroundTask(task); task = .invalid }
         task = UIApplication.shared.beginBackgroundTask { done() }
-        viewer.wallpapers?.isInUse = false
+        viewer.pictures.isInUse(false)
         viewer.closeAll()
         account?.pause()
         Task { try? await Task.sleep(for: .seconds(2)); if task != .invalid { done() } }

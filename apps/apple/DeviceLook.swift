@@ -5,7 +5,7 @@ import IOKit
 
 enum DeviceKind: String, CaseIterable { case desktop, laptop, tower }
 
-/// One of the 75 device styles: 5 shapes for each kind, 5 finishes for each shape. The pictures come from design/devices/render.py.
+/// One of the device styles: up to 12 shapes for each kind, 5 finishes for each shape. The pictures come from design/devices/render.py.
 struct DeviceLook: Hashable {
     var kind: DeviceKind
     var shape: String
@@ -26,13 +26,21 @@ struct DeviceLook: Hashable {
         }
     }
 
-    static func shapes(_ kind: DeviceKind) -> [(id: String, name: String)] {
-        switch kind {
-        case .desktop: [("studio", "Studio"), ("frame", "All-in-one"), ("wide", "Wide"), ("round", "Round"), ("duo", "Mini")]
-        case .laptop: [("classic", "Classic"), ("slim", "Slim"), ("pro", "Pro"), ("power", "Power"), ("fold", "Tablet")]
-        case .tower: [("classic", "Classic"), ("cube", "Cube"), ("glass", "Glass"), ("slim", "Slim"), ("mini", "Mini")]
-        }
-    }
+    typealias Shape = (id: String, name: String)
+    /// Those that have pictures.
+    static func shapes(_ kind: DeviceKind) -> [Shape] { drawn[kind] ?? [] }
+    private static let drawn: [DeviceKind: [Shape]] = {
+        let all: [DeviceKind: [Shape]] = [
+            .desktop: [("studio", "Studio"), ("frame", "All-in-one"), ("wide", "Wide"), ("round", "Round"), ("duo", "Mini"), ("curved", "Curved"), ("two", "Two"), ("upright", "Upright"),
+                       ("arena", "Gaming"), ("easel", "Easel"), ("desk", "Desk"), ("stack", "Stack")],
+            .laptop: [("classic", "Classic"), ("slim", "Slim"), ("pro", "Pro"), ("power", "Power"), ("fold", "Tablet"), ("office", "Office"), ("arena", "Gaming"), ("tent", "Tent"),
+                      ("slate", "Slate"), ("duo", "Two"), ("school", "School"), ("tough", "Tough")],
+            .tower: [("classic", "Classic"), ("cube", "Cube"), ("glass", "Glass"), ("slim", "Slim"), ("mini", "Mini"), ("showcase", "Gaming"), ("office", "Office"), ("drum", "Round"),
+                     ("station", "Station"), ("server", "Server"), ("rack", "Rack"), ("board", "Board")],
+        ]
+        let pictures = Set(DeviceArt.names.filter { $0.hasPrefix("s-") }.map { $0.split(separator: "-").dropFirst().prefix(2).joined(separator: "-") })
+        return Dictionary(uniqueKeysWithValues: all.map { kind, shapes in (kind, shapes.filter { pictures.contains("\(kind.rawValue)-\($0.id)") }) })
+    }()
 
     init(kind: DeviceKind, shape: String, finish: Finish) { self.kind = kind; self.shape = shape; self.finish = finish }
 
@@ -81,12 +89,21 @@ struct DeviceLook: Hashable {
 /// Loads the rendered pictures.
 enum DeviceArt {
     static let frames = 16
-    private static let folder = Bundle.main.resourceURL!.appending(path: "Devices")
-    private static let stills = NSCache<NSString, CGImage>()
+    static let folder: URL = {
+        #if DEBUG
+        // To try others, before they are part of the app.
+        if let other = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] { return URL(filePath: other, directoryHint: .isDirectory) }
+        #endif
+        return Bundle.main.resourceURL!.appending(path: "Devices")
+    }()
+    static var names: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".webp") }.map { String($0.dropLast(5)) } }
+    /// 6 MB each, so not all that somebody looks through.
+    private static let stills = cache(12), thumbnails = cache(60)
+    private static func cache(_ most: Int) -> NSCache<NSString, CGImage> { let cache = NSCache<NSString, CGImage>(); cache.countLimit = most; return cache }
 
-    static func still(_ look: DeviceLook) -> CGImage? { cached("\(look.id)-00") }
-    static func thumbnail(_ look: DeviceLook) -> CGImage? { cached("s-\(look.id)") }
-    private static func cached(_ name: String) -> CGImage? {
+    static func still(_ look: DeviceLook) -> CGImage? { cached("\(look.id)-00", in: stills) }
+    static func thumbnail(_ look: DeviceLook) -> CGImage? { cached("s-\(look.id)", in: thumbnails) }
+    private static func cached(_ name: String, in stills: NSCache<NSString, CGImage>) -> CGImage? {
         if let image = stills.object(forKey: name as NSString) { return image }
         guard let image = load(name) else { return nil }
         stills.setObject(image, forKey: name as NSString)
@@ -98,16 +115,8 @@ enum DeviceArt {
         await Task.detached(priority: .userInitiated) { (0..<frames).compactMap { load(String(format: "%@-%02d", look.id, $0)) } }.value
     }
 
-    private static func load(_ name: String) -> CGImage? {
+    static func load(_ name: String) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(folder.appending(path: name + ".webp") as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
-
-    /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
-    static func screen(_ look: DeviceLook) -> CGRect { screens[look.hint] ?? CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3) }
-    private static let screens: [String: CGRect] = {
-        struct Box: Decodable { let x, y, w, h: Double }
-        guard let data = try? Data(contentsOf: folder.appending(path: "screens.json")), let boxes = try? JSONDecoder().decode([String: Box].self, from: data) else { return [:] }
-        return boxes.mapValues { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) }
-    }()
 }

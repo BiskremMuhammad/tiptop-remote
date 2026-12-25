@@ -27,13 +27,14 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { space in
             let (size, safe) = room(space)
-            let plan = Plan(size, safe, home: home, info: infoHeight, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let hasHomeBar = (home ?? safe.bottom) > 0
+            let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
             ZStack {
                 stage(plan)
                 Group {
                     if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
                     else if page == .home { info(plan).transition(.opacity.combined(with: .offset(y: -8))) }
-                    else if page == .look, let device { LookPicker(device: device) { viewer.setLook($0, for: device) } done: { page = .home }.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
                 .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
                 .opacity(inside ? 0 : 1)
@@ -70,7 +71,7 @@ struct HomeView: View {
         }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
-            if now == device.id { page = .home; turn.face(device.look, still: still) }
+            if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .onChange(of: device?.id) { renaming = false }
@@ -127,6 +128,8 @@ struct HomeView: View {
         let onSide: Bool
         /// An upright phone: the computer, its name and the button are one group in the middle, and the dots stay at the bottom.
         let isUpright: Bool
+        /// Whether the page with the looks has as much room as on a phone.
+        let isNarrow: Bool
         let dots: CGFloat
         /// Between the name and the state, and from there to the button.
         let underName: CGFloat, underState: CGFloat
@@ -135,16 +138,20 @@ struct HomeView: View {
         /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
         private let ground: CGFloat, largest: CGSize
 
-        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, shows: Shows) {
+        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
             onSide = size.height < 500 && size.width > size.height
             isUpright = !onSide && size.width < 500
+            isNarrow = isUpright || onSide
             let top = safe.top + (onSide ? 10 : 44), bottom = size.height - safe.bottom
             let screen = CGRect(x: safe.leading, y: onSide ? 0 : safe.top + 48, width: size.width - safe.leading - safe.trailing, height: size.height - (onSide ? 0 : safe.top + 48))
             picture = AVMakeRect(aspectRatio: CGSize(width: 16, height: 10), insideRect: screen)
             let home = min(safe.bottom, home ?? safe.bottom)
             // Where they always were, to the pixel. They used to stand in the middle of a panel, which gave this number.
             dots = size.height - home - 31.1
+
+            // It leaves 152 for the computer above, and then its shapes scroll. Only on the smallest phones a little less, for one whole row and the top of the next.
+            let looks = isUpright ? look(true, max(323, bottom - 8 - 30 - 152 - top)) : look(isNarrow, .infinity)
 
             if isUpright {
                 let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name
@@ -161,7 +168,7 @@ struct HomeView: View {
                 // Only what wouldn't fit below moves the computer up, and only as far as it needs.
                 let needs: CGFloat = switch shows {
                 case .pin: gap + 376
-                case .look: gap + 316
+                case .look: gap + looks + 8
                 case .name, .opening: typing ? gap + 73 + underName : 0
                 }
                 // The same for a link or a long message below the button, which would run into the dots.
@@ -171,11 +178,11 @@ struct HomeView: View {
                 let room = shows == .pin ? (ground - safe.top - 12) / 1.15 : ground - top - 6
                 // In a very low window there may be no room at all.
                 largest = CGSize(width: size.width * 0.76, height: max(1, min(size.width * 0.66, room)))
-                panel = shows == .look ? CGRect(x: 0, y: bottom - 330, width: size.width, height: 330) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
+                panel = shows == .look ? CGRect(x: 0, y: bottom - 8 - looks, width: size.width, height: looks) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
                 step = size.width * 0.56
                 box = .zero; center = .zero
             } else {
-                let below: CGFloat = switch shows { case .pin: 390; case .look: 330; case .name, .opening: 214 }
+                let below: CGFloat = switch shows { case .pin: 390; case .look: min(looks + 20, max(280, size.height * 0.62)); case .name, .opening: 214 }
                 panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
                     : CGRect(x: 0, y: bottom - below, width: size.width, height: below)
                 let room = onSide ? CGRect(x: safe.leading, y: top, width: panel.minX - safe.leading, height: size.height - top - safe.bottom)
@@ -204,7 +211,7 @@ struct HomeView: View {
     }
 
     private func stage(_ plan: Plan) -> some View {
-        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(for: look))
+        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(of: device?.id))
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(plan.picture.width / (screen.width * box.width), plan.picture.height / (screen.height * box.height)) : 1
@@ -213,18 +220,18 @@ struct HomeView: View {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
                 let box = plan.box(item.look), scale = 0.36 + 0.64 * near
-                DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
+                DevicePicture(image: front ? turn.image(of: item) : DeviceArt.still(item.look), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
                     .frame(width: box.width, height: box.height)
-                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? turn.image(of: item) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(for: item.look) : 0))
+                    .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
                     .zIndex(near)
                     .accessibilityHidden(true)
             }
             if viewer.devices.isEmpty {
                 let look = DeviceLook("desktop-studio-ceramic")!, box = plan.box(look)
-                DevicePicture(image: DeviceArt.still(look)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
+                DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
             }
         }
         .frame(width: size.width, height: size.height)

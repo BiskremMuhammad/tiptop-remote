@@ -6,14 +6,17 @@ import SwiftUI
 struct StillButton: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
 
 struct DevicePicture: View {
-    let image: CGImage?
+    let image: CGImage?, look: DeviceLook
+    /// Which picture of the turn it is.
+    var step = 0
+    let screen: OnScreen
     var body: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { space in
                 Ellipse().fill(Theme.shadow).frame(width: space.size.width * 0.72, height: space.size.height * 0.17).blur(radius: 34)
                     .position(x: space.size.width / 2, y: space.size.height * 0.895)
             }
-            if let image { Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
+            if let image { LitDevice(image: image, look: look, step: step, screen: screen) }
         }
     }
 }
@@ -128,31 +131,34 @@ private struct HandCursor: ViewModifier {
 @MainActor @Observable
 final class TurnPlayer {
     private var frames: [CGImage] = []
-    private var look: DeviceLook?
+    /// Which computer it is. Another one may look the same.
+    private var id: String?
     private var frame = 0
     @ObservationIgnored private var playing: Task<Void, Never>?
 
-    func image(for look: DeviceLook) -> CGImage? { look == self.look && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(look) }
+    func image(of device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(device.look) }
+    /// Which picture that is.
+    func step(of id: String?) -> Int { id == self.id && frames.indices.contains(frame) ? frame : 0 }
 
     /// How far it has turned: 0 at rest, 1 when it faces you.
-    func progress(for look: DeviceLook) -> CGFloat { look == self.look && frames.count > 1 ? CGFloat(frame) / CGFloat(frames.count - 1) : 0 }
+    func progress(of id: String?) -> CGFloat { frames.count > 1 ? CGFloat(step(of: id)) / CGFloat(frames.count - 1) : 0 }
 
-    func face(_ look: DeviceLook, still: Bool) {
+    func face(_ device: ViewerService.Device, still: Bool) {
         playing?.cancel()
         playing = Task {
-            let loaded = await DeviceArt.turn(look)
+            let loaded = await DeviceArt.turn(device.look)
             guard !Task.isCancelled, loaded.count == DeviceArt.frames else { return }
-            self.look = look; frames = loaded; frame = 0
+            id = device.id; frames = loaded; frame = 0
             if still { frame = loaded.count - 1 } else { await play(to: loaded.count - 1) }
         }
     }
     func finished() async { await playing?.value }
     func goBack(still: Bool) {
         playing?.cancel()
-        if still { frames = []; look = nil; frame = 0; return }
+        if still { frames = []; id = nil; frame = 0; return }
         playing = Task {
             await play(to: 0)
-            if !Task.isCancelled { frames = []; look = nil }   // tens of megabytes; not needed while idle
+            if !Task.isCancelled { frames = []; id = nil }   // tens of megabytes; not needed while idle
         }
     }
     private func play(to end: Int) async {

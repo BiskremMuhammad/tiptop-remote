@@ -59,7 +59,7 @@ private struct HomeView: View {
                 .opacity(inside ? 0 : 1)
 
                 if page == .look, let device {
-                    VStack { Spacer(); LookPicker(device: device) { viewer.setLook($0, for: device) } done: { page = .home } }
+                    VStack { Spacer(minLength: 250); LookPicker(device: device, pictures: viewer.pictures, isNarrow: false) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id) }
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let session = viewer.session {
@@ -84,7 +84,7 @@ private struct HomeView: View {
         }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
-            if now == device.id { page = .home; turn.face(device.look, still: still) }
+            if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .onChange(of: device?.id) { renaming = false }
@@ -120,6 +120,9 @@ private struct HomeView: View {
         let room = CGSize(width: size.width, height: size.height - 176)
         let width = min(size.width * 0.62, room.height * 1.28), box = CGSize(width: width, height: width * 0.8)
         let center = CGPoint(x: size.width / 2, y: room.height / 2 + box.height * 0.04)
+        // Above the page with the looks. The device has air around it in its picture, so that may be a little larger than the room.
+        let above = max(150, size.height - 20 - LookPicker.height(device, viewer.pictures, isNarrow: false, room: size.height - 270) - 44)
+        let choosing = min(0.72, above * 1.15 / box.height), aside = min(-box.height * 0.12, 44 + above / 2 - center.y)
         let screen = DeviceArt.screen(device?.look ?? .fallback)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(size.width / (screen.width * box.width), size.height / (screen.height * box.height)) : 1
@@ -128,19 +131,19 @@ private struct HomeView: View {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = i - index, front = place == 0
                 Button { chosen = item.id } label: {
-                    DevicePicture(image: front ? turn.image(for: item.look) : DeviceArt.still(item.look))
+                    DevicePicture(image: front ? turn.image(of: item) : DeviceArt.still(item.look), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
                         .frame(width: box.width, height: box.height).contentShape(.rect)
                 }
                     .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home)
                     .accessibilityLabel(item.name).accessibilityHidden(front || abs(place) > 1)
-                    .pressable(front ? turn.image(for: item.look) : nil, look: item.look, action: front && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
-                    .scaleEffect(front ? (page == .look ? 0.72 : 1) : 0.36)
+                    .pressable(front ? turn.image(of: item) : nil, look: item.look, action: front && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
+                    .scaleEffect(front ? (page == .look ? choosing : 1) : 0.36)
                     .opacity(front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
-                    .position(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? -box.height * 0.12 : 0) : box.height * 0.1))
+                    .position(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? aside : 0) : box.height * 0.1))
                     .zIndex(front ? 1 : 0)
             }
             if viewer.devices.isEmpty {
-                DevicePicture(image: DeviceArt.still(DeviceLook("desktop-studio-ceramic")!)).frame(width: box.width, height: box.height).position(center).opacity(0.45).accessibilityHidden(true)
+                DevicePicture(image: DeviceArt.still(DeviceLook("desktop-studio-ceramic")!), look: DeviceLook("desktop-studio-ceramic")!, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(center).opacity(0.45).accessibilityHidden(true)
             }
         }
         .frame(width: size.width, height: size.height)

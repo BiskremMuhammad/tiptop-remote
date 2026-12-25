@@ -14,6 +14,8 @@ final class ViewerService {
         let endpoint: NWEndpoint?
         let isPaired: Bool
         let look: DeviceLook
+        /// Nil until it said so, and as long as it isn't paired. Only for its picture.
+        var system: HostSystem?
         /// Not on this network, but connected to the account server.
         var isRemote = false
         /// Paired without an account. Those on the account are removed in Settings.
@@ -43,8 +45,8 @@ final class ViewerService {
     @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut() } } }
     /// Nil in the demo.
     @ObservationIgnored private(set) var wallpapers: WallpaperRounds?
-    /// Counts up whenever a wallpaper came or went, for what shows them.
-    private(set) var wallpaperChanges = 0
+    /// The same for the screen, with the switches.
+    @ObservationIgnored private(set) var pictures = RealWallpapers(nil)
     @ObservationIgnored private var nearby: [String: (name: String, endpoint: NWEndpoint, look: String?)] = [:]
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
@@ -55,10 +57,15 @@ final class ViewerService {
         self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
         if let wallpapers {
             // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
-            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), reach: { [weak self] id in
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, reach: { [weak self] id in
                 guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
                 return try await reach(device.endpoint, relay(to: device))
-            }, changed: { [weak self] in self?.wallpaperChanges += 1 })
+            }, changed: { [weak self] in
+                // It may also have said for the first time which system it runs.
+                self?.refresh()
+                self?.pictures.look()
+            })
+            pictures = RealWallpapers(self.wallpapers)
         }
         refresh()
     }
@@ -120,11 +127,12 @@ final class ViewerService {
             let near = nearby[peer.id], now = online[peer.id]
             // A computer on the account shows up once it may be opened, and stays while it is away.
             if peer.fromAccount == true, near == nil, let now, now.lastSeen != nil, !now.isHosting { return nil }
-            return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), isRemote: now?.isOnline == true && now?.isHosting == true, isOwnPair: peer.fromAccount != true)
+            return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), system: peer.system, isRemote: now?.isOnline == true && now?.isHosting == true, isOwnPair: peer.fromAccount != true)
         }
         let known = Set(paired.map(\.id) + [ownHostID])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
         devices = (paired + new).sorted { ($0.isPaired ? 0 : 1, $0.name, $0.id) < ($1.isPaired ? 0 : 1, $1.name, $1.id) }
+        pictures.list(Dictionary(uniqueKeysWithValues: store.all.map { ($0.id, $0.system) }))
         wallpapers?.reachable = devices.filter { $0.isPaired && $0.isReachable }.map(\.id)
     }
 
@@ -180,7 +188,7 @@ final class ViewerService {
         let prompt = BiometricPrompt()
         self.prompt = prompt
         attempt = Task { [self] in
-            defer { opening = nil; codeCheck = nil; attempt = nil; wallpapers?.isBusy = session != nil; refresh() }
+            defer { opening = nil; codeCheck = nil; attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
             do {
                 let stream = try await reach(endpoint, relay)
                 stage = .biometric

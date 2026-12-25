@@ -55,6 +55,31 @@ import Testing
     /// Long enough for a round to begin, if one wanted to.
     func moment() async throws { try await Task.sleep(for: .milliseconds(300)) }
 
+    /// Which system it runs and its picture are told together, or our own picture would light up in between.
+    @Test func aFirstVisitIsToldOnce() async throws {
+        let id = studio.peer.id, hosts = hosts, store = store, studio = studio
+        var told: [Bool] = []
+        let rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), pause: .seconds(30),
+                                     reach: { _ in try await studio.connect() }, changed: { told.append(hosts.all.first { $0.id == id }?.system != nil && store.wallpaper(of: id) != nil) })
+        rounds.reachable = [id]
+        rounds.isInUse = true
+        try await until("It was told") { !told.isEmpty }
+        try await moment()
+        #expect(told == [true])
+        rounds.isInUse = false
+    }
+
+    /// Until the pictures of the devices have black screens there is nowhere to show a wallpaper.
+    @Test func withoutBlackScreensNobodyIsAsked() async throws {
+        let calls = Counter(), rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), canShow: false, pause: .milliseconds(50),
+                                                        reach: { _ in calls.increment(); throw StreamError.closed }, changed: {})
+        rounds.reachable = ids
+        rounds.isInUse = true
+        rounds.setOn(false); rounds.setOn(true)
+        try await moment()
+        #expect(calls.value == 0)
+    }
+
     @Test func itAsksOnlyWhileTheAppIsInFrontAndUnlocked() async throws {
         rounds.reachable = ids
         try await moment()
@@ -74,6 +99,33 @@ import Testing
         rounds.reachable = [studio.peer.id]
         try await until("the picture") { has(studio) }
         #expect(air.calls == 0)
+    }
+
+    /// As on a phone, where `isInUse` always is what the lock says.
+    @Test func aLockThatClosesEndsAVisit() async throws {
+        var lock = AppLock()
+        studio.isSlow = true
+        rounds.reachable = [studio.peer.id]
+        lock.becameActive()
+        rounds.isInUse = lock.isInUse
+        try await moment()
+        #expect(studio.calls == 0, "In front, but locked")
+        let asked = lock.askByItself(), isOpen = lock.answered(try #require(asked), .yes)
+        #expect(isOpen)
+        rounds.isInUse = lock.isInUse
+        try await until("a call") { studio.calls == 1 }
+        // Even the app switcher is enough, and then it locks.
+        lock.becameInactive()
+        #expect(!lock.isInUse)
+        rounds.isInUse = lock.isInUse
+        let stream = try #require(studio.streams.first), started = ContinuousClock.now
+        await #expect(throws: (any Error).self) { while true { _ = try await stream.receive(exactly: 1) } }
+        #expect(ContinuousClock.now - started < .seconds(5))
+        lock.wentToBackground()
+        lock.becameActive()
+        rounds.isInUse = lock.isInUse
+        try await moment()
+        #expect(studio.calls == 1 && !has(studio), "Nobody has unlocked it again")
     }
 
     @Test func oneAfterTheOther() async throws {

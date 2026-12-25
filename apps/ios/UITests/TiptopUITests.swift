@@ -72,6 +72,54 @@ final class TiptopUITests: XCTestCase {
         return place(0, 0).withOffset(CGVector(dx: x * width, dy: name.minY - up * width))
     }
 
+    /// Its words belong to the switch, so the middle of it isn't where one can press.
+    private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+
+    /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
+    func testRealWallpapers() throws {
+        guard let devices = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1", "TIPTOP_DEVICES": devices])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(4)
+        picture("wallpaper-mac")
+        press("Change look")
+        let one = app.switches["Real wallpaper"], all = app.switches["Real wallpapers"]
+        XCTAssert(one.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches.count, 1)
+        sleep(2)
+        picture("wallpaper-look")
+        flip(one)
+        sleep(2)
+        XCTAssertEqual(one.value as? String, "0")
+        picture("wallpaper-off")
+        press("Done")
+        press("Settings")
+        XCTAssert(all.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+        picture("wallpaper-settings")
+        flip(all)
+        press("Done")
+        press("Change look")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Off in Settings'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(one.exists)
+        sleep(1)
+        picture("wallpaper-off-for-all")
+        press("Done")
+        press("Settings")
+        for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+        flip(all)
+        press("Done")
+        sleep(1)
+        app.swipeLeft()
+        sleep(4)
+        picture("wallpaper-windows")
+        press("Open")
+        XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+        press("Leave")
+        sleep(2)
+        picture("wallpaper-after")
+    }
+
     /// Two quick taps open it once. Behind another page the picture does nothing.
     func testPicturePressedTwiceAndBehindPages() {
         start(["TIPTOP_DEMO": "pin"])
