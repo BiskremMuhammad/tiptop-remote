@@ -28,7 +28,14 @@ final class LockKeeper {
             guard app !== self.app else { return }
             tearDown()
         }
-        guard let scene = app.windowScene else { return }
+        guard let scene = app.windowScene else {
+            // Not yet. Until then nothing of the app is there.
+            Task { [weak app] in
+                try? await Task.sleep(for: .milliseconds(20))
+                if let app { start(over: app) }
+            }
+            return
+        }
         self.app = app
         let page = UIHostingController(rootView: look(.asking)), window = UIWindow(windowScene: scene)
         // Plain even if the page isn't drawn yet.
@@ -54,7 +61,7 @@ final class LockKeeper {
         if scene.activationState == .foregroundActive { lock.becameActive(); model.cameBack() }
         update()
         isUp = true
-        if isOff { Task { await Biometric.isUsable() }; model.unlocked() }
+        if isOff { Task { await Biometric.isUsable(within: 5) }; model.unlocked() }
     }
 
     /// The app locks exactly when it closes the open computer.
@@ -119,9 +126,25 @@ final class LockKeeper {
         show(lock.shows(ownQuestion: OwnQuestion.isOpen, computerIsOpen: model.viewer.session != nil))
     }
 
+    /// Counts only while the app is active. When the system shows its question it isn't, and the person has all the time they want.
+    private func offerButtons(insteadOf ticket: AppLock.Ticket) {
+        Task { [weak self] in
+            var left = 20
+            while left > 0 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, lock.isWaiting(for: ticket) else { return }
+                if lock.isActive { left -= 1 }
+            }
+            if let self, lock.tookTooLong(ticket) { update() }
+        }
+    }
+
     private func ask(_ ticket: AppLock.Ticket) {
+        // An older one that took too long.
+        question?.invalidate()
         let context = LAContext(), offersPIN = canUsePIN
         question = context
+        offerButtons(insteadOf: ticket)
         Task {
             let answer = await Self.answer(context, offersPIN: offersPIN)
             context.invalidate()
@@ -146,7 +169,7 @@ final class LockKeeper {
 
     /// Face ID, and after it our PIN. The device's own passcode when there is no PIN to use, or no Face ID.
     private static func answer(_ context: LAContext, offersPIN: Bool) async -> AppLock.Answer {
-        let hasBiometric = await Biometric.isUsable()
+        guard let hasBiometric = await Biometric.isUsable(within: 5) else { return .failed }
         #if DEBUG
         if let answer = await PretendOwner.answer() { return answer }
         #endif
@@ -173,7 +196,7 @@ final class LockKeeper {
     private func look(_ page: AppLock.Page) -> LockPage {
         LockPage(page: page, canUsePIN: canUsePIN, pinIsUsedUp: pin.isSet && pin.isLocked,
                  unlock: { [weak self] in guard let self else { return }; if let ticket = lock.ask() { ask(ticket) }; update() },
-                 usePIN: { [weak self] in self?.lock.usePIN(); self?.update() },
+                 usePIN: { [weak self] in guard let self else { return }; lock.usePIN(); question?.invalidate(); update() },
                  typed: { [weak self] in self?.check($0) })
     }
 
@@ -243,8 +266,8 @@ private extension UIResponder {
     func bringKeyboardBack() {
         guard let field = self as? UITextField else { return }
         field.inputView = nil
+        // If iOS took the focus away meanwhile, `typingGoesOn` gives it back.
         field.reloadInputViews()
-        if !field.isFirstResponder { field.becomeFirstResponder() }
     }
 }
 
@@ -261,7 +284,7 @@ struct WindowFinder: UIViewRepresentable {
 
 #if DEBUG
 /// The demo and copies with software keys aren't locked, unless TIPTOP_LOCK says how the pretend owner answers: `yes`, `cancel`, `error`,
-/// or `nopasscode`. `real` asks the system.
+/// `nopasscode`, or `never`. `real` asks the system.
 enum PretendOwner {
     private static let environment = ProcessInfo.processInfo.environment
     private static let wish = environment["TIPTOP_LOCK"]
@@ -273,6 +296,9 @@ enum PretendOwner {
         case "cancel": answer = .cancelled
         case "error": answer = .failed
         case "nopasscode": answer = .impossible
+        case "never":
+            try? await Task.sleep(for: .seconds(3600))
+            answer = .yes
         default: return nil
         }
         try? await Task.sleep(for: .milliseconds(400))

@@ -14,6 +14,8 @@ private final class Phone {
     func askByItself() -> AppLock.Ticket? { lock.askByItself() }
     func ask() -> AppLock.Ticket? { lock.ask() }
     func usePIN() { lock.usePIN() }
+    func isWaiting(for ticket: AppLock.Ticket) -> Bool { lock.isWaiting(for: ticket) }
+    func tookTooLong(_ ticket: AppLock.Ticket) -> Bool { lock.tookTooLong(ticket) }
     func checkPIN() -> AppLock.Ticket? { lock.checkPIN() }
     func answered(_ ticket: AppLock.Ticket, _ answer: AppLock.Answer) -> Bool { lock.answered(ticket, answer) }
     func answered(_ ticket: AppLock.Ticket, _ verdict: PINStore.Verdict) -> Bool { lock.answered(ticket, verdict) }
@@ -152,6 +154,50 @@ private final class Phone {
         let ticket = try #require(lock.ask())
         #expect(shown(lock) == .asking && lock.ask() == nil)
         #expect(lock.answered(ticket, .yes))
+    }
+
+    private func overdue() throws -> (Phone, AppLock.Ticket) {
+        let lock = Phone()
+        lock.becameActive()
+        let ticket = try #require(lock.askByItself())
+        #expect(lock.tookTooLong(ticket) && lock.isWaiting(for: ticket) && shown(lock) == .choices && lock.isLocked)
+        return (lock, ticket)
+    }
+
+    /// The system never shows its question.
+    @Test func aQuestionThatTakesTooLongLeavesTheButtons() throws {
+        let (lock, slow) = try overdue()
+        #expect(!lock.tookTooLong(slow) && lock.askByItself() == nil)
+        lock.usePIN()
+        #expect(shown(lock) == .pin(.first) && !lock.isWaiting(for: slow))
+        #expect(!lock.answered(slow, .yes) && !lock.answered(slow, .cancelled) && lock.isLocked && shown(lock) == .pin(.first), "The question is over")
+        let typed = try #require(lock.checkPIN())
+        #expect(lock.answered(typed, PINStore.Verdict.right) && shown(lock) == .open)
+    }
+
+    @Test func aQuestionThatTakesTooLongCanBeAskedAgain() throws {
+        let (lock, slow) = try overdue()
+        let second = try #require(lock.ask())
+        #expect(shown(lock) == .asking && lock.ask() == nil)
+        #expect(!lock.answered(slow, .yes) && !lock.tookTooLong(slow) && lock.isLocked && shown(lock) == .asking)
+        #expect(lock.answered(second, .yes) && shown(lock) == .open)
+    }
+
+    @Test func aSlowYesStillCounts() throws {
+        let (lock, slow) = try overdue()
+        lock.becameInactive()
+        #expect(shown(lock) == .asking, "Under the system's question there is only the plain page")
+        #expect(lock.answered(slow, .yes) && !lock.isLocked)
+    }
+
+    @Test func aSlowYesDoesNotOpenTheNextLock() throws {
+        let (lock, slow) = try overdue()
+        lock.wentToBackground()
+        lock.becameActive()
+        #expect(!lock.answered(slow, .yes) && !lock.tookTooLong(slow) && lock.isLocked && shown(lock) == .asking)
+        let new = try #require(lock.askByItself())
+        #expect(lock.ask() == nil && !lock.answered(slow, .yes))
+        #expect(lock.answered(new, .yes))
     }
 
     @Test func leavingAfterCancelAsksAgain() throws {

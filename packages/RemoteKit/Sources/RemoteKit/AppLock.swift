@@ -33,6 +33,8 @@ public struct AppLock: Sendable, Equatable {
     private var open: Ticket?
     /// It asks by itself once for each lock, and once more if the system took the question away.
     private var asksItself = true, askedAgain = false
+    /// The question takes so long that the buttons are there as well. It still counts, until something else is chosen.
+    private var isOverdue = false
 
     public init() {}
 
@@ -45,6 +47,8 @@ public struct AppLock: Sendable, Equatable {
 
     // MARK: Where the app is
 
+    public var isActive: Bool { phase == .active }
+
     public mutating func becameActive() { phase = .active }
     public mutating func becameInactive() { phase = .inactive }
     public mutating func wentToBackground() {
@@ -54,6 +58,7 @@ public struct AppLock: Sendable, Equatable {
         isLocked = true
         page = .asking
         open = nil
+        isOverdue = false
         asksItself = true
         askedAgain = false
     }
@@ -74,9 +79,22 @@ public struct AppLock: Sendable, Equatable {
         return ticket
     }
 
-    /// The question is up, and the person wants to type the PIN.
+    public func isWaiting(for ticket: Ticket) -> Bool { ticket == open }
+
+    /// Call when the app was active for some seconds and there is no answer: the system isn't showing its question then, or the app wouldn't be active.
+    /// Nobody may be left without a button. Whether there is something new to show.
+    public mutating func tookTooLong(_ ticket: Ticket) -> Bool {
+        guard isLocked, ticket == open, page == .asking else { return false }
+        isOverdue = true
+        page = .choices
+        return true
+    }
+
+    /// The person wants to type the PIN. That ends a question that takes too long.
     public mutating func usePIN() {
-        guard isLocked, open == nil else { return }
+        guard isLocked, open == nil || isOverdue else { return }
+        open = nil
+        isOverdue = false
         asksItself = false
         page = .pin(.first)
     }
@@ -88,7 +106,8 @@ public struct AppLock: Sendable, Equatable {
     }
 
     private mutating func question() -> Ticket? {
-        guard isLocked, phase == .active, open == nil else { return nil }
+        guard isLocked, phase == .active, open == nil || isOverdue else { return nil }
+        isOverdue = false
         questions += 1
         open = Ticket(lock: lock, question: questions)
         return open
@@ -124,6 +143,7 @@ public struct AppLock: Sendable, Equatable {
     private mutating func take(_ ticket: Ticket) -> Bool {
         guard isLocked, phase != .background, ticket == open, ticket.lock == lock else { return false }
         open = nil
+        isOverdue = false
         return true
     }
     private mutating func unlock() -> Bool {

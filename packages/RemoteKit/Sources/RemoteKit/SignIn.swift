@@ -124,8 +124,8 @@ private var frontWindow: ASPresentationAnchor {
     NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? .init()
     #else
     // The app's own window. The lock's may have the keys, and it goes away with everything on it.
-    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { $0.windowLevel == .normal && !$0.isHidden }
-    return windows.first(where: \.isKeyWindow) ?? windows.first ?? .init()
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.filter { $0.windowLevel == .normal && !$0.isHidden }
+    return windows.first { $0.isKeyWindow } ?? windows.first ?? .init()
     #endif
 }
 

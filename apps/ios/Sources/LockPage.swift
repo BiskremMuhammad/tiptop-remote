@@ -52,7 +52,7 @@ struct LockPage: View {
             VStack(spacing: 6) {
                 Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
                 PINField(label: "Your PIN", done: typed)
-                Button("Use \(Biometric.name)", action: unlock).buttonStyle(LinkButton()).padding(.top, 4)
+                Button(Biometric.use, action: unlock).buttonStyle(LinkButton()).padding(.top, 4)
             }
         }
     }

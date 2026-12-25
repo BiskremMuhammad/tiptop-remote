@@ -35,22 +35,44 @@ public enum Biometric {
     #if os(macOS)
     public static let name = "Touch ID"
     #else
-    private static let known = OSAllocatedUnfairLock(initialState: "Face ID")
-    public static var name: String { known.withLock { $0 } }
+    private struct Known: Sendable { var name: String, isUsable: Bool }
+    private static let known = OSAllocatedUnfairLock(initialState: Known(name: expected(on: model), isUsable: true))
+    public static var name: String { known.withLock { $0.name } }
+    /// For a button. Without the biometric, the system asks for the passcode.
+    public static var use: String { known.withLock { $0.isUsable ? "Use \($0.name)" : "Use passcode" } }
 
-    /// Asks the system, and says whether the biometric can be used now. Never on the main thread: it waits for a system service, and when that one is
-    /// slow the whole app would stand still.
-    @discardableResult public static func isUsable() async -> Bool {
-        await Task.detached {
-            let context = LAContext()
-            // The type is only known after asking.
-            let isUsable = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-            let name = switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
-            known.withLock { $0 = name }
-            return isUsable
-        }.value
+    private static var model: String {
+        if let pretended = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return pretended }
+        var system = utsname()
+        uname(&system)
+        return withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
+
+    private static let service = SlowCall<Bool>("Biometric") {
+        let context = LAContext()
+        // The type is only known after asking.
+        let isUsable = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let name = switch context.biometryType { case .faceID: "Face ID"; case .touchID: "Touch ID"; case .opticID: "Optic ID"; default: "your passcode" }
+        known.withLock { $0 = Known(name: name, isUsable: isUsable) }
+        return isUsable
+    }
+
+    /// Whether it can be used now. Nil when the system hasn't said so within `limit` seconds: under load its service has taken minutes.
+    @discardableResult public static func isUsable(within limit: TimeInterval) async -> Bool? { await service.answer(within: limit) }
     #endif
+
+    /// Until the system has answered. All with iOS 17 or newer; one we don't know has what its family usually has.
+    static func expected(on model: String) -> String {
+        let numbers = model.split { !$0.isNumber }.compactMap { Int($0) }
+        guard numbers.count == 2 else { return "Face ID" }
+        let kind = (numbers[0], numbers[1])
+        if model.hasPrefix("iPhone") { return kind == (12, 8) || kind == (14, 6) ? "Touch ID" : "Face ID" }
+        switch kind {
+        // The iPad Pros.
+        case (8, _), (13, 4...11), (14, 3...6), (16, 3...6), (17, 1...4): return "Face ID"
+        default: return "Touch ID"
+        }
+    }
 }
 
 /// A key that never leaves this device's Secure Enclave. What is stored is only a blob this one chip can use.
