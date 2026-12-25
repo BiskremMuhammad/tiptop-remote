@@ -34,7 +34,7 @@
 		<string>_tiptop._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Tiptop Remote asks for Face ID every time you open a computer.</string>
+	<string>Tiptop Remote asks for Face ID to unlock the app, and every time you open a computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tiptop Remote finds and connects to your computers on this network.</string>
 	<key>TiptopAppleSignIn</key>

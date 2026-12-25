@@ -95,7 +95,9 @@ enum DemoComputers {
 struct SoftKey: SigningKey {
     let key: P256.Signing.PrivateKey
     var refuses = false
-    init(_ key: P256.Signing.PrivateKey = .init(), refuses: Bool = false) { self.key = key; self.refuses = refuses }
+    /// The system's real question comes first. Only that: the key stays a pretend one.
+    var asks = false
+    init(_ key: P256.Signing.PrivateKey = .init(), refuses: Bool = false, asks: Bool = false) { self.key = key; self.refuses = refuses; self.asks = asks }
     /// Kept in a file, so a copy of the app stays the same device.
     init(file: URL) throws {
         if let saved = try? Data(contentsOf: file) { self.init(try .init(rawRepresentation: saved)); return }
@@ -105,6 +107,7 @@ struct SoftKey: SigningKey {
     }
     var publicKey: Data { key.publicKey.x963Representation }
     func sign(_ message: Data, reason: String) async throws -> Data {
+        if asks, await !ThisDevice.ownerIsHere(reason) { throw IdentityError.cancelled }
         // Long enough to see the Touch ID step.
         if !reason.isEmpty, !reason.hasPrefix("prove") { try? await Task.sleep(for: .seconds(2)) }
         if refuses || Task.isCancelled { throw IdentityError.cancelled }
