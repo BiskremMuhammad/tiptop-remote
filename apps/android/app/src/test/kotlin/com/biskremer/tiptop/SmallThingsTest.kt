@@ -5,7 +5,9 @@ import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.DeviceLook.Finish
 import com.biskremer.tiptop.ui.DeviceLook.Kind
 import com.biskremer.tiptop.ui.Lit
+import com.biskremer.tiptop.ui.Page
 import com.biskremer.tiptop.ui.lettersOf
+import com.biskremer.tiptop.ui.with
 import java.io.File
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
@@ -27,6 +29,12 @@ class SmallThingsTest {
             val id = DeviceLook(kind, shape, finish).id
             assertTrue(id, "s-$id.webp" in pictures && (0..15).all { "$id-%02d.webp".format(it) in pictures })
         }
+    }
+
+    @Test fun `picking a look ends when the last computer is gone`() {
+        assertEquals(Page.Home, Page.Look.with(hasComputer = false))
+        for (page in Page.entries) assertEquals(page, page.with(hasComputer = true))
+        assertEquals(Page.Settings, Page.Settings.with(hasComputer = false))
     }
 
     /** The older list names none. */

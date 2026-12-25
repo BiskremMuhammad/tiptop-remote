@@ -244,6 +244,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val asksPin = viewer.opening != null && viewer.stage is ViewerService.Stage.Pin
     val lit = device?.let { wallpapers.on(it.id, it.system) }
 
+    LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
     LaunchedEffect(viewer.opening) {
         val opened = viewer.devices.find { it.id == viewer.opening }
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
