@@ -48,9 +48,18 @@ public struct Patience: Sendable {
 
 /// After a failure this device can't show anything before a whole picture comes. Used by whoever reads, and by whoever looks every second.
 public final class WholePicture: Sendable {
+    public enum Next: Sendable, Equatable { case wait, ask, giveUp }
+
     /// It may be large, so this counts from the last piece of something large.
     static let pause = Duration.seconds(2)
-    private struct State { var isMissing = false, asked: ContinuousClock.Instant? }
+    /// Something has to arrive this long after a request before the next one. On a silent line they would only pile up.
+    static let answer = Duration.seconds(1)
+    private struct State {
+        var isMissing = false
+        var asked: ContinuousClock.Instant?, looked: ContinuousClock.Instant?
+        /// How long, without the time in which the other computer was silent.
+        var missed = Duration.zero
+    }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
@@ -60,22 +69,32 @@ public final class WholePicture: Sendable {
     public func isNeeded(now: ContinuousClock.Instant = .now) -> Bool {
         state.withLock {
             guard !$0.isMissing else { return false }
-            $0 = State(isMissing: true, asked: now)
+            $0 = State(isMissing: true, asked: now, looked: now)
             return true
         }
     }
-    public func came() { state.withLock { $0.isMissing = false } }
+    public func came() { state.withLock { ($0.isMissing, $0.missed) = (false, .zero) } }
 
-    /// The one that was asked for may never come, because the other computer's encoder gave up. On a still screen no other one comes by itself,
-    /// and the old picture would stay for ever. `isStuck`: the system can't go on, and nobody noticed yet, because nothing came since.
-    public func asksAgain(at channel: SecureChannel, isStuck: Bool) -> Bool { asksAgain(piece: channel.lastPiece, isStuck: isStuck, now: .now) }
+    /// Call it every second. The one that was asked for may never come, because the other computer's encoder gave up. On a still screen no other
+    /// one comes by itself, and the old picture would stay for ever: it looks live, and somebody goes on typing into it.
+    /// `isStuck`: the system can't go on, and nobody noticed yet, because nothing came since.
+    public func look(at channel: SecureChannel, isStuck: Bool) -> Next { look(heard: channel.lastHeard, piece: channel.lastPiece, isStuck: isStuck, now: .now) }
 
-    func asksAgain(piece: ContinuousClock.Instant?, isStuck: Bool, now: ContinuousClock.Instant) -> Bool {
+    func look(heard: ContinuousClock.Instant?, piece: ContinuousClock.Instant?, isStuck: Bool, now: ContinuousClock.Instant) -> Next {
         state.withLock {
-            guard $0.isMissing || isStuck else { return false }
-            if let latest = [$0.asked, piece].compactMap({ $0 }).max(), now - latest < Self.pause { return false }
-            $0.asked = now
-            return true
+            let before = $0.looked ?? now
+            $0.looked = now
+            guard $0.isMissing || isStuck else { $0.missed = .zero; return .wait }
+            if let piece, piece > before { $0.missed = .zero }
+            // Not the time this device slept either.
+            else if let heard, heard > before { $0.missed += min(now - before, Self.pause) }
+            if $0.missed >= Patience.picture { return .giveUp }
+            if let asked = $0.asked {
+                guard now - max(asked, piece ?? asked) >= Self.pause, let heard, heard - asked >= Self.answer else { return .wait }
+            }
+            // Or whoever reads would ask at once for the same one.
+            ($0.isMissing, $0.asked) = (true, now)
+            return .ask
         }
     }
 }

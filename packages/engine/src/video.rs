@@ -32,6 +32,8 @@ const TRYING: Duration = Duration::from_secs(5);
 /// A whole picture that was asked for may never come, because the host's encoder gave up. On a still screen no other one comes by
 /// itself. It may be large, so this counts from the last piece of something large.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
+/// Something has to arrive this long after a request before the next one. On a silent line they would only pile up.
+const ANSWERED: Duration = Duration::from_secs(1);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
@@ -126,6 +128,9 @@ struct Waiting {
     needs_keyframe: bool,
     /// When the host was asked for one.
     asked: Option<Instant>,
+    /// When somebody looked last whether it came, and how long it has been missing, without the time in which the host was silent.
+    looked: Instant,
+    missed: Duration,
     /// When the first picture came that the app can show.
     begun: Option<Instant>,
     /// One is on the screen.
@@ -133,6 +138,17 @@ struct Waiting {
     /// When the app gave up on HEVC before anything was on the screen. Only pictures in H.264 count from then on.
     again: Option<Instant>,
     over: bool,
+}
+
+impl Waiting {
+    /// The host is asked for a whole picture now. If one was missing already, that time goes on.
+    fn misses_whole(&mut self) {
+        let now = Instant::now();
+        if !self.needs_keyframe || self.asked.is_none() {
+            (self.looked, self.missed) = (now, Duration::ZERO);
+        }
+        (self.needs_keyframe, self.asked) = (true, Some(now));
+    }
 }
 
 impl Pictures {
@@ -144,6 +160,8 @@ impl Pictures {
             current: None,
             needs_keyframe: true,
             asked: None,
+            looked: Instant::now(),
+            missed: Duration::ZERO,
             begun: None,
             is_shown: false,
             again: None,
@@ -186,7 +204,7 @@ impl Pictures {
     pub fn begin_again(&self) {
         let mut state = self.lock();
         // It starts with a whole picture, which can get lost like any other.
-        (state.needs_keyframe, state.asked) = (true, Some(Instant::now()));
+        state.misses_whole();
         if state.again.is_none() && !state.is_shown {
             state.again = Some(Instant::now());
             state.begun = None;
@@ -232,7 +250,7 @@ impl Pictures {
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
                     if state.asked.is_none() && state.useless_since.is_none() {
-                        state.asked = Some(Instant::now());
+                        state.misses_whole();
                         self.ask();
                     }
                     return;
@@ -283,24 +301,38 @@ impl Pictures {
         for old in std::mem::take(&mut state.pictures) {
             self.confirm(old.sequence);
         }
-        state.needs_keyframe = true;
-        state.asked = Some(Instant::now());
+        state.misses_whole();
         state.current = None;
         self.taken.notify_one();
         self.ask();
     }
 
-    /// Call it every second, or the last picture could stay on the screen for ever.
-    pub fn ask_again(&self, arriving: Instant) {
+    /// Call it every second. Asks again for a whole picture that doesn't come, and returns whether it has been missing for too long:
+    /// the old one looks live, and somebody goes on typing into it. `heard`: when anything arrived last.
+    pub fn stays_old(&self, arriving: Instant, heard: Instant) -> bool {
         let mut state = self.lock();
-        if state.needs_keyframe
-            && state.useless_since.is_none()
-            && let Some(asked) = state.asked
-            && asked.max(arriving).elapsed() >= ASK_AGAIN
-        {
+        let before = std::mem::replace(&mut state.looked, Instant::now());
+        let Some(asked) = state.asked else {
+            return false;
+        };
+        if !state.needs_keyframe || state.useless_since.is_some() {
+            return false;
+        }
+        // An answer can come at the very moment of a look.
+        if arriving >= before {
+            state.missed = Duration::ZERO;
+        } else if heard >= before {
+            // Not the time this device slept either.
+            state.missed += before.elapsed().min(ASK_AGAIN);
+        }
+        if state.missed >= PATIENCE {
+            return true;
+        }
+        if asked.max(arriving).elapsed() >= ASK_AGAIN && heard.duration_since(asked) >= ANSWERED {
             state.asked = Some(Instant::now());
             self.ask();
         }
+        false
     }
 
     /// `false` if it was over already.

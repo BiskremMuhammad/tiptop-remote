@@ -89,7 +89,7 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
                     }
                 case .failed(let error):
                     attempt.finish(.failure(StreamError.unreachable(error.localizedDescription)))
-                    self?.stopReading(error)
+                    self?.fail(error)
                 case .cancelled:
                     attempt.finish(.failure(StreamError.closed))
                     self?.stopReading(StreamError.closed)
@@ -107,10 +107,19 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
 
     public func send(_ data: Data) {
         guard backlog.add(data.count) else { connection.forceCancel(); return }
-        connection.send(content: data, completion: .contentProcessed { [connection, backlog] error in
+        connection.send(content: data, completion: .contentProcessed { [connection, backlog, weak self] error in
             backlog.left(data.count)
-            if error != nil { connection.cancel() }
+            guard let error else { return }
+            if let self { fail(error) } else { connection.cancel() }
         })
+    }
+
+    /// It broke. What arrived before may still be read for a moment: often it is the reason, such as "denied".
+    private func fail(_ error: any Error) {
+        queue.asyncAfter(deadline: .now() + 1) { [connection, weak self] in
+            self?.stopReading(error)
+            connection.cancel()
+        }
     }
 
     public func receive(exactly count: Int) async throws -> Data {

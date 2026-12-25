@@ -1,6 +1,7 @@
 import CoreVideo
 import CryptoKit
 import Foundation
+import Network
 import Testing
 @testable import RemoteKit
 
@@ -100,6 +101,27 @@ import Testing
         near.close()
     }
 
+    /// The connection breaks right after the reason, before anybody read it.
+    @Test func whatArrivedBeforeItBrokeIsStillRead() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
+        listener.newConnectionHandler = { $0.start(queue: .global()); feed.yield($0) }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let near = NetworkStream(NWConnection(host: "127.0.0.1", port: listener.port!, using: NetworkStream.parameters))
+        try await near.start()
+        let far = try #require(try await within("the connection") { await incoming.first { _ in true } })
+        #expect(try await { far.send(content: Data("12denied".utf8), completion: .idempotent); return try await near.receive(exactly: 2) }() == Data("12".utf8))
+        far.forceCancel()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await near.receive(exactly: 6) == Data("denied".utf8))
+        let started = ContinuousClock.now
+        await #expect(throws: (any Error).self) { try await near.receive(exactly: 1) }
+        #expect(ContinuousClock.now - started < .seconds(5))
+        near.close()
+    }
+
     // MARK: The first picture
 
     let start = ContinuousClock.now
@@ -146,9 +168,52 @@ import Testing
         let whole = WholePicture()
         var asked: [Int] = []
         // The first answer comes in for 10 seconds, and it can't be shown either.
-        for second in 1...16 where whole.asksAgain(piece: second < 2 ? nil : start + .seconds(min(second, 12)), isStuck: true, now: start + .seconds(second)) { asked.append(second) }
+        for second in 1...16 where whole.look(heard: start + .seconds(second), piece: second < 2 ? nil : start + .seconds(min(second, 12)), isStuck: true, now: start + .seconds(second)) == .ask { asked.append(second) }
         #expect(asked == [1, 14, 16])
-        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: start + .seconds(60)), "Nothing is missing")
+        whole.came()
+        #expect(whole.look(heard: start + .seconds(60), piece: nil, isStuck: false, now: start + .seconds(60)) == .wait, "Nothing is missing")
+    }
+
+    @Test func whoeverReadsDoesNotAskForTheSameOne() {
+        let whole = WholePicture()
+        #expect(whole.look(heard: start, piece: nil, isStuck: true, now: start) == .ask)
+        #expect(!whole.isNeeded(now: start))
+        whole.came()
+        #expect(whole.isNeeded(now: start))
+    }
+
+    /// The first request goes out at 0. Looks every second, and returns when it asked again and when it gave up.
+    func missing(within seconds: Int, heard: (Int) -> Int?, piece: (Int) -> Int? = { _ in nil }, asleep: Range<Int> = 0..<0) -> (asked: [Int], end: Int?) {
+        let whole = WholePicture()
+        var asked: [Int] = []
+        func time(_ second: Int?) -> ContinuousClock.Instant? { second.map { start + .seconds($0) } }
+        #expect(whole.isNeeded(now: start))
+        for second in 1...seconds where !asleep.contains(second) {
+            switch whole.look(heard: time(heard(second)), piece: time(piece(second)), isStuck: false, now: start + .seconds(second)) {
+            case .ask: asked.append(second)
+            case .giveUp: return (asked, second)
+            case .wait: break
+            }
+        }
+        return (asked, nil)
+    }
+
+    @Test func aSilentLineCollectsNoRequests() {
+        let silent = missing(within: 10, heard: { _ in nil })
+        #expect(silent.asked == [] && silent.end == nil)
+        #expect(missing(within: 5, heard: { $0 }).asked == [2, 4])
+        // Silent for ten seconds, and then it answers again.
+        #expect(missing(within: 14, heard: { $0 > 10 ? $0 : 0 }).asked == [11, 13])
+    }
+
+    /// The old picture looks live, and somebody would go on typing into it.
+    @Test func aWholePictureThatStaysAwayEndsIt() {
+        #expect(missing(within: 60, heard: { $0 }).end == 15)
+        // Ten silent seconds don't count, nor does a minute of sleep.
+        #expect(missing(within: 60, heard: { $0 > 10 ? $0 : 0 }).end == 25)
+        #expect(missing(within: 100, heard: { $0 }, asleep: 5..<65).end == 74)
+        // One that is still arriving may take longer.
+        #expect(missing(within: 60, heard: { $0 }, piece: { min($0, 30) }).end == 45)
     }
 
     /// The encoder there gives up on the first one, and the screen is still. The old picture must not stay for ever.
@@ -170,13 +235,13 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         #expect(encoder.calls.value == tried, "It gave up")
         encoder.drops = 0
-        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(1)))
-        #expect(whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(2)))
+        #expect(whole.look(heard: failed + .seconds(1), piece: nil, isStuck: false, now: failed + .seconds(1)) == .wait)
+        #expect(whole.look(heard: failed + .seconds(2), piece: nil, isStuck: false, now: failed + .seconds(2)) == .ask)
         sender.requestKeyframe()
         #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
         #expect(VideoFrame(payload: try await viewer.receive().payload)?.isKeyframe == true)
         whole.came()
-        #expect(!whole.asksAgain(piece: nil, isStuck: false, now: failed + .seconds(60)))
+        #expect(whole.look(heard: failed + .seconds(60), piece: nil, isStuck: false, now: failed + .seconds(60)) == .wait)
         viewer.close(); host.close()
     }
 

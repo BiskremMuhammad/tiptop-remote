@@ -706,6 +706,52 @@ async fn a_whole_picture_that_never_comes_is_asked_for_again() {
         .expect("it waits for ever");
 }
 
+/// The old picture looks live, and somebody would go on typing into it. On a silent line requests would only pile up, and that time
+/// doesn't count.
+#[tokio::test(start_paused = true)]
+async fn a_whole_picture_that_stays_away_ends_the_session() {
+    for silent in [0, 10] {
+        let (viewer, host) = opened(1 << 20).await;
+        let mut host = host.into_channel();
+        let session = ViewerSession::start(viewer, Events::new().0);
+        (host.sender)
+            .send_json(MessageType::VideoConfig, &config())
+            .unwrap();
+        let picture = [0, 0, 0, 1, 1, 0, 0, 0, 1, 7];
+        host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+        assert!(session.next_picture().await.is_some());
+        session.shown();
+        session.restart_video();
+        let failed = tokio::time::Instant::now();
+        let answering = async {
+            let mut early = 0;
+            while let Ok((kind, payload)) = host.receiver.receive().await {
+                let speaks = failed.elapsed().as_secs() >= silent;
+                match kind {
+                    MessageType::Ping if speaks => {
+                        let _ = host.sender.send(MessageType::Pong, &payload);
+                    }
+                    MessageType::KeyframeRequest if !speaks => early += 1,
+                    _ => {}
+                }
+            }
+            early
+        };
+        let watching = async {
+            assert!(session.next_picture().await.is_none());
+            let after = failed.elapsed().as_secs();
+            assert!((silent + 14..=silent + 17).contains(&after), "{after}");
+            let why = Error::NoPicture { allowed: true };
+            assert_eq!(session.problem(), Some(why));
+        };
+        let both = async { tokio::join!(answering, watching) };
+        let (early, ()) = timeout(Duration::from_secs(60), both)
+            .await
+            .expect("it waits for ever");
+        assert_eq!(early, u32::from(silent > 0), "only the first");
+    }
+}
+
 /// Otherwise the viewer would look at nothing until something moves there.
 #[tokio::test]
 async fn a_dropped_picture_of_a_still_screen_is_sent_again() {

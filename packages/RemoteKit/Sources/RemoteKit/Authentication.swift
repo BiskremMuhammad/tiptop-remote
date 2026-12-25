@@ -304,29 +304,35 @@ public struct ViewerAuthenticator: Sendable {
 
 /// Closes the stream if `work` fails or overruns. Closing is what unblocks a pending receive.
 private func closing<T: Sendable>(_ stream: ByteStream, after timeout: Duration, _ work: () async throws -> T) async throws -> T {
-    let expired = Flag()
+    let race = Race()
     let timer = Task {
         try await Task.sleep(for: timeout)
-        expired.set()
-        stream.close()
+        // Not when the work was done a moment earlier: then the stream goes on.
+        if race.isWon(by: .timer) { stream.close() }
     }
     defer { timer.cancel() }
     do {
         // Also when the person calls it off while the other side is silent.
         let result = try await withTaskCancellationHandler { try await work() } onCancel: { stream.close() }
-        if expired.isSet { throw AuthError.timedOut }
+        guard race.isWon(by: .work) else { throw AuthError.timedOut }
         return result
     } catch {
         stream.close()
-        throw expired.isSet ? AuthError.timedOut : error
+        throw race.isWon(by: .work) ? error : AuthError.timedOut
     }
 }
 
-private final class Flag: @unchecked Sendable {
+/// The first one wins, and whoever asks later hears who it was.
+private final class Race: @unchecked Sendable {
+    enum Runner { case work, timer }
     private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
+    private var winner: Runner?
+    func isWon(by runner: Runner) -> Bool {
+        lock.withLock {
+            if winner == nil { winner = runner }
+            return winner == runner
+        }
+    }
 }
 
 extension String {

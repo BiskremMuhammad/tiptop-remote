@@ -103,7 +103,11 @@ final class RemoteSession {
     private func tick() {
         let isStuck = screen.renderer.status == .failed
         // On a still screen no other picture comes by itself.
-        if whole.asksAgain(at: channel, isStuck: isStuck) { try? channel.send(.keyframeRequest) }
+        switch whole.look(at: channel, isStuck: isStuck) {
+        case .ask: try? channel.send(.keyframeRequest)
+        case .giveUp: return end("That computer couldn’t show its screen. Try again.")
+        case .wait: break
+        }
         // Asking forgets it, so always ask.
         let hasFailed = meter.hasFailed()
         switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
