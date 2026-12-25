@@ -21,5 +21,5 @@ try() {
 
 then="says:Touch_ID_to_open says:fps"
 try "Return on the one in front" 0 "arrow:right,1 wait:800 return $then" "Studio_Mac"
-try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 return $then" "Studio_Mac"
+try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 arrow:left,1 wait:800 return $then" "MacBook_Air"
 exit $result
