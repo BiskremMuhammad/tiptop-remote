@@ -27,6 +27,8 @@ final class ViewerService {
 
     private(set) var devices: [Device] = []
     private(set) var opening: String?
+    /// The name of that computer.
+    private(set) var openingName = ""
     private(set) var stage = Stage.reaching
     var problem: String?
     private(set) var session: RemoteSession?
@@ -94,6 +96,7 @@ final class ViewerService {
 
     #if DEBUG
     struct Nearby { let id: String, name: String, look: String; let endpoint: () -> NWEndpoint? }
+    func pretendGone(_ id: String) { nearby[id] = nil; refresh() }
     func pretend(_ found: [Nearby]) {
         for item in found { if let endpoint = item.endpoint() { nearby[item.id] = (item.name, endpoint, item.look) } }
         refresh()
@@ -150,9 +153,10 @@ final class ViewerService {
         if let openKey, store.peer(withKey: openKey) == nil { session?.leave() }
     }
 
-    func open(_ device: Device) {
-        guard device.isReachable else { return }
-        connect(to: device.endpoint, relay: relay(to: device), label: device.id, expected: store.all.first { $0.id == device.id }?.key)
+    /// Whether it begins. One computer opens at a time, the one that was pressed first.
+    @discardableResult func open(_ device: Device) -> Bool {
+        guard device.isReachable else { return false }
+        return connect(to: device.endpoint, relay: relay(to: device), label: device.id, name: device.name, expected: store.all.first { $0.id == device.id }?.key)
     }
 
     private func relay(to device: Device) -> (() async throws -> any ByteStream)? {
@@ -165,7 +169,7 @@ final class ViewerService {
 
     /// For a computer that isn't on this network, such as one reached over a VPN.
     func open(address: String) {
-        connect(to: .hostPort(host: NWEndpoint.Host(address), port: LocalService.port), relay: nil, label: address, expected: nil)
+        connect(to: .hostPort(host: NWEndpoint.Host(address), port: LocalService.port), relay: nil, label: address, name: address, expected: nil)
     }
 
     /// Straight over this network when possible, else through the relay.
@@ -178,11 +182,12 @@ final class ViewerService {
         return try await relay()
     }
 
-    private func connect(to endpoint: NWEndpoint?, relay: (() async throws -> any ByteStream)?, label: String, expected: Data?) {
-        guard opening == nil, session == nil else { return }
+    @discardableResult private func connect(to endpoint: NWEndpoint?, relay: (() async throws -> any ByteStream)?, label: String, name shown: String, expected: Data?) -> Bool {
+        guard opening == nil, session == nil else { return false }
         // Ends a visit first.
         wallpapers?.isBusy = true
         opening = label
+        openingName = shown
         stage = .reaching
         problem = nil
         let prompt = BiometricPrompt()
@@ -217,12 +222,14 @@ final class ViewerService {
                     problem = "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                 } else {
                     if let expected { try? store.remove(key: expected); wallpapers?.listChanged() }
-                    problem = AuthError.denied(.unknownDevice).localizedDescription
+                    // The marks keep a name in another direction of writing in its place.
+                    problem = "\u{2068}\(shown)\u{2069} is no longer paired. Pair it again."
                 }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
         }
+        return true
     }
 
     func cancel() {

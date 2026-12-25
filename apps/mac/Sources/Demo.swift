@@ -5,7 +5,7 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
-/// and with =gone the only one can't be found.
+/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list.
 @MainActor
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
@@ -25,7 +25,7 @@ struct Demo {
         try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
-        if Self.mode != "forgotten" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
+        if Self.mode != "forgotten", Self.mode != "leaves" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
         host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
@@ -34,11 +34,15 @@ struct Demo {
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
         let viewer = viewer
         Self.viewer = viewer
-        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }
+        Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); if Self.mode == "leaves" { Task { await DemoComputers.leave(viewer) } }; await Self.act() }
     }
 
     private static func screen(in view: NSView?) -> RemoteScreenView? {
         view as? RemoteScreenView ?? view?.subviews.lazy.compactMap { screen(in: $0) }.first
+    }
+
+    private static func list(in view: NSView?) -> NSScrollView? {
+        view as? NSScrollView ?? view?.subviews.lazy.compactMap { list(in: $0) }.first
     }
 
     /// As VoiceOver hears them, with where they are. SwiftUI only has them ready once somebody listens.
@@ -98,7 +102,12 @@ struct Demo {
                     key(String(digit), 18, in: window)
                     try? await Task.sleep(for: .milliseconds(50))
                 }
-            // The arrow keys, also held: "arrow:down,20".
+            // The list, as far as the wheel would move it: "scroll:40". And the arrow keys, also held: "arrow:down,20".
+            case "scroll": if let list = list(in: window.contentView) {
+                let clip = list.contentView
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: (Double(part[1]) ?? 0) - clip.contentInsets.top), size: clip.bounds.size)).origin)
+                list.reflectScrolledClipView(clip)
+            } else { print("no list") }
             case "arrow":
                 let n = part[1].split(separator: ","), key: (Int, UInt16) = switch n[0] { case "up": (NSUpArrowFunctionKey, 126); case "down": (NSDownArrowFunctionKey, 125); case "left": (NSLeftArrowFunctionKey, 123); default: (NSRightArrowFunctionKey, 124) }
                 let sign = String(UnicodeScalar(UInt16(key.0))!)

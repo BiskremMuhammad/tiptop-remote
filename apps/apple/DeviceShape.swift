@@ -14,7 +14,11 @@ struct DeviceShape: Shape {
         return shape
     }
 
-    private init(_ image: CGImage?) {
+    /// Measured away from the main thread. Afterwards `of` has it at once.
+    @MainActor static func isKnown(_ look: DeviceLook) -> Bool { known[look] != nil }
+    @MainActor static func keep(_ shape: DeviceShape, of look: DeviceLook) { known[look] = shape }
+
+    init(_ image: CGImage?) {
         let width = 300, height = 240
         let alpha = Self.alpha(image, width, height)
         let lines: [ClosedRange<CGFloat>?] = (0..<height).map { y in

@@ -95,7 +95,7 @@ struct LookPicker: View {
                         Button { pick(look) } label: {
                             VStack(spacing: 4) {
                                 Group {
-                                    if let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: pictures.on(device.id, device.system), isSmall: true) }
+                                    if let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: pictures.on(device.id, device.system), size: .small) }
                                 }
                                 .frame(height: 46.5)
                                 Text(shape.name).font(.system(size: isNarrow ? 12 : 13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Theme.text : Theme.soft)
