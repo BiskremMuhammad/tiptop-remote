@@ -26,6 +26,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public string? Problem { get; private set; }
     public RemoteSession? Session { get; private set; }
     public AccountModel? Account;
+    /// Every computer on this network, each time that changed.
+    public event Action<Nearby[]>? Found;
 
     readonly WindowsPc pc;
     readonly Core core;
@@ -46,7 +48,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void Browse() => pc.Browse(this);
     public bool HasPin => core.HasPin();
 
-    void NearbyEvents.Found(Nearby[] computers) => Queue.TryEnqueue(() => { nearby = computers; Refresh(); });
+    void NearbyEvents.Found(Nearby[] computers) => Queue.TryEnqueue(() => { nearby = computers; Refresh(); Found?.Invoke(computers); });
 
     void HelloEvents.Asking(bool isAsking) => Queue.TryEnqueue(() =>
     {

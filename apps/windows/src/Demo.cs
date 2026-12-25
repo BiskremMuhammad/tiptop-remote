@@ -117,6 +117,7 @@ static partial class Demo
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
+                    case "front": await InFront(window, model); break;
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
@@ -219,6 +220,42 @@ static partial class Demo
         Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
         Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);
+
+    /// Other computers are asked for their wallpapers only while the window is in front. What the engine then does has tests of its own.
+    static async Task InFront(MainWindow window, AppModel model)
+    {
+        async Task Asks(bool wanted, string what)
+        {
+            for (var i = 0; model.Wallpapers.IsAsking != wanted && i < 50; i++) await Task.Delay(100);
+            // And it stays like that.
+            await Task.Delay(300);
+            Must(model.Wallpapers.IsAsking == wanted, what);
+        }
+        window.ComeForward();
+        await Asks(true, "in front, other computers are asked for their wallpapers");
+        ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
+        await Asks(false, "minimised, nobody is asked");
+        window.ComeForward();
+        await Asks(true, "and again when it is back");
+        window.AppWindow.Hide();
+        await Asks(false, "closed to the icon near the clock, nobody is asked");
+        window.ComeForward();
+        await Asks(true, "and again when it is opened");
+        var other = new Window();
+        other.Activate();
+        Native.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(other));
+        await Asks(false, "behind another window, nobody is asked");
+        other.Close();
+        window.ComeForward();
+        await Asks(true, "and again in front of it");
+        // What Windows says when this PC is locked and unlocked.
+        SendMessage(window.Handle, 0x2B1, 7, 0);
+        await Asks(false, "locked, nobody is asked");
+        SendMessage(window.Handle, 0x2B1, 8, 0);
+        await Asks(true, "and again when it is unlocked");
     }
 
     /// The parts without a screen of their own.

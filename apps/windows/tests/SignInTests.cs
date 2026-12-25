@@ -162,6 +162,47 @@ await Test("Shadow: what can't be read is left out, and nothing else", () =>
     Same(1, Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":[{{most}},1]}"""), 16).Count);
     return Task.CompletedTask;
 });
+await Test("Wallpapers: other computers are asked only while the app is in front", () =>
+{
+    const uint session = 0x2B1, power = 0x218;
+    var (front, told) = (new Front(), new List<bool>());
+    front.Changed += () => told.Add(front.Is);
+    void Now(bool wanted, string when) => Same($"{when}: {wanted}", $"{when}: {front.Is}");
+    Now(false, "at the start");
+    front.Shown(true);
+    front.Hear(session, 8);
+    Now(false, "started behind other windows");
+    front.Activated(true);
+    Now(true, "in front");
+    front.Activated(false);
+    Now(false, "another window in front");
+    front.Activated(true);
+    front.Shown(false);
+    Now(false, "minimised, and still the active one");
+    front.Shown(true);
+    Now(true, "back");
+    foreach (var (message, away, back) in ((uint, nint, nint)[])[(session, 7, 8), (session, 2, 1), (session, 4, 3), (power, 4, 7), (power, 4, 18)])
+    {
+        front.Hear(message, away);
+        Now(false, $"away {message} {away}");
+        // Behind the lock screen it stays the active window, or becomes that again.
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"still away {message} {away}");
+        front.Hear(message, back);
+        Now(true, $"back {message} {back}");
+    }
+    front.Hear(session, 7);
+    foreach (var (message, what) in ((uint, nint)[])[(power, 4), (power, 18), (power, 7), (session, 4), (session, 3), (session, 5), (0x10, 8)])
+    {
+        front.Hear(message, what);
+        Now(false, $"locked, whatever else happens: {message} {what}");
+    }
+    front.Hear(session, 8);
+    Now(true, "unlocked");
+    Same(true, told.Count % 2 == 1 && told.Select((now, i) => now == (i % 2 == 0)).All(isRight => isRight));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
