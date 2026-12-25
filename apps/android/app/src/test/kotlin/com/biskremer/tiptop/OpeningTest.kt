@@ -38,6 +38,8 @@ class OpeningTest {
         var mostAtOnce = 0
         var yes = CompletableDeferred<Unit>()
         var letGo = 0
+        /** What the engine says after the yes, if it doesn't open. */
+        var refusal: Exception? = null
         fun host(id: String, name: String = id) = Opener.Host(id, name, id.toByteArray(), "laptop-slim")
         override var hosts = listOf("a", "b", "gone").map { host(it) }
         /** Which one was asked for, "new" for a pairing. */
@@ -49,11 +51,14 @@ class OpeningTest {
         override suspend fun setPin(pin: String) {}
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
-        override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
-            questions++; atOnce++; asked += host?.id ?: "new"
+        override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener) = answer(host.id) { host }
+        override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) = answer("new") { host(nearby.id).also { hosts = hosts + it } }
+        private suspend fun answer(what: String, computer: () -> Opener.Host): Computer {
+            questions++; atOnce++; asked += what
             mostAtOnce = maxOf(mostAtOnce, atOnce)
             try { yes.await() } finally { atOnce-- }
-            val opened = host ?: host(nearby!!.id).also { hosts = hosts + it }
+            refusal?.let { throw it }
+            val opened = computer()
             return pretend(Computer::class.java) { name, _ -> if (name == "leave") letGo++; if (name == "getKey") opened.key else null }
         }
     }
@@ -136,6 +141,27 @@ class OpeningTest {
         // It is here as a new one now, and may be paired by pressing that.
         viewer.open(viewer.devices.first { it.id == "a" })
         assertEquals(listOf("new"), asking.asked)
+    }
+
+    @Test fun `one that was pressed as new is only paired, also if it is on the list by then`() = test { viewer, asking, _, _ ->
+        viewer.open(ViewerService.Device("b", "b", Nearby("b", "b", "", 2, "laptop-slim"), false, DeviceLook.fallback))
+        assertEquals(listOf("new"), asking.asked)
+        asking.refusal = EngineException.AlreadyKnown()
+        asking.yes.complete(Unit); settle()
+        assertNull(viewer.session)
+        assertEquals("This computer is already on your list. Open it there.", viewer.problem)
+    }
+
+    @Test fun `one that was removed while it opens says so, and another one in its place too`() = test { viewer, asking, a, _ ->
+        asking.refusal = EngineException.HostChanged()
+        asking.yes.complete(Unit)
+        viewer.open(a); settle()
+        assertEquals("This isn’t the computer you paired with, so it was not opened.", viewer.problem)
+        asking.yes = CompletableDeferred()
+        viewer.open(a)
+        asking.hosts = listOf(asking.host("b"))
+        asking.yes.complete(Unit); settle()
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
     }
 
     /** Opens `device`, and the person goes to pick files for it. */

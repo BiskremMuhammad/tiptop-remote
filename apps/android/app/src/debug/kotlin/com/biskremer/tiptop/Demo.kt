@@ -118,16 +118,19 @@ private class DemoOpener(private val mode: String, name: String, private val pro
     override fun rename(host: Opener.Host, name: String) { if (name.isNotBlank()) hosts = hosts.map { if (it.id == host.id) host(it.id, name.trim(), it.look!!) else it } }
     override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
 
-    override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
-        val computer = nearby!!
+    override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
-        if (host != null && mode == "forgotten") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
-        if (host == null) {
-            if (!prompts.confirmCode(computer.name, "482913")) throw EngineException.CodeRejected()
-            prompting(); delay(1200)
-            hosts = hosts + host(computer.id, computer.name, computer.look!!)
-        } else if (mode == "pin") askPin(prompts, computer.name) else { prompting(); delay(2000) }
-        return DemoComputer(computer.id.toByteArray(), computer.name, listener)
+        if (mode == "forgotten") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
+        if (mode == "pin") askPin(prompts, host.name) else { prompting(); delay(2000) }
+        return DemoComputer(host.key, host.name, listener)
+    }
+
+    override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
+        delay(300)
+        if (!prompts.confirmCode(nearby.name, "482913")) throw EngineException.CodeRejected()
+        prompting(); delay(1200)
+        hosts = hosts + host(nearby.id, nearby.name, nearby.look!!)
+        return DemoComputer(nearby.id.toByteArray(), nearby.name, listener)
     }
 
     private suspend fun askPin(prompts: ViewerPrompts, host: String) {

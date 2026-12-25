@@ -150,7 +150,10 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 #if DEMO
             Preparing?.Invoke();
 #endif
-            var opened = await pc.Open(key, device.Address, device.Port, attempt, new Prompts(this), events);
+            // By what was pressed. The engine never pairs with a known computer, and never opens a new one.
+            var opened = device.IsPaired
+                ? await pc.Open(key!, device.Address, device.Port, attempt, new Prompts(this), events)
+                : await pc.Pair(device.Id, device.Address!, device.Port, attempt, new Prompts(this), events);
 #if DEMO
             Finished?.Invoke(opened.Host());
 #endif

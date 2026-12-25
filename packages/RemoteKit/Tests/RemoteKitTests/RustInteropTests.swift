@@ -232,7 +232,7 @@ struct RustInteropTests {
     }
 
     func scenario(knowsMe: Bool = false, agrees: Bool = false, pin: PINRecord? = nil, typed: [String]? = nil, pictures: Int? = nil, files: RustPeer.Files? = nil) -> RustPeer.Scenario {
-        .init(secret: theirs.key.rawRepresentation, deviceSecret: theirDevice.key.rawRepresentation,
+        .init(secret: theirs.key.rawRepresentation, deviceSecret: theirDevice.key.rawRepresentation, id: Peer.id(of: mine.publicKey),
               peers: knowsMe ? [.init(key: mine.publicKey, name: "Swift", added: 0, deviceKey: myDevice.publicKey)] : [],
               pin: pin, typed: typed, agrees: agrees, pictures: pictures, files: files)
     }
@@ -302,7 +302,7 @@ final class RustPeer: @unchecked Sendable {
     struct Known: Codable { var key: Data, name: String, added: Int, deviceKey: Data? }
     struct Scenario: Encodable {
         var port: UInt16?
-        var secret: Data, deviceSecret: Data, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
+        var secret: Data, deviceSecret: Data, id: String, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
     }
     /// `send` goes to Swift by itself. `copied` can be fetched there, when Rust is the host.
     struct Files: Encodable { var inbox: URL, send: URL, copied: URL

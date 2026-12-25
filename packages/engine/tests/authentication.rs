@@ -68,11 +68,11 @@ impl Meeting {
         meeting
     }
 
-    async fn meet(&self, expected: Option<Vec<u8>>) -> (Result<Peer, Error>, Result<Peer, Error>) {
+    async fn meet(&self, picked: Picked) -> (Result<Peer, Error>, Result<Peer, Error>) {
         let (near, far) = tcp_pair().await;
         let (host, viewer) = tokio::join!(
             self.host.authenticate(far),
-            self.viewer.authenticate(near, expected.as_deref())
+            self.viewer.authenticate(near, &picked)
         );
         (
             host.map(|opened| opened.peer),
@@ -87,7 +87,48 @@ impl Meeting {
     }
 
     async fn open(&self) -> (Result<Peer, Error>, Result<Peer, Error>) {
-        self.meet(Some(self.host_key.public())).await
+        self.meet(self.known()).await
+    }
+
+    fn known(&self) -> Picked {
+        Picked::Known(self.host_key.public())
+    }
+
+    async fn pair(&self) -> (Result<Peer, Error>, Result<Peer, Error>) {
+        self.meet(self.announced()).await
+    }
+
+    fn announced(&self) -> Picked {
+        Picked::New(id_of(&self.host_key.public()))
+    }
+
+    /// The host proves its key under this name. Returns why the viewer stopped, and what it sent before that.
+    async fn answer(
+        &self,
+        picked: Picked,
+        name: &str,
+        meanwhile: impl FnOnce(),
+    ) -> (Option<Error>, Option<MessageType>) {
+        let (near, far) = tcp_pair().await;
+        let host = async {
+            let mut channel = Channel::accept(far).await.unwrap();
+            let hello = HostAuth {
+                name: name.into(),
+                key: self.host_key.public(),
+                signature: self.host_key.signature(&proof::host(&channel)),
+                look: None,
+                wallpaper: None,
+                system: None,
+            };
+            meanwhile();
+            channel
+                .sender
+                .send_json(MessageType::HostAuth, &hello)
+                .unwrap();
+            channel.receiver.receive().await.ok().map(|(kind, _)| kind)
+        };
+        let viewer = async { self.viewer.authenticate(near, &picked).await.err() };
+        tokio::join!(viewer, host)
     }
 }
 
@@ -114,7 +155,7 @@ async fn pairing_shows_the_same_code_and_remembers_both_sides() {
     (meeting.host.prompts, meeting.viewer.prompts) = (owner.clone(), person.clone());
     meeting.host.look = Some("laptop-pro".into());
     meeting.host.system = Some(HostSystem::Linux);
-    let (host, viewer) = meeting.meet(None).await;
+    let (host, viewer) = meeting.pair().await;
     assert_eq!(host.unwrap().name, "Pro");
     assert_eq!(viewer.unwrap().name, "Air");
     let codes = [
@@ -166,7 +207,7 @@ async fn every_open_notes_the_system_and_nothing_depends_on_it() {
     let known = meeting.host_key.public();
     meeting.host.system = Some(HostSystem::Mac);
     meeting.host.key = SoftwareKey::new();
-    let (_, viewer) = meeting.meet(Some(known)).await;
+    let (_, viewer) = meeting.meet(Picked::Known(known)).await;
     assert_eq!(viewer, Err(Error::HostChanged));
     assert_eq!(meeting.known_system(), None);
     assert_eq!(meeting.viewer.hosts.all().len(), 1);
@@ -266,7 +307,7 @@ async fn strangers_cannot_pair_unless_pairing_is_open() {
     meeting.host.prompts = Owner::new(PairingAnswer::Closed, Duration::ZERO);
     // The viewer never answers its dialog: the refusal alone must end the attempt.
     meeting.viewer.prompts = Person::new(None, []);
-    let (host, viewer) = meeting.meet(None).await;
+    let (host, viewer) = meeting.pair().await;
     assert_eq!(host, denied(DenialReason::PairingClosed));
     assert_eq!(viewer, denied(DenialReason::PairingClosed));
     assert!(meeting.host.devices.all().is_empty() && meeting.viewer.hosts.all().is_empty());
@@ -276,7 +317,7 @@ async fn strangers_cannot_pair_unless_pairing_is_open() {
 async fn pairing_needs_both_sides() {
     let mut meeting = Meeting::strangers();
     meeting.host.prompts = Owner::new(PairingAnswer::Decline, Duration::ZERO);
-    assert_eq!(meeting.meet(None).await.1, denied(DenialReason::Declined));
+    assert_eq!(meeting.pair().await.1, denied(DenialReason::Declined));
 
     // The code didn't match on the viewer, so the host's open dialog must be dismissed too.
     let owner = Owner::new(PairingAnswer::Allow, Duration::from_secs(60));
@@ -284,7 +325,7 @@ async fn pairing_needs_both_sides() {
     let mut person = Person::new(Some(false), []);
     Arc::get_mut(&mut person).unwrap().thinks_for = Duration::from_millis(100);
     meeting.viewer.prompts = person;
-    let (host, viewer) = meeting.meet(None).await;
+    let (host, viewer) = meeting.pair().await;
     assert_eq!(host, Err(Error::Closed));
     assert_eq!(viewer, Err(Error::CodeRejected));
     assert_eq!(owner.taken_away.load(Ordering::SeqCst), 1);
@@ -356,9 +397,9 @@ async fn a_computer_that_accepts_and_says_nothing_is_given_up() {
                 std::future::pending::<()>().await;
             }
         };
-        let started = tokio::time::Instant::now();
+        let (picked, started) = (meeting.known(), tokio::time::Instant::now());
         let result = tokio::select! {
-            result = meeting.viewer.authenticate(near, None) => result.err(),
+            result = meeting.viewer.authenticate(near, &picked) => result.err(),
             () = silent => None,
         };
         assert_eq!(result, Some(Error::TimedOut));
@@ -372,7 +413,7 @@ async fn allowing_after_the_time_is_up_adds_nobody() {
     let owner = Owner::new(PairingAnswer::Allow, Duration::from_secs(3));
     meeting.host.prompts = owner.clone();
     meeting.host.timeout = Duration::from_millis(400);
-    let (host, viewer) = meeting.meet(None).await;
+    let (host, viewer) = meeting.pair().await;
     assert_eq!(host, Err(Error::TimedOut));
     assert!(
         viewer.is_err()
@@ -405,9 +446,10 @@ async fn cancelling_the_viewer_takes_everything_away() {
     let dismissed = Arc::default();
     meeting.viewer.key = Arc::new(Stuck(meeting.viewer_key.public(), Arc::clone(&dismissed)));
     let (near, far) = tcp_pair().await;
+    let picked = meeting.known();
     let viewer = tokio::time::timeout(
         Duration::from_millis(200),
-        meeting.viewer.authenticate(near, None),
+        meeting.viewer.authenticate(near, &picked),
     );
     let (host, viewer) = tokio::join!(meeting.host.authenticate(far), viewer);
     assert!(viewer.is_err() && host.is_err());
@@ -511,4 +553,97 @@ async fn a_computer_removed_while_it_is_opened_stays_closed() {
     }));
     let (_, viewer) = meeting.open().await;
     assert_eq!(viewer, Err(Error::HostChanged));
+}
+
+// What the person picked is exactly what opens.
+
+impl Meeting {
+    /// It stopped with `why`: nobody was asked anything, nothing was sent, and the list is as it was.
+    async fn stops(&mut self, picked: Picked, why: Error, meanwhile: impl FnOnce()) {
+        let person = Person::new(Some(true), []);
+        self.viewer.prompts = person.clone();
+        let (error, sent) = self.answer(picked.clone(), "Air", meanwhile).await;
+        assert_eq!(error, Some(why), "{picked:?}");
+        assert_eq!(sent, None, "{picked:?}");
+        assert_eq!(self.viewer_key.used(), 0, "{picked:?}");
+        assert!(person.named.lock().unwrap().is_empty(), "{picked:?}");
+    }
+}
+
+#[tokio::test]
+async fn picked_as_new_a_known_computer_is_not_unlocked() {
+    let mut meeting = Meeting::paired();
+    let other = id_of(&SoftwareKey::new().public());
+    // Also with an id that fits: it may have come onto the list since the page was drawn.
+    for picked in [
+        Picked::New(other),
+        meeting.announced(),
+        Picked::New(String::new()),
+    ] {
+        meeting.stops(picked, Error::AlreadyKnown, || ()).await;
+    }
+    assert_eq!(meeting.viewer.hosts.all().len(), 1);
+}
+
+#[tokio::test]
+async fn picked_as_known_a_removed_computer_is_not_paired() {
+    let mut meeting = Meeting::paired();
+    let (hosts, key) = (meeting.viewer.hosts.clone(), meeting.host_key.public());
+    let remove = move || hosts.remove(&key).unwrap();
+    let picked = meeting.known();
+    meeting.stops(picked, Error::HostChanged, remove).await;
+    assert!(meeting.viewer.hosts.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_computer_has_to_fit_the_id_it_announced() {
+    let mut meeting = Meeting::strangers();
+    let id = id_of(&meeting.host_key.public());
+    for announced in [
+        id_of(&SoftwareKey::new().public()),
+        String::new(),
+        "not an id".into(),
+        id[..31].into(),
+        format!("{id}0"),
+        format!(" {id}"),
+    ] {
+        let picked = Picked::New(announced);
+        meeting.stops(picked, Error::OtherHost, || ()).await;
+    }
+    assert!(meeting.viewer.hosts.all().is_empty());
+    // Capitals are the same id.
+    let picked = Picked::New(id.to_uppercase());
+    let (host, viewer) = meeting.meet(picked).await;
+    assert!(host.is_ok() && viewer.is_ok());
+}
+
+#[tokio::test]
+async fn questions_use_the_name_on_the_list() {
+    let mut meeting = Meeting::paired();
+    let key = meeting.host_key.public();
+    meeting.viewer.hosts.rename(&key, "Upstairs").unwrap();
+    // The biometric prompt is dismissed, so that both questions come.
+    let person = Person::typing(&["246810"]);
+    let pin = pins(quick_record("246810", 0.0));
+    (meeting.host.pin, meeting.viewer.pin) = (pin.clone(), pin);
+    meeting.viewer.prompts = person.clone();
+    meeting
+        .viewer_key
+        .is_dismissed
+        .store(true, Ordering::SeqCst);
+    let devices = &meeting.host.devices;
+    let device_key = meeting.viewer.device_key.public_key().unwrap();
+    devices
+        .trust(
+            &meeting.viewer_key.public(),
+            "Pro".into(),
+            Some(device_key),
+            None,
+        )
+        .unwrap();
+    let (host, viewer) = meeting.open().await;
+    assert!(host.is_ok());
+    assert_eq!(viewer.unwrap().name, "Upstairs");
+    assert_eq!(*meeting.viewer_key.named.lock().unwrap(), ["Upstairs"]);
+    assert_eq!(*person.named.lock().unwrap(), ["Upstairs"]);
 }

@@ -57,9 +57,9 @@ use crate::FileContent;
 use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
     HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, OPEN_TIMEOUT, Outgoing,
-    Peer, PeerStore, Picture, PinStore, PlatformError, RelayStream, SessionEvents, SigningKey,
-    Storage, Stream, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession, WallpaperNews,
-    WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
+    Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RelayStream, SessionEvents,
+    SigningKey, Storage, Stream, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
     reach, remove_leftovers,
 };
@@ -426,8 +426,8 @@ impl Tiptop {
         self.pin.forgive()
     }
 
-    /// Opens one of `hosts`. `address`: where it was found on this network, if it was: its advertisement carries `Peer.id`.
-    /// Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
+    /// Opens one of `hosts`, and never pairs. `address`: where it was found on this network, if it was: its advertisement
+    /// carries `Peer.id`. Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
     pub async fn open_host(
         &self,
         host: Vec<u8>,
@@ -443,21 +443,21 @@ impl Tiptop {
             let relay = account.as_deref().map(|account| (account, id.as_str()));
             reach(address.as_deref().map(|address| (address, port)), relay).await
         };
-        self.start(way, Some(host), prompts, events).await
+        self.start(way, Picked::Known(host), prompts, events).await
     }
 
-    /// Opens a computer by its address, or pairs with a new one. `expected`: the stored key whenever the person picked a
-    /// computer they already paired, so that nothing else can answer in its place.
-    pub async fn open(
+    /// Pairs with a new computer on this network. `id`: from its advertisement, and what answers there has to fit it.
+    /// It never opens one of `hosts`: that is `open_host`.
+    pub async fn pair(
         &self,
+        id: String,
         address: String,
         port: u16,
-        expected: Option<Vec<u8>>,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Session, Error> {
         let way = async move { reach(Some((&address, port)), None).await };
-        self.start(way, expected, prompts, events).await
+        self.start(way, Picked::New(id), prompts, events).await
     }
 }
 
@@ -465,7 +465,7 @@ impl Tiptop {
     async fn start(
         &self,
         way: impl Future<Output = Result<Box<dyn Stream>, Error>> + Send + 'static,
-        expected: Option<Vec<u8>>,
+        picked: Picked,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Session, Error> {
@@ -488,11 +488,11 @@ impl Tiptop {
                 Some(wallpapers) => Some(wallpapers.rounds.busy().await),
                 None => None,
             };
-            let opened = authenticator.authenticate(way.await?, expected.as_deref());
+            let opened = authenticator.authenticate(way.await?, &picked);
             let opened = opened.await.inspect_err(|error| {
                 const REASON: DenialReason = DenialReason::UnknownDevice;
-                if let (Error::Denied { reason: REASON }, Some(wallpapers), Some(host)) =
-                    (error, &wallpapers, &expected)
+                if let (Error::Denied { reason: REASON }, Some(wallpapers), Picked::Known(host)) =
+                    (error, &wallpapers, &picked)
                 {
                     wallpapers.is_unknown_at(host);
                 }
