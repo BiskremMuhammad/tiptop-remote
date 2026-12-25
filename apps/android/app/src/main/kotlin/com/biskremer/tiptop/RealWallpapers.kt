@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
  * `make` nobody is ever asked and there are no switches. Make it away from the main thread; after that everything is on it.
  */
 class RealWallpapers(private val hasScreens: Boolean, private val scope: CoroutineScope, private val ids: () -> List<String>, make: ((WallpaperEvents) -> WallpapersInterface)?) {
-    private class Now(val isOn: Boolean, val off: Set<String>, val kept: Map<String, ByteArray>)
+    private class Now(val isOn: Boolean, val off: Set<String>, val kept: Map<String, ByteArray>, val darkBars: Set<String> = emptySet())
 
     /** One thing after the other, so that the last tap on a switch is the one that counts. */
     private val work: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -42,14 +42,14 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
     val hasSwitches get() = engine != null
     val isOn get() = now.isOn
     fun isOnFor(id: String) = id !in now.off
-    fun set(on: Boolean) = switch(Now(on, now.off, now.kept)) { it.setOn(on) }
-    fun set(id: String, on: Boolean) = switch(Now(now.isOn, if (on) now.off - id else now.off + id, now.kept)) { it.setOnFor(id, on) }
+    fun set(on: Boolean) = switch(Now(on, now.off, now.kept, now.darkBars)) { it.setOn(on) }
+    fun set(id: String, on: Boolean) = switch(Now(now.isOn, if (on) now.off - id else now.off + id, now.kept, now.darkBars)) { it.setOnFor(id, on) }
 
     /** Null: the screen is dark. So it is for every computer whose system isn't known, because then its bar isn't either. */
     fun on(id: String, system: HostSystem?): Lit? {
         if (!hasScreens || system == null) return null
         val own = now.kept[id]?.takeIf { isOn && isOnFor(id) }
-        return if (own != null || system == HostSystem.MAC) Lit(own, system) else null
+        return if (own != null || system == HostSystem.MAC) Lit(own, system, id !in now.darkBars) else null
     }
 
     /** Only while the app is in front and unlocked. On false a visit ends at once. */
@@ -76,7 +76,8 @@ class RealWallpapers(private val hasScreens: Boolean, private val scope: Corouti
     private fun read(engine: WallpapersInterface, before: Map<String, ByteArray>): Now {
         val all = ids()
         // The same one stays the same, with everything that was drawn with it.
-        val kept = all.mapNotNull { id -> engine.wallpaper(id)?.picture?.let { file -> id to (before[id]?.takeIf(file::contentEquals) ?: file) } }
-        return Now(engine.isOn(), all.filterNot(engine::isOnFor).toSet(), kept.toMap())
+        val found = all.mapNotNull { id -> engine.wallpaper(id)?.let { id to it } }.toMap()
+        val kept = found.mapValues { (id, one) -> before[id]?.takeIf(one.picture::contentEquals) ?: one.picture }
+        return Now(engine.isOn(), all.filterNot(engine::isOnFor).toSet(), kept, found.filterValues { !it.hasLightBar }.keys)
     }
 }

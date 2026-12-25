@@ -59,11 +59,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What is on a computer's screens: its own `wallpaper`, a JPEG, or ours when that is null, and the bar of its system over it. */
-data class Lit(val wallpaper: ByteArray?, val system: HostSystem) {
+/** What is on a computer's screens: its own `wallpaper`, a JPEG, or ours when that is null, and the bar of its system over it. `hasLightBar`: on Windows it may be dark. */
+data class Lit(val wallpaper: ByteArray?, val system: HostSystem, val hasLightBar: Boolean = true) {
+    /** The bar that `fits` a screen, as its picture is called. */
+    fun bar(fits: String) = "bar-${system.name.lowercase()}${if (system == HostSystem.WINDOWS && !hasLightBar) "-dark" else ""}-$fits.webp"
     // Two are the same when it is the very same file, which is quick to say.
-    override fun equals(other: Any?) = other is Lit && other.wallpaper === wallpaper && other.system == system
-    override fun hashCode() = System.identityHashCode(wallpaper) * 31 + system.hashCode()
+    override fun equals(other: Any?) = other is Lit && other.wallpaper === wallpaper && other.system == system && other.hasLightBar == hasLightBar
+    override fun hashCode() = System.identityHashCode(wallpaper) * 31 + system.hashCode() * 2 + hasLightBar.hashCode()
 }
 
 /** So many pictures at a time, away from the main thread. Each is copied a few times while its screens are lit. */
@@ -160,7 +162,7 @@ class DeviceArt(context: Context) {
         if (shape == null || places.isEmpty()) return asItIs(name)
         val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true } ?: return null
         val wallpaper = lit?.let { opened(it.wallpaper) }
-        val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars["bar-${lit.system.name.lowercase()}-$it.webp"] } }
+        val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars[lit.bar(it)] } }
         val pixels = litOrDark(wallpaper) { lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, it, over) }
         if (pixels != null) picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
         return (picture.copy(Bitmap.Config.HARDWARE, false)?.also { picture.recycle() } ?: picture).asImageBitmap()

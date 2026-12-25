@@ -1,8 +1,10 @@
 package com.biskremer.tiptop
 
+import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.DeviceLook.Finish
 import com.biskremer.tiptop.ui.DeviceLook.Kind
+import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.lettersOf
 import java.io.File
 import java.net.InetAddress
@@ -25,6 +27,14 @@ class SmallThingsTest {
             val id = DeviceLook(kind, shape, finish).id
             assertTrue(id, "s-$id.webp" in pictures && (0..15).all { "$id-%02d.webp".format(it) in pictures })
         }
+    }
+
+    /** The older list names none. */
+    @Test fun `there is a picture for every bar that the list of screens names`() {
+        val pictures = File("../../mac/Resources/Devices")
+        val every = HostSystem.entries.flatMap { listOf(Lit(null, it), Lit(null, it, hasLightBar = false)) }
+        for (bar in Regex("\"bar\": *\"([^\"]+)\"").findAll(pictures.resolve("screens.json").readText()))
+            for (lit in every) assertTrue(lit.bar(bar.groupValues[1]), pictures.resolve(lit.bar(bar.groupValues[1])).exists())
     }
 
     @Test fun `an address that works everywhere comes first`() {

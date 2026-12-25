@@ -39,6 +39,7 @@ class RealWallpapersTest {
         val off = ConcurrentHashMap.newKeySet<String>()!!
         @Volatile var isAllOn = true
         @Volatile var isFull = false
+        @Volatile var hasLightBar = true
         val uses = mutableListOf<Boolean>()
         /** Just before what was read is handed over. */
         @Volatile var whileReading: () -> Unit = {}
@@ -47,7 +48,7 @@ class RealWallpapersTest {
         override fun setInUse(isInUse: Boolean) { uses += isInUse; isVisiting = isInUse }
         override fun setNear(computers: List<NearHost>) {}
         // Read from the disk again each time, so never the same object.
-        override fun wallpaper(id: String) = files[id]?.takeIf { isAllOn && id !in off }?.let { KeptWallpaper(it.copyOf(), null, true) }
+        override fun wallpaper(id: String) = files[id]?.takeIf { isAllOn && id !in off }?.let { KeptWallpaper(it.copyOf(), null, hasLightBar) }
         override fun isOn(): Boolean { whileReading(); return isAllOn }
         override fun setOn(on: Boolean) { isAllOn = on; saved() }
         override fun isOnFor(id: String) = id !in off
@@ -100,6 +101,17 @@ class RealWallpapersTest {
         soon("The new one") { here.singleOrNull().contentEquals(byteArrayOf(2)) }
         engine.files.clear(); engine.setOn(true)
         soon("Gone") { here.isEmpty() }
+    }
+
+    @Test fun `the bar may change under the same wallpaper`() = test(files = mapOf("pc" to byteArrayOf(1), "mac" to byteArrayOf(2))) {
+        val light = on("pc", HostSystem.WINDOWS)!!
+        assertEquals("bar-windows-1.60-0.14.webp", light.bar("1.60-0.14"))
+        engine.hasLightBar = false; engine.setOn(true)
+        soon("Dark") { on("pc", HostSystem.WINDOWS)?.hasLightBar == false }
+        val dark = on("pc", HostSystem.WINDOWS)!!
+        assertTrue("Drawn again, with the same file", dark != light && dark.wallpaper === light.wallpaper)
+        assertEquals("bar-windows-dark-1.60-0.14.webp", dark.bar("1.60-0.14"))
+        assertEquals("Only Windows has two", "bar-mac-1.60-0.14.webp", on("mac", HostSystem.MAC)!!.bar("1.60-0.14"))
     }
 
     /** Here the main thread hears of it at once, in the middle of making it. */
