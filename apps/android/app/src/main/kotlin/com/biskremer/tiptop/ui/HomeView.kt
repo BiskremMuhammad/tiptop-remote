@@ -314,8 +314,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val row = remember { Animatable(index.toFloat()) }
         LaunchedEffect(index, devices.size) { if (abs(row.targetValue - index) > 1.01f) row.snapTo(index.toFloat()) else row.animateTo(index.toFloat(), Theme.settle()) }
         val alone by animateFloatAsState(if (busy || page != Page.Home) 0f else 1f, Theme.settle(), label = "alone")
-        /** Very large letters in a small window leave it no room. */
-        val seen by animateFloatAsState(if (asksPin && !pinRoom.keepsComputer) 0f else 1f, Theme.settle(), label = "seen")
+        /** Very large letters in a small window leave it no room. And on a phone on its side only its foot would stick out below the card with the code. */
+        val seen by animateFloatAsState(if ((asksPin && !pinRoom.keepsComputer) || (onSide && viewer.codeCheck != null)) 0f else 1f, Theme.settle(), label = "seen")
         val currentIndex by rememberUpdatedState(index)
         val canSwipe by rememberUpdatedState(!busy && page == Page.Home && devices.isNotEmpty())
         val unit = LocalDensity.current.density
