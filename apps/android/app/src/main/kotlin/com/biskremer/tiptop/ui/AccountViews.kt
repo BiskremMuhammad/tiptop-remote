@@ -1,5 +1,6 @@
 package com.biskremer.tiptop.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
@@ -60,6 +61,8 @@ private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, Sig
 fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, codeLater: () -> Unit, close: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
     val phase = account.phase
+    // Any app can send such a link. It never opens the card, and is forgotten where that doesn't show.
+    SignIn.apple?.let { apple -> LaunchedEffect(apple.isLate, signingIn, phase) { if (!signingIn || phase != Phase.SignedOut) apple.lateSeen() } }
     LaunchedEffect(phase) { if (phase == Phase.Active) { close(); recovering = false } }
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
@@ -75,7 +78,14 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
             Shown.Request -> RequestCard(account, account.request ?: return@AnimatedContent)
             Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code) { recovering = true }
             Shown.Recover -> RecoverCard(account) { recovering = false }
-            Shown.SignIn -> SignInCard(account) { close(); account.problemSeen() }
+            Shown.SignIn -> SignInCard(account) {
+                close()
+                SignIn.apple?.stop()
+                SignIn.apple?.run { problemSeen(); lateSeen() }
+                // Also in the moments when the browser isn't open yet, or has just answered.
+                if (account.phase == Phase.Working) account.cancelJoining()
+                account.problemSeen()
+            }
             Shown.UnsavedCode -> UnsavedCodeCard(account, codeLater)
             Shown.Nothing -> {}
         }
@@ -83,15 +93,39 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
 }
 
 @Composable
-private fun SignInCard(account: Account, close: () -> Unit) = Card("Sign in", "Use the same account on all your devices. They find each other by themselves.") {
-    BackHandler(onBack = close)
+private fun SignInCard(account: Account, close: () -> Unit) {
+    val apple = SignIn.apple
+    // Outside of both cards, because it lasts from one to the other.
     val scope = rememberCoroutineScope()
+    if (apple?.isAsking == true) Card("Finish in your browser", "Sign in there, then tap Back to Tiptop.") {
+        val activity = LocalActivity.current
+        BackHandler(onBack = apple::stop)
+        Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
+        if (activity != null) QuietButton("Open the page again") { apple.openAgain { SignIn.openPage(activity, it) } }
+        LinkButton("Cancel", action = apple::stop)
+    } else WaysToSignIn(account, scope, close)
+}
+
+@Composable
+private fun WaysToSignIn(account: Account, scope: CoroutineScope, close: () -> Unit) = Card("Sign in", "Use the same account on all your devices. They find each other by themselves.") {
+    BackHandler(onBack = close)
     val activity = LocalActivity.current
-    fun signIn(provider: Account.Provider) { scope.launch { account.signIn(provider) } }
-    Problem(account.problem)
+    var linksAreOff by remember { mutableStateOf(false) }
+    fun signIn(provider: Account.Provider) { linksAreOff = false; SignIn.apple?.run { problemSeen(); lateSeen() }; scope.launch { account.signIn(provider) } }
+    Problem(when {
+        linksAreOff -> "First let Tiptop open its supported links."
+        SignIn.apple?.isLate == true -> "Signing in didn’t work. Try again."
+        else -> SignIn.apple?.problem ?: account.problem
+    })
+    if (linksAreOff && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LinkButton("Open settings") { SignIn.openLinkSettings(activity) }
     if (account.phase == Phase.Working) Box(Modifier.heightIn(min = 50.dp), Alignment.Center) { Busy() }
     else Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
         val wide = Modifier.widthIn(max = 300.dp).fillMaxWidth()
+        SignIn.apple?.let { apple -> if (activity != null) AppleButton(wide) {
+            apple.problemSeen(); apple.lateSeen()
+            linksAreOff = !SignIn.getsLinks(activity)
+            if (!linksAreOff) scope.launch { account.signInWithApple(apple) { SignIn.openPage(activity, it) } }
+        } }
         SignIn.google?.let { client -> if (activity != null) GoogleButton(wide) { signIn(SignIn.google(activity, client)) } }
         if (SignIn.test) MainButton("Continue with a test account", wide) { signIn(SignIn.test("test@example.com")) }
     }

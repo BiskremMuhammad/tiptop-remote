@@ -10,6 +10,8 @@ import com.biskremer.tiptop.engine.AccountEvents
 import com.biskremer.tiptop.engine.AccountPhase
 import com.biskremer.tiptop.engine.AccountProblem
 import com.biskremer.tiptop.engine.AccountService
+import com.biskremer.tiptop.engine.AppleBrowser
+import com.biskremer.tiptop.engine.AppleWay
 import com.biskremer.tiptop.engine.DevicePlatform
 import com.biskremer.tiptop.engine.IdTokens
 import com.biskremer.tiptop.engine.PlatformException
@@ -69,10 +71,15 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     }
 
     override suspend fun signIn(provider: Account.Provider) = service.signIn(provider.id, object : IdTokens {
-        override suspend fun ask(nonce: String): String = withContext(Dispatchers.Main) {
-            try { provider.ask(nonce) } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "Signing in didn’t work") }
-        }
+        override suspend fun ask(nonce: String) = answer { provider.ask(nonce) }
     })
+    override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) = service.signInWithApple(AppleWay.Android, object : AppleBrowser {
+        override suspend fun ask(page: String, state: String) = answer { browser.ask(page, state, open) }
+    })
+    /** In the words of the engine. */
+    private suspend fun answer(ask: suspend () -> String): String = withContext(Dispatchers.Main) {
+        try { ask() } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "Signing in didn’t work") }
+    }
     override suspend fun codesMatch() = service.codesMatch()
     override fun cancelJoining() = service.cancelJoining()
     override fun isRecoveryCode(typed: String) = com.biskremer.tiptop.engine.isRecoveryCode(typed)

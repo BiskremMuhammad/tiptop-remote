@@ -48,9 +48,12 @@ interface Account {
     fun problemSeen()
 
     suspend fun signIn(provider: Provider)
+    /** `open` shows a page in the browser. */
+    suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit)
     /** The person says the other device shows the same code. */
     /** Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
     suspend fun codesMatch(): Boolean
+    /** Also stops a sign-in that isn't done yet. */
     fun cancelJoining()
     /** Whether what was typed can be a recovery code at all. */
     fun isRecoveryCode(typed: String): Boolean
