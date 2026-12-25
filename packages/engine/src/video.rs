@@ -196,10 +196,15 @@ impl Pictures {
         self.lock().is_shown = true;
     }
 
-    /// They come, but this device doesn't get any of them on its screen.
-    pub fn stays_dark(&self) -> bool {
+    /// They come, but this device doesn't get any of them on its screen. One that is still arriving may be the one that works.
+    pub fn stays_dark(&self, arriving: Instant) -> bool {
         let state = self.lock();
-        !state.is_shown && state.begun.is_some_and(|begun| begun.elapsed() > PATIENCE)
+        let is_late = |begun: Instant| begun.max(arriving).elapsed() > PATIENCE;
+        !state.is_shown && state.begun.is_some_and(is_late)
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.lock().is_shown
     }
 
     /// Waits while [`WINDOW`] pictures haven't been taken, which only happens if the host ignores the window. Nothing is read

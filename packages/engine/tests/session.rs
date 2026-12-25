@@ -493,9 +493,8 @@ async fn asking_for_another_codec_starts_the_wait_once_more() {
     assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
 }
 
-/// On a slow network the first picture may take longer than that, as long as more of it keeps coming.
-#[tokio::test(start_paused = true)]
-async fn a_first_picture_that_is_still_arriving_is_waited_for() {
+/// Opened over a network that brings the viewer 4096 bytes a second.
+async fn opened_slowly() -> (Opened, Opened) {
     let ((near, slow_near), (slow_far, far)) = (tokio::io::duplex(4096), tokio::io::duplex(4096));
     let (mut from_viewer, mut to_viewer) = tokio::io::split(slow_near);
     let (mut from_host, mut to_host) = tokio::io::split(slow_far);
@@ -510,11 +509,24 @@ async fn a_first_picture_that_is_still_arriving_is_waited_for() {
         }
     });
     let (viewer, host, ..) = opened_over(near, far).await;
+    (viewer, host)
+}
+
+/// A keyframe that takes about 25 seconds there.
+fn large(sequence: u32) -> Vec<u8> {
+    let nal = vec![7; 100_000];
+    let head = [&sequence.to_be_bytes()[..], &[1], &100_000u32.to_be_bytes()].concat();
+    [head, nal].concat()
+}
+
+/// On a slow network the first picture may take longer than that, as long as more of it keeps coming.
+#[tokio::test(start_paused = true)]
+async fn a_first_picture_that_is_still_arriving_is_waited_for() {
+    let (viewer, host) = opened_slowly().await;
     let host = host.into_channel();
     let session = ViewerSession::start(viewer, Events::new().0);
     let started = tokio::time::Instant::now();
-    let nal = vec![7; 100_000];
-    let picture = [&[0, 0, 0, 1, 1][..], &100_000u32.to_be_bytes(), &nal].concat();
+    let picture = large(1);
     host.sender
         .send_json(MessageType::VideoConfig, &config())
         .unwrap();
@@ -522,6 +534,50 @@ async fn a_first_picture_that_is_still_arriving_is_waited_for() {
     let picture = timeout(Duration::from_secs(60), session.next_picture()).await;
     assert!(picture.expect("it never came").is_some());
     assert!(started.elapsed() > Duration::from_secs(20));
+}
+
+/// The decoder can't use the first one. The next is on its way, and that takes longer than a screen may stay dark.
+#[tokio::test(start_paused = true)]
+async fn a_second_picture_that_is_still_arriving_is_waited_for() {
+    let (viewer, host) = opened_slowly().await;
+    let mut host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let sending = async {
+        host.sender
+            .send_json(MessageType::VideoConfig, &config())
+            .unwrap();
+        let small = [0, 0, 0, 1, 1, 0, 0, 0, 1, 7];
+        host.sender.send(MessageType::VideoFrame, &small).unwrap();
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            match kind {
+                MessageType::Ping => host.sender.send(MessageType::Pong, &payload).unwrap(),
+                MessageType::KeyframeRequest => {
+                    let sender = &host.sender;
+                    sender
+                        .send_json(MessageType::VideoConfig, &config())
+                        .unwrap();
+                    sender.send(MessageType::VideoFrame, &large(2)).unwrap();
+                }
+                _ => {}
+            }
+        }
+    };
+    let taking = async {
+        assert_eq!(session.next_picture().await.unwrap().sequence, 1);
+        let failed = tokio::time::Instant::now();
+        session.restart_video();
+        let second = session.next_picture().await;
+        assert_eq!(second.expect("the session ended").sequence, 2);
+        assert!(failed.elapsed() > Duration::from_secs(20));
+        session.shown();
+        tokio::time::sleep(Duration::from_secs(150)).await;
+        assert_eq!(session.problem(), None);
+        session.leave();
+    };
+    let both = async { tokio::join!(sending, taking) };
+    timeout(Duration::from_secs(300), both)
+        .await
+        .expect("it waits for ever");
 }
 
 /// For example by the owner, from a third device. It must not take a new session for that to count.

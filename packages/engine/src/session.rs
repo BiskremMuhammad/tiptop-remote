@@ -245,8 +245,9 @@ async fn keep_reading(
                 // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
                 let since = pictures.began_again().unwrap_or(started);
                 let nothing_new = since.max(receiver.arriving()).elapsed() > PATIENCE;
-                let too_long = nothing_new || since.elapsed() > OPEN_TIMEOUT;
-                if (too_long && !pictures.has_begun()) || pictures.stays_dark() {
+                let endless = since.elapsed() > OPEN_TIMEOUT && !pictures.is_shown();
+                let never_came = nothing_new && !pictures.has_begun();
+                if never_came || endless || pictures.stays_dark(receiver.arriving()) {
                     return Err(Error::NoPicture { allowed: true });
                 }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;
