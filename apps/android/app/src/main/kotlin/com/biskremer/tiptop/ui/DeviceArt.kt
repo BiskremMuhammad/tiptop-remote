@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
+import androidx.core.graphics.scale as scaled
 import com.biskremer.tiptop.engine.BarPicture
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.ScreenPicture
@@ -112,6 +113,8 @@ class DeviceArt(context: Context, hasRoom: Boolean? = null) {
     private val stills = LastFew<Key, ImageBitmap>(if (isSmall) 3 else 6) { it.lit?.wallpaper }
     /** Apart, so that choosing a look doesn't push out the big ones. */
     private val thumbnails = LastFew<Key, ImageBitmap>(if (isSmall) 20 else 48) { it.lit?.wallpaper }
+    /** For the rows of the home screen, each with less than a megabyte. */
+    private val rows = LastFew<Key, ImageBitmap>(if (isSmall) 12 else 24) { it.lit?.wallpaper }
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
     private val resting = Lamp(if (isSmall) 1 else 2)
     /** The small ones, of which twelve come at once. The big one of a new kind would wait for all of them. */
@@ -142,11 +145,14 @@ class DeviceArt(context: Context, hasRoom: Boolean? = null) {
     fun shadow(look: DeviceLook, step: Int) = shadowUnder(floor(look, step))
 
     /** Only these files are left. Nothing stays that was drawn with another one. */
-    fun keep(files: Collection<ByteArray>) { stills.keep(files); thumbnails.keep(files); wallpapers.keep(files) }
+    fun keep(files: Collection<ByteArray>) { stills.keep(files); thumbnails.keep(files); rows.keep(files); wallpapers.keep(files) }
 
     fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
     suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) { stills[Key(look, lit)] = it } }
     suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: listed.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
+    fun readyRow(look: DeviceLook, lit: Lit?): ImageBitmap? = rows[Key(look, lit)]
+    /** As sharp as the largest row needs it. */
+    suspend fun row(look: DeviceLook, lit: Lit?) = readyRow(look, lit) ?: listed.light { readyRow(look, lit) ?: load("${look.id}-00", look, 0, lit, ROW) { rows[Key(look, lit)] = it } }
     /** For the moment until the big one is there. */
     fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
@@ -158,25 +164,27 @@ class DeviceArt(context: Context, hasRoom: Boolean? = null) {
     suspend fun step(look: DeviceLook, lit: Lit?, step: Int) = turning.light { load("%s-%02d".format(java.util.Locale.ROOT, look.id, step), look, step, lit) }
 
     /** Dark when there isn't enough memory for its screens. That one isn't kept, so the next time may do better. */
-    private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?, keep: (ImageBitmap) -> Unit = {}): ImageBitmap? {
-        ifItFits { light(name, look, step, lit) }?.let { keep(it); return it }
+    private fun load(name: String, look: DeviceLook, step: Int, lit: Lit?, most: Int? = null, keep: (ImageBitmap) -> Unit = {}): ImageBitmap? {
+        ifItFits { light(name, look, step, lit, most) }?.let { keep(it); return it }
         wallpapers.clear()
-        return ifItFits { asItIs(name) }
+        return ifItFits { asItIs(name, most) }
     }
 
-    /** Straight to the graphics memory. */
-    private fun asItIs(name: String) = decode("$name.webp") { inPreferredConfig = Bitmap.Config.HARDWARE }?.asImageBitmap()
+    /** Straight to the graphics memory. `most`: at least this wide is enough. */
+    private fun asItIs(name: String, most: Int?) = decode("$name.webp") { inPreferredConfig = Bitmap.Config.HARDWARE; if (most != null) inSampleSize = 2 }?.asImageBitmap()
 
-    private fun light(name: String, look: DeviceLook, step: Int, lit: Lit?): ImageBitmap? {
+    private fun light(name: String, look: DeviceLook, step: Int, lit: Lit?, most: Int?): ImageBitmap? {
         val shape = shapes[look.hint]
         val places = shape?.places?.getOrNull(step).orEmpty()
-        if (shape == null || places.isEmpty()) return asItIs(name)
-        val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true } ?: return null
+        if (shape == null || places.isEmpty()) return asItIs(name, most)
+        // A quarter of the points is quicker to light, and still more than a row has.
+        val picture = decode("$name.webp") { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = true; if (most != null) inSampleSize = 2 } ?: return null
         val wallpaper = lit?.let { opened(it.wallpaper) }
         val over = if (lit == null) emptyList() else shape.bars.map { fits -> fits?.let { bars[lit.bar(it)] } }
         val pixels = litOrDark(wallpaper) { lightScreens(picture.width.toUInt(), picture.height.toUInt(), picture.bytes(), places, it, over) }
         if (pixels != null) picture.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
-        return (picture.copy(Bitmap.Config.HARDWARE, false)?.also { picture.recycle() } ?: picture).asImageBitmap()
+        val drawn = if (most != null && picture.width > most) picture.scaled(most, most * picture.height / picture.width).also { picture.recycle() } else picture
+        return (drawn.copy(Bitmap.Config.HARDWARE, false)?.also { drawn.recycle() } ?: drawn).asImageBitmap()
     }
 
     /** For the engine: with the colours as they are, not dimmed by the opacity. */
@@ -195,6 +203,7 @@ class DeviceArt(context: Context, hasRoom: Boolean? = null) {
 
     companion object {
         const val FRAMES = 16
+        private const val ROW = 480
         /** Every step after the still picture, or every second one, and always the last. */
         fun turn(isSmall: Boolean) = (1 until FRAMES step if (isSmall) 2 else 1).toList()
         /** For a Mac whose own isn't here. Windows and Linux have none like it. */
@@ -257,18 +266,21 @@ class Ring(val at: Offset, val far: () -> Float)
 internal const val SHADOW_WIDE = 0.47f
 internal const val SHADOW_FLAT = 0.32f
 
-/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. `shadow`: see [DeviceArt.shadow]. `below`: what `image` fades in over, `far` from 0 to 1. */
+/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. `shadow`: see [DeviceArt.shadow]. `below`: what `image` fades in over, `far` from 0 to 1.
+ * `edges`: where the computer is in its picture. So small as in a row, its shadow lies closer to the feet: `near` goes from 0, on the stage, to 1. */
 @Composable
-fun DevicePicture(image: ImageBitmap?, shadow: Float, modifier: Modifier = Modifier, ring: Ring? = null, below: ImageBitmap? = null, far: () -> Float = { 1f }) {
+fun DevicePicture(image: ImageBitmap?, shadow: Float, modifier: Modifier = Modifier, ring: Ring? = null, below: ImageBitmap? = null, edges: Rect? = null, near: () -> Float = { 1f }, far: () -> Float = { 1f }) {
     val dark = Theme.colors.shadow
     Canvas(modifier) {
         // No shadow without a computer.
         if (image == null) return@Canvas
         val size = Size(size.width, size.width * 0.8f)
         // Faded and wide, under where the computer stands.
-        val center = Offset(size.width / 2, size.height * shadow)
-        val radius = size.width * SHADOW_WIDE
-        scale(1f, SHADOW_FLAT, center) {
+        val close = if (edges == null) 0f else near()
+        val device = edges ?: Rect(0f, 0f, 1f, 1f)
+        val center = Offset(size.width * lerp(0.5f, device.center.x, close), size.height * lerp(shadow, shadow - 0.02f + device.width * 0.019f, close))
+        val radius = size.width * lerp(SHADOW_WIDE, device.width * 0.6f, close)
+        scale(1f, lerp(SHADOW_FLAT, 0.24f, close), center) {
             drawCircle(Brush.radialGradient(0f to dark, 0.35f to dark.copy(alpha = dark.alpha * 0.78f), 0.7f to dark.copy(alpha = dark.alpha * 0.22f), 1f to dark.copy(alpha = 0f), center = center, radius = radius), radius, center)
         }
         fun draw(image: ImageBitmap, alpha: Float = 1f) = drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), IntOffset.Zero, IntSize(size.width.toInt(), size.height.toInt()), alpha, filterQuality = FilterQuality.High)
@@ -287,13 +299,13 @@ fun DevicePicture(image: ImageBitmap?, shadow: Float, modifier: Modifier = Modif
     }
 }
 
-/** Never nothing while the big picture is on its way. `id`: of the computer, because another one with the same look has something else on its screen. */
+/** Never nothing while the big picture is on its way. `id`: of the computer, because another one with the same look has something else on its screen. `isSmall`: as large as a row needs it. */
 @Composable
-fun stillOf(art: DeviceArt, look: DeviceLook, lit: Lit?, id: String = ""): Still<ImageBitmap> {
+fun stillOf(art: DeviceArt, look: DeviceLook, lit: Lit?, id: String = "", isSmall: Boolean = false): Still<ImageBitmap> {
     // Only at first. Another look for the same computer shows at once.
     val isNew = remember(id) { booleanArrayOf(true) }
-    val still = remember(id, look) { Still(art.ready(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, it) }.also { isNew[0] = false } }
-    LaunchedEffect(still, lit) { still.show(lit) { art.still(look, lit) } }
+    val still = remember(id, look) { Still(art.ready(look, lit) ?: art.readyRow(look, lit), lit, waits = isNew[0] && art.hasScreens) { art.small(look, it) }.also { isNew[0] = false } }
+    LaunchedEffect(still, lit, isSmall) { still.show(lit) { if (isSmall) art.row(look, lit) else art.still(look, lit) } }
     return still
 }
 

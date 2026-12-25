@@ -36,8 +36,8 @@ class Palette(
 }
 
 private val light = Palette(
-    false, base = Color(0xFFEFEAE4), glow = Color(0xFFF8F5F1), text = Color(0xFF241D19), soft = Color(0xFF756A62), line = Color(0x1A3C281C), fill = Color(0x12463022),
-    button = Color(0xFF2A211C), buttonText = Color(0xFFFBF7F2), panel = Color(0xFFFBF9F6), raised = Color(0xFFFFFFFF), shadow = Color(0x334A3020), accent = Color(0xFFA4583A),
+    false, base = Color(0xFFEFEAE4), glow = Color(0xFFF8F5F1), text = Color(0xFF241D19), soft = Color(0xFF695E56), line = Color(0x1A3C281C), fill = Color(0x12463022),
+    button = Color(0xFF2A211C), buttonText = Color(0xFFFBF7F2), panel = Color(0xFFFBF9F6), raised = Color(0xFFFFFFFF), shadow = Color(0x334A3020), accent = Color(0xFF9F5437),
 )
 private val dark = Palette(
     true, base = Color(0xFF171210), glow = Color(0xFF241C18), text = Color(0xFFF5EEE7), soft = Color(0xFFAB9D92), line = Color(0x17FFEBDC), fill = Color(0x14FFEBDC),
@@ -53,6 +53,7 @@ object Theme {
 
     val settleEasing = CubicBezierEasing(0.3f, 0.9f, 0.3f, 1f)
     val diveEasing = CubicBezierEasing(0.65f, 0f, 0.2f, 1f)
+    fun <T> glide() = tween<T>(500, easing = settleEasing)
     fun <T> settle() = tween<T>(600, easing = settleEasing)
     fun <T> dive() = tween<T>(800, easing = diveEasing)
 }

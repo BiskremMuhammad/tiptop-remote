@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.provider.Settings.Global
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -44,9 +45,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -81,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
@@ -103,6 +108,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Where a picture stands. The computer itself ends at `floor`. */
 internal class Spot(val box: Size, val center: Offset, val floor: Float)
@@ -246,7 +252,7 @@ internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: 
 internal const val TALLER = 1.18f
 
 /** What the main button does now. The computer above it does the same. */
-private class MainAction(val name: String, val isOn: Boolean, val run: () -> Unit)
+internal class MainAction(val name: String, val isOn: Boolean, val isSignIn: Boolean = false, val run: () -> Unit)
 
 /** One computer centre stage, its name and one button. Swipe for the next one. */
 @Composable
@@ -274,11 +280,40 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val busy = viewer.opening != null || viewer.session != null || inside.value > 0
     val stage = viewer.onStage(chosen, busy)
     val (devices, index, device) = Triple(stage.devices, stage.index, stage.device)
-    val main = device?.let {
+    /** The one that somebody did something with last. In the list a message belongs to it. */
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    fun open(it: ViewerService.Device) { chosen = it.id; asked = it.id; viewer.open(it) }
+    fun rename(it: ViewerService.Device, name: String) { chosen = it.id; asked = it.id; viewer.rename(it, name) }
+    fun mainFor(it: ViewerService.Device) =
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
-        if (!it.isPaired && account != null && account.phase != Account.Phase.Active) MainAction("Sign in", true, signIn)
-        else MainAction(if (it.isPaired) "Open" else "Pair", it.isReachable) { chosen = it.id; viewer.open(it) }
+        if (!it.isPaired && account != null && account.phase != Account.Phase.Active) MainAction("Sign in", true, isSignIn = true, signIn)
+        else MainAction(if (it.isPaired) "Open" else "Pair", it.isReachable) { open(it) }
+    val main = device?.let(::mainFor)
+
+    // MARK: Carousel or list
+    val wantsList = HomeList.shows(settings.homeIsList, devices.size)
+    var isList by remember { mutableStateOf(wantsList) }
+    /** With animations off nothing glides: the page fades out and in, in 0.2 s together. */
+    val veil = remember { Animatable(1f) }
+    LaunchedEffect(wantsList) {
+        if (wantsList == isList) return@LaunchedEffect veil.snapTo(1f)
+        if (still) withContext(AtItsPace) { veil.animateTo(0f, tween(100)); isList = wantsList; veil.animateTo(1f, tween(100)) } else isList = wantsList
     }
+    /** Everybody has a row, and only the one in front leaves it. */
+    val showsRows = isList && !busy && page != Page.Look
+    val toRows = remember { Animatable(if (isList) 1f else 0f) }
+    val toOwnRow = remember { Animatable(if (showsRows) 1f else 0f) }
+    LaunchedEffect(isList) { toRows.animateTo(if (isList) 1f else 0f, Theme.glide()) }
+    LaunchedEffect(showsRows) { toOwnRow.animateTo(if (showsRows) 1f else 0f, Theme.glide()) }
+    /** Then the pictures belong to their rows. */
+    val atRest by remember(showsRows) { derivedStateOf { showsRows && toRows.value == 1f && toOwnRow.value == 1f } }
+    /** From leaving the carousel until everybody is back in it. */
+    val hasRows by remember { derivedStateOf { toRows.value > 0f } }
+    val rowWords by animateFloatAsState(if (showsRows) 1f else 0f, if (showsRows) tween(250, 200) else tween(150), label = "words")
+    val listScroll = rememberScrollState()
+    val higher = remember { mutableStateMapOf<String, Float>() }
+    var renamingRow by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showsRows) { if (!showsRows) renamingRow = null }
     var renaming by remember { mutableStateOf(false) }
     val asksPin = viewer.opening != null && viewer.stage is ViewerService.Stage.Pin
     val lit = device?.let { wallpapers.on(it.id, it.system) }
@@ -304,7 +339,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         dive.join()
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().endsTyping()) {
+    BoxWithConstraints(Modifier.fillMaxSize().endsTyping().graphicsLayer { alpha = veil.value }) {
         // On an upright phone only typing a new name makes room for the keyboard.
         val isLook = page == Page.Look && !busy && device != null
         val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
@@ -339,12 +374,12 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // MARK: Computers on stage
         val row = remember { Animatable(index.toFloat()) }
-        LaunchedEffect(index, devices.size) { if (abs(row.targetValue - index) > 1.01f) row.snapTo(index.toFloat()) else row.animateTo(index.toFloat(), Theme.settle()) }
+        LaunchedEffect(index, devices.size) { if (isList || abs(row.targetValue - index) > 1.01f) row.snapTo(index.toFloat()) else row.animateTo(index.toFloat(), Theme.settle()) }
         val alone by animateFloatAsState(if (busy || page != Page.Home) 0f else 1f, Theme.settle(), label = "alone")
         /** Very large letters in a small window leave it no room. And on a phone on its side only its foot would stick out below the card with the code. */
         val seen by animateFloatAsState(if ((asksPin && !pinRoom.keepsComputer) || (onSide && viewer.codeCheck != null)) 0f else 1f, Theme.settle(), label = "seen")
         val currentIndex by rememberUpdatedState(index)
-        val canSwipe by rememberUpdatedState(!busy && page == Page.Home && devices.isNotEmpty())
+        val canSwipe by rememberUpdatedState(!busy && !isList && page == Page.Home && devices.isNotEmpty())
         val unit = LocalDensity.current.density
 
         val screen = art.screen(device?.look ?: DeviceLook.fallback)
@@ -352,9 +387,11 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         var high by remember { mutableFloatStateOf(0f) }
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
         val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift, art.floor(it, turn.step(device?.id.orEmpty(), it))) }
-        LaunchedEffect(device?.id, device?.look, lit, busy) {
+        LaunchedEffect(device?.id, device?.look, lit, busy, isList) {
             val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
+            // In a list nobody knows which one is next.
+            if (isList) { turn.finished(); return@LaunchedEffect turn.forget() }
             turn.keepOnly(id, look, lit)
             // Again when the app comes back. Not while somebody is swiping.
             owner.repeatOnLifecycle(Lifecycle.State.STARTED) { delay(1000); turn.prepare(id, look, lit) }
@@ -364,7 +401,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // MARK: Tapping the computer itself
         val outline by rememberUpdatedState(device?.look?.let { art.outline(it) }?.asAndroidBitmap())
-        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && page == Page.Home && canTap(isPhone, renaming, keyboard) })
+        val tapped by rememberUpdatedState(main?.takeIf { it.isOn && !busy && !isList && page == Page.Home && canTap(isPhone, renaming, keyboard) })
         var pressed by remember { mutableStateOf(false) }
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
@@ -392,6 +429,21 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                 } finally { pressed = false }
             }
         }
+
+        // MARK: The list
+        // The keyboard changes nothing here: only the part one sees gets lower.
+        val list = HomeList(
+            bars.calculateLeftPadding(direction).value, (maxWidth - bars.calculateLeftPadding(direction) - bars.calculateRightPadding(direction)).value, maxHeight.value,
+            top = bars.calculateTopPadding().value + 48 + HomeList.ABOVE, safe = bars.calculateBottomPadding().value, devices.size, higher.values.sum(),
+        )
+        val isRtl = direction == LayoutDirection.Rtl
+        /** Each once, for the stage and for its row. In a list only the one that leaves its row needs a large one. */
+        val stills = buildMap {
+            devices.forEachIndexed { i, item -> key(item.id) { if (isList || hasRows || abs(i - index) <= 2) put(item.id, stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id, isSmall = if (isList) i != index || atRest else abs(i - index) > 2)) } }
+        }
+        // Drawn before somebody asks for the list, once the rest is done.
+        val rowLooks = devices.map { it.look to wallpapers.on(it.id, it.system) }
+        LaunchedEffect(rowLooks, isList) { if (rowLooks.size > 1 && !isList) { delay(3000); for ((look, lit) in rowLooks) art.row(look, lit) } }
 
         Box(
             Modifier.fillMaxSize().pointerInput(plan.step) {
@@ -434,10 +486,10 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                 layout(0, 0) { placed.place((spot.center.x * unit).roundToInt() - wide / 2, (spot.center.y * unit).roundToInt() - high / 2) }
             }
             devices.forEachIndexed { i, item ->
-                if (abs(i - index) > 2) return@forEachIndexed
-                val resting = stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id)
+                val resting = stills[item.id] ?: return@forEachIndexed
                 val turning = turn.image(item.id, item.look)
-                val spot = plan.spot(art.edges(item.look), turn.turned(item.id, item.look), lift, art.floor(item.look, turn.step(item.id, item.look)))
+                val edges = art.edges(item.look)
+                val spot = plan.spot(edges, turn.turned(item.id, item.look), lift, art.floor(item.look, turn.step(item.id, item.look)))
                 DevicePicture(turning ?: resting.now, art.shadow(item.look, if (turning == null) 0 else turn.step(item.id, item.look)), place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
@@ -447,11 +499,29 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     translationX = at * plan.step * unit
                     translationY = spot.box.height * 0.1f * (1 - near) * unit
                     val shown = 0.62f * (2 - abs(at)).coerceIn(0f, 1f) + 0.38f * near
-                    alpha = (if (i == index) lerp(1f, shown, alone) else shown * alone) * seen
-                }.then(if (i == index && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }) { resting.far }
+                    val inRow = if (i == index) toOwnRow.value else toRows.value
+                    val away = rowAlpha(item)
+                    alpha = if (atRest) 0f else (if (i == index) lerp(lerp(1f, shown, alone), away, inRow) else lerp(shown, away, inRow) * alone) * seen
+                    if (inRow == 0f) return@graphicsLayer
+                    // Its place in the list, also when that was scrolled.
+                    val there = list.middle(i, devices.take(i).fold(0f) { sum, one -> sum + (higher[one.id] ?: 0f) }, isRtl) + list.air(edges.rest) - spot.center
+                    lerp(size, list.picture(edges.rest) / spot.box.width, inRow).let { scaleX = it; scaleY = it }
+                    translationX = lerp(translationX, there.x * unit, inRow)
+                    translationY = lerp(translationY, there.y * unit - listScroll.value, inRow)
+                    // What had scrolled away at the top doesn't come back for the moment of the change.
+                    val isIn = ((there.y + spot.center.y - list.top + HomeList.ABOVE - listScroll.value / unit) / (list.row / 2)).coerceIn(0f, 1f)
+                    if (i != index) alpha *= lerp(1f, isIn, inRow)
+                }.then(if (i == index && !isList && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }, edges.rest, { if (i == index) toOwnRow.value else toRows.value }) { resting.far }
             }
             if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, art.shadow(DeviceLook.empty, 0), place(front).alpha(0.45f))
         }
+
+        // Before the page below it, whose buttons would otherwise be covered while the words fade away.
+        if (showsRows || rowWords > 0) HomeListView(
+            devices, list, listScroll, art, stills, { stateOf(it, account) }, { rowWords }, atRest, canPress = atRest && renamingRow == null && page == Page.Home, asked, viewer.problem, renamingRow,
+            keyboard = if (renamingRow != null) WindowInsets.ime.getBottom(LocalDensity.current) / unit else 0f, higher,
+            ListActions(::mainFor, ::open, { chosen = it.id; go(Page.Look) }, remove, { renamingRow = it }, ::rename) { viewer.problem = null },
+        )
 
         // MARK: Below it
         // On a phone the words stand under the computer.
@@ -462,19 +532,22 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         }
         val panel = Modifier.offset(plan.panel.left.dp, plan.panel.top.dp).size(plan.panel.width.dp, plan.panel.height.dp).graphicsLayer { alpha = 1 - (inside.value * 4).coerceAtMost(1f) }
         AnimatedContent(
-            if (busy) "opening" else if (page == Page.Look && device != null) "look" else "info", panel, contentAlignment = Alignment.Center, label = "panel",
+            if (busy) "opening" else if (page == Page.Look && device != null) "look" else if (isList) "list" else "info", panel, contentAlignment = Alignment.Center, label = "panel",
             transitionSpec = {
+                val views = setOf("list", "info")
+                if (targetState in views && initialState in views) fadeIn(tween(250, 200)) togetherWith fadeOut(tween(150)) else
                 if (targetState == "look" || initialState == "look") (fadeIn(tween(250)) + slideInVertically(Theme.settle()) { if (targetState == "look") min(it / 2, (LOOKS / 2 * unit).toInt()) else 0 }) togetherWith (fadeOut(tween(180)) + slideOutVertically(Theme.settle()) { if (initialState == "look") min(it / 2, (LOOKS / 2 * unit).toInt()) else 0 })
                 else (fadeIn(tween(350, 80)) + slideInVertically(Theme.settle()) { 24 }) togetherWith fadeOut(tween(200))
             },
         ) { showing ->
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
-                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, name, pinWords, pinRoom) }
+                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { if (viewer.opening != null || inside.value == 0f) OpeningPanel(viewer, name, pinWords, pinRoom) }
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(room.dp) else Modifier, Alignment.Center) { LookPicker(device, art, wallpapers, plan.panel.width < 500, { viewer.setLook(it, device) }) { go(Page.Home) } }
+                    "list" -> {}
                     else -> if (device != null && main != null) {
                         Box(words()) {
-                            Info(viewer, account, device, main, plan, keyboard, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { chosen = device.id; viewer.rename(device, it) }, remove = { remove(device) }, { chosen = device.id; viewer.open(device) }) {
+                            Info(viewer, account, device, main, plan, keyboard, step = { by -> devices.getOrNull(index + by)?.let { chosen = it.id } }, { renaming = it }, { rename(device, it) }, remove = { remove(device) }, { open(device) }) {
                                 if (!plan.isPhone) Dots(devices.size, index, Modifier.padding(top = 26.dp))
                             }
                         }
@@ -484,16 +557,27 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             }
         }
 
-        if (!busy) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
-            if (page == Page.Home) ThemeSwitch(settings)
-            // The looks have a "Done" of their own.
-            if (device != null && page != Page.Look) QuietButton("Change look") { go(Page.Look) }
-            if (page != Page.Look) QuietButton("Settings") { go(Page.Settings) }
+        // The looks have a "Done" of their own.
+        if (!busy && page != Page.Look) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
+            // In a list each row has it. With large letters it takes two lines before anything else gives way.
+            AnimatedVisibility(device != null && !isList, Modifier.weight(1f, fill = false), enter = fadeIn(tween(250, 200)), exit = fadeOut(tween(150))) { QuietButton("Change look") { go(Page.Look) } }
+            if (page == Page.Home) { if (devices.size > 1) HomeStyleButton(settings); ThemeSwitch(settings) }
+            QuietButton("Settings") { go(Page.Settings) }
         }
     }
 }
 
+/** Runs at its usual pace also where the owner turned animations off. Only for a short fade. */
+private object AtItsPace : MotionDurationScale { override val scaleFactor = 1f }
+
 // MARK: Name and button
+
+private fun stateOf(device: ViewerService.Device, account: Account?) = when {
+    !device.isReachable -> if (account?.phase == Account.Phase.Active) "Offline" else "Not on this network"
+    !device.isPaired -> "New"
+    device.nearby == null -> "Ready, over the internet"
+    else -> "Ready"
+}
 
 @Composable
 private fun Info(
@@ -508,15 +592,7 @@ private fun Info(
     ) {
         if (device.isPaired) key(device.id) { EditableName(device.name, "Rename ${device.name}", Theme.title, edit = renaming, save = rename) }
         else Box(if (isPhone) Modifier.heightIn(min = 48.dp) else Modifier, Alignment.Center) { Text(device.name, size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1, shrinks = true) }
-        Text(
-            when {
-                !device.isReachable -> if (account?.phase == Account.Phase.Active) "Offline" else "Not on this network"
-                !device.isPaired -> "New"
-                device.nearby == null -> "Ready, over the internet"
-                else -> "Ready"
-            },
-            Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft,
-        )
+        Text(stateOf(device, account), Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft)
     }
     OnlyFor(device.id, main.name) {
         MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)

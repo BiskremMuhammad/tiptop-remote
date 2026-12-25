@@ -51,13 +51,13 @@ fun Modifier.endsTyping() = composed {
     pointerInput(focus) { detectTapGestures { focus.clearFocus() } }
 }
 
-/** A name that turns into a text field when you tap it. `label` says what a tap does. `editing` is for a button elsewhere that starts it too. */
+/** A name that turns into a text field when you tap it. `label` says what a tap does. `editing` is for a button elsewhere that starts it too. `isInList`: on the home screen, where names are stronger. */
 @Composable
-fun EditableName(name: String, label: String, size: TextUnit, placeholder: String = "Name", editing: Boolean? = null, edit: (Boolean) -> Unit = {}, save: (String) -> Unit) {
+fun EditableName(name: String, label: String, size: TextUnit, placeholder: String = "Name", editing: Boolean? = null, edit: (Boolean) -> Unit = {}, isInList: Boolean = false, save: (String) -> Unit) {
     var own by remember { mutableStateOf(false) }
     val isBig = size > Theme.body
     val change = { on: Boolean -> own = on; edit(on) }
-    if (editing ?: own) return Field(name, size, isBig, placeholder, { change(false) }, save)
+    if (editing ?: own) return Field(name, size, isBig, isInList, placeholder, { change(false) }, save)
     Row(
         Modifier.semantics { onClick(label, null) }.heightIn(min = if (isBig) 48.dp else 28.dp).tap { change(true) }.padding(start = if (isBig) 26.dp else 0.dp),
         Arrangement.spacedBy(if (isBig) 8.dp else 6.dp), Alignment.CenterVertically,
@@ -71,12 +71,13 @@ fun EditableName(name: String, label: String, size: TextUnit, placeholder: Strin
 }
 
 @Composable
-private fun Field(name: String, size: TextUnit, isBig: Boolean, placeholder: String, close: () -> Unit, save: (String) -> Unit) {
+private fun Field(name: String, size: TextUnit, isBig: Boolean, isInList: Boolean, placeholder: String, close: () -> Unit, save: (String) -> Unit) {
     var typed by remember { mutableStateOf(TextFieldValue(name, TextRange(name.length))) }
     val focus = remember { FocusRequester() }
     var hadFocus by remember { mutableStateOf(false) }
     /** Not state: the same moment may end it in two ways. */
     val over = remember { booleanArrayOf(false) }
+    val weight = if (isBig || isInList) FontWeight.SemiBold else FontWeight.Medium
     val align = if (isBig) TextAlign.Center else TextAlign.Start
     fun finish() {
         if (over[0]) return
@@ -90,12 +91,12 @@ private fun Field(name: String, size: TextUnit, isBig: Boolean, placeholder: Str
     val shape = RoundedCornerShape(if (isBig) 12.dp else 8.dp)
     BasicTextField(
         typed, { typed = if (it.text.length <= 100) it else typed },
-        Modifier.widthIn(max = if (isBig) 360.dp else 240.dp).fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder }
+        Modifier.widthIn(max = if (isBig) 360.dp else if (isInList) 420.dp else 240.dp).fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder }
             // Tapping somewhere else keeps what was typed.
             .onFocusChanged { if (it.isFocused) hadFocus = true else if (hadFocus) finish() }
             // With the keyboard on a small phone the big one lies on the computer.
             .background(if (isBig) Theme.colors.base else Color.Transparent, shape).background(Theme.colors.fill, shape).padding(horizontal = 10.dp, vertical = if (isBig) 5.dp else 4.dp),
-        textStyle = TextStyle(Theme.colors.text, size, if (isBig) FontWeight.SemiBold else FontWeight.Medium, textAlign = align), cursorBrush = SolidColor(Theme.colors.accent), singleLine = true,
+        textStyle = TextStyle(Theme.colors.text, size, weight, textAlign = align), cursorBrush = SolidColor(Theme.colors.accent), singleLine = true,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { finish() },
         decorationBox = { field ->
             Box(contentAlignment = if (isBig) Alignment.Center else Alignment.CenterStart) {

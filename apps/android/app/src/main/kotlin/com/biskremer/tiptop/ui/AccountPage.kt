@@ -164,7 +164,7 @@ private fun DeviceRow(device: Account.Device, look: DeviceLook?, lit: Lit?, art:
 
 /** A few things to do, right where you tapped. */
 @Composable
-private fun Menu(actions: List<Pair<String, () -> Unit>>, alignment: Alignment, close: () -> Unit) {
+internal fun Menu(actions: List<Pair<String, () -> Unit>>, alignment: Alignment, close: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     // The room around it is for its shadow, which a popup would cut off.
     val below = with(LocalDensity.current) { 12.dp.roundToPx() }
