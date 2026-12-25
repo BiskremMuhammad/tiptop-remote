@@ -240,6 +240,8 @@ sealed partial class ListRow : Grid
     }
 
     public bool IsMarked => Main.FocusState == FocusState.Keyboard || more.FocusState == FocusState.Keyboard;
+    /// The mouse is over it, and one sees that.
+    public bool HasGround => ReferenceEquals(Main.Background, Theme.Fill);
     public bool IsRenaming => typing != null;
     public Task Filled { get; private set; } = Task.CompletedTask;
     public bool HasPicture { set { hasPicture = value; Clear(); } }

@@ -221,14 +221,15 @@ static partial class Demo
 
     static IEnumerable<T> Find<T>(MainWindow window) where T : DependencyObject
     {
-        IEnumerable<T> Inside(DependencyObject from)
-        {
-            if (from is UIElement { Visibility: Visibility.Collapsed } or UIElement { IsHitTestVisible: false }) yield break;
-            if (from is T one) yield return one;
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) foreach (var found in Inside(VisualTreeHelper.GetChild(from, i))) yield return found;
-        }
         // An open menu is in front of the window, not in it.
-        return VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).SelectMany(popup => popup.Child is { } child ? Inside(child) : []).Concat(Inside(window.Content));
+        return VisualTreeHelper.GetOpenPopupsForXamlRoot(window.Content.XamlRoot).SelectMany(popup => popup.Child is { } child ? Find<T>(child) : []).Concat(Find<T>(window.Content));
+    }
+
+    static IEnumerable<T> Find<T>(DependencyObject from) where T : DependencyObject
+    {
+        if (from is UIElement { Visibility: Visibility.Collapsed } or UIElement { IsHitTestVisible: false }) yield break;
+        if (from is T one) yield return one;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) foreach (var found in Find<T>(VisualTreeHelper.GetChild(from, i))) yield return found;
     }
 
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
@@ -322,21 +323,45 @@ static partial class Demo
             .. Enumerable.Range(0, count).Select(i => new Nearby($"pretend{i}", names[i], looks[i], "127.0.0.1", 9))]);
     }
 
-    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetCursorPos(int x, int y);
+    [LibraryImport("user32.dll")] private static partial void mouse_event(uint what, int x, int y, uint data, nuint extra);
 
-    /// The real mouse goes to the middle of the button with this name, or out of the way.
+    /// The real mouse goes to the middle of the button with this name, or out of the way. In the list, the row under it has a ground, and no other.
     static async Task Over(MainWindow window, string name)
     {
         window.ComeForward();
         await Task.Delay(300);
-        if (name == "") { SetCursorPos(0, 0); return; }
+        // As a mouse on the desk would. Only putting the pointer somewhere may tell the window nothing.
+        static async Task Move(double x, double y)
+        {
+            foreach (var near in (int[])[3, 2, 1, 0])
+            {
+                mouse_event(0x8001, (int)((x + near) * 65535 / (Native.GetSystemMetrics(0) - 1)), (int)((y + near) * 65535 / (Native.GetSystemMetrics(1) - 1)), 0, 0);
+                await Task.Delay(50);
+            }
+            await Task.Delay(500);
+        }
+        string Grounds() => string.Join(", ", Find<ListRow>(window).Where(row => row.HasGround).Select(row => NameOf(row.Main)));
+        if (name == "")
+        {
+            await Move(0, 0);
+            Must(Grounds() == "", "without the mouse no row has a ground");
+            return;
+        }
         var button = Find<ButtonBase>(window).First(one => NameOf(one) == name);
         var spot = button.TransformToVisual(window.Content).TransformPoint(new(button.ActualWidth / 2, button.ActualHeight / 2));
         var (scale, place, size) = (window.Content.XamlRoot.RasterizationScale, window.AppWindow.Position, window.AppWindow.Size);
         // The window's own edges are outside of what it shows.
         var edge = (size.Width - window.AppWindow.ClientSize.Width) / 2;
-        SetCursorPos((int)(place.X + edge + spot.X * scale), (int)(place.Y + spot.Y * scale));
-        await Task.Delay(500);
+        MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+        // Tells whether the window heard of the mouse at all.
+        var heard = "nothing";
+        var hears = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => heard = $"{e.GetCurrentPoint(window.Content).Position}");
+        window.Content.AddHandler(UIElement.PointerMovedEvent, hears, true);
+        await Move(place.X + edge + spot.X * scale, place.Y + spot.Y * scale);
+        window.Content.RemoveHandler(UIElement.PointerMovedEvent, hears);
+        Log($"the mouse went to {spot} in the window, which heard {heard}");
+        if (Find<ListRow>(window).FirstOrDefault(row => Find<ButtonBase>(row).Contains(button)) is { } under)
+            Must(Grounds() == NameOf(under.Main), $"with the mouse over “{name}”, only its row has a ground. Those that have one: “{Grounds()}”");
     }
 
     /// In the list, what was pressed first is what is asked about, and the keyboard opens only a row that it went to. With `--pin`.

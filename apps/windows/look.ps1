@@ -39,7 +39,7 @@ foreach ($look in 'light', 'dark') {
 }
 # The computers as a list. The mouse goes out of the way again, or it would be in the next pictures.
 foreach ($look in 'light', 'dark') {
-    See "list-$look" @('--look', $look) "over press:Show_as_list wait:1500 shot:list-$look over:Studio_Mac shot:list-over-$look over press:MacBook_Air open press:Leave wait:2500 shot:list-left-$look press:More_for_MacBook_Air wait:700 shot:list-menu-$look press:Change_look wait:1200 shot:list-look-$look press:Done wait:1500 away:Studio_Mac wait:700 shot:list-away-$look press:Show_as_carousel wait:1200 shot:list-carousel-$look"
+    See "list-$look" @('--look', $look) "over press:Show_as_list wait:1500 shot:list-$look over:Studio_Mac shot:list-over-$look over:More_for_Studio_Mac over press:MacBook_Air open press:Leave wait:2500 shot:list-left-$look press:More_for_MacBook_Air wait:700 shot:list-menu-$look press:Change_look wait:1200 shot:list-look-$look press:Done wait:1500 away:Studio_Mac wait:700 shot:list-away-$look press:Show_as_carousel wait:1200 shot:list-carousel-$look"
     See "list-many-$look" @('--look', $look) "over press:Show_as_list wait:700 around:12 wait:1500 shot:list-many-$look scroll:250 wait:700 shot:list-scrolled-$look scroll:9000 wait:700 shot:list-end-$look"
     See "list-small-$look" @('--look', $look) "over small wait:700 around:5 wait:700 press:Show_as_list wait:1500 shot:list-small-$look press:More_for_Studio_Mac wait:700 press:Rename wait:700 shot:list-rename-$look write:Studio wait:700 press:More_for_Studio"
 }
