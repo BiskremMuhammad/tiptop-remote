@@ -408,14 +408,15 @@ static class Ui
         var inside = new Grid { RowSpacing = 14, Children = { scroll, more, rest } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        return Card(title, inside);
+        // It ends before the window does.
+        return Card(title, inside, around: 24);
     }
 
-    static Grid Card(string title, FrameworkElement inside)
+    static Grid Card(string title, FrameworkElement inside, double around = 0)
     {
         var panel = new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Margin = new Thickness(24), Width = 400, Child = inside,
+            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Margin = new Thickness(around), Width = 400, Child = inside,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 64),
         };
