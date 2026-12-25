@@ -11,6 +11,9 @@ static partial class Native
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint window);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetForegroundWindow(nint window);
     [LibraryImport("user32.dll")] public static partial nint GetForegroundWindow();
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsWindowVisible(nint window);
+    /// Minimised.
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsIconic(nint window);
     [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)] public static partial int MessageBox(nint window, string text, string title, uint kind);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -34,6 +37,23 @@ static partial class Native
     [LibraryImport("comctl32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetWindowSubclass(nint window, Listener listener, nuint id, nuint data);
     [LibraryImport("comctl32.dll")] public static partial nint DefSubclassProc(nint window, uint message, nint w, nint l);
     [LibraryImport("wtsapi32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool WTSRegisterSessionNotification(nint window, uint flags);
+    [LibraryImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool WTSQuerySessionInformation(nint server, uint session, int what, out nint answer, out uint size);
+    [LibraryImport("wtsapi32.dll")] private static partial void WTSFreeMemory(nint memory);
+
+    /// Whether this person's desktop is behind the lock screen now. Null: Windows doesn't say.
+    public static bool? IsLocked()
+    {
+        const uint ownSession = uint.MaxValue;
+        const int sessionInfoEx = 25;
+        if (!WTSQuerySessionInformation(0, ownSession, sessionInfoEx, out var answer, out var size) || answer == 0) return null;
+        try
+        {
+            // WTSINFOEXW: the level, 4 bytes of nothing, then the session's number, its state and its flags.
+            if (size < 20 || Marshal.ReadInt32(answer) != 1) return null;
+            return Marshal.ReadInt32(answer, 16) switch { 0 => true, 1 => false, _ => null };
+        }
+        finally { WTSFreeMemory(answer); }
+    }
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)] public static partial uint RegisterWindowMessage(string name);
 
     // MARK: The icon near the clock

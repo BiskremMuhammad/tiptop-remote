@@ -103,13 +103,19 @@ static partial class Demo
                     case "wait": await Task.Delay(int.Parse(value)); break;
                     // Until the other computer's picture has been on the screen for a while.
                     case "open":
-                        for (var i = 0; model.Viewer.Session is not { HasPicture: true, Status: not "" }; i++)
+                        for (var i = 0; model.Viewer.Session is not { HasPicture: true }; i++)
                         {
                             if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem}");
                             await Task.Delay(100);
                         }
                         await Task.Delay(2500);
-                        Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}, {model.Viewer.Session.Status}");
+                        Log($"{model.Viewer.Session.Name}: {model.Viewer.Session.Size}{(model.Viewer.Session.IsSlow ? ", slow" : "")}");
+                        break;
+                    // Every answer comes that many milliseconds later. The bar says so after three looks, a second apart.
+                    case "late":
+                        model.Viewer.Session!.Late = double.Parse(value);
+                        await Task.Delay(5000);
+                        Must(model.Viewer.Session is { IsSlow: true }, "a slow connection is noticed");
                         break;
                     case "check": await Check(model); break;
                     case "send": await Send(model); break;
@@ -117,6 +123,7 @@ static partial class Demo
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
+                    case "front": await InFront(window, model); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
                     case "cancelled": await Cancelled(window, model); break;
@@ -131,6 +138,8 @@ static partial class Demo
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
+                    case "apart": Apart(window); break;
+                    case "zoom": await Zoom(window, value); break;
                     default: throw new ArgumentException(step);
                 }
             }
@@ -220,7 +229,7 @@ static partial class Demo
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
 
     /// Real keys go to whatever window is in front, so they are only pressed while that is the demo's.
-    static void InFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
+    static void MustBeInFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
 
     /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
     static async Task Keys(MainWindow window)
@@ -231,7 +240,7 @@ static partial class Demo
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
         var (x, y) = ((place.X + size.Width / 2.0) / Native.GetSystemMetrics(0), (place.Y + size.Height / 2.0) / Native.GetSystemMetrics(1));
         // It looks before each of them.
-        InFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
+        MustBeInFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
         await Task.Delay(800);
         var heard = string.Join(", ", EngineTools.DemoHeard());
         Log("heard: " + heard);
@@ -239,6 +248,49 @@ static partial class Demo
         Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
         Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);
+
+    /// Other computers are asked for their wallpapers only while the window is in front. What the engine then does has tests of its own.
+    static async Task InFront(MainWindow window, AppModel model)
+    {
+        async Task Asks(bool wanted, string what)
+        {
+            for (var i = 0; model.Wallpapers.IsAsking != wanted && i < 50; i++) await Task.Delay(100);
+            // And it stays like that.
+            await Task.Delay(300);
+            Must(model.Wallpapers.IsAsking == wanted, what);
+        }
+        var isLocked = Native.IsLocked();
+        Log($"locked, says Windows: {isLocked?.ToString() ?? "no answer"}");
+        window.ComeForward();
+        if (isLocked == null)
+        {
+            await Asks(false, "without an answer, nobody is asked");
+            window.Front.Touched();
+        }
+        await Asks(true, "in front, other computers are asked for their wallpapers");
+        ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
+        await Asks(false, "minimised, nobody is asked");
+        window.ComeForward();
+        await Asks(true, "and again when it is back");
+        window.AppWindow.Hide();
+        await Asks(false, "closed to the icon near the clock, nobody is asked");
+        window.ComeForward();
+        await Asks(true, "and again when it is opened");
+        var other = new Window();
+        other.Activate();
+        Native.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(other));
+        await Asks(false, "behind another window, nobody is asked");
+        other.Close();
+        window.ComeForward();
+        await Asks(true, "and again in front of it");
+        // What Windows says when this PC is locked and unlocked.
+        SendMessage(window.Handle, 0x2B1, 7, 0);
+        await Asks(false, "locked, nobody is asked");
+        SendMessage(window.Handle, 0x2B1, 8, 0);
+        await Asks(true, "and again when it is unlocked");
     }
 
     static async Task Until(Viewer viewer, Func<bool> isSo, string what)
@@ -324,7 +376,7 @@ static partial class Demo
 
     static async Task Key(MainWindow window, Windows.System.VirtualKey key)
     {
-        InFront(Native.GetForegroundWindow() == window.Handle);
+        MustBeInFront(Native.GetForegroundWindow() == window.Handle);
         keybd_event((byte)key, 0, 0, 0);
         keybd_event((byte)key, 0, 2, 0);
         await Task.Delay(300);
@@ -577,7 +629,19 @@ static partial class Demo
         Must(!host.IsChosen && host.State.Problem == null, "and can be turned off");
         HostProblem = null;
         if (hadChosen) await host.SetOn(true);
-        Must(DeviceLook.Kinds.All(kind => DeviceLook.Shapes(kind).All(shape => DeviceLook.Finishes.All(finish => File.Exists(Path.Combine(AppContext.BaseDirectory, "Devices", $"{kind}-{shape.Id}-{finish.Id}-15.webp"))))), "every picture is there");
+        DeviceLook[] looks = [.. DeviceLook.Kinds.SelectMany(kind => DeviceLook.Shapes(kind).SelectMany(shape => DeviceLook.Finishes.Select(finish => new DeviceLook(kind, shape.Id, finish.Id))))];
+        string Named(string name) => Path.Combine(AppContext.BaseDirectory, "Devices", name + ".webp");
+        Must(looks.Length == 36 * 5 && looks.All(look => File.Exists(Named("s-" + look.Id)) && Enumerable.Range(0, DeviceArt.Frames).All(i => File.Exists(Named($"{look.Id}-{i:00}")))), "every picture is there");
+        // The shapes from before there were 36.
+        string[] old = ["desktop-studio", "desktop-frame", "desktop-wide", "desktop-round", "desktop-duo", "laptop-classic", "laptop-slim", "laptop-pro", "laptop-power", "laptop-fold", "tower-classic", "tower-cube", "tower-glass", "tower-slim", "tower-mini"];
+        Must(old.All(shape => DeviceLook.Finishes.All(finish => DeviceLook.Read($"{shape}-{finish.Id}")?.Id == $"{shape}-{finish.Id}")), "a look that was chosen before is still the same one");
+        await Task.Run(() =>
+        {
+            foreach (var look in looks.Where(one => one.Finish == "sand"))
+                Must(EngineTools.ReadWebp(Named($"{look.Id}-07"), [], null, []) is { Width: 800, Height: 640 } && EngineTools.ReadWebp(Named($"{look.Id}-00"), [], null, []) is { Width: 1350, Height: 1080 }, $"{look.Hint} can be read");
+        });
+        var tent = new DeviceLook("laptop", "tent", "sand");
+        Must(DeviceArt.HasScreens && DeviceArt.Shadow(tent, 0) > DeviceArt.Shadow(tent, 15), "their screens are black, and the shadow moves along with the turn");
         Must(LicenceText.Read(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Licences.txt"))).Count(piece => piece.Kind == LicenceText.Kind.Name) > 20, "the licences are there");
         Log($"starts as {DeviceLook.ThisPc}, HEVC {EngineTools.CanShowHevc()}, on mains power {EngineTools.IsPluggedIn()}");
     }
@@ -601,7 +665,48 @@ static partial class Demo
         window.ComeForward();
         await Task.Delay(700);
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
-        var pixels = Copy(place.X, place.Y, size.Width, size.Height);
+        await Save(name, size, Copy(place.X, place.Y, size.Width, size.Height));
+    }
+
+    /// The computer that faces you stands above the question, and doesn't touch it.
+    static void Apart(MainWindow window)
+    {
+        var home = Find<Home>(window).Single();
+        var computer = ((Canvas)home.Children[0]).Children.OfType<Prop>().Single(prop => Canvas.GetZIndex(prop) == 1);
+        var title = Find<TextBlock>(window).Single(text => text.Text == NameWords.Pin(home.Device!.Name));
+        // Where every one of them stands once it has turned.
+        var foot = computer.TransformToVisual(home).TransformPoint(new(0, computer.ActualHeight * 0.88)).Y;
+        var top = title.TransformToVisual(home).TransformPoint(new(0, 0)).Y;
+        Log($"in {home.ActualWidth:0} x {home.ActualHeight:0} the computer stands at {foot:0}, and the question begins at {top:0}");
+        Must(foot + 8 <= top, "the computer stands above the question");
+    }
+
+    /// The way into the screen of the open computer, held at five places. A picture takes longer than the whole movement. Its end is
+    /// what the app itself calculated and moved to, and its start is no movement at all. All four numbers move on the same curve,
+    /// so the real movement goes through each of these places.
+    static async Task Zoom(MainWindow window, string name)
+    {
+        var home = Find<Home>(window).Single();
+        var camera = (CompositeTransform)home.Children[0].RenderTransform;
+        // The other computer's picture lies over it by now.
+        var session = Find<SessionView>(window).Single();
+        var (scale, x, y) = (camera.ScaleX, camera.TranslateX, camera.TranslateY);
+        Must(scale > 1.2 && Math.Abs(camera.CenterX + x - home.ActualWidth / 2) < 1 && Math.Abs(camera.CenterY + y - home.ActualHeight / 2) < 1, "the app went into the middle of the screen");
+        session.Visibility = Visibility.Collapsed;
+        foreach (var percent in (int[])[0, 25, 50, 75, 100])
+        {
+            var far = percent / 100.0;
+            var held = 1 + (scale - 1) * far;
+            foreach (var (path, value) in ((string, double)[])[("ScaleX", held), ("ScaleY", held), ("TranslateX", x * far), ("TranslateY", y * far)])
+                Motion.To(camera, path, value, Motion.Dive, still: true);
+            await Picture(window, $"{name}-{percent:000}");
+            Must(Math.Abs(camera.ScaleX - held) < 0.001 && Math.Abs(camera.TranslateY - y * far) < 0.1, $"held at {percent} percent");
+        }
+        session.Visibility = Visibility.Visible;
+    }
+
+    static async Task Save(string name, Windows.Graphics.SizeInt32 size, byte[] pixels)
+    {
         using var file = File.Create(Path.Combine(Folder, name + ".png"));
         var png = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file.AsRandomAccessStream());
         png.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)size.Width, (uint)size.Height, 96, 96, pixels);

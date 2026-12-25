@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Tiptop;
 
 // Signing in through the browser, with a pretend Google and a pretend browser on this computer. No account and no internet.
@@ -137,6 +139,114 @@ await Test("Licences: names, licences and paragraphs, with either line ends", ()
     }
     return Task.CompletedTask;
 });
+await Test("Shadow: under every shape, in every picture of its turn", () =>
+{
+    var pictures = Path.Combine(Here(), "../../mac/Resources/Devices");
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(pictures, "floor.json")), 16);
+    using var screens = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(pictures, "screens.json")));
+    Same(string.Join(' ', screens.RootElement.EnumerateObject().Select(shape => shape.Name).Order(StringComparer.Ordinal)), string.Join(' ', floors.Keys.Order(StringComparer.Ordinal)));
+    Same(36, floors.Count);
+    var tent = floors["laptop-tent"];
+    Same("0.883 0.608", FormattableString.Invariant($"{Floor.Shadow(tent[0]):0.000} {Floor.Shadow(tent[15]):0.000}"));
+    Same(0.895, Floor.Shadow(null));
+    return Task.CompletedTask;
+});
+await Test("Turn: whatever faces you stands on the same line, and nothing jumps on the way", () =>
+{
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(Here(), "../../mac/Resources/Devices/floor.json")), 16);
+    foreach (var (shape, edges) in floors)
+    {
+        double[] stands = [.. edges.Select((edge, frame) => edge + Floor.Shift(edge, frame / 15.0))];
+        Same($"{shape} rests where it did", stands[0] == edges[0] ? $"{shape} rests where it did" : $"{shape} moved");
+        Same($"{shape} 0.880", FormattableString.Invariant($"{shape} {stands[15]:0.000}"));
+        Same($"{shape} True", $"{shape} {stands.Zip(stands.Skip(1), (one, next) => Math.Abs(next - one)).Max() < 0.02}");
+    }
+    // Half way it has gone half of the way that is left.
+    Same("0.040 -0.044", FormattableString.Invariant($"{Floor.Shift(0.8, 0.5):0.000} {Floor.Shift(0.968, 0.5):0.000}"));
+    Same(0.0, Floor.Shift(null, 1));
+    return Task.CompletedTask;
+});
+await Test("Shadow: what can't be read is left out, and nothing else", () =>
+{
+    var good = string.Join(',', Enumerable.Repeat("0.9", 16));
+    var most = good[4..];
+    foreach (var broken in (string[])["", "nothing", "null", "7", "[]", $"[{good}]", $$"""{"laptop-pro":[{{good}}]""", $$"""{"\ud800":[{{good}}]}"""])
+        Same($"{broken}: 0", $"{broken}: {Floor.Read(Encoding.UTF8.GetBytes(broken), 16).Count}");
+    foreach (var row in (string[])["1", "null", "{}", "[]", $"[{most}]", $"[{good},0.9]", $"[{most},1.2]", $"[{most},0]", $"[{most},-0.9]", $"[{most},1e999]", $"[{most},null]", $"[{most},\"0.9\"]"])
+        Same($"{row}: laptop-slim", $"{row}: {string.Join(' ', Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":{{row}},"laptop-slim":[{{good}}]}"""), 16).Keys)}");
+    Same(1, Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":[{{most}},1]}"""), 16).Count);
+    return Task.CompletedTask;
+});
+await Test("Wallpapers: other computers are asked only while the app is in front", () =>
+{
+    const uint session = 0x2B1, power = 0x218;
+    var (front, told) = (new Front(), new List<bool>());
+    front.Changed += () => told.Add(front.Is);
+    void Now(bool wanted, string when) => Same($"{when}: {wanted}", $"{when}: {front.Is}");
+    Now(false, "at the start");
+    front.Shown(true);
+    front.Started(false);
+    Now(false, "started behind other windows");
+    front.Activated(true);
+    Now(true, "in front");
+    front.Activated(false);
+    Now(false, "another window in front");
+    front.Activated(true);
+    front.Shown(false);
+    Now(false, "minimised, and still the active one");
+    front.Shown(true);
+    Now(true, "back");
+    foreach (var (message, away, back) in ((uint, nint, nint)[])[(session, 7, 8), (session, 2, 1), (session, 4, 3), (power, 4, 7), (power, 4, 18)])
+    {
+        front.Hear(message, away);
+        Now(false, $"away {message} {away}");
+        // Behind the lock screen it stays the active window, or becomes that again.
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"still away {message} {away}");
+        front.Hear(message, back);
+        Now(true, $"back {message} {back}");
+    }
+    front.Hear(session, 7);
+    foreach (var (message, what) in ((uint, nint)[])[(power, 4), (power, 18), (power, 7), (session, 4), (session, 3), (session, 5), (0x10, 8)])
+    {
+        front.Hear(message, what);
+        Now(false, $"locked, whatever else happens: {message} {what}");
+    }
+    front.Hear(session, 8);
+    Now(true, "unlocked");
+    // Windows may start the app again behind the lock screen, and the window is the active one there.
+    Front Started(bool? isLocked)
+    {
+        var started = new Front();
+        front = started;
+        started.Shown(true);
+        started.Started(isLocked);
+        started.Activated(true);
+        return started;
+    }
+    Started(false);
+    Now(true, "started as usual");
+    foreach (var isLocked in (bool?[])[true, null])
+    {
+        Started(isLocked);
+        Now(false, $"started, locked: {isLocked}");
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"active again, locked: {isLocked}");
+        front.Touched();
+        Now(isLocked == null, $"touched, locked: {isLocked}");
+        front.Hear(session, 7);
+        front.Touched();
+        Now(false, $"locked and touched, locked: {isLocked}");
+        front.Hear(session, 8);
+        Now(true, $"unlocked, locked: {isLocked}");
+    }
+    Started(null).Hear(session, 8);
+    Now(true, "unlocked is an answer too");
+    Same(true, told.Count % 2 == 1 && told.Select((now, i) => now == (i % 2 == 0)).All(isRight => isRight));
+    return Task.CompletedTask;
+});
 await Test("Opening: the computer that was pressed stays in front", () =>
 {
     // The first letter is the id, the rest the name.
@@ -191,8 +301,25 @@ await Test("Pairing: the card says when a computer gives another name than the o
     Same("", NameWords.Picked("Mac\uFFFE", "Mac\uFFFE"));
     return Task.CompletedTask;
 });
+await Test("Slow connection: it comes and goes after three looks, and no answer is slow too", () =>
+{
+    // What it says after each look, a second apart.
+    static string Says(params (int? Trip, int Silence)[] looks)
+    {
+        var slowness = new Slowness();
+        return string.Concat(looks.Select(look => slowness.Look(look.Trip is { } trip ? TimeSpan.FromMilliseconds(trip) : null, TimeSpan.FromMilliseconds(look.Silence)) ? 'S' : '-'));
+    }
+    Same("--SSS-", Says((250, 0), (250, 0), (200, 0), (10, 0), (10, 0), (10, 0)));
+    // One slow answer now and then says nothing, and one quick one doesn't end it.
+    Same("-----", Says((250, 0), (250, 0), (199, 0), (250, 0), (250, 0)));
+    Same("--SSSSS", Says((250, 0), (250, 0), (250, 0), (10, 0), (250, 0), (10, 0), (10, 0)));
+    Same("----S", Says((null, 1000), (null, 2000), (null, 3000), (null, 4000), (null, 5000)));
+    Same("--S", Says((10, 3000), (10, 4000), (10, 5000)));
+    return Task.CompletedTask;
+});
 return 0;
 
+static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
 static async Task Test(string name, Func<Task> work)
 {

@@ -15,6 +15,8 @@ sealed class Tray : IDisposable
 
     /// Windows was locked, or is about to sleep.
     public event Action? Left;
+    /// Every message about that, also when it is over.
+    public event Action<uint, nint>? Heard;
 
     public Tray(nint window, string picture, Action open, Func<(string, (string, Action?)?[])> menu)
     {
@@ -49,6 +51,7 @@ sealed class Tray : IDisposable
         }
         // Explorer started again and forgot every icon.
         if (message == restarted) Native.Shell_NotifyIconW(Add, ref icon);
+        if (message is sessionChanged or power) Heard?.Invoke(message, w);
         if (message == sessionChanged && w == 7 || message == power && w == 4) Left?.Invoke();
         return Native.DefSubclassProc(window, message, w, l);
     }

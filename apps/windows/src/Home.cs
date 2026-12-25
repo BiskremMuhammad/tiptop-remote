@@ -214,7 +214,10 @@ sealed partial class Home : Grid
             (prop.IsHitTestVisible, prop.IsTabStop) = (next, next);
         }
 
-        var screen = DeviceArt.Screen(Device?.Look ?? DeviceLook.Fallback);
+        // Where it is once the computer faces you.
+        var look = Device?.Look ?? DeviceLook.Fallback;
+        var screen = DeviceArt.Screen(look);
+        screen.Y += DeviceArt.Shift(look, DeviceArt.Frames - 1);
         var target = new Point(center.X + (screen.X + screen.Width / 2 - 0.5) * box.Width, center.Y + (screen.Y + screen.Height / 2 - 0.5) * box.Height);
         var zoom = inside ? Math.Max(width / (screen.Width * box.Width), height / (screen.Height * box.Height)) : 1;
         (camera.CenterX, camera.CenterY) = (target.X, target.Y);
@@ -349,7 +352,13 @@ sealed partial class Prop : Button
     DeviceLook? look;
     Lit? lit;
     WriteableBitmap? resting;
+    /// Whose pictures `frames` are.
+    DeviceLook? turning;
     int frame, play;
+    /// The middle of the shadow, as a fraction of the picture's height.
+    double floor = Floor.Shadow(null);
+    /// How much lower everything is drawn, in the same measure.
+    double shift;
     (double, double, double, double)? moved;
 
     public Prop(Action pressed)
@@ -370,9 +379,30 @@ sealed partial class Prop : Button
         // Wider than on the Mac, because this one is a gradient and not a blurred shape.
         (shadow.Width, shadow.Height) = (box.Width * 1.05, box.Height * 0.36);
         Canvas.SetLeft(shadow, (box.Width - shadow.Width) / 2);
-        Canvas.SetTop(shadow, box.Height * 0.895 - shadow.Height / 2);
+        Ground();
         Canvas.SetLeft(this, center.X - box.Width / 2);
         Canvas.SetTop(this, center.Y - box.Height / 2);
+    }
+
+    /// Both belong to the picture that shows, so they move along with the turn.
+    void Stand(DeviceLook on, int step)
+    {
+        (floor, shift) = (DeviceArt.Shadow(on, step), DeviceArt.Shift(on, step));
+        // Before it has a place on the stage there is no height yet.
+        if (!double.IsNaN(Height)) Ground();
+    }
+
+    void Ground()
+    {
+        Canvas.SetTop(image, Height * shift);
+        Canvas.SetTop(next, Height * shift);
+        Canvas.SetTop(shadow, Height * (floor + shift) - shadow.Height / 2);
+    }
+
+    void Turn(int step)
+    {
+        image.Source = frames[frame = step];
+        if (turning != null) Stand(turning, step);
     }
 
     public void Move(double x, double y, double scale, double opacity, bool still)
@@ -406,6 +436,7 @@ sealed partial class Prop : Button
         fades &= resting != null;
         // The old one stays underneath until the new one covers it.
         image.Source = fades ? resting : picture;
+        Stand(now, 0);
         if (fades) next.Source = picture;
         Motion.To(next, "Opacity", fades ? 1 : 0, Motion.Light, !fades, start: 0);
         resting = picture;
@@ -416,8 +447,8 @@ sealed partial class Prop : Button
         var own = ++play;
         var loaded = await DeviceArt.Turn(now, lit);
         if (own != play || loaded.Length != DeviceArt.Frames) return;
-        (frames, frame) = (loaded, 0);
-        image.Source = frames[0];
+        (frames, turning) = (loaded, now);
+        Turn(0);
         Motion.To(next, "Opacity", 0, Motion.Light, still: true);
         await Play(own, Theme.IsStill ? null : 1);
     }
@@ -436,11 +467,11 @@ sealed partial class Prop : Button
     async Task Play(int own, int? by)
     {
         if (frames.Length == 0) return;
-        if (by == null) { image.Source = frames[frame = frames.Length - 1]; return; }
+        if (by == null) { Turn(frames.Length - 1); return; }
         while (own == play && frame + by >= 0 && frame + by < frames.Length)
         {
             await Task.Delay(34);
-            if (own == play) image.Source = frames[frame += by.Value];
+            if (own == play) Turn(frame + by.Value);
         }
     }
 }
@@ -499,11 +530,10 @@ sealed partial class LookPicker : UserControl
         }
 
         MaxWidth = 720;
-        Content = new Border
+        Content = Ui.Lift(new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 18, 22, 18), Child = Ui.Column(14, top, shapes, finishes, wallpapers.HasSwitches ? WallpaperRow(device.Id, wallpapers) : null),
-            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 48),
-        };
+            Background = Theme.Panel, CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 18, 22, 18), Child = Ui.Column(14, top, shapes, finishes, wallpapers.HasSwitches && device.IsPaired ? WallpaperRow(device.Id, wallpapers) : null),
+        });
         // A UserControl has no such methods of its own.
         static void SetPlace(FrameworkElement element, int row, int column) { Grid.SetRow(element, row); Grid.SetColumn(element, column); }
     }
