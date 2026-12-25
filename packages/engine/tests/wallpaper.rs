@@ -699,8 +699,11 @@ async fn a_visit_has_its_own_time_limits() {
             .sender
             .send_json(MessageType::WallpaperRequest, &request)
             .unwrap();
+        let ended =
+            tokio::spawn(async move { (ended.await.unwrap().err(), started.elapsed().as_secs()) });
         let mut pieces = 0;
-        while let Some(kind) = next(&mut channel).await {
+        // Not with `next` or `error`, which wait for less than the limits.
+        while let Ok((kind, _)) = channel.receiver.receive().await {
             if confirms && kind == MessageType::WallpaperData {
                 tokio::time::sleep(Duration::from_secs(14)).await;
                 pieces += 1;
@@ -708,8 +711,7 @@ async fn a_visit_has_its_own_time_limits() {
                 let _ = channel.sender.send_json(MessageType::WallpaperAck, &ack);
             }
         }
-        assert_eq!(ended.await.unwrap().err(), Some(Error::TimedOut));
-        assert_eq!(started.elapsed().as_secs(), limit);
+        assert_eq!(ended.await.unwrap(), (Some(Error::TimedOut), limit));
     }
 }
 
