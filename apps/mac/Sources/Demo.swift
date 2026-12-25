@@ -80,6 +80,17 @@ struct Demo {
                     NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: i > 0, keyCode: key.1)!)
                     try? await Task.sleep(for: .milliseconds(33))
                 }
+            // The Tab key, and the space bar for what it reached: "key:tab,3", "key:space". It says what has the focus.
+            case "key":
+                let n = part[1].split(separator: ","), (sign, code): (String, UInt16) = n[0] == "tab" ? ("\t", 48) : (" ", 49)
+                for _ in 0..<(n.count > 1 ? Int(n[1]) ?? 1 : 1) {
+                    for type in [NSEvent.EventType.keyDown, .keyUp] {
+                        NSApp.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: false, keyCode: code)!)
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    let focus = window.accessibilityFocusedUIElement as? NSAccessibilityProtocol
+                    print("focus", focus?.accessibilityLabel() ?? "-", focus?.accessibilityFrame() ?? .zero, "| key window", window.isKeyWindow, "|", window.firstResponder.map { type(of: $0) } as Any); fflush(stdout)
+                }
             // Files dropped on the picture.
             case "send": screen(in: window.contentView)?.files?.send([URL(filePath: part[1])])
             case "hold": screen(in: window.contentView)?.files?.isDropping = part[1] == "1"

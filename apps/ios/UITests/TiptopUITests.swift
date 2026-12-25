@@ -129,8 +129,8 @@ final class TiptopUITests: XCTestCase {
 
     /// The fades at the top and the bottom, and the plate under a row that is held.
     func testListEdges() {
-        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8"])
-        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"], last = app.buttons["Attic Mac"]
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "24"])
+        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"], last = app.buttons["Attic Mac 3"]
         XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
         if list.exists { list.tap() }
         XCTAssert(air.waitForExistence(timeout: 10))
@@ -140,12 +140,12 @@ final class TiptopUITests: XCTestCase {
         sleep(1)
         print("under scrolled by", before - air.frame.minY)
         picture("list-scrolled")
-        app.swipeUp(); app.swipeUp()
+        for _ in 0..<8 { app.swipeUp(velocity: .fast) }
         sleep(1)
         print("under free below the last row", app.frame.maxY - last.frame.maxY)
         XCTAssertGreaterThanOrEqual(app.frame.maxY - last.frame.maxY, 47)
         picture("list-end")
-        app.swipeDown(); app.swipeDown()
+        for _ in 0..<8 { app.swipeDown(velocity: .fast) }
         sleep(1)
         air.press(forDuration: 1.2)
         XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5))
@@ -223,7 +223,8 @@ final class TiptopUITests: XCTestCase {
         let keys = app.keyboards.firstMatch
         print("under", title, "field", field.frame, "keyboard", keys.exists ? keys.frame : .zero)
         XCTAssert(field.isHittable)
-        if keys.exists { XCTAssertLessThanOrEqual(field.frame.maxY, keys.frame.minY, "Above the keyboard") }
+        // Its frame begins at the letters. The bar above them, with suggestions or shortcuts, is up to 55 high.
+        if keys.exists { XCTAssertLessThanOrEqual(field.frame.maxY + 8, keys.frame.minY - 55, "Above the keyboard") }
         picture("list-\(title)-typing")
         field.typeText(" on the long table by the window, second floor\n")
         let long = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Workshop PC on'")).firstMatch
@@ -238,16 +239,16 @@ final class TiptopUITests: XCTestCase {
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
         let list = app.buttons["Show as list"], air = app.buttons["MacBook Air"]
-        XCTAssert(list.waitForExistence(timeout: 30))
-        list.tap()
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
+        if list.exists { list.tap() }
         XCTAssert(air.waitForExistence(timeout: 5))
         sleep(2)
-        let next = app.buttons["Studio Mac"], before = air.frame.height
+        let next = app.buttons["MacBook Pro"], before = air.frame.height
         air.tap()
         sleep(4)
         let message = air.value as? String ?? ""
         print("under message", message, before, air.frame, next.exists ? next.frame : .zero)
-        XCTAssertGreaterThan(message.count, 30, "The message is in its row")
+        XCTAssert(message.contains("Pair again"), "The message is in its row: \(message)")
         picture("list-message")
         app.buttons["Show as carousel"].tap()
         XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 5) || app.buttons["Open"].exists)

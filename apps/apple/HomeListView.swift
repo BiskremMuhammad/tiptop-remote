@@ -198,8 +198,8 @@ struct HomeListView: View {
     var body: some View {
         ScrollViewReader { reader in
             list.onChange(of: marked) { if let marked { reader.scrollTo(marked) } }
-                // The keyboard is there a moment after the field.
-                .onChange(of: keyboard) { if let renaming, keyboard > 0 { withAnimation { reader.scrollTo(renaming) } } }
+                // The keyboard is there a moment after the field. Only when the list itself has become lower can it scroll as far as it has to.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in if let renaming, keyboard > 0 { withAnimation { reader.scrollTo(renaming) } } }
                 .background { keys }
         }
         .padding(.top, top - Self.above).padding(.bottom, keyboard)
