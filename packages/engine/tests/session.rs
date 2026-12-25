@@ -627,6 +627,7 @@ async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
     // An encoder that never makes one isn't asked for ever, but a new picture gets its chance.
     studio.drops.store(usize::MAX, Ordering::SeqCst);
     studio.video.submit(3);
+    until(|| studio.encoded().len() > 4).await;
     let mut tried = 0;
     while studio.encoded().len() - 4 != tried {
         tried = studio.encoded().len() - 4;
