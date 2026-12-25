@@ -237,7 +237,7 @@ struct AppleSignInTests {
             let mac = try machine(apple)
             await mac.account.signIn(provider)
             #expect(mac.account.phase == (takesNew ? .active : .signedOut), "\(provider.id)")
-            #expect(mac.account.problem == (takesNew ? nil : "No account here with this sign-in. Try the one you used before."), "\(provider.id)")
+            #expect(mac.account.problem == (takesNew ? nil : "New accounts aren't open yet. Have one? Sign in as you did before."), "\(provider.id)")
         }
     }
 }
@@ -248,7 +248,7 @@ struct AppleAddressTests {
         let nonce = Data(repeating: 0xFB, count: 31).base64EncodedString() + "/+=", server = URL(string: "https://api.example.com")!
         let page = AppleInBrowser().page(nonce: nonce, server: server), query = try #require(page.query(percentEncoded: true))
         #expect(nonce.contains("+") && query.contains("nonce=" + nonce.replacing("+", with: "%2B").replacing("/", with: "%2F").replacing("=", with: "%3D")))
-        #expect(query.contains("&response_type=code%20id_token&response_mode=form_post&scope=name&") && query.contains("redirect_uri=https%3A%2F%2Fapi.example.com%2Fv1%2Fapple%2Freturn&"))
+        #expect(query.contains("&response_type=code%20id_token&response_mode=form_post&scope=name%20email&") && query.contains("redirect_uri=https%3A%2F%2Fapi.example.com%2Fv1%2Fapple%2Freturn&"))
         let state = try #require(query.split(separator: "&").last).split(separator: "=")[1].split(separator: ".")
         #expect(state.count == 3 && state[0] == "mac" && state[1...].allSatisfy { $0.wholeMatch(of: /[0-9a-f]{64}/) != nil })
     }
