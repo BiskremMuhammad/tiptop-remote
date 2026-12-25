@@ -358,9 +358,8 @@ final class TiptopUITests: XCTestCase {
     private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
 
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
-    func testRealWallpapers() throws {
-        guard let devices = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
-        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1", "TIPTOP_DEVICES": devices])
+    func testRealWallpapers() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1"])
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
         sleep(4)
         picture("wallpaper-mac")
@@ -446,6 +445,39 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
         for digit in "246810" { app.buttons[String(digit)].tap() }
         XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+
+    /// The shapes that differ most, at rest and facing you: each stands on its shadow and leaves the words below it alone.
+    func testShapes() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let shapes = ["classic", "curved", "desk", "slate", "tent"], looks = "tower-classic,desktop-curved,desktop-desk,laptop-slate,laptop-tent"
+        start(["TIPTOP_DEMO": "pin", "TIPTOP_WALLPAPERS": "1", "TIPTOP_LOOKS": looks])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(6)
+        for (i, name) in shapes.enumerated() {
+            if i > 0 { app.swipeLeft(); sleep(1) }
+            picture("shape-\(name)-rest")
+            press("Open")
+            XCTAssert(app.staticTexts["PIN to open \u{2068}\(name.capitalized)\u{2069}"].waitForExistence(timeout: 30))
+            sleep(1)
+            picture("shape-\(name)-turned")
+            press("Cancel")
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 10))
+            sleep(1)
+        }
+        press("Change look")
+        sleep(1)
+        picture("shape-look")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": "1", "TIPTOP_LIST": "1"])
+        XCTAssert(app.buttons["Tower Mac"].waitForExistence(timeout: 30))
+        sleep(4)
+        picture("shape-list-side")
+        app.buttons["Tower Mac"].tap()
+        XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("shape-card-side")
+        press("No")
     }
 
     /// The card with the code says both names when they differ, and its buttons are there also on its side. A long name fits above the keys.

@@ -141,10 +141,10 @@ extension HomeList {
         let device = DeviceShape.of(look).bounds, size = picture(look)
         return CGPoint(x: place.x - (device.midX - 0.5) * size.width, y: place.y - (device.midY - 0.5) * size.height)
     }
-    /// So small, the shadow lies closer to the feet. `scale`: how much smaller the picture is shown than it is drawn.
-    func shadow(_ look: DeviceLook, scale: CGFloat = 1) -> GroundShadow {
+    /// So small, the shadow lies closer to the feet. `scale`: how much smaller the picture is shown than it is drawn. `step`: it may still be turning back.
+    func shadow(_ look: DeviceLook, step: Int = 0, scale: CGFloat = 1) -> GroundShadow {
         let device = DeviceShape.of(look).bounds, high = device.width * 1.25   // the device's width as a fraction of the picture's height
-        return GroundShadow(x: device.midX, y: device.maxY + high * 0.015, width: device.width * 1.04, height: high * 0.13, blur: max(3, device.width * picture(look).width * 0.055) / scale)
+        return GroundShadow(x: device.midX, y: (DeviceArt.floor(look, step: step) ?? device.maxY) + high * 0.015, width: device.width * 1.04, height: high * 0.13, blur: max(3, device.width * picture(look).width * 0.055) / scale)
     }
 }
 

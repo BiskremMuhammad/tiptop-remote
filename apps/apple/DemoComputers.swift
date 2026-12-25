@@ -24,12 +24,16 @@ enum DemoComputers {
     private static let more: [(String, String, Bool, HostSystem)] = [
         ("Home server", "tower-mini", true, .windows), ("MacBook Air", "laptop-slim", true, .mac), ("MacBook Pro", "laptop-pro", true, .mac), ("Office PC", "desktop-curved", true, .windows),
         ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "laptop-fold", false, .mac)]
+    /// TIPTOP_LOOKS=laptop-tent,desktop-desk: these shapes, all paired, each named after its own.
+    private static let shapes: [(String, String, Bool, HostSystem)]? = ProcessInfo.processInfo.environment["TIPTOP_LOOKS"].map { list in
+        zip(list.split(separator: ",").map(String.init), 0...).map { look, i in (look.split(separator: "-").last!.capitalized, look, true, [.mac, .windows, .linux][i % 3]) }
+    }
     private static let away = ["Studio Mac", "Travel laptop"]
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
     static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
         let mac = HostSystem.mac, usual = [("MacBook Air", "laptop-slim", true, mac), haveWallpapers ? ("Office PC", "desktop-curved", true, .windows) : ("Studio Mac", "desktop-studio", true, mac), ("Tower Mac", "tower-classic", false, mac)]
-        let all = many.map { many in (0..<many).map { more[$0 % more.count] }.enumerated().map { i, one in (i < more.count ? one.0 : "\(one.0) \(i / more.count + 1)", one.1, one.2, one.3) } } ?? usual
+        let all = shapes ?? many.map { many in (0..<many).map { more[$0 % more.count] }.enumerated().map { i, one in (i < more.count ? one.0 : "\(one.0) \(i / more.count + 1)", one.1, one.2, one.3) } } ?? usual
         return try all.map { name, look, paired, system in
             let key = SoftKey(), visits = WallpaperVisits(), isAway = many != nil && away.contains(where: name.hasPrefix)
             if haveWallpapers { visits.show(wallpaper(system)) }

@@ -7,8 +7,13 @@ struct StillButton: ButtonStyle { func makeBody(configuration: Configuration) ->
 
 /// The shadow on the ground. The numbers are fractions of the picture.
 struct GroundShadow: Equatable {
-    var x: CGFloat = 0.5, y: CGFloat = 0.895, width: CGFloat = 0.72, height: CGFloat = 0.17
+    var x: CGFloat = 0.5
+    var y: CGFloat
+    var width: CGFloat = 0.72, height: CGFloat = 0.17
     var blur: CGFloat = 34
+
+    /// Under a large picture. It follows the device while that turns.
+    static func under(_ look: DeviceLook, step: Int) -> GroundShadow { GroundShadow(y: DeviceFloors.shadow(under: DeviceArt.floor(look, step: step))) }
 }
 
 struct DevicePicture: View {
@@ -17,8 +22,10 @@ struct DevicePicture: View {
     var step = 0
     let screen: OnScreen
     var size = ScreenSize.large
-    var shadow = GroundShadow()
+    /// Nil for the usual one.
+    var shadow: GroundShadow?
     var body: some View {
+        let shadow = shadow ?? .under(look, step: step)
         ZStack(alignment: .bottom) {
             GeometryReader { space in
                 Ellipse().fill(Theme.shadow).frame(width: space.size.width * shadow.width, height: space.size.height * shadow.height).blur(radius: shadow.blur)
@@ -160,9 +167,6 @@ final class TurnPlayer {
     /// Which picture that is.
     func step(of id: String?) -> Int { id == self.id && frames.indices.contains(frame) ? frame : 0 }
 
-    /// How far it has turned: 0 at rest, 1 when it faces you.
-    func progress(of id: String?) -> CGFloat { frames.count > 1 ? CGFloat(step(of: id)) / CGFloat(frames.count - 1) : 0 }
-
     func face(_ device: ViewerService.Device, still: Bool) {
         playing?.cancel()
         playing = Task {
@@ -181,10 +185,12 @@ final class TurnPlayer {
             if !Task.isCancelled { frames = []; id = nil }   // tens of megabytes; not needed while idle
         }
     }
+    /// Half a second for a whole turn, by the clock: a busy device leaves pictures out and isn't slower.
     private func play(to end: Int) async {
-        while frame != end, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(34))
-            if !Task.isCancelled { frame += frame < end ? 1 : -1 }
+        let from = frame, way = end > from ? 1 : -1, started = ContinuousClock.now, each = Duration.milliseconds(34)
+        while frame != end {
+            guard (try? await Task.sleep(until: started + each * (abs(frame - from) + 1), clock: .continuous)) != nil, !Task.isCancelled else { return }
+            frame = from + way * min(abs(end - from), max(abs(frame - from) + 1, Int((ContinuousClock.now - started) / each)))
         }
     }
 }

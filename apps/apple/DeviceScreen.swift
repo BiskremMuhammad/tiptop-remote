@@ -8,6 +8,12 @@ extension DeviceArt {
     static let screens = (try? Data(contentsOf: folder.appending(path: "screens.json"))).map { DeviceScreens($0, steps: frames) } ?? DeviceScreens(Data(), steps: frames)
     /// Where the screen is once the device faces you, as fractions of the picture. Computers without a screen use their middle.
     static func screen(_ look: DeviceLook) -> CGRect { screens.shapes[look.hint]?.box ?? CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3) }
+
+    static let floors = DeviceFloors((try? Data(contentsOf: folder.appending(path: "floor.json"))) ?? Data(), steps: frames)
+    /// Its lower edge at this step of the turn, as a fraction of the picture's height.
+    static func floor(_ look: DeviceLook, step: Int) -> CGFloat? { floors.edge(look.hint, step: step) }
+    /// How far down its picture moves meanwhile, so that all of them face you from the same line.
+    static func shift(_ look: DeviceLook, step: Int) -> CGFloat { DeviceFloors.shift(floor(look, step: step), turned: CGFloat(step) / CGFloat(frames - 1)) }
 }
 
 /// How large a device is drawn: in front, in a row of the list, or in a choice of looks.

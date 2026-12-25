@@ -33,7 +33,7 @@ struct DeviceShape: Shape {
         bounds = CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
-    /// All devices stand on one line, so this comes from the full picture. A small one would be a point off.
+    /// On an upright phone all devices stand on one line, so this comes from the full picture. A small one would be a point off.
     private static func lowestEdge(_ image: CGImage?) -> CGFloat? {
         guard let image else { return nil }
         return alpha(image, image.width, image.height).lastIndex { $0 > 127 }.map { CGFloat($0 / image.width + 1) / CGFloat(image.height) }

@@ -170,8 +170,8 @@ private struct HomeView: View {
         // Above the page with the looks. The device has air around it in its picture, so that may be a little larger than the room.
         let above = max(150, size.height - 20 - LookPicker.height(device, viewer.pictures, isNarrow: false, room: size.height - 270) - 44)
         let choosing = min(0.72, above * 1.15 / box.height), aside = min(-box.height * 0.12, 44 + above / 2 - center.y)
-        let screen = DeviceArt.screen(device?.look ?? .fallback)
-        let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
+        let look = device?.look ?? .fallback, screen = DeviceArt.screen(look), shift = DeviceArt.shift(look, step: turn.step(of: device?.id)) * box.height
+        let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + shift + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(size.width / (screen.width * box.width), size.height / (screen.height * box.height)) : 1
 
         return ZStack {
@@ -181,7 +181,7 @@ private struct HomeView: View {
                 let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: place, inList: isList, atRest: atRest)
                 let inRow = isRow ? rows.picture(item.look).width / box.width : 1
                 Button { choose(item.id) } label: {
-                    DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, scale: inRow) : GroundShadow())
+                    DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, step: front ? turn.step(of: item.id) : 0, scale: inRow) : nil)
                         .frame(width: box.width, height: box.height).contentShape(.rect)
                 }
                     .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home && !isList)
@@ -190,7 +190,7 @@ private struct HomeView: View {
                     .scaleEffect(isRow ? inRow : front ? (page == .look ? choosing : 1) : 0.36)
                     .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
                     .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0))
-                        : CGPoint(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? aside : 0) : box.height * 0.1)))
+                        : CGPoint(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? aside : shift) : box.height * 0.1)))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(front ? 1 : 0)
             }
