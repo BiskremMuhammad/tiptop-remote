@@ -65,7 +65,8 @@ class PinPageTest {
 
     @Test fun `a title gets smaller for two lines, but not smaller than it is normally`() {
         val large = Density(3f, 2f)
-        assertEquals(32f, with(large) { titleSize { true }.toDp().value }, 0.01f)
+        // Android enlarges big letters less than small ones: at 200 % it makes 28 of 16, not 32.
+        assertEquals(28f, with(large) { titleSize { true }.toDp().value }, 0.01f)
         assertEquals(25f, with(large) { titleSize { it.toDp().value <= 25.5f }.toDp().value }, 0.01f)
         assertEquals(16f, with(large) { titleSize { false }.toDp().value }, 0.01f)
         assertEquals(16f, with(Density(3f, 1f)) { titleSize { false }.toDp().value }, 0.01f)
