@@ -102,7 +102,7 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     /** An upright phone: the computer, its name and the button are one group in the middle between the top row and the dots. */
     val isPhone = !onSide && width < 500
     val panel: Rect
-    /** Beside the computer in a low window: the looks reach up to the row at the top, and have a "Done" of their own. */
+    /** Beside the computer the looks reach up to the row at the top. They have a "Done" of their own. */
     val coversTop: Boolean
     private val box: Size
     private val center: Offset
@@ -133,8 +133,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) width - right - 12 - SIDE_LOOKS else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
-        coversTop = onSide && isLook && panel.height < 350
+        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) max(0f, width - right - 12 - SIDE_LOOKS) else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        coversTop = onSide && isLook
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f

@@ -16,7 +16,6 @@ import com.biskremer.tiptop.ui.looksRoom
 import com.biskremer.tiptop.ui.scrollFor
 import java.io.File
 import java.security.MessageDigest
-import kotlin.math.min
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -105,7 +104,7 @@ class StageTest {
             val below = looksRoom(12, hasSwitch = true, isPhone = true, free.toFloat())
             assertTrue("$what: no shapes", below >= ONE_SHAPES)
             val all = edges.getValue(look)
-            val spot = Plan(DpSize(min(high, 411).dp, high.dp), 52f, 0f, 0f, 0f, below, 1f, high.toFloat()).spot(all, 0f)
+            val spot = Plan(DpSize(411.dp, high.dp), 52f, 0f, 0f, 0f, below, 1f, high.toFloat(), isLook = true).spot(all, 0f)
             assertTrue("$what: too small", all.rest.height * spot.box.height >= 59.9f)
             assertTrue("$what: on the looks", spot.center.y + (all.rest.bottom - 0.5f) * spot.box.height <= high - below - 9.9f)
             assertTrue("$what: under the top row", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= 100 - 0.1f)
@@ -114,16 +113,21 @@ class StageTest {
     }
 
     @Test fun `the looks stand where both have room in a small window`() {
-        fun plan(wide: Int, high: Int, isLook: Boolean = true) = Plan(DpSize(wide.dp, high.dp), 24f, 0f, 0f, 0f, looksRoom(5, hasSwitch = true, isPhone = true, high - 72f), 1f, high.toFloat(), isLook)
+        fun plan(wide: Int, high: Int, isLook: Boolean = true, shapes: Int = 5) = Plan(DpSize(wide.dp, high.dp), 24f, 0f, 0f, 0f, looksRoom(shapes, hasSwitch = true, isPhone = true, high - 72f), 1f, high.toFloat(), isLook)
         for ((wide, high) in listOf(411 to 440, 411 to 385, 360 to 310, 360 to 293)) assertTrue("$wide x $high", plan(wide, high).isPhone && plan(wide, high).panel.width == wide.toFloat())
         for ((wide, high) in listOf(411 to 255, 360 to 267)) {
             val low = plan(wide, high)
             assertTrue("$wide x $high", !low.isPhone && low.panel.width >= SIDE_LOOKS && low.coversTop)
             assertTrue("$wide x $high: no computer", low.panel.left >= 48)
         }
-        // Sideways, and without the looks, nothing changes.
+        assertEquals("A floating window narrower than the looks", 0f, plan(300, 200).panel.left)
+        // Sideways only large phones stay as they are. On a small one the looks need more than their half.
         assertEquals(891 * 0.54f, plan(891, 411).panel.left)
-        assertTrue(!plan(891, 411).coversTop && !plan(411, 385, isLook = false).isPhone)
+        assertEquals(328f, plan(640, 360).panel.left)
+        assertEquals("And without the looks", 640 * 0.54f, plan(640, 360, isLook = false).panel.left)
+        // There is one "Done", with twelve shapes too.
+        assertTrue(plan(891, 411).coversTop && plan(891, 411, shapes = 12).coversTop && !plan(891, 411, isLook = false).coversTop)
+        assertTrue(!plan(411, 385, isLook = false).isPhone)
         assertEquals(411 * 0.54f, plan(411, 255, isLook = false).panel.left)
     }
 

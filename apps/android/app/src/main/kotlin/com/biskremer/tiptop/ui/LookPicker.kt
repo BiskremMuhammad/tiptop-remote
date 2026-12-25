@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
@@ -59,7 +60,8 @@ internal fun hasSwitch(device: ViewerService.Device?, wallpapers: RealWallpapers
 /** Pick a shape, then a finish, and whether its wallpaper shows. When there isn't room for all of it, the shapes scroll, and in a low window all of it but the kinds. */
 @Composable
 fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWallpapers, isNarrow: Boolean, pick: (DeviceLook) -> Unit, done: () -> Unit) = BoxWithConstraints(contentAlignment = Alignment.Center) {
-    val isLow = maxHeight < LOW_LOOKS.dp
+    // Larger letters need a little more.
+    val isLow = maxHeight < (LOW_LOOKS + 20 * (LocalDensity.current.fontScale - 1)).dp
     val look = device.look
     val lit = wallpapers.on(device.id, device.system)
     val shape = RoundedCornerShape(26.dp)
