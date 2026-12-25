@@ -50,7 +50,10 @@ final class HostService {
         self.devices = devices.all
         control.listen = { [weak self] in try self?.listen() }
         control.stopListening = { [weak self] in self?.stopListening() }
-        control.isStartedChanged = { [weak self] isStarted in self?.hostingChanged?(isStarted); self?.settingsChanged() }
+        control.isChosenChanged = { [weak self] isChosen in self?.isChosenChanged(isChosen) }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.control.tryAgain() }
+        }
     }
 
     func startIfEnabled() {
@@ -66,7 +69,7 @@ final class HostService {
         control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
     }
 
-    func settingsChanged() { awake.update(hosting: control.isStarted) }
+    func settingsChanged() { awake.update(hosting: control.isChosen) }
 
     func refreshPermissions() {
         canCapture = CGPreflightScreenCaptureAccess()
@@ -107,7 +110,7 @@ final class HostService {
         guard start == starts, listener != nil else { return }
         switch state {
         case .ready: control.listens()
-        case .waiting(let error): control.waits(error, isNotAllowed: error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
+        case .waiting(let error): control.waits(isNotAllowed: error == .dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
         case .failed(let error): control.failed(error)
         default: break
         }
@@ -116,6 +119,12 @@ final class HostService {
     private func stopListening() {
         listener?.cancel()
         listener = nil
+    }
+
+    private func isChosenChanged(_ isChosen: Bool) {
+        hostingChanged?(isChosen)
+        settingsChanged()
+        guard !isChosen else { return }
         closePairing()
         disconnectViewer()
     }
@@ -158,7 +167,7 @@ final class HostService {
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {
-        guard control.isStarted, store.peer(withKey: peer.key) != nil else { channel.close(); return }
+        guard control.isChosen, store.peer(withKey: peer.key) != nil else { channel.close(); return }
         // One viewer at a time: the newest wins.
         session?.end()
         let session = HostSession(channel: channel)

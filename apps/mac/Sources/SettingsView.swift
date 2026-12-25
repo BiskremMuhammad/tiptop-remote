@@ -90,7 +90,7 @@ private struct ThisMacPage: View {
                 Row("Let my devices open this Mac", host.problem ?? "See and use this Mac from your other devices. Each time, they first ask for your fingerprint, your face or your PIN.") {
                     Switch("Let my devices open this Mac", Binding { host.control.isChosen } set: { host.setOn($0) })
                 }
-                if host.control.isStarted {
+                if host.control.isChosen {
                     if !host.canCapture { Line(); Row("Allow screen recording", host.askedForCapture ? "Not in the list? Click + there and choose Tiptop Remote." : "So your devices can see this Mac") { Button("Allow…", action: host.askForCapture).buttonStyle(LinkButton()) } }
                     if !host.canControl { Line(); Row("Allow control", "So they can use its mouse and keyboard") { Button("Allow…", action: host.askForControl).buttonStyle(LinkButton()) } }
                     Line()
@@ -99,7 +99,7 @@ private struct ThisMacPage: View {
                     Row("Keep this Mac awake while plugged in") { Switch("Keep this Mac awake while plugged in", $staysAwake) }
                 }
             }
-            if host.control.isStarted, !hasAccount || !paired.isEmpty {
+            if host.control.isChosen, !hasAccount || !paired.isEmpty {
                 Panel("Paired without an account") {
                     ForEach(paired) { device in Row(device.name) { Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()) }; if device != paired.last || !hasAccount { Line() } }
                     if !hasAccount {
@@ -109,8 +109,8 @@ private struct ThisMacPage: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.2), value: host.control.isStarted)
-        .onChange(of: host.control.isStarted) { opensAtLogin = LoginItem.isOn }
+        .animation(.easeOut(duration: 0.2), value: host.control.isChosen)
+        .onChange(of: host.control.isChosen) { opensAtLogin = LoginItem.isOn }
         .onChange(of: staysAwake) { host.settingsChanged() }
     }
 }

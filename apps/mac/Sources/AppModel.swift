@@ -94,7 +94,6 @@ final class AppModel {
             viewer.trust(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name, look: $0.look) })
         }
         account.called = { [host] stream in Task { await host.welcome(stream, from: "relay") } }
-        host.control.hasRelay = { [weak account] in account?.isConnected == true }
         host.hostingChanged = { [weak account] on in account?.setHosting(on) }
         watch(account)
         account.start()
@@ -102,8 +101,9 @@ final class AppModel {
 
     /// Online or not, and requests that need an answer even when the window is closed.
     private func watch(_ account: AccountService) {
+        host.control.relay(isConnected: account.isConnected)
         let asked = account.request?.id
-        withObservationTracking { _ = (account.devices, account.request) } onChange: { [weak self] in
+        withObservationTracking { _ = (account.devices, account.request, account.isConnected) } onChange: { [weak self] in
             Task { @MainActor in
                 self?.viewer.accountChanged()
                 if let now = account.request?.id, now != asked { NSApp.requestUserAttention(.criticalRequest); self?.showWindow?() }

@@ -2,59 +2,69 @@
 import Foundation
 import Observation
 
-/// Letting other devices open this Mac, as three different things:
-/// - `isChosen`: what the owner chose. The switch shows it. Otherwise nobody could turn it off while it doesn't work, for example when another
-///   app has the port, and a restart would open this Mac.
-/// - `isStarted`: whoever knocks may prove who they are, over this network or the relay. Also while the listener waits, because its network
-///   changes or the owner said no to Local Network: the way over the internet doesn't need it.
-/// - `isOpen`: at least one of the two ways works now. Everything that says "can be opened" goes by it.
+/// Letting other devices open this Mac, as two different things: what the owner chose, and whether it works right now.
+///
+/// The switch shows the first one. Otherwise nobody could turn it off while it doesn't work, for example when another app has the port. It also
+/// decides who gets in: whoever knocks may prove who they are, over this network or the relay. The way over the internet doesn't need the
+/// listener, so it goes on when another app has the port, the network changes, or the owner said no to Local Network.
+///
+/// Everything that says "can be opened" goes by the second one.
 @MainActor @Observable
 public final class HostingControl {
-    /// Saved, and tried again at the next start.
+    /// Saved, and started again with the app.
     public private(set) var isChosen = false
-    public private(set) var isStarted = false
-    /// Devices on the same network get in.
-    private var isListening = false
-    /// Why they don't.
-    private var missing: Missing?
-    private enum Missing { case notAllowed, other(String) }
-    /// Why it didn't start or couldn't be saved.
+    /// Neither way works, and not only for a moment.
+    public private(set) var isStuck = false
+    /// Why it couldn't be saved, or a change of the devices.
     public var failure: String?
 
-    public var isOpen: Bool { isStarted && (isListening || hasRelay()) }
+    /// Over this network. While it starts there is nothing to say yet.
+    private enum Listener: Equatable { case starting, ready, notAllowed, noNetwork, failed(String) }
+    private var listener = Listener.starting
+    /// Whether the account's connection stands, over which the relay calls. The second one forgets that only after a moment.
+    private var hasRelay = false, hadRelay = false
+
+    public var isOpen: Bool { isChosen && !isStuck }
     public var problem: String? {
         if let failure { return failure }
-        guard isStarted, let missing else { return nil }
-        return switch (missing, hasRelay()) {
-        case (.notAllowed, true): "Only over the internet. For this network too, turn on Local Network for Tiptop."
-        case (.other, true): "Only over the internet right now, not over this network"
-        case (.notAllowed, false): "Tiptop may not use this network. Turn on Local Network for it."
-        case (.other(let why), false): "Couldn't start: \(why)"
+        guard isChosen, hadRelay || isStuck else { return nil }
+        return switch listener {
+        case .starting, .ready: nil
+        case .notAllowed: hadRelay ? "Only over the internet. For this network too, turn on Local Network for Tiptop Remote."
+            : "Tiptop Remote may not use this network. Turn on Local Network for it."
+        case .noNetwork: hadRelay ? "Only over the internet right now, not over this network" : "No network right now. It goes on by itself."
+        case .failed(let why): hadRelay ? "Only over the internet right now, not over this network" : "Couldn't start: \(why)"
         }
     }
 
-    /// Whether the account's connection stands, over which the relay calls. Has to be observable.
-    @ObservationIgnored public var hasRelay: () -> Bool = { false }
     /// Begins to listen. Then `listens`, `waits` or `failed` has to be called.
     @ObservationIgnored public var listen: (() throws -> Void)?
-    /// Also when it only tried to.
+    /// Also when it only tried to. Whoever is viewing stays.
     @ObservationIgnored public var stopListening: (() -> Void)?
-    @ObservationIgnored public var isStartedChanged: ((Bool) -> Void)?
+    /// Turned off, everybody has to leave at once.
+    @ObservationIgnored public var isChosenChanged: ((Bool) -> Void)?
+
     @ObservationIgnored private let saved: HostingSwitch
+    /// How long nothing works before anybody hears of it, and how long until the first new try.
+    @ObservationIgnored private let calm: Duration, pause: Duration
+    static let longestPause = Duration.seconds(60)
     /// While the owner is asked, somebody can click again. Only the last click counts.
     @ObservationIgnored private var clicks = 0
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var retry: Task<Void, Never>?, alarm: Task<Void, Never>?
 
-    public init(_ saved: HostingSwitch) { self.saved = saved }
+    public convenience init(_ saved: HostingSwitch) { self.init(saved, calm: .seconds(3), pause: .seconds(5)) }
+    init(_ saved: HostingSwitch, calm: Duration, pause: Duration) { self.saved = saved; self.calm = calm; self.pause = pause }
+
+    // MARK: What the owner chose
 
     public func startIfChosen() { if saved.isOn { start() } }
 
     public func start() {
-        isChosen = true
-        guard !isStarted else { return }
-        (failure, missing) = (nil, nil)
-        do { try listen?() } catch { return failed(error) }
-        isStarted = true
-        isStartedChanged?(true)
+        guard !isChosen else { return }
+        (isChosen, failure, listener, failures) = (true, nil, .starting, 0)
+        isChosenChanged?(true)
+        beginToListen()
     }
 
     /// `isSaved` runs before it starts.
@@ -70,42 +80,84 @@ public final class HostingControl {
 
     public func turnOff() {
         clicks += 1
+        retry?.cancel()
+        retry = nil
         isChosen = false
-        stop()
+        stopListening?()
+        isChosenChanged?(false)
+        check()
         // `notYet`: the lists keep trying, and the app says so.
         do { try saved.turnOff(); failure = nil } catch ListError.notYet { failure = nil } catch { failure = error.localizedDescription }
     }
 
     /// For everyone at the door, before anything else, whichever way they came.
     public func letsIn(_ stream: any ByteStream) -> Bool {
-        if !isStarted { stream.close() }
-        return isStarted
+        if !isChosen { stream.close() }
+        return isChosen
+    }
+
+    // MARK: Whether it works
+
+    private func beginToListen() {
+        do { try listen?() } catch { failed(error) }
     }
 
     public func listens() {
-        guard isStarted else { return }
-        (isListening, missing) = (true, nil)
+        guard isChosen else { return }
+        (listener, failures) = (.ready, 0)
+        check()
     }
 
-    /// It goes on by itself, for example when there is a network again. Whoever is viewing stays, and the relay goes on.
-    public func waits(_ error: any Error, isNotAllowed: Bool = false) {
-        guard isStarted else { return }
-        (isListening, missing) = (false, isNotAllowed ? .notAllowed : .other(error.localizedDescription))
+    /// It goes on by itself, when there is a network again or the owner allows it.
+    public func waits(isNotAllowed: Bool) {
+        guard isChosen else { return }
+        listener = isNotAllowed ? .notAllowed : .noNetwork
+        check()
     }
 
-    /// It stays chosen.
+    /// This one doesn't go on by itself, and maybe nobody sits at this Mac. So it tries again, less often each time.
     public func failed(_ error: any Error) {
         guard isChosen else { return }
-        stop()
-        failure = "Couldn't start: \(error.localizedDescription)"
+        stopListening?()
+        listener = .failed(error.localizedDescription)
+        check()
+        let wait = min(pause * (1 << min(failures, 10)), Self.longestPause)
+        failures += 1
+        retry?.cancel()
+        retry = Task { [weak self] in
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            self?.tryAgain()
+        }
     }
 
-    private func stop() {
-        stopListening?()
-        (isListening, missing) = (false, nil)
-        guard isStarted else { return }
-        isStarted = false
-        isStartedChanged?(false)
+    /// Also right after this Mac woke up. Does nothing while no new try is due.
+    public func tryAgain() {
+        guard isChosen, let retry else { return }
+        retry.cancel()
+        self.retry = nil
+        beginToListen()
+    }
+
+    public func relay(isConnected: Bool) {
+        guard isConnected != hasRelay else { return }
+        hasRelay = isConnected
+        check()
+    }
+
+    /// Good news counts at once. A lost connection is often back in a second, so bad news waits a little.
+    private func check() {
+        if hasRelay { hadRelay = true }
+        if !isChosen || hasRelay || listener == .starting || listener == .ready {
+            alarm?.cancel()
+            alarm = nil
+            (isStuck, hadRelay) = (false, hasRelay)
+        } else if !isStuck, alarm == nil {
+            alarm = Task { [weak self, calm] in
+                guard (try? await Task.sleep(for: calm)) != nil, let self, !Task.isCancelled else { return }
+                alarm = nil
+                (isStuck, hadRelay) = (true, false)
+            }
+        }
     }
 }
 #endif

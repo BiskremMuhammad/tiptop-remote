@@ -185,7 +185,7 @@ private struct HomeView: View {
     }
 
     private var emptyHelp: String {
-        let isStuck = host.control.isChosen && !host.isOn && host.problem != nil
+        let isStuck = host.control.isStuck
         return switch account?.phase {
         case nil where isStuck, .active where isStuck: "This Mac can’t be opened right now. Settings says why."
         case nil where host.isOn && !host.canCapture, .active where host.isOn && !host.canCapture: "Your devices can’t see this Mac yet. Allow screen recording in Settings."

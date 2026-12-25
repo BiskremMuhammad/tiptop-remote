@@ -16,40 +16,53 @@ import Testing
         func remove(_ name: String) throws { lock.withLock { kept[name] = nil }; if isFull { throw ListError.notYet } }
     }
     /// What the control told the app to do.
-    final class App { var listens = false, isTaken = false, hasRelay = false, heard: [Bool] = [], saves = 0 }
+    final class App { var listens = false, isTaken = false, tries = 0, heard: [Bool] = [], saves = 0 }
 
     let lists = Memory(), app = App(), control: HostingControl
     /// As after a restart.
     var isSaved: Bool { HostingSwitch(in: lists).isOn }
 
     init() {
-        control = HostingControl(HostingSwitch(in: lists))
-        control.listen = { [app] in if app.isTaken { throw Taken() }; app.listens = true }
+        control = HostingControl(HostingSwitch(in: lists), calm: .milliseconds(100), pause: .milliseconds(200))
+        control.listen = { [app] in app.tries += 1; if app.isTaken { throw Taken() }; app.listens = true }
         control.stopListening = { [app] in app.listens = false }
-        control.isStartedChanged = { [app] in app.heard.append($0) }
+        control.isChosenChanged = { [app] in app.heard.append($0) }
     }
+    /// Longer than anything that waits here.
+    func aWhile() async throws { try await Task.sleep(for: .milliseconds(400)) }
     func turnOn(_ ownerIsHere: @escaping @MainActor () async -> Bool = { true }) -> Task<Void, Never> { control.turnOn(ownerIsHere: ownerIsHere) { [app] in app.saves += 1 } }
 
     /// The one that matters: otherwise the switch looks off, a click only turns it on again, and a restart opens this Mac.
-    @Test(arguments: [true, false]) func whatDoesNotStartCanBeTurnedOff(atOnce: Bool) async {
+    @Test(arguments: [true, false]) func whatDoesNotStartCanBeTurnedOff(atOnce: Bool) async throws {
         app.isTaken = atOnce
         await turnOn().value
         if !atOnce { control.failed(Taken()) }
+        try await until { control.isStuck }
         #expect(control.isChosen && !control.isOpen && isSaved && control.problem == "Couldn't start: Address already in use")
         control.turnOff()
-        #expect(!control.isChosen && !isSaved && control.problem == nil && !app.listens && app.heard == (atOnce ? [] : [true, false]))
+        #expect(!control.isChosen && !isSaved && control.problem == nil && !app.listens && app.heard == [true, false])
         // Too late, for something that was stopped.
         control.listens()
         control.failed(Taken())
-        #expect(!control.isOpen && control.problem == nil)
+        #expect(!control.isOpen && !control.isStuck && control.problem == nil)
+        let tries = app.tries
+        try await aWhile()
+        control.tryAgain()
+        #expect(app.tries == tries && !app.listens, "Off ends the tries")
+    }
+
+    private func until(_ what: () -> Bool) async throws {
+        for _ in 0..<500 where !what() { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(what())
     }
 
     /// After a restart too.
-    @Test func whatWasChosenIsShownWhenItDoesNotStart() async {
+    @Test func whatWasChosenIsShownWhenItDoesNotStart() async throws {
         await turnOn().value
-        let next = HostingControl(HostingSwitch(in: lists))
+        let next = HostingControl(HostingSwitch(in: lists), calm: .milliseconds(1), pause: .seconds(60))
         next.listen = { throw Taken() }
         next.startIfChosen()
+        try await until { next.isStuck }
         #expect(next.isChosen && !next.isOpen && next.problem != nil)
         next.turnOff()
         let last = HostingControl(HostingSwitch(in: lists))
@@ -59,40 +72,76 @@ import Testing
     }
 
     /// Without an account there is only this network.
-    @Test func itIsOnlyOpenWhileItListens() async {
+    @Test func whatItSaysWithoutAnAccount() async throws {
         await turnOn().value
-        #expect(control.isChosen && !control.isOpen && app.listens && app.saves == 1 && app.heard == [true])
+        try await aWhile()
+        #expect(control.isOpen && control.problem == nil && app.listens && app.saves == 1, "Calm until there is a problem")
+        control.waits(isNotAllowed: false)
+        #expect(control.isOpen && control.problem == nil, "And for a moment after")
+        try await until { control.isStuck }
+        #expect(control.isChosen && !control.isOpen && control.problem == "No network right now. It goes on by itself.")
+        control.waits(isNotAllowed: true)
+        #expect(!control.isOpen && control.problem == "Tiptop Remote may not use this network. Turn on Local Network for it.")
         control.listens()
-        #expect(control.isOpen)
-        control.waits(Taken())
-        #expect(control.isChosen && !control.isOpen && control.problem == "Couldn't start: Address already in use")
-        control.waits(Taken(), isNotAllowed: true)
-        #expect(!control.isOpen && control.problem == "Tiptop may not use this network. Turn on Local Network for it.")
-        control.listens()
-        #expect(control.isOpen && control.problem == nil && app.heard == [true], "Waiting changes nothing for the account")
-        control.failed(Taken())
-        #expect(control.isChosen && !control.isOpen && !app.listens && control.problem != nil && app.heard == [true, false])
+        #expect(control.isOpen && control.problem == nil, "Good news counts at once")
+        #expect(app.heard == [true] && app.tries == 1, "The one that waits goes on by itself")
         control.turnOff()
         #expect(!control.isOpen && !isSaved && control.problem == nil && app.heard == [true, false])
     }
 
-    /// The words follow both ways.
-    @Test func theRelayIsAWayOfItsOwn() async {
-        control.hasRelay = { [app] in app.hasRelay }
-        app.hasRelay = true
+    @Test func whatItSaysWithTheRelay() async throws {
+        control.relay(isConnected: true)
         #expect(!control.isOpen, "Not chosen")
         await turnOn().value
-        control.waits(Taken())
+        control.waits(isNotAllowed: false)
         #expect(control.isOpen && control.problem == "Only over the internet right now, not over this network")
-        control.waits(Taken(), isNotAllowed: true)
-        #expect(control.isOpen && control.problem == "Only over the internet. For this network too, turn on Local Network for Tiptop.")
-        app.hasRelay = false
+        control.waits(isNotAllowed: true)
+        let without = "Only over the internet. For this network too, turn on Local Network for Tiptop Remote."
+        #expect(control.isOpen && control.problem == without)
+        // It is lost and back at once, again and again.
+        for _ in 0..<8 {
+            control.relay(isConnected: false)
+            #expect(control.isOpen && control.problem == without)
+            try await Task.sleep(for: .milliseconds(20))
+            control.relay(isConnected: true)
+        }
+        #expect(control.isOpen && control.problem == without)
+        control.relay(isConnected: false)
+        try await until { control.isStuck }
         #expect(!control.isOpen && control.problem?.contains("internet") == false)
+        control.relay(isConnected: true)
+        #expect(control.isOpen && control.problem == without)
         control.listens()
+        control.relay(isConnected: false)
+        try await aWhile()
         #expect(control.isOpen && control.problem == nil)
-        app.hasRelay = true
-        control.failed(Taken())
-        #expect(!control.isOpen && !control.isStarted)
+    }
+
+    /// Nobody may be sitting at this Mac.
+    @Test func whatFailedIsTriedAgain() async throws {
+        app.isTaken = true
+        control.relay(isConnected: true)
+        await turnOn().value
+        #expect(control.isOpen && control.problem == "Only over the internet right now, not over this network", "The relay goes on")
+        try await until { app.tries >= 3 }
+        #expect(app.heard == [true], "Nobody is sent away")
+        // Right after waking up. Then nothing is left to try.
+        app.isTaken = false
+        control.tryAgain()
+        #expect(app.listens)
+        control.listens()
+        let tries = app.tries
+        control.tryAgain()
+        try await aWhile()
+        #expect(app.tries == tries && control.problem == nil)
+    }
+
+    /// 0.2, 0.4 and 0.8 seconds later. A very slow computer only makes it fewer.
+    @Test func itTriesLessOften() async throws {
+        app.isTaken = true
+        await turnOn().value
+        try await Task.sleep(for: .seconds(2))
+        #expect((2...4).contains(app.tries))
     }
 
     /// Someone who said no to Local Network still opens this Mac from elsewhere. Turned off, nobody does.
@@ -113,12 +162,15 @@ import Testing
         }
         await #expect(throws: (any Error).self) { try await open() }
         await turnOn().value
-        control.waits(Taken(), isNotAllowed: true)
+        control.waits(isNotAllowed: true)
         #expect(try await open() == "Air")
         control.turnOff()
         await #expect(throws: (any Error).self) { try await open() }
+        // Another app has the port.
         await turnOn().value
         control.failed(Taken())
+        #expect(try await open() == "Air")
+        control.turnOff()
         await #expect(throws: (any Error).self) { try await open() }
     }
 
