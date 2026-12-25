@@ -331,7 +331,7 @@ final class TiptopUITests: XCTestCase {
     /// The computer goes from the list right after it couldn't be opened. What happened is still said, and every row can be reached.
     func testListMessageOfOneThatIsGone() {
         start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
-        let air = app.buttons["MacBook Air"], message = noLongerPaired("MacBook Air")
+        let air = app.buttons["MacBook Air"], message = app.buttons[Self.noLongerPaired("MacBook Air")]
         XCTAssert(air.waitForExistence(timeout: 30))
         sleep(2)
         air.tap()
@@ -340,11 +340,53 @@ final class TiptopUITests: XCTestCase {
         sleep(1)
         picture("list-message-gone")
         XCTAssert(app.frame.contains(message.frame), "\(message.frame)")
-        for _ in 0..<3 { app.swipeUp() }
+        app.swipeUp(velocity: .fast)
         sleep(1)
         let last = app.buttons.allElementsBoundByIndex.filter { $0.frame.height > 80 }.map(\.frame.maxY).max() ?? 0
         picture("list-message-gone-end")
         XCTAssertLessThan(last, message.frame.minY, "The last row stands clear of it")
+        message.tap()
+        XCTAssert(message.waitForNonExistence(timeout: 3), "A press takes it away")
+    }
+
+    /// A message that doesn't say itself which computer it is about has the name above it, and goes by itself after 10 seconds.
+    func testListMessageGoesByItself() {
+        start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        let attic = app.buttons["Attic Mac"], message = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Attic Mac' AND label CONTAINS 'declined'")).firstMatch
+        XCTAssert(attic.waitForExistence(timeout: 30))
+        app.swipeUp(velocity: .fast)
+        sleep(2)
+        attic.tap()
+        XCTAssert(attic.waitForNonExistence(timeout: 20), "It goes from the list")
+        XCTAssert(message.waitForExistence(timeout: 5), "What happened is still said")
+        let began = Date.now
+        sleep(1)
+        picture("list-message-name")
+        XCTAssert(message.waitForNonExistence(timeout: 15), "It goes by itself")
+        XCTAssertGreaterThan(Date.now.timeIntervalSince(began), 8)
+    }
+
+    /// The row of a computer that is away opens nothing. Held, it looks like any other, and its menu works.
+    func testHoldingOneThatIsAway() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        let away = app.buttons["Studio Mac"], near = app.buttons["Office PC"]
+        XCTAssert(away.waitForExistence(timeout: 30))
+        sleep(3)
+        for one in [near, away] {
+            if one.frame.maxY > app.frame.maxY - 60 { app.swipeUp(); sleep(1) }
+            one.press(forDuration: 1.2)
+            sleep(1)
+            picture("held-\(one == away ? "away" : "near")")
+            XCTAssert(app.buttons["Change look"].isHittable)
+            place(0.5, 0.95).tap()
+            sleep(2)
+        }
+        away.tap()
+        sleep(2)
+        XCTAssert(away.exists && app.buttons["Settings"].exists, "Nothing opens")
+        away.press(forDuration: 1.2)
+        press("Rename")
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 5))
     }
 
     private func place(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }

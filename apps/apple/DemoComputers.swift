@@ -46,7 +46,7 @@ enum DemoComputers {
                 _ = Task {
                     let stream = NetworkStream(connection)
                     try await stream.start()
-                    let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in true }
+                    let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in ProcessInfo.processInfo.environment["TIPTOP_DEMO"] != "leaves" }
                     let (channel, _) = try await authenticator.authenticate(stream)
                     try await play(on: channel)
                 }
@@ -59,7 +59,7 @@ enum DemoComputers {
         }
     }
 
-    /// TIPTOP_DEMO=leaves: as with =forgotten, and the computer that couldn't be opened is then gone from the network too.
+    /// TIPTOP_DEMO=leaves: as with =forgotten, a new one says no, and the computer that couldn't be opened is then gone from the network too.
     static func leave(_ viewer: ViewerService) async {
         while viewer.opening == nil { try? await Task.sleep(for: .milliseconds(50)) }
         let id = viewer.opening
