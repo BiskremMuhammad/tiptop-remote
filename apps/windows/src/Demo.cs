@@ -247,8 +247,13 @@ static partial class Demo
         Must(settings.TurnHostingOff() && !settings.IsSaved && !File.Exists(file) && !Settings.Read(file).HostEnabled, "an old file that can't be replaced goes away, so a restart opens nothing");
         Directory.Delete(file + ".new");
         Must(settings.Save() && settings.IsSaved && Settings.Read(file) is { HostEnabled: false, IdleMinutes: 60, ShareWallpaper: false }, "the next try saves all of it");
-        File.WriteAllText(file, "{ broken");
-        Must(Settings.Read(file).IdleMinutes == 15, "a broken settings file starts over");
+        foreach (var broken in (string[])["{ broken", "", "null", """{"IdleMinutes":60,"HostEnabled":true,""", """{"IdleMinutes":60,"HostEnabled":true,"Looks":7}""", """{"IdleMinutes":60,"HostEnabled":"true"}"""])
+        {
+            File.WriteAllText(file, broken);
+            Must(Settings.Read(file) is { IdleMinutes: 15, HostEnabled: false }, $"a broken settings file starts over, and this PC can't be opened: {broken}");
+        }
+        File.WriteAllText(file, """{"HostEnabled":true}""");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) Must(!Settings.Read(file).HostEnabled, "nor when it can't be read");
         File.Delete(file);
         Must(DeviceLook.Read("laptop-pro")?.Id == "laptop-pro-sand" && DeviceLook.Read("laptop-../x") == null && DeviceLook.Read(null) == null, "only looks that exist are accepted");
         Must(model.Viewer.Devices is [{ Runs: HostSystem.Mac }, .., { IsPaired: false, Runs: null }], "the system of a paired computer is known, and a stranger's isn't");
