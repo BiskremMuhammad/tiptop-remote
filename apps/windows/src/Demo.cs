@@ -132,6 +132,7 @@ static partial class Demo
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
+                    case "apart": Apart(window); break;
                     case "zoom": await Zoom(window, value); break;
                     default: throw new ArgumentException(step);
                 }
@@ -222,7 +223,7 @@ static partial class Demo
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
 
     /// Real keys go to whatever window is in front, so they are only pressed while that is the demo's.
-    static void InFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
+    static void MustBeInFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
 
     /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
     static async Task Keys(MainWindow window)
@@ -233,7 +234,7 @@ static partial class Demo
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
         var (x, y) = ((place.X + size.Width / 2.0) / Native.GetSystemMetrics(0), (place.Y + size.Height / 2.0) / Native.GetSystemMetrics(1));
         // It looks before each of them.
-        InFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
+        MustBeInFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
         await Task.Delay(800);
         var heard = string.Join(", ", EngineTools.DemoHeard());
         Log("heard: " + heard);
@@ -369,7 +370,7 @@ static partial class Demo
 
     static async Task Key(MainWindow window, Windows.System.VirtualKey key)
     {
-        InFront(Native.GetForegroundWindow() == window.Handle);
+        MustBeInFront(Native.GetForegroundWindow() == window.Handle);
         keybd_event((byte)key, 0, 0, 0);
         keybd_event((byte)key, 0, 2, 0);
         await Task.Delay(300);
@@ -659,6 +660,19 @@ static partial class Demo
         await Task.Delay(700);
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
         await Save(name, size, Copy(place.X, place.Y, size.Width, size.Height));
+    }
+
+    /// The computer that faces you stands above the question, and doesn't touch it.
+    static void Apart(MainWindow window)
+    {
+        var home = Find<Home>(window).Single();
+        var computer = ((Canvas)home.Children[0]).Children.OfType<Prop>().Single(prop => Canvas.GetZIndex(prop) == 1);
+        var title = Find<TextBlock>(window).Single(text => text.Text == NameWords.Pin(home.Device!.Name));
+        // Where every one of them stands once it has turned.
+        var foot = computer.TransformToVisual(home).TransformPoint(new(0, computer.ActualHeight * 0.88)).Y;
+        var top = title.TransformToVisual(home).TransformPoint(new(0, 0)).Y;
+        Log($"in {home.ActualWidth:0} x {home.ActualHeight:0} the computer stands at {foot:0}, and the question begins at {top:0}");
+        Must(foot + 8 <= top, "the computer stands above the question");
     }
 
     /// The way into the screen of the open computer, held at five places. A picture takes longer than the whole movement. Its end is

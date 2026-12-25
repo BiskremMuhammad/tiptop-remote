@@ -30,6 +30,13 @@ See 'shadow-low' @('--look', 'light') 'press:Change_look wait:900 press:Screen w
 See 'turned-stack' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Stack wait:900 press:Done wait:900 press:Open wait:1300 shot:turned-stack open press:Leave wait:1500'
 See 'turned-pin' @('--look', 'light', '--pin') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 press:Open wait:3000 shot:turned-pin'
 See 'into-tent' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 press:Done wait:900 press:Open open zoom:into-tent press:Leave wait:1500 shot:out-of-tent'
+# The desk stands lowest, and the page for the PIN wants room below it.
+foreach ($look in 'light', 'dark') {
+    foreach ($size in '', '-small') {
+        $first = if ($size) { 'small wait:700' } else { 'wait:100' }
+        See "pin-desk$size-$look" @('--look', $look, '--pin') "press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 $first press:Open wait:3500 shot:pin-desk$size-$look apart type:123456 wait:3000 shot:pin-desk-wrong$size-$look apart"
+    }
+}
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
