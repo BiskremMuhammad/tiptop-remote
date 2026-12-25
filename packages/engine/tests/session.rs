@@ -46,9 +46,11 @@ async fn opened_over(
         key: host_key,
         name: "Air".into(),
         look: None,
+        system: None,
         devices: devices.clone(),
         pin: no_pin(),
         prompts: Owner::new(PairingAnswer::Closed, Duration::ZERO),
+        visits: None,
         timeout: OPEN_TIMEOUT,
     };
     let viewer = ViewerAuthenticator {
@@ -380,12 +382,47 @@ async fn whoever_goes_silent_is_gone() {
     let studio = Studio::new(host.sender(), 0);
     let inputs = Inputs::default();
     let released = inputs.0.clone();
-    viewer.sender.send(MessageType::Ping, b"1").unwrap();
+    // It never said anything at all, not even a first ping.
     let silent = tokio::time::Instant::now();
     let why = host.run(&studio.video, &mut { inputs }).await;
     assert_eq!(why, Error::TimedOut);
     assert_eq!(*released.lock().unwrap(), ["release all"]);
     assert!((19..=22).contains(&silent.elapsed().as_secs()));
+    drop(viewer);
+}
+
+/// While this device slept nothing could arrive. Awake again, the other computer has its time once more.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_that_slept_waits_once_more() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let picture = [&1u32.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+    assert!(session.next_picture().await.is_some());
+    session.shown();
+    let mut pings = 0;
+    while pings < 10 {
+        let (kind, payload) = host.receiver.receive().await.unwrap();
+        if kind == MessageType::Ping {
+            pings += 1;
+            host.sender.send(MessageType::Pong, &payload).unwrap();
+            if pings == 5 {
+                // The answer is there before it falls asleep.
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                tokio::time::advance(Duration::from_secs(60)).await;
+            }
+        }
+    }
+    assert_eq!(session.problem(), None);
+    // And then it is over as always.
+    let silent = tokio::time::Instant::now();
+    assert!(session.next_picture().await.is_none());
+    assert!((19..=22).contains(&silent.elapsed().as_secs()));
+    assert_eq!(session.problem(), Some(Error::TimedOut));
 }
 
 /// Whether it still answers or not, the person would look at nothing.
@@ -749,6 +786,59 @@ async fn a_whole_picture_that_stays_away_ends_the_session() {
             .await
             .expect("it waits for ever");
         assert_eq!(early, u32::from(silent > 0), "only the first");
+    }
+}
+
+/// Nobody can tell the pieces of a file from those of a picture. And a whole picture that fails again and again is none.
+#[tokio::test(start_paused = true)]
+async fn neither_files_nor_broken_pictures_keep_an_old_one() {
+    for (are_whole, limit) in [(false, 118..=123), (true, 13..=20)] {
+        let (viewer, host) = opened(1 << 20).await;
+        let mut host = host.into_channel();
+        let session = ViewerSession::start(viewer, Events::new().0);
+        let send = |is_whole: bool, padding: usize| {
+            let _ = (host.sender).send_json(MessageType::VideoConfig, &config());
+            let size = (padding as u32 + 1).to_be_bytes();
+            let start = [0, 0, 0, 1, u8::from(is_whole)];
+            let picture = [&start[..], &size, &[7], &vec![0; padding]].concat();
+            let _ = host.sender.send(MessageType::VideoFrame, &picture);
+        };
+        send(true, 0);
+        assert!(session.next_picture().await.is_some());
+        session.shown();
+        session.restart_video();
+        let failed = tokio::time::Instant::now();
+        let mut asked = 0;
+        let answering = async {
+            while let Ok((kind, payload)) = host.receiver.receive().await {
+                match kind {
+                    MessageType::Ping => {
+                        let _ = host.sender.send(MessageType::Pong, &payload);
+                        // Not whole, so it is only something large that arrives.
+                        send(are_whole, if are_whole { 0 } else { 5000 });
+                    }
+                    MessageType::KeyframeRequest => asked += 1,
+                    _ => {}
+                }
+            }
+        };
+        let watching = async {
+            while session.next_picture().await.is_some() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                session.restart_video();
+            }
+            let after = failed.elapsed().as_secs();
+            assert!(limit.contains(&after), "{after}");
+            let why = Error::NoPicture { allowed: true };
+            assert_eq!(session.problem(), Some(why));
+        };
+        let both = async { tokio::join!(answering, watching) };
+        timeout(Duration::from_secs(200), both)
+            .await
+            .expect("it waits for ever");
+        if !are_whole {
+            assert!((11..=13).contains(&asked), "{asked}");
+        }
     }
 }
 

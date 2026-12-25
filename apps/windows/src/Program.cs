@@ -72,7 +72,8 @@ sealed partial class App : Application, IXamlMetadataProvider
         Theme.Apply(model.Settings.Appearance);
         Theme.Follow(() => queue.TryEnqueue(() => Theme.Apply(model.Settings.Appearance)));
         window.Show(model);
-        window.StaysOpen = () => model.Host.IsOn;
+        // Also while it can't be opened, because it keeps trying.
+        window.StaysOpen = () => model.Host.IsChosen;
         window.Closed += (_, _) => Quit();
         instance.Activated += (_, _) => queue.TryEnqueue(window.ComeForward);
 
@@ -95,7 +96,7 @@ sealed partial class App : Application, IXamlMetadataProvider
     {
         var host = model!.Host;
         var viewer = host.State.Viewer;
-        var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : "This PC can’t be opened";
+        var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : host.IsChosen ? "Your devices may not reach this PC right now" : "This PC can’t be opened";
         return ($"Tiptop Remote\n{state}",
         [
             (state, null), viewer == null ? null : ($"Disconnect {viewer}", host.Disconnect), null,

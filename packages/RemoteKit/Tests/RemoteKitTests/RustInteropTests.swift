@@ -213,7 +213,8 @@ struct RustInteropTests {
         #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
         #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)
         #expect(try Data(contentsOf: rustInbox.appending(path: "one.bin")) == Data([1, 2, 3]))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: rustInbox.path) == ["one.bin"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: rustInbox.path)
+        #expect(left == ["one.bin"])
         channel.close(); files.close(); _ = await reader.result
         #expect(Set(try await rust.report().input ?? []) == ["sent Été 🏝️", "got one.bin"])
     }
@@ -246,7 +247,7 @@ struct RustInteropTests {
         let stream = NetworkStream(NWConnection(host: "127.0.0.1", port: try await rust.port(), using: NetworkStream.parameters))
         try await stream.start()
         let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
-                                         timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
+                                         wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
         return try await viewer.authenticate(stream, expected: confirmCode == nil ? theirs.publicKey : nil)
     }
     func expectRefusal(_ reason: DenialReason, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void) async {

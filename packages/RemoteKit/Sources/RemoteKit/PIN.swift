@@ -87,8 +87,22 @@ public final class PINStore: @unchecked Sendable {
         try update { if other.changed > $0.record?.changed ?? .distantPast { $0 = State(record: other) } }
     }
 
-    /// A biometric unlock clears the wrong tries.
-    func forgive() throws { if lock.withLock({ state.failures > 0 }) { try update { $0.failures = 0 } } }
+    /// Whether this is the owner's PIN, for the lock of the app on a phone. No computer has to be near. Each try counts on disk before it is
+    /// checked, like one from another device, and whatever goes wrong is a no. Slow on purpose, so it doesn't run where it is called.
+    /// Only for a device that can't be opened itself: there both kinds of tries would share one count.
+    public func isThePIN(_ pin: String) async -> Verdict {
+        await Task.detached(priority: .userInitiated) { self.checkHere(pin) }.value
+    }
+    private func checkHere(_ pin: String) -> Verdict {
+        guard !isLocked, let record else { return .locked }
+        // Fresh bytes that never leave this function: the proof is good for nothing else.
+        let message = Data("tiptop app lock v1".utf8) + Data.random(32)
+        do { return try check(record.proof(pin, for: message), for: message) }
+        catch { return .wrong(left: lock.withLock { Self.maxTries - state.failures }) }
+    }
+
+    /// The biometric or the device's own passcode clears the wrong tries. Only call it right after one of them.
+    public func forgive() throws { if lock.withLock({ state.failures > 0 }) { try update { $0.failures = 0 } } }
 
     /// Counts the try on disk before checking it, so quitting the app can't win extra guesses.
     func check(_ proof: Data, for message: Data) throws -> Verdict {

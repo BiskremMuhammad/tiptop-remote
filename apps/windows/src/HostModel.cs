@@ -10,15 +10,24 @@ sealed class HostModel : Observable, HostEvents
     public HostState State { get; private set; } = new(false, null, null, [], false, null);
     /// Why the last thing the person asked for didn't happen.
     public string? Note { get; private set; }
+    /// Why the switch for the wallpaper went back.
+    public string? SharingNote { get; private set; }
+    /// While the owner turned the clipboard off, but that isn't saved.
+    public string? ClipboardNote { get; private set; }
+    /// Whether devices can really open this PC now.
     public bool IsOn => State.IsOn;
+    /// What the owner chose, for the switch. It can be on while this PC can't be opened, and then `State.Problem` says why.
+    public bool IsChosen => app.Settings.HostEnabled;
     /// Somebody has to answer, so the window should come up.
     public event Action? Asked;
 
     readonly AppModel app;
     readonly Host? host;
-    readonly DispatcherQueueTimer power;
+    readonly DispatcherQueueTimer power, saving;
     ClipboardSync? clipboard;
     KeepAwake? awake;
+    /// How often the owner used the switch. Only the last time counts.
+    int clicks;
 
     public HostModel(DispatcherQueue queue, AppModel app) : base(queue)
     {
@@ -27,6 +36,9 @@ sealed class HostModel : Observable, HostEvents
         power = queue.CreateTimer();
         power.Interval = TimeSpan.FromSeconds(30);
         power.Tick += (_, _) => StayAwake();
+        saving = queue.CreateTimer();
+        saving.Interval = TimeSpan.FromSeconds(10);
+        saving.Tick += (_, _) => SaveAgain();
 #if DEMO
         // Its keys are pretend, so nothing may ever open this PC with them.
         if (Demo.IsOn) return;
@@ -49,16 +61,17 @@ sealed class HostModel : Observable, HostEvents
         // Only what is copied from now on goes to whoever is viewing.
         if (now.Viewer != null) clipboard ??= new(Queue, sendsCurrent: false, () => app.Settings.ShareClipboard, text => host?.SendClipboard(text), paths => host?.FilesCopied(paths));
         else { clipboard?.Stop(); clipboard = null; }
-        if (now.IsOn) power.Start(); else power.Stop();
         StayAwake();
         Notify();
         if (isNew) Asked?.Invoke();
     }
 
-    /// A sleeping PC can't be opened. While it can be opened and has mains power it stays awake; its screen still turns off.
+    /// A sleeping PC can't be opened. While the owner wants it open and it has mains power it stays awake; its screen still turns off.
+    /// Also while nothing reaches it, because it keeps trying.
     public void StayAwake()
     {
-        var wanted = host != null && IsOn && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
+        if (power.IsRunning != IsChosen) { if (IsChosen) power.Start(); else power.Stop(); }
+        var wanted = host != null && IsChosen && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
         if (wanted) awake ??= new();
         else { awake?.Dispose(); awake = null; }
     }
@@ -67,32 +80,70 @@ sealed class HostModel : Observable, HostEvents
 
     void TurnOn()
     {
-        if (host != null) { host.Start(Port); Refresh(); }
+#if DEMO
+        if (Demo.HostProblem is { } why) { Show(State with { Problem = why }); return; }
+#endif
+        if (host != null) { host.ShareWallpaper(app.Settings.ShareWallpaper); host.Start(Port); Refresh(); }
         else Show(State with { IsOn = true });
     }
 
     public async Task SetOn(bool on)
     {
-        Note = null;
+        var click = ++clicks;
+        (Note, SharingNote) = (null, null);
         if (on)
         {
-            if (!await Owner("Let your devices open this PC")) return;
-            app.Settings.HostEnabled = true;
+            // Windows Hello takes a while, and the owner may have turned it off meanwhile.
+            if (!await Owner("Let your devices open this PC", () => click == clicks)) return;
+            // First of all, so that nothing is open that would be closed after a restart.
+            if (!app.Settings.TryTurnHostingOn()) { Note = Settings.NotSaved; Notify(); return; }
             // Being reachable after a restart is the point. It can be turned off right below.
             if (host != null) LoginItem.Set(true);
             TurnOn();
         }
         else
         {
-            app.Settings.HostEnabled = false;
-            if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false });
+            if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false, Problem = null });
+            if (!app.Settings.TurnHostingOff()) Note = Settings.CouldOpen;
+            StayAwake();
+            if (!app.Settings.IsSaved) saving.Start();
+            Notify();
         }
-        app.Settings.Save();
     }
 
-    async Task<bool> Owner(string reason)
+    /// What was turned off is off, but until the file says so, a restart could turn it on again.
+    void SaveAgain()
     {
-        Note = await app.OwnerIsHere(reason);
+        var staysOff = app.Settings.IsSaved || app.Settings.SaveAgain();
+        if (staysOff && Note == Settings.CouldOpen) Note = null;
+        if (app.Settings.IsSaved) { saving.Stop(); ClipboardNote = null; }
+        Notify();
+    }
+
+    /// Off counts at once. Returns false if it couldn't be turned on.
+    public bool ShareClipboard(bool on)
+    {
+        if (on && !app.Settings.TryShareClipboard(true)) return false;
+        if (!on) app.Settings.TurnClipboardOff();
+        ClipboardNote = app.Settings.IsSaved ? null : Settings.CouldShare;
+        if (!app.Settings.IsSaved) saving.Start();
+        return true;
+    }
+
+    public void ShareWallpaper(bool on)
+    {
+        SharingNote = app.Settings.TryShareWallpaper(on) ? null : Settings.NotSaved;
+        // While this PC can't be opened, nobody could get it. `TurnOn` says it then.
+        if (app.Settings.HostEnabled) host?.ShareWallpaper(app.Settings.ShareWallpaper);
+        Notify();
+    }
+
+    /// `counts`: whether the answer still matters.
+    async Task<bool> Owner(string reason, Func<bool>? counts = null)
+    {
+        var note = await app.OwnerIsHere(reason);
+        if (counts?.Invoke() == false) return false;
+        Note = note;
         Notify();
         var isHere = Note == null;
         if (Note == "") Note = null;
@@ -116,5 +167,10 @@ sealed class HostModel : Observable, HostEvents
     }
 
     public void Disconnect() => host?.Disconnect();
-    public void Stop() => host?.Stop();
+    /// The app ends.
+    public void Stop()
+    {
+        host?.Stop();
+        if (!app.Settings.IsSaved) app.Settings.SaveAgain();
+    }
 }

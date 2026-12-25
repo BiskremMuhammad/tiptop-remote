@@ -5,13 +5,16 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU16, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use support::*;
-use tiptop_engine::{message::DenialReason, *};
+use tiptop_engine::{
+    message::{DenialReason, HostAuth, MessageType, PinRequest, WallpaperRequest},
+    *,
+};
 use tokio::{
     io::{AsyncReadExt, DuplexStream, duplex},
     net::TcpStream,
@@ -24,6 +27,8 @@ struct Pretend {
     changes: AtomicUsize,
     /// What it was last told, and 0 for off.
     port: AtomicU16,
+    is_chosen: AtomicBool,
+    has_relay: AtomicBool,
     shown: Mutex<Vec<String>>,
 }
 
@@ -31,6 +36,12 @@ struct Pretend {
 impl HostPlatform for Pretend {
     fn changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+    fn chosen(&self, on: bool) {
+        self.is_chosen.store(on, Ordering::SeqCst);
+    }
+    fn has_relay(&self) -> bool {
+        self.has_relay.load(Ordering::SeqCst)
     }
     fn listening(&self, port: Option<u16>) {
         self.port.store(port.unwrap_or(0), Ordering::SeqCst);
@@ -50,13 +61,17 @@ struct Computer {
 
 impl Computer {
     fn new() -> Self {
+        Self::with_pin(no_pin())
+    }
+
+    fn with_pin(pin: Arc<PinStore>) -> Self {
         let (platform, devices) = (Arc::new(Pretend::default()), no_devices());
         let hosting = Hosting::new(HostSetup {
             key: SoftwareKey::new(),
             name: "Office".into(),
             look: Some("tower-classic".into()),
             devices: devices.clone(),
-            pin: no_pin(),
+            pin,
             platform: platform.clone(),
         });
         hosting.start(0);
@@ -87,6 +102,8 @@ impl Computer {
             self.hosting.answer(&code, PairingAnswer::Allow);
         };
         let (session, ()) = tokio::join!(self.is_open(viewer), allow);
+        let known = viewer.hosts.peer(&session.as_ref().unwrap().host.key);
+        assert_eq!(known.unwrap().system, HostSystem::here());
         session.unwrap()
     }
 }
@@ -173,6 +190,66 @@ async fn only_devices_the_owner_allowed_see_this_screen() {
     assert!(office.is_open(&laptop).await.is_ok());
 }
 
+/// Another program has the port, and maybe nobody sits here. The relay goes on, and it listens as soon as it can.
+#[tokio::test(start_paused = true)]
+async fn a_taken_port_is_tried_again_and_the_relay_goes_on() {
+    let (other, office) = (Computer::new(), Computer::new());
+    office.hosting.stop();
+    assert!(!office.platform.is_chosen.load(Ordering::SeqCst));
+    office.platform.has_relay.store(true, Ordering::SeqCst);
+    let port = other.port();
+    office.hosting.start(port);
+    assert!(office.platform.is_chosen.load(Ordering::SeqCst));
+    let state = office.hosting.state();
+    assert!(state.is_on && state.problem.unwrap().starts_with("Only over the internet"));
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), 0);
+    // It is let in like over the network.
+    let (near, far) = duplex(1 << 16);
+    office.hosting.welcome(far, "relay".into());
+    assert!(!is_sent_away(&mut { near }).await);
+
+    // A short break changes nothing, a longer one does.
+    office.platform.has_relay.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(office.hosting.state().is_on);
+    let changes = office.platform.changes.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let state = office.hosting.state();
+    assert!(!state.is_on && state.problem.unwrap().starts_with("Couldn't start"));
+    assert!(office.platform.changes.load(Ordering::SeqCst) > changes);
+
+    other.hosting.stop();
+    tokio::time::sleep(Duration::from_secs(62)).await;
+    let state = office.hosting.state();
+    assert!(state.is_on && state.problem.is_none());
+    assert_eq!(office.hosting.port(), Some(port));
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), port);
+
+    // Turned off, nothing tries any more.
+    office.hosting.stop();
+    other.hosting.start(port);
+    office.hosting.start(port);
+    office.hosting.stop();
+    assert_eq!(office.hosting.state().problem, None);
+    other.hosting.stop();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(office.hosting.port(), None);
+    assert_eq!(office.platform.port.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_is_gone_once_it_is_turned_off() {
+    let (first, second) = (Computer::new(), Computer::new());
+    second.hosting.stop();
+    second.hosting.start(first.port());
+    let state = second.hosting.state();
+    assert!(!state.is_on && state.problem.is_some());
+    second.hosting.stop();
+    assert_eq!(second.hosting.state().problem, None);
+    second.hosting.start(0);
+    assert!(second.hosting.state().is_on);
+}
+
 /// Whoever connects without proving anything can only take places from others who don't either.
 #[tokio::test(flavor = "multi_thread")]
 async fn strangers_cant_lock_the_owner_out() {
@@ -218,14 +295,193 @@ async fn strangers_cant_lock_the_owner_out() {
     }
     assert!(!is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[1]).await);
     assert!(is_sent_away(&mut idle[2]).await && is_sent_away(&mut idle[3]).await);
+    // Off sends everyone away for good, also when it is on again at once.
     office.hosting.stop();
+    office.hosting.start(0);
     for stream in &mut idle {
         assert!(is_sent_away(stream).await);
     }
     // Off means off, also for the relay.
+    office.hosting.stop();
     let (mut near, far) = duplex(4096);
     office.hosting.welcome(far, "relay".into());
     assert!(is_sent_away(&mut near).await);
+}
+
+/// A device that asked for the PIN, and whose owner is typing now.
+async fn typing(office: &Computer, key: &SoftwareKey, address: &str) -> Channel {
+    let (near, far) = duplex(1 << 16);
+    office.hosting.welcome(far, address.into());
+    let mut channel = Channel::connect(near).await.unwrap();
+    let (_, payload) = channel.receiver.receive().await.unwrap();
+    let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+    let request = PinRequest {
+        key: key.public(),
+        signature: key.signature(&proof::pin_request(&channel, &host.key)),
+    };
+    channel
+        .sender
+        .send_json(MessageType::PinRequest, &request)
+        .unwrap();
+    let (kind, _) = channel.receiver.receive().await.unwrap();
+    assert_eq!(kind, MessageType::PinChallenge);
+    channel
+}
+
+/// Whether the computer hung up on it. It may say why first.
+async fn is_gone(channel: &mut Channel) -> bool {
+    let end = async { while channel.receiver.receive().await.is_ok() {} };
+    timeout(Duration::from_millis(1500), end).await.is_ok()
+}
+
+fn known(office: &Computer) -> Arc<SoftwareKey> {
+    let key = SoftwareKey::new();
+    let device_key = Some(key.public());
+    let peer = office
+        .devices
+        .trust(&key.public(), "Phone".into(), device_key, None);
+    peer.unwrap();
+    key
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_typing_the_pin_gives_way_last() {
+    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
+    let (phone, tablet) = (known(&office), known(&office));
+    let mut first = typing(&office, &phone, "relay").await;
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..5 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[4]).await);
+    assert!(!is_gone(&mut first).await);
+
+    // A stolen device that asks again and again has one place, and the others come in.
+    let mut second = typing(&office, &phone, "relay").await;
+    assert!(is_gone(&mut first).await);
+    let mut third = typing(&office, &phone, "relay").await;
+    let mut owner = typing(&office, &tablet, "relay").await;
+    assert!(is_gone(&mut second).await);
+    assert!(!is_gone(&mut third).await && !is_gone(&mut owner).await);
+
+    // Removed while it waits: closed at once, and only that one.
+    office.devices.remove(&phone.public()).unwrap();
+    assert!(is_gone(&mut third).await && !is_gone(&mut owner).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_push_nobody_out_and_end_when_it_is_turned_off() {
+    visits_push_nobody_out(&Computer::with_pin(pins(quick_record("246810", 0.0)))).await;
+}
+
+/// Another program has the port, so everybody comes through the relay.
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_work_while_there_is_only_the_relay() {
+    let (other, office) = (
+        Computer::new(),
+        Computer::with_pin(pins(quick_record("246810", 0.0))),
+    );
+    office.hosting.stop();
+    office.platform.has_relay.store(true, Ordering::SeqCst);
+    office.hosting.start(other.port());
+    assert_eq!(office.hosting.port(), None);
+    visits_push_nobody_out(&office).await;
+}
+
+async fn visits_push_nobody_out(office: &Computer) {
+    let phone = known(office);
+    let noise = (0..300_000u32).map(|number| (number.wrapping_mul(2_654_435_761) >> 24) as u8);
+    let picture = Pixels::new(400, 250, noise.collect()).unwrap();
+    let file = WallpaperFile::new(&PlainJpeg::from_pixels(picture).unwrap());
+    office.hosting.show_wallpaper(Some(file));
+    // All through the relay, so from one address.
+    let mut owner = typing(office, &phone, "relay").await;
+    /// Has the first piece, and stays.
+    async fn visit(office: &Computer, key: &SoftwareKey) -> Option<Channel> {
+        let (near, far) = duplex(1 << 16);
+        office.hosting.welcome(far, "relay".into());
+        let mut channel = Channel::connect(near).await.ok()?;
+        let (_, payload) = channel.receiver.receive().await.ok()?;
+        let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(host.wallpaper, Some(true));
+        let request = WallpaperRequest {
+            key: key.public(),
+            signature: key.signature(&proof::wallpaper(&channel, &host.key)),
+            have: None,
+        };
+        let sent = channel
+            .sender
+            .send_json(MessageType::WallpaperRequest, &request);
+        sent.unwrap();
+        for expected in [MessageType::Wallpaper, MessageType::WallpaperData] {
+            assert_eq!(channel.receiver.receive().await.ok()?.0, expected);
+        }
+        Some(channel)
+    }
+    let (one, two) = (known(office), known(office));
+    let mut visits = [
+        visit(office, &one).await.unwrap(),
+        visit(office, &two).await.unwrap(),
+    ];
+    // Together with the visits these would be too many.
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..2 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    assert!(visit(office, &known(office)).await.is_none(), "a third");
+    assert!(office.platform.shown.lock().unwrap().is_empty());
+    assert!(office.hosting.state().viewer.is_none());
+
+    // It gave its place back, and still ends with everybody else.
+    office.hosting.stop();
+    for visit in &mut visits {
+        assert!(is_gone(visit).await);
+    }
+    assert!(is_gone(&mut owner).await);
+}
+
+/// The picture isn't ready, so they wait for it. That takes no place from anybody and ends with the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn visits_that_wait_push_nobody_out_and_end_when_it_is_turned_off() {
+    let office = Computer::with_pin(pins(quick_record("246810", 0.0)));
+    let mut owner = typing(&office, &known(&office), "relay").await;
+    let mut visits = vec![];
+    for key in [known(&office), known(&office)] {
+        let (near, far) = duplex(1 << 16);
+        office.hosting.welcome(far, "relay".into());
+        let mut channel = Channel::connect(near).await.unwrap();
+        let (_, payload) = channel.receiver.receive().await.unwrap();
+        let host: HostAuth = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(host.wallpaper, Some(true));
+        let request = WallpaperRequest {
+            key: key.public(),
+            signature: key.signature(&proof::wallpaper(&channel, &host.key)),
+            have: None,
+        };
+        let sent = (channel.sender).send_json(MessageType::WallpaperRequest, &request);
+        sent.unwrap();
+        visits.push(channel);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut idle: Vec<DuplexStream> = vec![];
+    for _ in 0..2 {
+        let (near, far) = duplex(4096);
+        office.hosting.welcome(far, "relay".into());
+        idle.push(near);
+    }
+    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    for visit in &mut visits {
+        assert!(!is_gone(visit).await);
+    }
+    office.hosting.stop();
+    for visit in &mut visits {
+        assert!(is_gone(visit).await);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

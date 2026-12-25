@@ -42,6 +42,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 throw error
             }
             capture = started
+            let silence = Task { [channel] in await channel.closeWhenSilent() }
+            defer { silence.cancel() }
             let input = InputInjector(display: started.display)
             defer { input.releaseAll() }
             while true {

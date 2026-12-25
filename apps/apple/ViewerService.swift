@@ -40,15 +40,26 @@ final class ViewerService {
     @ObservationIgnored private var openKey: Data?
     @ObservationIgnored private let ownHostID: String
     @ObservationIgnored private var browser: NWBrowser?
-    @ObservationIgnored weak var account: AccountService?
+    @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut() } } }
+    /// Nil in the demo.
+    @ObservationIgnored private(set) var wallpapers: WallpaperRounds?
+    /// Counts up whenever a wallpaper came or went, for what shows them.
+    private(set) var wallpaperChanges = 0
     @ObservationIgnored private var nearby: [String: (name: String, endpoint: NWEndpoint, look: String?)] = [:]
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var pinAnswer: CheckedContinuation<PINAnswer, Never>?
 
-    init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, ownHostID: String) {
+    init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, ownHostID: String, wallpapers: WallpaperStore? = nil) {
         self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
+        if let wallpapers {
+            // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), reach: { [weak self] id in
+                guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
+                return try await reach(device.endpoint, relay(to: device))
+            }, changed: { [weak self] in self?.wallpaperChanges += 1 })
+        }
         refresh()
     }
 
@@ -114,12 +125,14 @@ final class ViewerService {
         let known = Set(paired.map(\.id) + [ownHostID])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
         devices = (paired + new).sorted { ($0.isPaired ? 0 : 1, $0.name, $0.id) < ($1.isPaired ? 0 : 1, $1.name, $1.id) }
+        wallpapers?.reachable = devices.filter { $0.isPaired && $0.isReachable }.map(\.id)
     }
 
     /// The account's list of devices, or which of them are online, changed.
     func trust(_ peers: [Peer]) {
         do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         leaveUntrusted()
+        wallpapers?.listChanged()
         refresh()
     }
     func accountChanged() { refresh() }
@@ -131,11 +144,15 @@ final class ViewerService {
 
     func open(_ device: Device) {
         guard device.isReachable else { return }
-        let relay: (() async throws -> any ByteStream)? = device.isRemote ? { [account] in
+        connect(to: device.endpoint, relay: relay(to: device), label: device.id, expected: store.all.first { $0.id == device.id }?.key)
+    }
+
+    private func relay(to device: Device) -> (() async throws -> any ByteStream)? {
+        guard device.isRemote else { return nil }
+        return { [account] in
             guard let account else { throw AccountError.offline }
             return try await account.relay(to: device.id)
-        } : nil
-        connect(to: device.endpoint, relay: relay, label: device.id, expected: store.all.first { $0.id == device.id }?.key)
+        }
     }
 
     /// For a computer that isn't on this network, such as one reached over a VPN.
@@ -155,17 +172,19 @@ final class ViewerService {
 
     private func connect(to endpoint: NWEndpoint?, relay: (() async throws -> any ByteStream)?, label: String, expected: Data?) {
         guard opening == nil, session == nil else { return }
+        // Ends a visit first.
+        wallpapers?.isBusy = true
         opening = label
         stage = .reaching
         problem = nil
         let prompt = BiometricPrompt()
         self.prompt = prompt
         attempt = Task { [self] in
-            defer { opening = nil; codeCheck = nil; attempt = nil; refresh() }
+            defer { opening = nil; codeCheck = nil; attempt = nil; wallpapers?.isBusy = session != nil; refresh() }
             do {
                 let stream = try await reach(endpoint, relay)
                 stage = .biometric
-                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt,
+                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
                                                         askPIN: { _, question in await self.askPIN(question) },
                                                         confirmCode: { host, code in await self.confirm(host, code) })
                 let (channel, peer) = try await authenticator.authenticate(stream, expected: expected)
@@ -177,17 +196,19 @@ final class ViewerService {
                     self.session = nil
                     openKey = nil
                     problem = reason
+                    wallpapers?.isBusy = opening != nil
                 }
                 self.session = session
                 openKey = peer.key
             } catch IdentityError.cancelled, AuthError.codeRejected {
                 // The user changed their mind; nothing to explain.
             } catch AuthError.denied(.unknownDevice) {
+                if let expected { wallpapers?.isUnknown(at: Peer.id(of: expected)) }
                 // It proved who it is and said it doesn't know this device. Then pairing again is the only way in, so it shows up as new.
                 if let expected, let peer = store.peer(withKey: expected), peer.fromAccount == true {
                     problem = "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                 } else {
-                    if let expected { try? store.remove(key: expected) }
+                    if let expected { try? store.remove(key: expected); wallpapers?.listChanged() }
                     problem = AuthError.denied(.unknownDevice).localizedDescription
                 }
             } catch {
@@ -213,6 +234,7 @@ final class ViewerService {
         do { try store.remove(key: peer.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
         leaveUntrusted()
         UserDefaults.standard.removeObject(forKey: "look." + device.id)
+        wallpapers?.forget(device.id)
         refresh()
     }
 

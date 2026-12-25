@@ -14,7 +14,7 @@ use super::{CALLS, FILE, Fault, Inner, RelayStream, Saved, Server, State, server
 use crate::{
     error::{Error, PlatformError},
     keys::SigningKey,
-    peers::{PeerStore, Storage, device_name, load},
+    peers::{HostSystem, PeerStore, Storage, device_name, load},
 };
 
 // MARK: What an app sees
@@ -572,7 +572,16 @@ impl Drop for AccountService {
 impl DevicePlatform {
     /// Phones only open other devices.
     pub fn can_be_opened(self) -> bool {
-        matches!(self, Self::Mac | Self::Windows | Self::Linux)
+        self.system().is_some()
+    }
+
+    pub(super) fn system(self) -> Option<HostSystem> {
+        match self {
+            Self::Mac => Some(HostSystem::Mac),
+            Self::Windows => Some(HostSystem::Windows),
+            Self::Linux => Some(HostSystem::Linux),
+            Self::Ios | Self::Android => None,
+        }
     }
 }
 

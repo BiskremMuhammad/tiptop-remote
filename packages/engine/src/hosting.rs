@@ -20,21 +20,32 @@ use crate::{
     channel::Sender,
     error::{Error, PlatformError},
     keys::SigningKey,
-    peers::{Peer, PeerStore},
+    peers::{HostSystem, Peer, PeerStore},
     pin::PinStore,
     tcp,
+    wallpaper::{WallpaperFile, WallpaperVisits},
 };
 
 /// Connections that haven't proved anything yet, from one address and in all.
 const STRANGERS: (usize, usize) = (3, 16);
 const PAIRING_TIME: Duration = Duration::from_secs(120);
+/// How long until it tries to listen again, the first time and at most.
+const AGAIN: Duration = Duration::from_secs(5);
+const AGAIN_AT_MOST: Duration = Duration::from_secs(60);
+const CALM: Duration = Duration::from_secs(3);
 
 /// What differs from system to system.
 #[async_trait::async_trait]
 pub trait HostPlatform: Send + Sync {
     /// Something in [`Hosting::state`] is different now.
     fn changed(&self);
-    /// It was turned on, and listens on this port, or off. The place to announce it on the local network.
+    /// Whether the owner's devices may open this computer. While it can't listen, they can still come through the relay.
+    fn chosen(&self, _on: bool) {}
+    /// Whether calls through the relay can arrive.
+    fn has_relay(&self) -> bool {
+        false
+    }
+    /// It listens on this port, or not any more. The place to announce it on the local network.
     fn listening(&self, port: Option<u16>);
     /// Shows this computer's screen until the viewer leaves: capture it into a [`crate::VideoSender`], and then
     /// [`HostSession::run`].
@@ -55,7 +66,9 @@ pub struct HostSetup {
 /// Everything there is to show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostingState {
+    /// Whether devices can come, over the network or only through the relay.
     pub is_on: bool,
+    /// Why they can't, or only through the relay.
     pub problem: Option<String>,
     /// Who is viewing this computer.
     pub viewer: Option<String>,
@@ -73,23 +86,46 @@ struct Inner {
     setup: HostSetup,
     runtime: Handle,
     state: Mutex<State>,
+    /// What the system knows: whether it is on, and the port.
+    told: Mutex<(bool, Option<u16>)>,
+    /// Devices that fetch this computer's wallpaper without opening it.
+    visits: Arc<WallpaperVisits>,
 }
 
 #[derive(Default)]
 struct State {
-    listening: Option<Listening>,
-    problem: Option<String>,
+    /// While the owner lets devices open this computer.
+    open: Option<Open>,
     pairing_ends: Option<Instant>,
     asked: Option<Asked>,
     /// Oldest first.
     strangers: Vec<Stranger>,
+    /// Known devices that fetch the wallpaper. They keep nobody out.
+    visitors: Vec<(u64, AbortHandle)>,
     viewer: Option<Viewer>,
     count: u64,
+    /// How often it was turned off. Whoever came before that has to come again.
+    turn: u64,
+}
+
+struct Open {
+    door: Option<Listening>,
+    /// Why there is no door.
+    problem: Option<String>,
+    /// Its connection comes back quickly, and the words shouldn't flicker.
+    relay_seen: Option<Instant>,
+    tasks: Vec<AbortHandle>,
+}
+
+impl Open {
+    fn has_relay(&self) -> bool {
+        self.relay_seen.is_some_and(|seen| seen.elapsed() < CALM)
+    }
 }
 
 struct Listening {
     port: u16,
-    tasks: [AbortHandle; 2],
+    task: AbortHandle,
 }
 
 struct Asked {
@@ -103,10 +139,12 @@ struct Stranger {
     id: u64,
     address: String,
     task: AbortHandle,
+    /// Its device key was right, and now its owner types the PIN. It gives way last.
+    device: Option<Vec<u8>>,
 }
 
-/// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
-fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Option<usize> {
+/// The places of whoever has the most. One machine can have any number of IPv6 addresses, but they start the same.
+fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let network = |address: &str| match address.parse::<Ipv6Addr>() {
         Ok(ip) if ip.to_ipv4_mapped().is_none() => {
             format!("{:x?}", &ip.segments()[..4])
@@ -115,8 +153,13 @@ fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Option<usize> {
     };
     let networks: Vec<String> = addresses.map(network).collect();
     let count = |one: &String| networks.iter().filter(|other| *other == one).count();
-    let most = networks.iter().map(count).max()?;
-    networks.iter().position(|one| count(one) == most)
+    let most = networks.iter().map(count).max();
+    let Some(first) = networks.iter().find(|one| Some(count(one)) == most) else {
+        return vec![];
+    };
+    (0..networks.len())
+        .filter(|place| networks[*place] == *first)
+        .collect()
 }
 
 struct Viewer {
@@ -127,6 +170,12 @@ struct Viewer {
 
 impl Drop for Listening {
     fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
         for task in &self.tasks {
             task.abort();
         }
@@ -136,6 +185,44 @@ impl Drop for Listening {
 impl State {
     fn is_pairing(&self) -> bool {
         self.pairing_ends.is_some_and(|ends| ends > Instant::now())
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.open.as_ref()?.door.as_ref().map(|door| door.port)
+    }
+
+    /// Bounds what someone on the network can tie up without proving anything.
+    /// The oldest gives way, so idle connections can't lock the owner out.
+    fn make_room(&mut self, address: &str) {
+        let strangers = &self.strangers;
+        let same: Vec<usize> = (0..strangers.len())
+            .filter(|place| strangers[*place].address == address)
+            .collect();
+        let places = if same.len() >= STRANGERS.0 {
+            same
+        } else if strangers.len() >= STRANGERS.1 {
+            crowd(strangers.iter().map(|one| one.address.as_str()))
+        } else {
+            return;
+        };
+        let idle = (places.iter()).find(|place| strangers[**place].device.is_none());
+        if let Some(place) = idle.or(places.first()) {
+            self.strangers.remove(*place).task.abort();
+        }
+    }
+
+    /// One such place for each device, or a stolen one could keep everybody else out. Its older one is closed.
+    fn is_typing_pin(&mut self, id: u64, device: &[u8]) {
+        self.strangers.retain(|one| {
+            let is_older = one.id != id && one.device.as_deref() == Some(device);
+            if is_older {
+                one.task.abort();
+            }
+            !is_older
+        });
+        if let Some(one) = self.strangers.iter_mut().find(|one| one.id == id) {
+            one.device = Some(device.to_vec());
+        }
     }
 
     fn next(&mut self) -> u64 {
@@ -151,14 +238,32 @@ impl Hosting {
             setup,
             runtime: Handle::current(),
             state: Mutex::default(),
+            told: Mutex::default(),
+            visits: Arc::default(),
         }))
+    }
+
+    /// What the owner's other devices get to see as this computer's wallpaper. `None`: there is none, or the owner doesn't want
+    /// it shown. Others are told from the start that they can ask. Until the first call they wait 10 seconds and get no answer.
+    pub fn show_wallpaper(&self, file: Option<WallpaperFile>) {
+        self.0.visits.show(file);
+    }
+
+    /// For whoever keeps it up to date from a thread of its own.
+    pub fn visits(&self) -> Arc<WallpaperVisits> {
+        self.0.visits.clone()
     }
 
     pub fn state(&self) -> HostingState {
         let state = self.0.lock();
+        let has_relay = state.open.as_ref().is_some_and(Open::has_relay);
+        let problem = state.open.as_ref().and_then(|open| open.problem.as_ref());
         HostingState {
-            is_on: state.listening.is_some(),
-            problem: state.problem.clone(),
+            is_on: state.port().is_some() || has_relay,
+            problem: problem.map(|why| match has_relay {
+                true => format!("Only over the internet right now: {why}"),
+                false => format!("Couldn't start: {why}"),
+            }),
             viewer: state.viewer.as_ref().map(|viewer| viewer.name.clone()),
             devices: self.0.setup.devices.all(),
             is_pairing: state.is_pairing(),
@@ -167,21 +272,33 @@ impl Hosting {
     }
 
     /// Make sure that the owner is there before turning it on. `port`: [`crate::PORT`], or 0 for any.
+    ///
+    /// If it can't listen there, it tries again until it is turned off. Meanwhile devices can still come through the relay.
     pub fn start(&self, port: u16) {
         let inner = &self.0;
-        let port = {
+        {
             let mut state = inner.lock();
-            if state.listening.is_some() {
+            if state.open.is_some() {
                 return;
             }
-            let listening = inner.listen(port);
-            state.problem = (listening.as_ref().err()).map(|why| format!("Couldn't start: {why}"));
-            state.listening = listening.ok();
-            state.listening.as_ref().map(|listening| listening.port)
-        };
-        if port.is_some() {
-            inner.setup.platform.listening(port);
+            let turn = state.turn;
+            let mut open = Open {
+                door: None,
+                problem: None,
+                relay_seen: None,
+                tasks: vec![inner.follow_devices()],
+            };
+            match inner.listen(port) {
+                Ok(door) => open.door = Some(door),
+                Err(why) => {
+                    open.problem = Some(why.to_string());
+                    open.tasks.push(inner.try_again(port, turn));
+                }
+            }
+            state.open = Some(open);
         }
+        inner.look_for_relay();
+        inner.tell();
         inner.changed();
     }
 
@@ -189,23 +306,27 @@ impl Hosting {
     pub fn stop(&self) {
         let was_on = {
             let mut state = self.0.lock();
+            state.turn += 1;
             state.pairing_ends = None;
             state.asked = None;
             for stranger in state.strangers.drain(..) {
                 stranger.task.abort();
             }
-            state.listening.take().is_some()
+            for (_, visit) in state.visitors.drain(..) {
+                visit.abort();
+            }
+            state.open.take().is_some()
         };
         self.disconnect();
         if was_on {
-            self.0.setup.platform.listening(None);
+            self.0.tell();
             self.0.changed();
         }
     }
 
-    /// Where it listens, while it is on.
+    /// Where it listens, while it does.
     pub fn port(&self) -> Option<u16> {
-        (self.0.lock().listening.as_ref()).map(|listening| listening.port)
+        self.0.lock().port()
     }
 
     /// Sends the viewer away. It can come back.
@@ -307,6 +428,22 @@ impl Inner {
         self.setup.platform.changed();
     }
 
+    /// Whoever calls it last tells the newest, so the system never hears the past.
+    fn tell(&self) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = {
+            let state = self.lock();
+            (state.open.is_some(), state.port())
+        };
+        if told.0 != now.0 {
+            self.setup.platform.chosen(now.0);
+        }
+        if told.1 != now.1 {
+            self.setup.platform.listening(now.1);
+        }
+        *told = now;
+    }
+
     fn listen(self: &Arc<Self>, port: u16) -> std::io::Result<Listening> {
         let _inside = self.runtime.enter();
         let listener = tcp::listen(port)?;
@@ -325,6 +462,13 @@ impl Inner {
                 }
             }
         });
+        Ok(Listening {
+            port,
+            task: door.abort_handle(),
+        })
+    }
+
+    fn follow_devices(self: &Arc<Self>) -> AbortHandle {
         let (own, mut devices) = (Arc::downgrade(self), self.setup.devices.changes());
         let list = self.runtime.spawn(async move {
             while devices.changed().await.is_ok() {
@@ -332,10 +476,64 @@ impl Inner {
                 own.changed();
             }
         });
-        Ok(Listening {
-            port,
-            tasks: [door.abort_handle(), list.abort_handle()],
-        })
+        list.abort_handle()
+    }
+
+    /// Maybe nobody sits at this computer. So it tries again by itself, less often each time.
+    fn try_again(self: &Arc<Self>, port: u16, turn: u64) -> AbortHandle {
+        let own = Arc::downgrade(self);
+        let trying = self.runtime.spawn(async move {
+            let mut pause = AGAIN;
+            let mut due = Instant::now() + pause;
+            loop {
+                sleep(Duration::from_secs(1)).await;
+                let Some(own) = own.upgrade() else { return };
+                let mut is_new = own.look_for_relay();
+                if Instant::now() >= due {
+                    pause = (pause * 2).min(AGAIN_AT_MOST);
+                    due = Instant::now() + pause;
+                    let mut state = own.lock();
+                    if state.turn != turn {
+                        return;
+                    }
+                    let Some(open) = &mut state.open else { return };
+                    let problem = match own.listen(port) {
+                        Ok(door) => {
+                            open.door = Some(door);
+                            None
+                        }
+                        Err(why) => Some(why.to_string()),
+                    };
+                    is_new |= open.problem != problem;
+                    open.problem = problem;
+                }
+                if is_new {
+                    own.tell();
+                    own.changed();
+                }
+                if own.lock().port().is_some() {
+                    return;
+                }
+            }
+        });
+        trying.abort_handle()
+    }
+
+    /// Returns whether that made a difference.
+    fn look_for_relay(&self) -> bool {
+        // Never while the state is locked.
+        let has_relay = self.setup.platform.has_relay();
+        let mut state = self.lock();
+        let Some(open) = &mut state.open else {
+            return false;
+        };
+        let before = open.has_relay();
+        if has_relay {
+            open.relay_seen = Some(Instant::now());
+        }
+        before != open.has_relay()
+            // It was forgotten since the last look.
+            || (!before && open.relay_seen.take().is_some())
     }
 
     fn welcome<S>(self: &Arc<Self>, stream: S, address: String)
@@ -343,23 +541,11 @@ impl Inner {
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
         let mut state = self.lock();
-        if state.listening.is_none() {
+        if state.open.is_none() {
             return;
         }
-        // Bounds what someone on the network can tie up without proving anything.
-        // The oldest gives way, so idle connections can't lock the owner out.
-        let same = |stranger: &Stranger| stranger.address == address;
-        let too_many = if state.strangers.iter().filter(|one| same(one)).count() >= STRANGERS.0 {
-            state.strangers.iter().position(same)
-        } else if state.strangers.len() >= STRANGERS.1 {
-            crowd(state.strangers.iter().map(|one| one.address.as_str()))
-        } else {
-            None
-        };
-        if let Some(oldest) = too_many {
-            state.strangers.remove(oldest).task.abort();
-        }
-        let (id, own) = (state.next(), self.clone());
+        state.make_room(&address);
+        let (id, own, turn) = (state.next(), self.clone(), state.turn);
         // It can't be done before it is on the list, because that needs the lock.
         let task = self.runtime.spawn(async move {
             let setup = &own.setup;
@@ -367,34 +553,38 @@ impl Inner {
                 key: setup.key.clone(),
                 name: setup.name.clone(),
                 look: setup.look.clone(),
+                system: HostSystem::here(),
                 devices: setup.devices.clone(),
                 pin: setup.pin.clone(),
-                prompts: own.clone(),
+                prompts: Arc::new(AtDoor(own.clone(), id)),
+                visits: Some(own.visits.clone()),
                 timeout: OPEN_TIMEOUT,
             };
             let result = authenticator.authenticate(stream).await;
             // If it isn't there any more, it was sent away at the last moment.
             let is_welcome = {
                 let mut state = own.lock();
+                state.visitors.retain(|(visit, _)| *visit != id);
                 let place = state.strangers.iter().position(|one| one.id == id);
                 place.map(|place| state.strangers.remove(place)).is_some()
             };
             if let (Ok(opened), true) = (result, is_welcome) {
-                own.serve(opened).await;
+                own.serve(opened, turn).await;
             }
         });
         state.strangers.push(Stranger {
             id,
             address,
             task: task.abort_handle(),
+            device: None,
         });
     }
 
-    async fn serve(self: &Arc<Self>, opened: Opened) {
+    async fn serve(self: &Arc<Self>, opened: Opened, turn: u64) {
         let session = HostSession::new(opened);
         let id = {
             let mut state = self.lock();
-            if state.listening.is_none() {
+            if state.open.is_none() || state.turn != turn {
                 return;
             }
             let id = state.next();
@@ -419,8 +609,33 @@ impl Inner {
     }
 }
 
+/// One of the strangers, by its number.
+struct AtDoor(Arc<Inner>, u64);
+
 #[async_trait::async_trait]
-impl HostPrompts for Inner {
+impl HostPrompts for AtDoor {
+    async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError> {
+        self.0.approve(device, code).await
+    }
+
+    fn is_typing_pin(&self, device: &[u8]) {
+        self.0.lock().is_typing_pin(self.1, device);
+    }
+
+    /// It gives its place back: visits must not push out somebody who is typing a PIN.
+    fn visit_may_go_on(&self) -> bool {
+        let mut state = self.0.lock();
+        let place = state.strangers.iter().position(|one| one.id == self.1);
+        let Some(place) = place else {
+            return false;
+        };
+        let visit = state.strangers.remove(place);
+        state.visitors.push((visit.id, visit.task));
+        true
+    }
+}
+
+impl Inner {
     async fn approve(&self, device: String, code: String) -> Result<PairingAnswer, PlatformError> {
         let (id, answer) = {
             let mut state = self.lock();

@@ -147,8 +147,9 @@ final class TurnPlayer {
         }
     }
     func finished() async { await playing?.value }
-    func goBack() {
+    func goBack(still: Bool) {
         playing?.cancel()
+        if still { frames = []; look = nil; frame = 0; return }
         playing = Task {
             await play(to: 0)
             if !Task.isCancelled { frames = []; look = nil }   // tens of megabytes; not needed while idle

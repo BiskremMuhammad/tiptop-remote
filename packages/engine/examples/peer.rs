@@ -151,9 +151,11 @@ async fn main() {
             key,
             name: "Rust".into(),
             look: Some("desktop".into()),
+            system: HostSystem::here(),
             devices: peers.clone(),
             pin: pin.clone(),
             prompts: owner.clone(),
+            visits: None,
             timeout,
         };
         host.authenticate(stream).await
@@ -230,9 +232,15 @@ async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
             ViewerSession::showing(opened, codecs, Some(files.inbox), Arc::new(Listening(news)));
         let transfers = session.files().unwrap();
         transfers.send(vec![Outgoing::Path(files.send)]);
-        while let Some(new) = told.recv().await {
-            if let Some(id) = note(new) {
-                transfers.fetch(id);
+        loop {
+            tokio::select! {
+                new = told.recv() => match new.map(&mut note) {
+                    Some(Some(id)) => transfers.fetch(id),
+                    Some(None) => {}
+                    None => break,
+                },
+                // Or the session ends after 15 seconds, because nobody sees anything.
+                Some(_) = session.next_picture() => session.shown(),
             }
         }
     } else {

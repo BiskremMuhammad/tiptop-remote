@@ -24,6 +24,10 @@ static partial class Native
         return GetLastInputInfo(ref last) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - last.Time)) : TimeSpan.Zero;
     }
 
+    /// Replaces a file, and comes back only when that is on the disk.
+    public static bool Replace(string from, string to) => MoveFileEx(from, to, 1 | 8);
+    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", StringMarshalling = StringMarshalling.Utf16)][return: MarshalAs(UnmanagedType.Bool)] private static partial bool MoveFileEx(string from, string to, uint flags);
+
     // MARK: Messages to a window
 
     public delegate nint Listener(nint window, uint message, nint w, nint l, nuint id, nuint data);

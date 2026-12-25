@@ -109,6 +109,11 @@ impl Storage for Memory {
         self.0.lock().unwrap().insert(name, bytes);
         Ok(())
     }
+    /// Deleting works on a full disk too.
+    fn remove(&self, name: String) -> Result<(), PlatformError> {
+        self.0.lock().unwrap().remove(&name);
+        Ok(())
+    }
 }
 
 pub fn no_devices() -> Arc<PeerStore> {

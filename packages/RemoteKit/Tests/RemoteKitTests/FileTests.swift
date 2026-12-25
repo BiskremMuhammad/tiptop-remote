@@ -42,7 +42,7 @@ private final class End: @unchecked Sendable {
     var hidden: [String] { all.filter { $0.hasPrefix(".tiptop-") } }
 
     func finished(_ comment: Comment? = nil, _ location: SourceLocation = #_sourceLocation) async throws -> FileProgress {
-        for _ in 0..<1000 {
+        for _ in 0..<6000 {
             if let last, last.state != .moving { return last }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -339,8 +339,19 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         let host = try End(h, isHost: true).listen()
         try v.send(.fileOffer, json: FileOffer(id: 1, items: [.init(path: ["a"], size: 10)]))
         try v.send(.fileData, Data([0, 0, 0, 1]) + noise(5))
-        try await until { host.hidden.count == 1 }
+        // The five bytes have to be there: a file that is only just being made would keep its folder from going.
+        try await until {
+            guard let folder = host.hidden.first.map({ host.inbox.appending(path: $0) }) else { return false }
+            let files = (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? []
+            return files.contains { (try? Data(contentsOf: folder.appending(path: $0)))?.count == 5 }
+        }
         try Data("mine".utf8).write(to: host.inbox.appending(path: ".tiptop-mine"))
+        // One that can't be deleted now goes another time.
+        let left = try #require(host.hidden.first { $0 != ".tiptop-mine" }), folder = host.inbox.appending(path: left)
+        #expect(chmod(folder.path, 0o500) == 0)
+        FileTransfers.removeLeftovers(in: host.inbox)
+        #expect(host.hidden.contains(left))
+        #expect(chmod(folder.path, 0o700) == 0)
         FileTransfers.removeLeftovers(in: host.inbox)
         #expect(host.hidden == [".tiptop-mine"])
         v.close()

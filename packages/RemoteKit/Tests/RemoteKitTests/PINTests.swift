@@ -28,7 +28,7 @@ import Testing
         let (near, far) = try await connectedPair()
         let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: pin, timeout: .seconds(10)) { _ in nil }
         let viewer = ViewerAuthenticator(key: key ?? Dismissed(publicKey: viewerKey.publicKey), deviceKey: device ?? deviceKey, name: "Pro", hosts: hosts,
-                                         pin: try own ?? sameAs(pin), timeout: .seconds(10), askPIN: { _, question in answers.next(question) }, confirmCode: { _, _ in false })
+                                         pin: try own ?? sameAs(pin), wallpapers: nil, timeout: .seconds(10), askPIN: { _, question in answers.next(question) }, confirmCode: { _, _ in false })
         func failure(_ work: () async throws -> (SecureChannel, Peer)) async -> Error? { do { _ = try await work(); return nil } catch { return error } }
         async let h = failure { try await host.authenticate(far) }
         async let v = failure { try await viewer.authenticate(near, expected: hostKey.publicKey) }
@@ -76,6 +76,15 @@ import Testing
         #expect(isDenied(try await open(host: pin, Answers([.pin("246810")])).viewer, .pinLocked))
         #expect(try await open(host: pin, key: viewerKey, Answers([])).host == nil)
         #expect(try await open(host: pin, Answers([.pin("246810")])).host == nil)
+    }
+
+    /// The lock of the phone app counts here, the computer counts there.
+    @Test func wrongTriesAtThePhonesLockDoNotKeepItFromOpeningAComputer() async throws {
+        let host = try temporaryPINs("246810"), phone = try sameAs(host)
+        for _ in 1...5 { _ = await phone.isThePIN("000000") }
+        #expect(phone.isLocked && !host.isLocked)
+        let result = try await open(host: host, viewer: phone, Answers([.pin("246810")]))
+        #expect(result.host == nil && result.viewer == nil)
     }
 
     @Test func wrongTriesSurviveARestart() throws {
@@ -150,7 +159,7 @@ import Testing
             try channel.send(.accepted, json: Accepted(pin: PINRecord(pin: "666666", rounds: 1000)))
             _ = try await channel.receive()
         }
-        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, timeout: .seconds(5),
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, wallpapers: nil, timeout: .seconds(5),
                                          askPIN: { _, _ in .cancel }, confirmCode: { _, _ in try? await Task.sleep(for: .seconds(4)); return false })
         await #expect(throws: (any Error).self) { _ = try await viewer.authenticate(near, expected: nil) }
         #expect(!own.isSet && hosts.peer(withKey: fake.publicKey) == nil && viewerKey.used.value == 0)
@@ -165,7 +174,7 @@ import Testing
             return true
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: try temporaryStore(), pin: try temporaryPINs(),
-                                         askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+                                         wallpapers: nil, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
         async let v: Void = { _ = try? await viewer.authenticate(near, expected: nil) }()
         await #expect(throws: (any Error).self) { _ = try await host.authenticate(far) }
         await v

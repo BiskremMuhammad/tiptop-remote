@@ -21,6 +21,7 @@ use super::{
     gpu::Gpu,
     input::Injector,
     start_media,
+    wallpaper::Sharing,
 };
 use crate::{
     Error, FileTransfers, H264, HEVC, HostPlatform, HostSession, Hosting, PairingAnswer, Peer,
@@ -56,7 +57,7 @@ pub struct PairingRequest {
 }
 
 #[derive(uniffi::Object)]
-pub struct Host(Hosting, Arc<Pc>);
+pub struct Host(Hosting, Arc<Pc>, Mutex<Option<Sharing>>);
 
 #[uniffi::export]
 impl Host {
@@ -76,7 +77,8 @@ impl Host {
             inbox: tiptop.inbox.clone(),
             files: Mutex::default(),
         });
-        Ok(Self(tiptop.hosting(Some(look), pc.clone())?, pc))
+        let hosting = tiptop.hosting(Some(look), pc.clone())?;
+        Ok(Self(hosting, pc, Mutex::default()))
     }
 
     pub fn state(&self) -> HostState {
@@ -103,8 +105,10 @@ impl Host {
         self.0.port()
     }
 
+    /// Also stops looking at the wallpaper, which nobody can get any more. Say `share_wallpaper` again before the next `start`.
     pub fn stop(&self) {
         self.0.stop();
+        self.share_wallpaper(false);
     }
 
     /// Sends the viewer away.
@@ -129,6 +133,20 @@ impl Host {
             PairingAnswer::Decline
         };
         self.0.answer(&code, answer);
+    }
+
+    /// Whether the owner's other devices get this PC's wallpaper, for its picture there. Only the wallpaper: no windows and no
+    /// icons. Call it before `start`; until the first call they get no answer.
+    pub fn share_wallpaper(&self, on: bool) {
+        let mut sharing = self.2.lock().unwrap_or_else(PoisonError::into_inner);
+        if !on {
+            *sharing = None;
+            self.0.show_wallpaper(None);
+            // Somebody may have half of it.
+            self.0.visits().end_all();
+        } else if sharing.is_none() {
+            *sharing = Sharing::start(self.0.visits()).ok();
+        }
     }
 
     /// If it is viewing this PC right now, that ends too.
@@ -322,6 +340,20 @@ mod tests {
     fn open(who: &Arc<Tiptop>, port: u16, key: Option<Vec<u8>>) -> Result<Session, Error> {
         let (address, person) = ("127.0.0.1".into(), Arc::new(Person));
         runtime()?.block_on(who.open(address, port, key, person.clone(), person))
+    }
+
+    #[test]
+    fn turned_off_nothing_looks_at_the_wallpaper() {
+        let (send, _news) = mpsc::channel();
+        let host = Host::new(device("PC"), "tower-classic".into(), Arc::new(News(send))).unwrap();
+        let is_looking = || host.2.lock().unwrap().is_some();
+        for _ in 0..2 {
+            host.share_wallpaper(true);
+            host.start(0);
+            assert!(is_looking());
+            host.stop();
+            assert!(!is_looking());
+        }
     }
 
     /// The whole way between two of these apps: this machine's real screen, over TCP.

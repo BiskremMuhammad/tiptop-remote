@@ -64,6 +64,8 @@ public final class AccountService {
 
     /// The other devices on the account, whenever that changes.
     @ObservationIgnored public var trust: (([DeviceRecord]) -> Void)?
+    /// This device signed out, or was removed from the account.
+    @ObservationIgnored public var left: (() -> Void)?
     /// Another of the owner's devices wants to open this one through the relay.
     @ObservationIgnored public var called: ((RelayStream) -> Void)?
 
@@ -126,7 +128,13 @@ public final class AccountService {
     }
     /// For an app that goes to the background.
     public func pause() { disconnect() }
-    public func resume() { if phase != .signedOut { connect() } }
+    /// Not during a sign-in: the server doesn't know this device yet, and its no would end the sign-in. That one connects by itself.
+    public func resume() {
+        switch phase {
+        case .waiting, .active: connect()
+        case .signedOut, .working: break
+        }
+    }
 
     /// Tells the owner's other devices whether this one can be opened.
     public func setHosting(_ on: Bool) { hosting = on; sayHosting() }
@@ -135,6 +143,9 @@ public final class AccountService {
     public nonisolated static func isLocal(_ server: URL) -> Bool { server.host().map(AccountServer.isLocal) ?? false }
 
     // MARK: Signing in
+
+    /// Set by an app that locks itself. Someone may have left it to fetch a code, and then its lock asks first.
+    public var untilUnlocked: @MainActor () async throws -> Void = {}
 
     public func signIn(_ provider: Provider) async {
         guard phase == .signedOut else { return }
@@ -146,8 +157,12 @@ public final class AccountService {
         isUnwanted = false
         do {
             let nonce = try await server.challenge()
+            // Before asking, so that Apple's or Google's page never opens on a lock, and after it, because of the code.
+            try await untilUnlocked()
             if isUnwanted { throw CancellationError() }
             let identity = try await ask(provider, nonce), idToken = identity.idToken
+            try await untilUnlocked()
+            if isUnwanted { throw CancellationError() }
             let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
             if isUnwanted { throw CancellationError() }
             var signedIn = try await server.signIn(provider: provider.id, idToken: idToken, nonce: nonce, device: record, signature: signature)
@@ -755,6 +770,7 @@ public final class AccountService {
     }
 
     private func forget() {
+        let wasIn = log != nil
         era += 1
         disconnect()
         server.use(nil)
@@ -763,6 +779,7 @@ public final class AccountService {
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
+        if wasIn { left?() }
     }
 
     private func fail(_ error: Error) {

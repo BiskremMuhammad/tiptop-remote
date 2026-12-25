@@ -59,7 +59,7 @@ private struct StatusMenu: View {
             Text("\(name) is viewing this Mac")
             Button("Disconnect \(name)") { model.host.disconnectViewer() }
         } else {
-            Text(model?.host.isOn == true ? "Your devices can open this Mac" : "This Mac can't be opened")
+            Text(model?.host.isOn == true ? "Your devices can open this Mac" : model?.host.control.isChosen == true ? "Your devices may not reach this Mac right now" : "This Mac can't be opened")
         }
         if model?.isUnsaved == true { Text("Your last change isn’t saved yet") }
         Divider()
