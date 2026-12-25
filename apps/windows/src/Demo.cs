@@ -355,7 +355,19 @@ static partial class Demo
         Must(!host.IsChosen && host.State.Problem == null, "and can be turned off");
         HostProblem = null;
         if (hadChosen) await host.SetOn(true);
-        Must(DeviceLook.Kinds.All(kind => DeviceLook.Shapes(kind).All(shape => DeviceLook.Finishes.All(finish => File.Exists(Path.Combine(AppContext.BaseDirectory, "Devices", $"{kind}-{shape.Id}-{finish.Id}-15.webp"))))), "every picture is there");
+        DeviceLook[] looks = [.. DeviceLook.Kinds.SelectMany(kind => DeviceLook.Shapes(kind).SelectMany(shape => DeviceLook.Finishes.Select(finish => new DeviceLook(kind, shape.Id, finish.Id))))];
+        string Named(string name) => Path.Combine(AppContext.BaseDirectory, "Devices", name + ".webp");
+        Must(looks.Length == 36 * 5 && looks.All(look => File.Exists(Named("s-" + look.Id)) && Enumerable.Range(0, DeviceArt.Frames).All(i => File.Exists(Named($"{look.Id}-{i:00}")))), "every picture is there");
+        // The shapes from before there were 36.
+        string[] old = ["desktop-studio", "desktop-frame", "desktop-wide", "desktop-round", "desktop-duo", "laptop-classic", "laptop-slim", "laptop-pro", "laptop-power", "laptop-fold", "tower-classic", "tower-cube", "tower-glass", "tower-slim", "tower-mini"];
+        Must(old.All(shape => DeviceLook.Finishes.All(finish => DeviceLook.Read($"{shape}-{finish.Id}")?.Id == $"{shape}-{finish.Id}")), "a look that was chosen before is still the same one");
+        await Task.Run(() =>
+        {
+            foreach (var look in looks.Where(one => one.Finish == "sand"))
+                Must(EngineTools.ReadWebp(Named($"{look.Id}-07"), [], null, []) is { Width: 800, Height: 640 } && EngineTools.ReadWebp(Named($"{look.Id}-00"), [], null, []) is { Width: 1350, Height: 1080 }, $"{look.Hint} can be read");
+        });
+        var tent = new DeviceLook("laptop", "tent", "sand");
+        Must(DeviceArt.HasScreens && DeviceArt.Shadow(tent, 0) > DeviceArt.Shadow(tent, 15), "their screens are black, and the shadow moves along with the turn");
         Must(LicenceText.Read(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Licences.txt"))).Count(piece => piece.Kind == LicenceText.Kind.Name) > 20, "the licences are there");
         Log($"starts as {DeviceLook.ThisPc}, HEVC {EngineTools.CanShowHevc()}, on mains power {EngineTools.IsPluggedIn()}");
     }
