@@ -16,6 +16,7 @@ class KeysTest {
     private val sent = mutableListOf<String>()
     private var altIsCommand = false
     private val keys = KeySender(object : Computer {
+        override val key = byteArrayOf()
         override val name = ""
         override val listener get() = error("unused")
         override fun draw(on: Surface?) {}

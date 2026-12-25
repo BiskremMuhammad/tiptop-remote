@@ -1,6 +1,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -380,9 +381,61 @@ static class Ui
     {
         var inside = Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft));
         foreach (var item in content) if (item != null) inside.Children.Add(item);
+        return Card(title, inside);
+    }
+
+    /// The same for long names: they are never cut. When the window is too low for all of it, only the title and the note scroll,
+    /// and a small arrow says so. What is below them always shows.
+    public static Grid TallCard(string title, string note, params UIElement?[] content)
+    {
+        var words = Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft));
+        // Also inside a word that is longer than the line.
+        foreach (var text in words.Children.OfType<TextBlock>()) text.TextWrapping = TextWrapping.Wrap;
+        var scroll = new ScrollViewer { Content = words, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, UseSystemFocusVisuals = false, IsTabStop = false };
+        var arrow = Glyph("\uE70D", 11).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
+        AutomationProperties.SetAccessibilityView(arrow, AccessibilityView.Raw);
+        arrow.IsTextScaleFactorEnabled = false;
+        var more = new Border { Background = Theme.Panel, Height = 20, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Child = arrow };
+        void Follow()
+        {
+            // The arrow has its place below the words, and the last line above it is a whole one.
+            var room = scroll.ActualHeight + scroll.Margin.Bottom;
+            var free = words.ActualHeight > room + 1 ? room - LastLine(words, room - more.Height) : 0;
+            if (Math.Abs(free - scroll.Margin.Bottom) > 0.5) scroll.Margin = new Thickness(0, 0, 0, free);
+            scroll.IsTabStop = scroll.ScrollableHeight > 1;
+            more.Visibility = scroll.VerticalOffset < scroll.ScrollableHeight - 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        scroll.ViewChanged += (_, _) => Follow();
+        scroll.SizeChanged += (_, _) => Follow();
+        words.SizeChanged += (_, _) => Follow();
+        var rest = Column(14, content);
+        Grid.SetRow(rest, 1);
+        var inside = new Grid { RowSpacing = 14, Children = { scroll, more, rest } };
+        inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // It ends before the window does.
+        return Card(title, inside, around: 24);
+    }
+
+    /// Where the last line ends that fits into this height completely.
+    public static double LastLine(Panel words, double height)
+    {
+        var last = 0.0;
+        foreach (var text in words.Children.OfType<TextBlock>())
+            for (var i = 0; i <= text.Text.Length + 1; i++)
+                if (text.ContentStart.GetPositionAtOffset(i, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward) is { } place)
+                {
+                    var end = text.ActualOffset.Y + place.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward).Bottom;
+                    if (end <= height && end > last) last = end;
+                }
+        return last > 0 ? last : height;
+    }
+
+    static Grid Card(string title, FrameworkElement inside, double around = 0)
+    {
         var panel = new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Width = 400, Child = inside,
+            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Margin = new Thickness(around), Width = 400, Child = inside,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 64),
         };
@@ -401,6 +454,10 @@ static class Ui
         (text.FontFamily, text.Margin) = (new FontFamily("Cascadia Mono, Consolas"), new Thickness(0, 6, 0, 8));
         return text.Named(string.Join(' ', code.ToCharArray()));
     }
+
+    /// A screen reader says this at once, wherever the keyboard is.
+    public static void Say(UIElement on, string words) => FrameworkElementAutomationPeer.CreatePeerForElement(on)?
+        .RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantAll, words, "Tiptop");
 
     public static TextBlock? Problem(string? text) => text == null ? null : Text(text, 13, Theme.Accent);
 }

@@ -27,11 +27,51 @@ See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full w
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
+# The longest name there can be, and one from right to left. Each on its own, because three wrong PINs are the last.
+foreach ($look in 'light', 'dark') {
+    See "pin-wrong-$look" @('--look', $look, '--pin') "press:Open wait:3000 type:123456 wait:3000 shot:pin-wrong-$look"
+    See "pin-long-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:The_quiet_MacBook_Air_on_the_desk_in_the_library wait:700 press:Open wait:3000 shot:pin-long-$look type:123456 wait:3000 shot:pin-long-wrong-$look"
+    See "pin-arabic-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب_الكبيرة wait:700 press:Open wait:3000 type:123456 wait:3000 shot:pin-arabic-wrong-$look"
+}
+See 'pressed' @('--look', 'light', '--pin') 'pressed'
+See 'pressed-removed' @('--look', 'light', '--pin') 'pressed:removed'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
 See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wallpaper wait:700 shot:wallpaper-off press:Done wait:700 press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 shot:wallpapers-off press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look'
 See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
 See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
+See 'names' @('--look', 'light') 'names'
+# Equal names, two that differ, the longest there can be, and one from right to left.
+foreach ($look in 'light', 'dark') {
+    foreach ($size in '', '-small') {
+        $first = if ($size) { 'small wait:700' } else { 'wait:100' }
+        $steps = "$first press:Studio_Mac wait:900 press:Tower_PC wait:900 press:Pair wait:1500 shot:code-same$size-$look press:No wait:900"
+        $names = @{ differs = 'Office_PC', 'Tower_PC'; arabic = 'حاسوب_المكتب', 'حاسوب_غرفة_المكتب_الكبيرة'
+            long = 'The_quiet_Windows_PC_on_the_desk_in_the_big_hall', 'The_other_Windows_PC_on_the_desk_in_the_big_hall' }
+        foreach ($kind in 'differs', 'long', 'arabic') {
+            $steps += " picked:$($names[$kind][0]) called:$($names[$kind][1]) wait:700 press:Pair wait:1500 shot:code-$kind$size-$look press:No wait:900"
+        }
+        See "code$size-$look" @('--look', $look) $steps
+    }
+}
+See 'cancelled' @('--look', 'light', '--pin') 'cancelled'
+# With the text of Windows at 200 %. Only on GitHub's machines, because it is a setting of the whole PC. Elsewhere the demo sets the size itself.
+$access = 'HKCU:\Software\Microsoft\Accessibility'
+if ($env:GITHUB_ACTIONS) {
+    if (-not (Test-Path $access)) { New-Item $access | Out-Null }
+    $before = (Get-ItemProperty $access).TextScaleFactor
+    Set-ItemProperty $access TextScaleFactor 200 -Type DWord
+}
+try {
+    foreach ($look in 'light', 'dark') {
+        See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
+    }
+}
+finally {
+    if ($env:GITHUB_ACTIONS) {
+        if ($before) { Set-ItemProperty $access TextScaleFactor $before -Type DWord } else { Remove-ItemProperty $access TextScaleFactor }
+    }
+}
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
 foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {

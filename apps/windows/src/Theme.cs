@@ -18,6 +18,9 @@ static class Theme
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     static readonly UISettings system = new();
 
+    /// How much bigger the person has made all text in Windows. 1 is normal.
+    public static double TextScale => system.TextScaleFactor;
+
     /// Told after the colours changed.
     public static event Action? Changed;
     public static bool IsDark { get; private set; }

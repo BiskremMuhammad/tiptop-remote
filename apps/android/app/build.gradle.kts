@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.credentials.play)
     implementation(libs.google.id)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
 }

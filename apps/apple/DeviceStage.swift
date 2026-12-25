@@ -38,6 +38,11 @@ struct MainAction {
 }
 
 extension View {
+    /// Return does this as well. Apart from the button that shows: SwiftUI keeps the first action that a button with this key had, so this one has to look things up when it is pressed.
+    func onReturn(_ isOn: Bool = true, _ action: @escaping () -> Void) -> some View {
+        background { if isOn { Button("Open", action: action).keyboardShortcut(.defaultAction).hidden().accessibilityHidden(true) } }
+    }
+
     /// The pictures of the computers near this one are read before they are needed.
     func preparing(_ devices: [ViewerService.Device], around index: Int) -> some View {
         let looks = devices.indices.filter { abs($0 - index) <= 3 }.map { devices[$0].look }

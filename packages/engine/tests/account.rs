@@ -469,7 +469,8 @@ async fn devices_find_each_other_and_open_through_the_relay() {
             viewer(&phone, phone.viewer_key.clone()),
             mac.device_key.public(),
         );
-        let opening = tokio::spawn(async move { viewer.authenticate(near, Some(&key)).await });
+        let opening =
+            tokio::spawn(async move { viewer.authenticate(near, &Picked::Known(key)).await });
         until("the Mac is called", || {
             !mac.calls.lock().unwrap().is_empty()
         })
@@ -614,7 +615,7 @@ async fn a_stranger_on_the_relay_gets_nowhere() {
     .await;
     let near = phone.account.relay(&mac.id()).await.unwrap();
     let (thief, key) = (viewer(&phone, SoftwareKey::new()), mac.device_key.public());
-    let opening = tokio::spawn(async move { thief.authenticate(near, Some(&key)).await });
+    let opening = tokio::spawn(async move { thief.authenticate(near, &Picked::Known(key)).await });
     until("the Mac is called", || {
         !mac.calls.lock().unwrap().is_empty()
     })

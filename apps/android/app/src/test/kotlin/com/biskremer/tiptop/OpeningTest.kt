@@ -3,17 +3,27 @@ package com.biskremer.tiptop
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.EngineException
+import com.biskremer.tiptop.engine.PinAnswer
+import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
+import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.whyItEnded
+import com.biskremer.tiptop.ui.DeviceLook
 import java.lang.reflect.Proxy
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -36,7 +46,16 @@ class OpeningTest {
         var mostAtOnce = 0
         var yes = CompletableDeferred<Unit>()
         var letGo = 0
-        override val hosts = listOf("a", "b", "gone").map { Opener.Host(it, it, it.toByteArray(), "laptop-slim") }
+        /** What the engine says after the yes, if it doesn't open. */
+        var refusal: Exception? = null
+        /** What the last one could ask with, also after it was cancelled. */
+        var prompts: ViewerPrompts? = null
+        /** What a new computer calls itself. Then the codes are compared first. */
+        var calls: String? = null
+        fun host(id: String, name: String = id) = Opener.Host(id, name, id.toByteArray(), "laptop-slim")
+        override var hosts = listOf("a", "b", "gone").map { host(it) }
+        /** Which one was asked for, "new" for a pairing. */
+        val asked = mutableListOf<String>()
         override val hasPin = true
         override val isPinLocked = false
         override suspend fun isThePin(typed: String) = Verdict.Locked
@@ -44,11 +63,19 @@ class OpeningTest {
         override suspend fun setPin(pin: String) {}
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
-        override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
-            questions++; atOnce++
+        override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer { this.prompts = prompts; return answer(host.id) { host } }
+        override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) : Computer {
+            this.prompts = prompts
+            calls?.let { if (!prompts.confirmCode(it, "482913")) throw EngineException.CodeRejected() }
+            return answer("new") { host(nearby.id, calls ?: nearby.id).also { hosts = hosts + it } }
+        }
+        private suspend fun answer(what: String, computer: () -> Opener.Host): Computer {
+            questions++; atOnce++; asked += what
             mostAtOnce = maxOf(mostAtOnce, atOnce)
             try { yes.await() } finally { atOnce-- }
-            return pretend(Computer::class.java) { name, _ -> if (name == "leave") letGo++; null }
+            refusal?.let { throw it }
+            val opened = computer()
+            return pretend(Computer::class.java) { name, _ -> if (name == "leave") letGo++; if (name == "getKey") opened.key else null }
         }
     }
 
@@ -60,9 +87,9 @@ class OpeningTest {
         })
     }
 
-    private fun test(check: suspend (ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
+    private fun test(patience: Long = 5_000, check: suspend CoroutineScope.(ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
         val asking = Asking()
-        val viewer = ViewerService(asking, settings(), this)
+        val viewer = ViewerService(asking, settings(), this, patience, coroutineContext[ContinuationInterceptor]!!)
         viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim"), Nearby("b", "b", "", 2, "laptop-slim")))
         val (a, b) = viewer.devices.filter { it.isReachable }
         check(viewer, asking, a, b)
@@ -83,6 +110,65 @@ class OpeningTest {
         assertEquals(0, asking.atOnce)
     }
 
+    @Test fun `the card has the name that was pressed and the one the computer gives itself, and only yes saves it`() = test { viewer, asking, _, _ ->
+        asking.calls = "Studio Mac"; asking.yes.complete(Unit)
+        val before = asking.hosts
+        suspend fun press() {
+            viewer.found(listOf(Nearby("c", "Office PC", "", 3, "laptop-slim")))
+            viewer.open(viewer.devices.first { it.id == "c" }); settle()
+            assertEquals(ViewerService.CodeCheck("Office PC", "Studio Mac", "482913"), viewer.codeCheck)
+            assertEquals("Nothing is paired before the answer", before, asking.hosts); assertEquals(0, asking.questions)
+        }
+        press(); viewer.answerCode(false); settle()
+        assertNull(viewer.codeCheck); assertNull(viewer.session); assertEquals(before, asking.hosts); assertEquals(0, asking.questions)
+        press(); viewer.cancel(); settle()
+        assertNull(viewer.codeCheck); assertNull(viewer.session); assertEquals(before, asking.hosts); assertEquals(0, asking.questions)
+        press(); viewer.answerCode(true); settle()
+        assertNull(viewer.codeCheck); assertNotNull(viewer.session)
+        assertEquals(listOf("c" to "Studio Mac"), (asking.hosts - before.toSet()).map { it.id to it.name })
+        assertEquals("Studio Mac", viewer.devices.first { it.id == "c" }.name)
+    }
+
+    @Test fun `after the yes it has the name it gives itself, on the page and in a message`() = test { viewer, asking, _, _ ->
+        asking.calls = "Studio Mac"
+        fun names() = listOf(viewer.opening?.name, viewer.last?.name, viewer.onStage(null, busy = true).device?.name)
+        suspend fun press() { viewer.found(listOf(Nearby("c", "Office PC", "", 3, "laptop-slim"))); viewer.open(viewer.devices.first { it.id == "c" }); settle() }
+        press()
+        assertEquals("Before the answer", List(3) { "Office PC" }, names())
+        viewer.answerCode(false); settle()
+        assertEquals("No changes nothing", listOf(null, "Office PC", "Office PC"), names())
+        press(); viewer.cancel(); viewer.answerCode(true); settle()
+        assertEquals("Nor does Cancel, also with a yes right after it", listOf(null, "Office PC", "Office PC"), names())
+        press(); viewer.answerCode(true); settle()
+        assertEquals("The system asks now", 1, asking.questions)
+        assertEquals(List(3) { "Studio Mac" }, names())
+        asking.refusal = EngineException.Denied(DenialReason.UNKNOWN_DEVICE); asking.yes.complete(Unit); settle()
+        assertEquals("\u2068Studio Mac\u2069 is no longer paired. Pair it again.", viewer.problem)
+    }
+
+    @Test fun `a question that comes after Cancel is a no, and the next try asks as always`() = test { viewer, asking, a, _ ->
+        suspend fun ViewerPrompts.areRefused(what: String) {
+            assertEquals(what, PinAnswer.Cancel, withTimeoutOrNull(500) { askPin("a", PinQuestion.First) })
+            assertEquals(what, false, withTimeoutOrNull(500) { confirmCode("a", "482913") })
+            assertNull(what, viewer.codeCheck); assertTrue(what, viewer.stage !is ViewerService.Stage.Pin); assertNull(what, viewer.session)
+        }
+        val before = asking.hosts
+        viewer.open(a); val late = asking.prompts!!
+        viewer.cancel()
+        late.areRefused("Just cancelled")
+        settle(); assertNull(viewer.opening)
+        late.areRefused("Nothing is being opened")
+        viewer.open(a); val next = asking.prompts!!
+        late.areRefused("Another try goes on")
+        assertEquals(before, asking.hosts); assertEquals(2, asking.questions)
+        val typed = async { next.askPin("a", PinQuestion.First) }; settle()
+        assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)
+        viewer.answerPin(PinAnswer.Pin("246810"))
+        assertEquals(PinAnswer.Pin("246810"), typed.await())
+        asking.yes.complete(Unit); settle()
+        assertNotNull(viewer.session)
+    }
+
     @Test fun `with a computer open no other one is asked for`() = test { viewer, asking, a, b ->
         viewer.open(a)
         asking.yes.complete(Unit); settle()
@@ -95,6 +181,170 @@ class OpeningTest {
         assertEquals("That computer couldn’t show its screen. Try again.", whyItEnded(EngineException.NoPicture(allowed = true)))
         assertEquals("That computer stopped answering. Try again.", whyItEnded(EngineException.TimedOut()))
         assertEquals("The connection to that computer ended.", whyItEnded(EngineException.Closed()))
+    }
+
+    @Test fun `the computer that was pressed is the one that is named, also when its name changes`() = test { viewer, asking, a, _ ->
+        viewer.open(a)
+        asking.hosts = listOf(asking.host("a", "z"), asking.host("b"), asking.host("gone"))
+        viewer.refresh()
+        assertEquals("a", viewer.opening?.name)
+        assertEquals("a", viewer.onStage("b", busy = true).device?.name)
+        assertEquals("It doesn't move either", 0, viewer.onStage("b", busy = true).index)
+        assertEquals(listOf("a"), asking.asked)
+        viewer.cancel(); settle()
+        assertEquals("z", viewer.onStage("a", busy = false).device?.name)
+    }
+
+    @Test fun `the computer that was pressed stays in front, also when it is gone`() = test { viewer, asking, _, b ->
+        viewer.open(b)
+        asking.hosts = listOf(asking.host("a"))
+        viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim")))
+        assertEquals("b", viewer.opening?.name)
+        assertEquals("b", viewer.onStage("a", busy = true).device?.id)
+        asking.yes.complete(Unit); settle()
+        assertEquals("While it is open too", "b", viewer.onStage("a", busy = true).device?.id)
+        viewer.closeAll()
+        assertEquals("a", viewer.onStage("b", busy = false).device?.id)
+    }
+
+    @Test fun `a paired computer that was removed is not paired anew by itself`() = test { viewer, asking, a, _ ->
+        asking.hosts = listOf(asking.host("b"))
+        viewer.open(a); settle()
+        assertEquals(emptyList<String>(), asking.asked)
+        assertNull(viewer.opening)
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
+        // It is here as a new one now, and may be paired by pressing that.
+        viewer.open(viewer.devices.first { it.id == "a" })
+        assertEquals(listOf("new"), asking.asked)
+    }
+
+    @Test fun `one that was pressed as new is only paired, also if it is on the list by then`() = test { viewer, asking, _, _ ->
+        viewer.open(ViewerService.Device("b", "b", Nearby("b", "b", "", 2, "laptop-slim"), false, DeviceLook.fallback))
+        assertEquals(listOf("new"), asking.asked)
+        asking.refusal = EngineException.AlreadyKnown()
+        asking.yes.complete(Unit); settle()
+        assertNull(viewer.session)
+        assertEquals("This computer is already on your list. Open it there.", viewer.problem)
+        asking.refusal = EngineException.OtherHost()
+        viewer.open(ViewerService.Device("c", "c", Nearby("c", "c", "", 3, "laptop-slim"), false, DeviceLook.fallback)); settle()
+        assertEquals(listOf("new", "new"), asking.asked)
+        assertEquals("A different computer answered, so nothing was paired.", viewer.problem)
+    }
+
+    @Test fun `one that was removed while it opens says so, and another one in its place too`() = test { viewer, asking, a, _ ->
+        asking.refusal = EngineException.HostChanged()
+        asking.yes.complete(Unit)
+        viewer.open(a); settle()
+        assertEquals("This isn’t the computer you paired with, so it was not opened.", viewer.problem)
+        asking.yes = CompletableDeferred()
+        viewer.open(a)
+        asking.hosts = listOf(asking.host("b"))
+        asking.yes.complete(Unit); settle()
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
+    }
+
+    /** Opens `device`, and the person goes to pick files for it. */
+    private suspend fun pickFor(device: ViewerService.Device, viewer: ViewerService, asking: Asking) {
+        viewer.open(device)
+        asking.yes.complete(Unit); settle()
+        assertNotNull(viewer.session)
+        viewer.willPick(); viewer.closeAll()
+        asking.yes = CompletableDeferred(); asking.asked.clear()
+    }
+    private val files = object : AbstractList<Picked>() { override val size = 1; override fun get(index: Int) = error("Nobody may read it yet") }
+
+    @Test fun `picked files open the same computer again, by its new name`() = test { viewer, asking, a, _ ->
+        pickFor(a, viewer, asking)
+        asking.hosts = listOf(asking.host("a", "z"), asking.host("b"))
+        viewer.send(files); settle()
+        assertEquals(listOf("a"), asking.asked)
+        assertEquals("z", viewer.opening?.name)
+    }
+
+    @Test fun `files for a computer that was removed go nowhere`() = test { viewer, asking, a, _ ->
+        pickFor(a, viewer, asking)
+        asking.hosts = listOf(asking.host("b"))
+        viewer.send(files); settle()
+        assertEquals(emptyList<String>(), asking.asked)
+        assertNull(viewer.opening)
+        assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
+        viewer.problem = null
+        viewer.send(files)
+        assertNull("They are gone", viewer.problem)
+    }
+
+    @Test fun `it is the same with one that was paired only just now`() = test { viewer, asking, _, _ ->
+        val new = ViewerService.Device("c", "c", Nearby("c", "c", "", 3, "laptop-slim"), false, DeviceLook.fallback)
+        pickFor(new, viewer, asking)
+        assertTrue(asking.hosts.any { it.id == "c" })
+        asking.hosts = asking.hosts.filter { it.id != "c" }
+        viewer.send(files); settle()
+        assertEquals(emptyList<String>(), asking.asked)
+        assertNull(viewer.opening)
+        assertEquals("\u2068c\u2069 is no longer paired. Pair it again.", viewer.problem)
+    }
+
+    @Test fun `one that was paired only just now opens again by its key`() = test { viewer, asking, _, _ ->
+        pickFor(ViewerService.Device("c", "c", Nearby("c", "c", "", 3, "laptop-slim"), false, DeviceLook.fallback), viewer, asking)
+        viewer.send(files); settle()
+        assertEquals(listOf("c"), asking.asked)
+    }
+
+    /** A computer that is only on the account, and whose account goes away while files are picked. */
+    private inner class Far(private val viewer: ViewerService) {
+        private var online = emptyList<Account.Device>()
+        var isConnected = true
+        init { viewer.account = pretend(Account::class.java) { name, _ -> when (name) { "getDevices" -> online; "isConnected" -> isConnected; else -> null } } }
+        fun comes(isThere: Boolean) {
+            online = if (isThere) listOf(Account.Device("gone", "gone", "gone", "windows", null, isThis = false, isOnline = true, isHosting = true, lastSeen = null)) else emptyList()
+            viewer.refresh()
+        }
+        val device get() = viewer.devices.first { it.id == "gone" }
+    }
+    private fun testFar(patience: Long = 5_000, isFromAccount: Boolean = true, check: suspend (ViewerService, Asking, Far) -> Unit) = test(patience) { viewer, asking, _, _ ->
+        asking.hosts = asking.hosts.filter { it.id != "gone" } + Opener.Host("gone", "gone", "gone".toByteArray(), null, isFromAccount)
+        val far = Far(viewer)
+        far.comes(true)
+        pickFor(far.device, viewer, asking)
+        far.comes(false)
+        viewer.send(files); settle()
+        assertEquals("Nobody is asked before it is there", emptyList<String>(), asking.asked)
+        check(viewer, asking, far)
+    }
+
+    @Test fun `picked files wait until the account is there again`() = testFar { viewer, asking, far ->
+        assertEquals("gone", viewer.opening?.name)
+        far.comes(true); delay(300)
+        assertEquals("And then it asks as always", listOf("gone"), asking.asked)
+        assertNull(viewer.session)
+    }
+
+    @Test fun `if it doesn't come back the person is told`() {
+        val away = "That computer isn’t online. Is it on, and is remote access on there?"
+        val unreachable = "Can’t reach that computer. Is it on, and on this network?"
+        for ((isFromAccount, isConnected, words) in listOf(Triple(true, true, away), Triple(true, false, NO_SERVER), Triple(false, true, unreachable))) testFar(200, isFromAccount) { viewer, asking, far ->
+            far.isConnected = isConnected
+            delay(500)
+            assertNull(viewer.opening)
+            assertEquals(words, viewer.problem)
+            far.comes(true); delay(300)
+            assertEquals("Later is too late", emptyList<String>(), asking.asked)
+        }
+    }
+
+    @Test fun `waiting for it can be cancelled`() = testFar { viewer, asking, far ->
+        viewer.cancel(); settle()
+        assertNull(viewer.opening); assertNull(viewer.problem)
+        far.comes(true); delay(300)
+        assertEquals(emptyList<String>(), asking.asked)
+    }
+
+    @Test fun `one that was removed meanwhile isn't waited for`() = testFar { viewer, asking, far ->
+        asking.hosts = asking.hosts.filter { it.id != "gone" }
+        far.comes(true); delay(300)
+        assertNull(viewer.opening)
+        assertEquals("\u2068gone\u2069 is no longer paired. Pair it again.", viewer.problem)
+        assertEquals(emptyList<String>(), asking.asked)
     }
 
     @Test fun `opening it again asks again`() = test { viewer, asking, a, _ ->

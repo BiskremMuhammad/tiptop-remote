@@ -20,9 +20,13 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public Device[] Devices { get; private set; } = [];
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
+    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long, under that name.
+    /// Only a new one changes its name, to the one it is saved under, once the person has said yes to that.
+    public Device? Pressed { get; private set; }
     public Step Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
-    public (string Host, string Code)? CodeCheck { get; private set; }
+    /// `Picked`: the name it was pressed under. `Host`: the one it gives itself, which it is saved under.
+    public (string Picked, string Host, string Code)? CodeCheck { get; private set; }
     public string? Problem { get; private set; }
     public RemoteSession? Session { get; private set; }
     public AccountModel? Account;
@@ -35,6 +39,17 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     Attempt? attempt;
     TaskCompletionSource<PinAnswer>? pin;
     TaskCompletionSource<bool>? code;
+    /// The person pressed Cancel. Also counts when the engine is done already and only this doesn't know yet.
+    bool isGivenUp;
+#if DEMO
+    /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
+    public Action? Preparing;
+    public Action<Peer>? Finished;
+    /// Just before a question is shown.
+    public Action? Asking;
+    /// For the pictures of the code: as if the computer gave itself this name.
+    public string? Called;
+#endif
 
     public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
     {
@@ -72,7 +87,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
-        Device[] sorted = [.. all.OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
+        Device Named(Device one) => Pressed is { } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
+        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).Select(Named).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;
         Notify();
@@ -119,20 +135,46 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public async void Open(Device device)
     {
         if (Opening != null || Session != null || !device.IsReachable) return;
-        (Opening, Stage, Problem, attempt) = (device.Id, Step.Reaching, null, new Attempt());
+        // Settled now. Without its key, a paired computer isn't opened at all.
+        var key = device.IsPaired ? Peer(device)?.Key : null;
+        if (device.IsPaired && key == null)
+        {
+            Problem = NameWords.Gone(device.Name);
+            Refresh();
+            Notify();
+            return;
+        }
+        (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, Step.Reaching, null, new Attempt());
+        isGivenUp = false;
+        Refresh();
         Notify();
         var events = new Listener(Queue);
         try
         {
             // The first time on this PC, this makes the key, and Windows Hello asks for that too.
             await pc.Prepare();
-            var opened = await pc.Open(device.IsPaired ? Peer(device)?.Key : null, device.Address, device.Port, attempt, new Prompts(this), events);
-            var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
-            session.Ended += reason => { if (Session == session) { Session = null; Problem = reason; Notify(); } };
-            Session = session;
+#if DEMO
+            Preparing?.Invoke();
+#endif
+            // By what was pressed. The engine never pairs with a known computer, and never opens a new one.
+            var opened = device.IsPaired
+                ? await pc.Open(key!, device.Address, device.Port, attempt, new Prompts(this), events)
+                : await pc.Pair(device.Id, device.Address!, device.Port, attempt, new Prompts(this), events);
+#if DEMO
+            Finished?.Invoke(opened.Host());
+#endif
+            if (isGivenUp) opened.Leave();
+            else
+            {
+                var session = new RemoteSession(Queue, opened, device.IsPaired ? device.Name : opened.Host().Name, settings, events);
+                session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
+                Session = session;
+            }
         }
         // The person changed their mind; nothing to explain.
-        catch (EngineException error) when (error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        catch (Exception error) when (isGivenUp || error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        // Removed after it was pressed.
+        catch (EngineException.HostChanged) when (device.IsPaired && Peer(device) == null) { Problem = NameWords.Gone(device.Name); }
         catch (EngineException.Platform error)
         {
             // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
@@ -147,18 +189,20 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice)
         {
             Remove(device);
-            Problem = Words.For(error);
+            Problem = Words.For(error, device.Name);
         }
         catch (Exception error) { Problem = Words.For(error); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
         attempt.Dispose();
         attempt = null;
+        if (Session == null) Pressed = null;
         Refresh();
         Notify();
     }
 
     public void Cancel()
     {
+        isGivenUp = true;
         AnswerPin(new PinAnswer.Cancel());
         AnswerCode(false);
         attempt?.Cancel();
@@ -177,9 +221,11 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void AnswerCode(bool matches)
     {
         if (code == null) return;
+        if (matches && CodeCheck is { } check && Pressed is { } pressed) Pressed = pressed with { Name = check.Host };
         CodeCheck = null;
         code.TrySetResult(matches);
         code = null;
+        Refresh();
         Notify();
     }
 
@@ -193,7 +239,10 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var asked = viewer.Queue.TryEnqueue(() =>
             {
-                if (viewer.attempt != attempt || attempt == null) { answer.TrySetResult(no); return; }
+#if DEMO
+                viewer.Asking?.Invoke();
+#endif
+                if (viewer.attempt != attempt || attempt == null || viewer.isGivenUp) { answer.TrySetResult(no); return; }
                 show(answer);
                 viewer.Notify();
             });
@@ -204,8 +253,13 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         public Task<PinAnswer> AskPin(string host, PinQuestion question) =>
             Ask<PinAnswer>(new PinAnswer.Cancel(), answer => (viewer.pin, viewer.Question, viewer.Stage) = (answer, question, Step.Pin));
 
-        public Task<bool> ConfirmCode(string host, string code) =>
-            Ask(false, answer => (viewer.code, viewer.CodeCheck) = (answer, (host, code)));
+        public Task<bool> ConfirmCode(string host, string code)
+        {
+#if DEMO
+            host = viewer.Called ?? host;
+#endif
+            return Ask(false, answer => (viewer.code, viewer.CodeCheck) = (answer, (viewer.Pressed!.Name, host, code)));
+        }
     }
 
     /// Hears about the session, also before there is something on the screen to tell.
