@@ -154,6 +154,13 @@ import Testing
         #expect(control.problem == "Couldn't remove it", "Nothing new")
         control.waits(isNotAllowed: true)
         #expect(control.problem == "Tiptop Remote may not use this network. Turn on Local Network for it.")
+        // Each new try brings one of these back. The message about the device stays until something else happens.
+        control.failure = "Couldn't remove it"
+        for isNotAllowed in [false, true, false] { control.waits(isNotAllowed: isNotAllowed); #expect(control.problem == "Couldn't remove it") }
+        // It worked in between, so this is news again.
+        control.listens()
+        control.waits(isNotAllowed: false)
+        #expect(control.failure == nil)
     }
 
     /// Whoever is still proving who they are when it is turned off has to come again, also when it is on again a moment later.
