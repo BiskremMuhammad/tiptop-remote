@@ -76,9 +76,13 @@ impl Server {
     }
 
     fn device(&self, device_key: Arc<dyn SigningKey>) -> AccountService {
+        self.device_through(&self.address, device_key)
+    }
+
+    fn device_through(&self, address: &str, device_key: Arc<dyn SigningKey>) -> AccountService {
         let storage = Arc::new(Memory::default());
         AccountService::new(AccountSetup {
-            server: format!("http://{}", self.address),
+            server: format!("http://{address}"),
             name: "Tower".into(),
             platform: DevicePlatform::Windows,
             look: None,
@@ -300,6 +304,50 @@ async fn a_server_that_doesnt_know_it_says_so_before_the_page_opens() {
     assert!(browser.opened.lock().unwrap().is_empty());
 }
 
+/// On the way to the server: stops the last question before the page opens, and lets it go on when it is told to.
+struct Gate {
+    address: String,
+    is_asked: Arc<Notify>,
+    may_go_on: Arc<Notify>,
+}
+
+impl Gate {
+    async fn before(server: &Server) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gate = Gate {
+            address: listener.local_addr().unwrap().to_string(),
+            is_asked: Arc::default(),
+            may_go_on: Arc::default(),
+        };
+        let (is_asked, may_go_on) = (gate.is_asked.clone(), gate.may_go_on.clone());
+        let server = server.address.clone();
+        tokio::spawn(async move {
+            while let Ok((app, _)) = listener.accept().await {
+                let (is_asked, may_go_on) = (is_asked.clone(), may_go_on.clone());
+                let server = TcpStream::connect(&server).await.unwrap();
+                tokio::spawn(async move {
+                    let (mut from_app, mut to_app) = app.into_split();
+                    let (mut from_server, mut to_server) = server.into_split();
+                    tokio::spawn(async move {
+                        let _ = tokio::io::copy(&mut from_server, &mut to_app).await;
+                    });
+                    let mut bytes = vec![0; 64 * 1024];
+                    while let Ok(count @ 1..) = from_app.read(&mut bytes).await {
+                        if bytes[..count].starts_with(b"GET /v1/apple/app") {
+                            is_asked.notify_one();
+                            may_go_on.notified().await;
+                        }
+                        if to_server.write_all(&bytes[..count]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        gate
+    }
+}
+
 /// Not "try again": that never helps here.
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_has_no_account_on_a_server_without_new_ones_hears_that() {
@@ -351,22 +399,20 @@ async fn whoever_changes_their_mind_sees_no_page_and_is_not_signed_in() {
     }
     let server = Arc::new(Server::start(true).await);
 
-    // Before the page: they leave as soon as it says "working".
-    let account = Arc::new(server.device(SoftwareKey::new()));
+    // Right before the page would open.
+    let gate = Gate::before(&server).await;
+    let account = Arc::new(server.device_through(&gate.address, SoftwareKey::new()));
     let asked = browser(&server, Does::SignsIn);
-    let started = Arc::new(Notify::new());
     let signing_in = {
-        let (account, asked, started) = (account.clone(), asked.clone(), started.clone());
-        tokio::spawn(async move {
-            started.notify_one();
-            account.sign_in_with_apple(WINDOWS, asked).await;
-        })
+        let (account, asked) = (account.clone(), asked.clone());
+        tokio::spawn(async move { account.sign_in_with_apple(WINDOWS, asked).await })
     };
-    started.notified().await;
-    while account.state().phase != AccountPhase::Working {
-        tokio::task::yield_now().await;
-    }
+    let limit = Duration::from_secs(60);
+    let is_asked = tokio::time::timeout(limit, gate.is_asked.notified());
+    is_asked.await.expect("the server was never asked");
+    assert_eq!(account.state().phase, AccountPhase::Working);
     account.cancel_joining();
+    gate.may_go_on.notify_one();
     signing_in.await.unwrap();
     assert!(asked.opened.lock().unwrap().is_empty());
 

@@ -103,6 +103,7 @@ sealed partial class MainWindow : Window
         home?.Update();
     }
 
+    public bool IsSigningIn => isSigningIn;
     public void SignIn() { isSigningIn = true; Layout(); }
 
     public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }

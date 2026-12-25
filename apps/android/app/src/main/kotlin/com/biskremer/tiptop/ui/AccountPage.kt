@@ -56,12 +56,13 @@ import kotlinx.coroutines.withContext
 
 /** You, your devices, and leaving. `scope` outlives the page, because the work goes on after it closes. */
 @Composable
-fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpapers: RealWallpapers, scope: CoroutineScope, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
+fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpapers: RealWallpapers, scope: CoroutineScope, signingIn: Boolean, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
     if (account.phase != Account.Phase.Active) return@Column Panel {
         Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             Avatar(null, null, 72.dp)
             Text("Not signed in", Modifier.padding(top = 8.dp), size = Theme.title * 0.7f, weight = FontWeight.SemiBold)
-            Text(account.problem ?: "Sign in on each of your devices.\nThey find each other by themselves.", Modifier.padding(bottom = 12.dp), color = Theme.colors.soft, align = TextAlign.Center)
+            // The card in front says what went wrong.
+            Text(account.problem.takeUnless { signingIn } ?: "Sign in on each of your devices.\nThey find each other by themselves.", Modifier.padding(bottom = 12.dp), color = Theme.colors.soft, align = TextAlign.Center)
             MainButton("Sign in", action = signIn)
         }
     }

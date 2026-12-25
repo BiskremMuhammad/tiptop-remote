@@ -8,9 +8,9 @@ import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.Account.Request
 import kotlinx.coroutines.delay
 
-/** Every account screen without a server. The same scenes as `AccountService.Scene` in Swift. */
+/** Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account. */
 class PretendAccount(scene: Scene) : Account {
-    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, unsaved, devices }
+    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, unsaved, devices, lost }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
     override var devices by mutableStateOf(listOf(
@@ -30,8 +30,8 @@ class PretendAccount(scene: Scene) : Account {
     override val isConnected = true
     override val lastChecked: Long? = null
     override val isOnlyDevice get() = devices.size == 1
-    override val problem: String? = null
-    override fun problemSeen() {}
+    override var problem by mutableStateOf<String?>(null); private set
+    override fun problemSeen() { problem = null }
 
     init {
         when (scene) {
@@ -43,6 +43,7 @@ class PretendAccount(scene: Scene) : Account {
             Scene.recovery -> recoveryCode = RECOVERY
             Scene.unsaved -> needsNewRecoveryCode = true
             Scene.devices -> {}
+            Scene.lost -> { phase = Phase.SignedOut; problem = "This device isn’t on your account any more. Sign in again to add it." }
         }
     }
 

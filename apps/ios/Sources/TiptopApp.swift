@@ -44,7 +44,7 @@ struct MainView: View {
             HomeView(viewer: model.viewer, account: model.account, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings)
             if page == .settings {
-                SettingsView(model: model, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
+                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             if let check = model.viewer.codeCheck {
                 PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }

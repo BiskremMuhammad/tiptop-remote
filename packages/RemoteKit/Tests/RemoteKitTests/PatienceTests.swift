@@ -132,35 +132,27 @@ import Testing
     @Test func aSilentViewerIsGone() async throws {
         // Not even a first ping.
         let (viewer, host) = try await channels(), started = ContinuousClock.now
-        let watching = Task { await host.closeWhenSilent(for: .milliseconds(500), look: .milliseconds(20), slept: .seconds(5)) }
+        let watching = Task { await host.close(when: Silence(limit: .milliseconds(500)), look: .milliseconds(20)) }
         await #expect(throws: (any Error).self) { try await host.receive() }
         await watching.value
         #expect(ContinuousClock.now - started >= .milliseconds(500))
         viewer.close()
     }
 
-    @Test func aViewerThatPingsStays() async throws {
-        let (viewer, host) = try await channels()
-        let reading = Task { var count = 0; while (try? await host.receive()) != nil { count += 1 }; return count }
-        let watching = Task { await host.closeWhenSilent(for: .seconds(2), look: .milliseconds(20), slept: .seconds(5)) }
-        for _ in 0..<30 { try viewer.send(.ping, Data(count: 8)); try await Task.sleep(for: .milliseconds(100)) }
-        watching.cancel()
-        await watching.value
-        try host.send(.pong, Data(count: 8))
-        #expect(try await viewer.receive().type == .pong, "Still open after three seconds")
-        viewer.close(); host.close()
-        #expect(await reading.value >= 29)
+    /// When a viewer is gone that was last heard at these seconds. `asleep`: when this computer didn't look.
+    func isGone(within seconds: Int, heard: (Int) -> Int?, asleep: Range<Int> = 0..<0) -> Int? {
+        var silence = Silence(now: start)
+        return (1...seconds).first { second in !asleep.contains(second) && silence.isTooLong(heard: heard(second).map { start + .seconds($0) }, now: start + .seconds(second)) }
     }
 
-    /// The check takes longer than usual because the computer slept. Then the time starts anew.
-    @Test func aComputerThatSleptWaitsOnceMore() async throws {
-        let (viewer, host) = try await channels()
-        let watching = Task { await host.closeWhenSilent(for: .milliseconds(100), look: .milliseconds(200), slept: .milliseconds(1)) }
-        try await Task.sleep(for: .seconds(1))
-        try viewer.send(.ping, Data(count: 8))
-        #expect(try await host.receive().type == .ping)
-        watching.cancel()
-        viewer.close(); host.close()
+    @Test func onlyASilentViewerIsGone() {
+        #expect(isGone(within: 60, heard: { _ in nil }) == 20, "Not even a first ping")
+        #expect(isGone(within: 300, heard: { $0 }) == nil, "One that pings stays")
+        #expect(isGone(within: 300, heard: { $0 / 19 * 19 }) == nil, "Also on a bad line")
+        #expect(isGone(within: 300, heard: { min($0, 100) }) == 120)
+        // This computer slept, so the time starts anew. If the viewer is still there, it is heard again.
+        #expect(isGone(within: 300, heard: { $0 < 200 ? min($0, 100) : $0 }, asleep: 101..<200) == nil)
+        #expect(isGone(within: 300, heard: { min($0, 100) }, asleep: 101..<200) == 220)
     }
 
     // MARK: The first picture

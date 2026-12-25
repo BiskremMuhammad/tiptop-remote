@@ -19,8 +19,9 @@ sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wal
         var (state, problem) = (account.State, Words.For(account.State.Problem));
         if (!account.IsActive)
         {
+            // The card in front says what went wrong.
             var words = Ui.Column(6, Avatar(null, null, 72).With(new Thickness(0, 0, 0, 8)), Ui.Text("Not signed in", 20, null, FontWeights.SemiBold),
-                Ui.Text(problem ?? "Sign in on each of your devices.\nThey find each other by themselves.", 15, Theme.Soft), Ui.Primary("Sign in", window.SignIn).With(new Thickness(0, 12, 0, 0)));
+                Ui.Text((window.IsSigningIn ? null : problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.", 15, Theme.Soft), Ui.Primary("Sign in", () => { window.SignIn(); closed(); }).With(new Thickness(0, 12, 0, 0)));
             return Ui.Panel("", words.With(new Thickness(0, 30, 0, 30)));
         }
         var trouble = account.Trouble ?? problem ?? (state.IsConnected ? null : Offline(state.LastChecked));

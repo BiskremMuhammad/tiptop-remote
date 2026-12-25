@@ -135,10 +135,20 @@ async fn is_over(session: &ViewerSession) -> bool {
     timeout(Duration::from_secs(30), end).await.is_ok()
 }
 
+/// Generous, because other builds may keep this computer busy.
+const HANGS_UP: Duration = Duration::from_secs(10);
+/// What stays has to be waited for in full.
+const MOMENT: Duration = Duration::from_millis(1500);
+
 /// Whether the other side hung up. It says its first word to everyone, so that comes before.
 async fn is_sent_away(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> bool {
     let end = async { while let Ok(1..) = stream.read(&mut [0; 4096]).await {} };
-    timeout(Duration::from_millis(1500), end).await.is_ok()
+    timeout(HANGS_UP, end).await.is_ok()
+}
+
+/// Nobody hangs up on it for a moment.
+async fn is_let_in(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> bool {
+    timeout(MOMENT, is_sent_away(stream)).await.is_err()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -206,7 +216,7 @@ async fn a_taken_port_is_tried_again_and_the_relay_goes_on() {
     // It is let in like over the network.
     let (near, far) = duplex(1 << 16);
     office.hosting.welcome(far, "relay".into());
-    assert!(!is_sent_away(&mut { near }).await);
+    assert!(is_let_in(&mut { near }).await);
 
     // A short break changes nothing, a longer one does.
     office.platform.has_relay.store(false, Ordering::SeqCst);
@@ -265,7 +275,7 @@ async fn strangers_cant_lock_the_owner_out() {
     }
     assert!(is_sent_away(&mut idle[0]).await, "the oldest gives way");
     for stream in &mut idle[1..] {
-        assert!(!is_sent_away(stream).await);
+        assert!(is_let_in(stream).await);
     }
     assert!(office.is_open(&laptop).await.is_ok());
 
@@ -278,7 +288,7 @@ async fn strangers_cant_lock_the_owner_out() {
         idle.push(near);
     }
     assert!(is_sent_away(&mut idle[0]).await);
-    assert!(!is_sent_away(&mut idle[1]).await && !is_sent_away(&mut idle[16]).await);
+    assert!(is_let_in(&mut idle[1]).await && is_let_in(&mut idle[16]).await);
 
     // One machine with many addresses only gets in its own way.
     let office = Computer::new();
@@ -293,7 +303,7 @@ async fn strangers_cant_lock_the_owner_out() {
         office.hosting.welcome(far, address);
         idle.push(near);
     }
-    assert!(!is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[1]).await);
+    assert!(is_let_in(&mut idle[0]).await && is_let_in(&mut idle[1]).await);
     assert!(is_sent_away(&mut idle[2]).await && is_sent_away(&mut idle[3]).await);
     // Off sends everyone away for good, also when it is on again at once.
     office.hosting.stop();
@@ -331,7 +341,11 @@ async fn typing(office: &Computer, key: &SoftwareKey, address: &str) -> Channel 
 /// Whether the computer hung up on it. It may say why first.
 async fn is_gone(channel: &mut Channel) -> bool {
     let end = async { while channel.receiver.receive().await.is_ok() {} };
-    timeout(Duration::from_millis(1500), end).await.is_ok()
+    timeout(HANGS_UP, end).await.is_ok()
+}
+
+async fn stays(channel: &mut Channel) -> bool {
+    timeout(MOMENT, is_gone(channel)).await.is_err()
 }
 
 fn known(office: &Computer) -> Arc<SoftwareKey> {
@@ -355,8 +369,8 @@ async fn somebody_typing_the_pin_gives_way_last() {
         office.hosting.welcome(far, "relay".into());
         idle.push(near);
     }
-    assert!(is_sent_away(&mut idle[0]).await && !is_sent_away(&mut idle[4]).await);
-    assert!(!is_gone(&mut first).await);
+    assert!(is_sent_away(&mut idle[0]).await && is_let_in(&mut idle[4]).await);
+    assert!(stays(&mut first).await);
 
     // A stolen device that asks again and again has one place, and the others come in.
     let mut second = typing(&office, &phone, "relay").await;
@@ -364,11 +378,11 @@ async fn somebody_typing_the_pin_gives_way_last() {
     let mut third = typing(&office, &phone, "relay").await;
     let mut owner = typing(&office, &tablet, "relay").await;
     assert!(is_gone(&mut second).await);
-    assert!(!is_gone(&mut third).await && !is_gone(&mut owner).await);
+    assert!(stays(&mut third).await && stays(&mut owner).await);
 
     // Removed while it waits: closed at once, and only that one.
     office.devices.remove(&phone.public()).unwrap();
-    assert!(is_gone(&mut third).await && !is_gone(&mut owner).await);
+    assert!(is_gone(&mut third).await && stays(&mut owner).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -432,7 +446,7 @@ async fn visits_push_nobody_out(office: &Computer) {
         office.hosting.welcome(far, "relay".into());
         idle.push(near);
     }
-    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    assert!(stays(&mut owner).await && is_let_in(&mut idle[0]).await);
     assert!(visit(office, &known(office)).await.is_none(), "a third");
     assert!(office.platform.shown.lock().unwrap().is_empty());
     assert!(office.hosting.state().viewer.is_none());
@@ -474,9 +488,9 @@ async fn visits_that_wait_push_nobody_out_and_end_when_it_is_turned_off() {
         office.hosting.welcome(far, "relay".into());
         idle.push(near);
     }
-    assert!(!is_gone(&mut owner).await && !is_sent_away(&mut idle[0]).await);
+    assert!(stays(&mut owner).await && is_let_in(&mut idle[0]).await);
     for visit in &mut visits {
-        assert!(!is_gone(visit).await);
+        assert!(stays(visit).await);
     }
     office.hosting.stop();
     for visit in &mut visits {
