@@ -237,7 +237,7 @@ struct AppleSignInTests {
             let mac = try machine(apple)
             await mac.account.signIn(provider)
             #expect(mac.account.phase == (takesNew ? .active : .signedOut), "\(provider.id)")
-            #expect(mac.account.problem == (takesNew ? nil : "No account here with this sign-in. Try the one you used before."), "\(provider.id)")
+            #expect(mac.account.problem == (takesNew ? nil : "New accounts aren't open yet. Have one? Sign in as you did before."), "\(provider.id)")
         }
     }
 }
