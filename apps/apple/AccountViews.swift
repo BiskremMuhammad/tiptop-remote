@@ -58,6 +58,17 @@ private struct CardWords: View {
     }
 }
 
+/// For something that scrolls: no higher than what is in it.
+private struct AsHighAsItsContent: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 private struct CardFrame<Content: View>: View {
     var widest: CGFloat = 400, edge = Theme.cardPadding
     @ViewBuilder let content: Content
@@ -94,6 +105,9 @@ struct CodeText: View {
 struct PairingCard: View {
     /// The numbers for a phone on its side are those of the card on Android.
     @Environment(\.verticalSizeClass) private var height
+    /// How high the words are, and how much of that there is room for.
+    @State private var all: CGFloat = 0
+    @State private var shown: CGFloat = 0
     let title: String, code: String
     var note = ""
     let no: String, yes: String
@@ -108,14 +122,15 @@ struct PairingCard: View {
 
     /// When long names need more room than there is, only this scrolls. The code and the buttons are always there.
     private var words: some View {
-        ViewThatFits(in: .vertical) {
-            CardWords(title: title, note: note)
-            // Fades out where there is more below.
-            ScrollView { CardWords(title: title, note: note).frame(maxWidth: .infinity) }
-                .contentMargins(.bottom, 24, for: .scrollContent).scrollIndicatorsFlash(onAppear: true)
-                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24) } }
+        AsHighAsItsContent {
+            ScrollView { CardWords(title: title, note: note).frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 } }
+                .contentMargins(.bottom, hasMore ? 24 : 0, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                // Fades out where there is more below. Sizes are rounded, so a point too little is none.
+                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 24 : 0) } }
         }
     }
+    private var hasMore: Bool { all - shown > 1 }
     @ViewBuilder private var held: some View {
         CodeText(code: code)
         Button(yes) { answer(true) }.buttonStyle(MainButton())
