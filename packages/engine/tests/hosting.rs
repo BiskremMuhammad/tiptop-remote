@@ -182,6 +182,19 @@ async fn only_devices_the_owner_allowed_see_this_screen() {
     assert!(office.is_open(&laptop).await.is_ok());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_is_gone_once_it_is_turned_off() {
+    let (first, second) = (Computer::new(), Computer::new());
+    second.hosting.stop();
+    second.hosting.start(first.port());
+    let state = second.hosting.state();
+    assert!(!state.is_on && state.problem.is_some());
+    second.hosting.stop();
+    assert_eq!(second.hosting.state().problem, None);
+    second.hosting.start(0);
+    assert!(second.hosting.state().is_on);
+}
+
 /// Whoever connects without proving anything can only take places from others who don't either.
 #[tokio::test(flavor = "multi_thread")]
 async fn strangers_cant_lock_the_owner_out() {

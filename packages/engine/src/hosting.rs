@@ -247,6 +247,8 @@ impl Hosting {
     pub fn stop(&self) {
         let was_on = {
             let mut state = self.0.lock();
+            // Whoever turns it off doesn't have to know any more why it couldn't start.
+            state.problem = None;
             state.pairing_ends = None;
             state.asked = None;
             for stranger in state.strangers.drain(..) {
