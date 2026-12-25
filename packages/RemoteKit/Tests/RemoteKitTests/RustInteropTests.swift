@@ -249,7 +249,7 @@ struct RustInteropTests {
         try await stream.start()
         let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
                                          wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
-        return try await viewer.authenticate(stream, expected: confirmCode == nil ? theirs.publicKey : nil)
+        return try await viewer.authenticate(stream, picked: confirmCode == nil ? .known(theirs.publicKey, name: "Known") : .new(id: Peer.id(of: theirs.publicKey)))
     }
     func expectRefusal(_ reason: DenialReason, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void) async {
         await #expect(sourceLocation: sourceLocation) { try await work() } throws: { if case AuthError.denied(reason) = $0 { true } else { false } }

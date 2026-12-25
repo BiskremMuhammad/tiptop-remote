@@ -49,7 +49,7 @@ private struct HomeView: View {
     @State private var extra: CGFloat = 0    // how much higher a row is because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
-    private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
+    private var index: Int { HomeRow.front(of: viewer.devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
     private var device: ViewerService.Device? { viewer.devices.isEmpty ? nil : viewer.devices[index] }
     private var busy: Bool { viewer.opening != nil || viewer.session != nil || inside }
     private var isList: Bool { HomeStyle.shows(wantsList, viewer.devices.count) }
@@ -133,6 +133,7 @@ private struct HomeView: View {
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
+        .onChange(of: viewer.problem) { if let problem = $1 { AccessibilityNotification.Announcement(problem).post() } }
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
     }
@@ -235,7 +236,7 @@ private struct HomeView: View {
                     Text("Return to save, Esc to cancel").font(.system(size: Theme.small)).foregroundStyle(Theme.soft).frame(height: 44)
                 } else {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn { if let device = self.device { self.main(device).run?() } }
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!justLeft) { if let device = self.device { self.main(device).run?() } }
                     if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
@@ -273,15 +274,16 @@ private struct OpeningPanel: View {
         VStack(spacing: 6) {
             switch viewer.stage {
             case .pin(let question):
-                Text(title(question)).fontWeight(.semibold).multilineTextAlignment(.center)
-                PINField(label: "Your PIN") { viewer.answerPIN(.pin($0)) }.padding(.vertical, 6)
+                Text(NameWords.pin(name)).fontWeight(.semibold).multilineTextAlignment(.center).lineLimit(2).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                if question != .first { WrongPIN(question: question) }
+                PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }.padding(.vertical, 6)
                 HStack(spacing: 0) {
                     Button("Use Touch ID") { viewer.answerPIN(.biometric) }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
                 }
             case .biometric where viewer.codeCheck == nil:
                 Image(systemName: "touchid").font(.system(size: 46, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                Text("Touch ID to open \(name)").fontWeight(.semibold).padding(.top, 4)
+                Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
                 HStack(spacing: 0) {
                     if viewer.hasPIN { Button("Use PIN instead") { viewer.usePIN() } }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
@@ -294,14 +296,6 @@ private struct OpeningPanel: View {
         .buttonStyle(LinkButton())
         .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
-
-    private func title(_ question: PINQuestion) -> String {
-        switch question {
-        case .first: "Enter your PIN"
-        case .wrong(let left):
-            left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
-        }
-    }
 }
 
 // MARK: Pairing
@@ -313,7 +307,7 @@ private struct PairingCards: View {
     var body: some View {
         ZStack {
             if let check = viewer.codeCheck {
-                PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
+                PairingCard(title: NameWords.code(check.host), code: check.code, note: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
             } else if let request = host.request {
                 PairingCard(title: "Let \(request.deviceName) open this Mac?", code: request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { $0 ? host.allow() : host.reply(false) }
             }

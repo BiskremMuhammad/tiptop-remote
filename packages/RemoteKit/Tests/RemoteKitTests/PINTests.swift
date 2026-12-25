@@ -31,7 +31,7 @@ import Testing
                                          pin: try own ?? sameAs(pin), wallpapers: nil, timeout: .seconds(10), askPIN: { _, question in answers.next(question) }, confirmCode: { _, _ in false })
         func failure(_ work: () async throws -> (SecureChannel, Peer)) async -> Error? { do { _ = try await work(); return nil } catch { return error } }
         async let h = failure { try await host.authenticate(far) }
-        async let v = failure { try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        async let v = failure { try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         return await (h, v)
     }
     /// After any biometric open, both sides hold the same record.
@@ -161,7 +161,7 @@ import Testing
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, wallpapers: nil, timeout: .seconds(5),
                                          askPIN: { _, _ in .cancel }, confirmCode: { _, _ in try? await Task.sleep(for: .seconds(4)); return false })
-        await #expect(throws: (any Error).self) { _ = try await viewer.authenticate(near, expected: nil) }
+        await #expect(throws: (any Error).self) { _ = try await viewer.authenticate(near, picked: .new(id: Peer.id(of: fake.publicKey))) }
         #expect(!own.isSet && hosts.peer(withKey: fake.publicKey) == nil && viewerKey.used.value == 0)
         attacker.cancel()
     }
@@ -175,7 +175,7 @@ import Testing
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: try temporaryStore(), pin: try temporaryPINs(),
                                          wallpapers: nil, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
-        async let v: Void = { _ = try? await viewer.authenticate(near, expected: nil) }()
+        async let v: Void = { _ = try? await viewer.authenticate(near, picked: .new(id: Peer.id(of: hostKey.publicKey))) }()
         await #expect(throws: (any Error).self) { _ = try await host.authenticate(far) }
         await v
         #expect(fresh.all.isEmpty && dismissed.value == 1)

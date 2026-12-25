@@ -49,7 +49,9 @@ enum DemoComputers {
             }
             listener.start(queue: .main)
             listeners.append(listener)
-            return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
+            // TIPTOP_ANNOUNCED=<name>: the new one announces itself under another name than its own.
+            let announced = paired ? nil : ProcessInfo.processInfo.environment["TIPTOP_ANNOUNCED"]
+            return .init(id: Peer.id(of: key.publicKey), name: announced ?? name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
         }
     }
 
