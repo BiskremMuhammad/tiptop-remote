@@ -139,7 +139,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(if (isLook) min(width * 0.54f, max(0f, width - right - 12 - SIDE_LOOKS)) else lerp(width * 0.54f, besideForPin(width, right), keys), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        // Nothing stands in the top row while the PIN is asked for, and with very large letters in half a phone the page needs it.
+        panel = if (isPhone) Rect(0f, if (isPin) top else above, width, height - bottom) else if (onSide) Rect(if (isLook) min(width * 0.54f, max(0f, width - right - 12 - SIDE_LOOKS)) else lerp(width * 0.54f, besideForPin(width, right), keys), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f

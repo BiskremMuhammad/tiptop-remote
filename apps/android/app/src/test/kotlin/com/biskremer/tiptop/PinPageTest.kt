@@ -64,6 +64,12 @@ class PinPageTest {
         assertTrue(room(2f, titles = 2, free = 288f, computer = 0f).keepsComputer)
     }
 
+    @Test fun `in half a phone the page has the top row too`() {
+        fun high(isPin: Boolean) = Plan(DpSize(360.dp, 440.dp), 24f, 48f, 0f, 0f, 360f, 2f, 440f, isPin = isPin).panel.height
+        assertEquals(440f - 24 - 48, high(true), 0.1f)
+        assertTrue(high(false) < high(true))
+    }
+
     /** From the top of the screen to 10 above the title. */
     @Test fun `the computer stands above it, however much it needs`() {
         for (line in File("src/main/assets/edges.txt").readText().let(DeviceArt::readEdges)) for (below in listOf(PIN, 397f, 450f, 522f)) {
