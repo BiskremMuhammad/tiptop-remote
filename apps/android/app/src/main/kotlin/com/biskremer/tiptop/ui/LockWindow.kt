@@ -64,6 +64,7 @@ class LockWindow(private val activity: Activity, private val theme: @Composable 
         dialog.window!!.setFlags(if (secret) LayoutParams.FLAG_SECURE else 0, LayoutParams.FLAG_SECURE)
         if (now.page == AppLock.Page.Open) return uncover()
         look = now
+        dialog.window!!.clearFlags(LayoutParams.FLAG_NOT_TOUCHABLE)
         val decor = dialog.window!!.decorView
         decor.animate().cancel()
         decor.alpha = 1f
@@ -78,6 +79,8 @@ class LockWindow(private val activity: Activity, private val theme: @Composable 
         if (!isCovering) return
         isCovering = false
         activity.window.decorView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        // A tap while it fades is for the app.
+        dialog.window!!.addFlags(LayoutParams.FLAG_NOT_TOUCHABLE)
         dialog.window!!.decorView.animate().alpha(0f).setDuration(250).withEndAction {
             if (isCovering) return@withEndAction
             dialog.hide()
