@@ -67,7 +67,7 @@ A device never replaces entries it has already verified. A different history for
 
 What a device does with the list: every other device's viewer key may ask to open this one, and every other computer's device key is a known host. Removing a device ends its open sessions at once, whichever side opened them, even when the change can't be saved.
 
-A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, it takes that list, because it trusts nobody, but signs a new recovery key on top of it first. Whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it removes itself with its device key and asks to be added like a new one.
+A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, it takes that list, because it trusts nobody, but signs a new recovery key on top of it first. Whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it removes itself with its device key and asks to be added like a new one. It signs that removal right on top of the list it read, so that the server answers `409` when anything changed: the others may have left meanwhile, and an empty list would lock the owner out. Only when it can't believe the list, it signs on top of `GET /head`.
 
 **Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. It still needs its owner's biometric to open anything. When the app can't reach the server, it says so, and when the list was last checked.
 
@@ -95,7 +95,7 @@ The recovery key is the first valid P-256 private key from HKDF-SHA256(input = t
 
 The device signs `recover` on top of `GET /head`, then reads the list, and accepts it only if it is valid and ends with its own entry.
 
-Before that it asks for a new token. If the server then says that it is `active`, another device has added it meanwhile, and nobody on a list can recover it. It takes a list of only itself as after a sign-in, and otherwise removes itself with its device key first.
+Before that it asks for a new token. If the server then says that it is `active`, another device has added it meanwhile, and nobody on a list can recover it. It takes a list of only itself as after a sign-in. Otherwise it compares the list's recovery key with that of the typed code, stops there if they differ, and removes itself first, as after a sign-in. If the server refuses `recover` with `400`, the device asks for its standing once more before it says that the code is wrong.
 
 A "no" or the end of its 10 minutes ends only the request to be added, never the wait: the code still works. During a recovery no answer to that request counts, neither a "no" nor an approval. Leaving always ends both.
 

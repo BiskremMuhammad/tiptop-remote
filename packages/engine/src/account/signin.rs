@@ -124,18 +124,33 @@ impl Inner {
 
     /// The server has this device on a list that this device doesn't hold, for example because its files were lost.
     pub(super) async fn take_up(self: &Arc<Self>, era: u64, account: Id) -> Result<(), Fault> {
-        if self.take_own_list(era, account).await? {
+        let list = self.read_list(era, account).await?;
+        if self.take_own_list(era, list.as_ref()).await? {
             return Ok(());
         }
         // The server's word isn't enough: leave, and ask to be added like any new device.
-        self.leave_unverified(era, account).await?;
+        self.leave_unverified(era, account, list).await?;
         self.ask_to_join(era).await
     }
 
+    /// `None` when it can't be believed.
+    async fn read_list(&self, era: u64, account: Id) -> Result<Option<AccountLog>, Fault> {
+        match self.read_on(era, AccountLog::new(account)).await {
+            Ok(log) => Ok(Some(log)),
+            Err(Fault::Problem(AccountProblem::UntrustedList | AccountProblem::NeedsUpdate)) => {
+                Ok(None)
+            }
+            Err(fault) => Err(fault),
+        }
+    }
+
     /// Whether this is the only device on the list, and is signed in with it now.
-    async fn take_own_list(self: &Arc<Self>, era: u64, account: Id) -> Result<bool, Fault> {
-        let list = self.read_on(era, AccountLog::new(account)).await;
-        if let Ok(log) = &list
+    async fn take_own_list(
+        self: &Arc<Self>,
+        era: u64,
+        list: Option<&AccountLog>,
+    ) -> Result<bool, Fault> {
+        if let Some(log) = list
             && matches!(log.devices(), [only] if only.id == self.id && only.record.viewer_key == self.viewer_public)
         {
             // A list of only this device asks us to trust nobody, and leaving it would lock the owner out for good.
@@ -158,22 +173,29 @@ impl Inner {
                 self.adopt(state, log).map(|()| true)
             });
         }
-        match list {
-            Ok(_)
-            | Err(Fault::Problem(AccountProblem::UntrustedList | AccountProblem::NeedsUpdate)) => {
-                Ok(false)
-            }
-            Err(fault) => Err(fault),
-        }
+        Ok(false)
     }
 
-    async fn leave_unverified(&self, era: u64, account: Id) -> Result<(), Fault> {
-        let Head { sequence, previous } = self.head(era).await?;
-        let body = json!({
-            "version": 1, "account": account, "sequence": sequence, "previous": text(previous), "time": now(),
-            "action": "remove", "deviceId": self.id,
-        });
-        let entry = self.device_entry(body.to_string().into_bytes()).await?;
+    /// `list`: the one that was just read. This goes right behind it, and the server refuses it when anything changed meanwhile:
+    /// the others may have left, and then nobody would be on the list any more.
+    async fn leave_unverified(
+        &self,
+        era: u64,
+        account: Id,
+        list: Option<AccountLog>,
+    ) -> Result<(), Fault> {
+        let body = match list {
+            Some(log) => log.write(&Change::Remove { device: self.id }, now()),
+            None => {
+                let Head { sequence, previous } = self.head(era).await?;
+                let body = json!({
+                    "version": 1, "account": account, "sequence": sequence, "previous": text(previous), "time": now(),
+                    "action": "remove", "deviceId": self.id,
+                });
+                body.to_string().into_bytes()
+            }
+        };
+        let entry = self.device_entry(body).await?;
         self.post(era, &entry).await?;
         self.renew(era).await.map(|_| ())
     }
@@ -338,16 +360,51 @@ impl Inner {
         if self.finish_recovery(era).await? {
             return Ok(());
         }
-        // The other device may have added this one meanwhile, and nobody on a list can recover it.
-        let is_listed = self.renew(era).await? == Standing::Active;
-        if is_listed && self.take_own_list(era, account).await? {
-            return Ok(());
+        let mut is_listed = self.renew(era).await? == Standing::Active;
+        let mut was_asked = false;
+        while !self
+            .recover_once(era, account, &code, is_listed, &mut was_asked)
+            .await?
+        {
+            // It may have been added while its owner was asked.
+            if is_listed || self.renew(era).await? != Standing::Active {
+                return Err(wrong);
+            }
+            is_listed = true;
         }
-        // The entry is signed by the code. This only makes sure that the owner is here.
-        self.owner_is_here(SignReason::Recover).await?;
+        Ok(())
+    }
+
+    /// False when the code is wrong, or this device is on the list without `is_listed`.
+    async fn recover_once(
+        self: &Arc<Self>,
+        era: u64,
+        account: Id,
+        code: &RecoveryCode,
+        is_listed: bool,
+        was_asked: &mut bool,
+    ) -> Result<bool, Fault> {
+        // The other device may have added this one meanwhile, and nobody on a list can recover it.
+        let mut list = None;
+        if is_listed {
+            list = self.read_list(era, account).await?;
+            if self.take_own_list(era, list.as_ref()).await? {
+                return Ok(true);
+            }
+            // Before it leaves for nothing.
+            let is_wrong = |log: &AccountLog| log.recovery_key() != Some(&code.key().public());
+            if list.as_ref().is_some_and(is_wrong) {
+                return Ok(false);
+            }
+        }
+        if !*was_asked {
+            // The entry is signed by the code. This only makes sure that the owner is here.
+            self.owner_is_here(SignReason::Recover).await?;
+            *was_asked = true;
+        }
         if is_listed {
             self.is_still(era)?;
-            self.leave_unverified(era, account).await?;
+            self.leave_unverified(era, account, list).await?;
             // That "yes" is used up, and only the code helps now.
             self.change(era, |state| {
                 self.let_go_of_request(state, None);
@@ -373,12 +430,12 @@ impl Inner {
         };
         self.hold(era, sequence as usize, &entry, next)?;
         match self.post(era, &entry).await {
-            Err(Fault::Refused { status: 400, .. }) => return Err(wrong),
+            Err(Fault::Refused { status: 400, .. }) => return Ok(false),
             result => result?,
         }
         // If the list can't be read just now, the next look at the server finishes it.
         self.wake.notify_one();
-        self.finish_recovery(era).await.map(|_| ())
+        self.finish_recovery(era).await.map(|_| true)
     }
 
     /// Whether this device has recovered the account: then the list ends with its own entry, and it is the only one on it.

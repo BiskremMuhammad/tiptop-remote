@@ -776,14 +776,17 @@ async fn a_yes_does_not_stop_a_recovery_either() {
             lost.account.approve().await;
             assert_eq!(lost.names(), ["Lost Mac", "New Mac"]);
         }
+        let count = lost.names().len();
         new.account.recover(WRONG.into()).await;
         let state = new.state();
         assert_eq!(state.problem, Some(AccountProblem::WrongRecoveryCode));
         assert!(matches!(state.phase, AccountPhase::Waiting { .. }));
-        // It had to leave the list for that, so the request is used up.
-        assert_eq!(state.request_ended, is_approved);
-        assert_eq!(state.end_reason, None);
-        assert_eq!(lost.phase(), AccountPhase::Active);
+        // It leaves the list only for the right code.
+        assert!(!state.request_ended && state.end_reason.is_none());
+        assert_eq!(
+            (lost.phase(), lost.names().len()),
+            (AccountPhase::Active, count)
+        );
         new.account.recover(code.clone()).await;
         let state = new.state();
         assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
@@ -792,6 +795,55 @@ async fn a_yes_does_not_stop_a_recovery_either() {
         assert!(!state.request_ended && state.request.is_none());
         until("the lost Mac is out", || lost.is_out()).await;
     }
+}
+
+/// The device that said yes goes while the new one's owner is asked. If the new one left then as well, nobody would be on the list, and
+/// the account would be lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_device_never_leaves_an_empty_list() {
+    let server = Server::start().await;
+    let (lost, code) = first(&server, "Lost Mac").await;
+    let lost = Arc::new(lost);
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    compare(&new, &lost).await;
+    lost.account.approve().await;
+    let other = lost.clone();
+    *new.viewer_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { other.account.sign_out().await }));
+    new.account.recover(code.clone()).await;
+    assert!(lost.is_out());
+    let state = new.state();
+    assert!(matches!(state.phase, AccountPhase::Waiting { .. }) && !state.request_ended);
+    assert!(
+        matches!(state.problem, Some(AccountProblem::Server { .. })),
+        "{:?}",
+        state.problem
+    );
+    // Now it is the only one, so the list is its own.
+    new.account.recover(code.clone()).await;
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_eq!(new.names(), ["New Mac"]);
+    assert_ne!(state.recovery_code.unwrap().join("-"), code);
+}
+
+/// The yes comes while the owner is asked for the recovery. They aren't asked twice, and don't hear that the code is wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_during_the_question_does_not_make_the_code_wrong() {
+    let server = Server::start().await;
+    let (lost, code) = first(&server, "Lost Mac").await;
+    let lost = Arc::new(lost);
+    let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+    compare(&new, &lost).await;
+    let (other, asked) = (lost.clone(), new.viewer_key.used());
+    *new.viewer_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { other.account.approve().await }));
+    new.account.recover(code).await;
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_eq!(new.names(), ["New Mac"]);
+    assert_eq!(new.viewer_key.used(), asked + 1);
+    until("the lost Mac is out", || lost.is_out()).await;
 }
 
 /// "Not now" while the owner is being asked: nothing is recovered, and the code still works.

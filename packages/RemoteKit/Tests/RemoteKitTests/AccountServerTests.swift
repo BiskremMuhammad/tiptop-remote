@@ -310,13 +310,52 @@ struct AccountServerTests {
         try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
         if hasAgreed { #expect(await new.account.codesMatch()) }
         if isApproved { await lost.account.approve(); #expect(lost.account.devices.count == 2) }
+        let count = lost.account.devices.count
         await new.account.recover(with: RecoveryCode())
-        #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && lost.account.phase == .active)
+        #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && lost.account.phase == .active && lost.account.devices.count == count)
         #expect({ if case .waiting = new.account.phase { true } else { false } }())
-        #expect(new.account.requestEnded == isApproved && new.account.endReason == nil, "It had to leave the list for that, so the request is used up")
+        #expect(!new.account.requestEnded && new.account.endReason == nil, "It leaves the list only for the right code")
         await new.account.recover(with: code)
         try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
         #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.devices.map(\.name) == ["New Mac"] && new.account.request == nil && !new.account.requestEnded)
+        try await until("the lost Mac is out") { lost.account.phase == .signedOut }
+    }
+
+    /// Both devices show the code, and `during` happens once, while the new one's owner is asked.
+    private func compared(_ during: @escaping @MainActor @Sendable (Machine) async -> Void) async throws -> (lost: Machine, new: Machine, code: RecoveryCode) {
+        let (lost, code) = try await first("Lost Mac"), asked = Counter()
+        var key = SoftwareKey()
+        key.meanwhile = { asked.increment(); if asked.value == 1 { await during(lost) } }
+        let new = try Machine("New Mac", viewerKey: key)
+        await new.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { lost.account.request != nil }
+        await lost.account.look(at: lost.account.request!.id)
+        try await until("the old device shows a code") { lost.account.request?.code != nil }
+        try await until("the new device shows a code") { if case .waiting(.some) = new.account.phase { true } else { false } }
+        return (lost, new, code)
+    }
+
+    /// The device that said yes goes while the new one's owner is asked. If the new one left then as well, nobody would be on the list, and the account
+    /// would be lost.
+    @Test func theLastDeviceNeverLeavesAnEmptyList() async throws {
+        let (lost, new, code) = try await compared { await $0.account.signOut() }
+        await lost.account.approve()
+        await new.account.recover(with: code)
+        #expect(lost.account.phase == .signedOut && new.account.problem != nil && new.account.problem != AccountError.wrongRecoveryCode.localizedDescription)
+        #expect({ if case .waiting = new.account.phase { true } else { false } }() && !new.account.requestEnded)
+        // Now it is the only one, so the list is its own.
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.account.recoveryCode != nil && new.account.recoveryCode != code && new.account.devices.map(\.name) == ["New Mac"])
+    }
+
+    /// The yes comes while the owner is asked for the recovery. They aren't asked twice, and don't hear that the code is wrong.
+    @Test func aYesDuringTheQuestionDoesNotMakeTheCodeWrong() async throws {
+        let (lost, new, code) = try await compared { await $0.account.approve() }
+        let asked = new.viewerKey.used.value
+        await new.account.recover(with: code)
+        try #require(new.account.phase == .active, "\(new.account.problem ?? "")")
+        #expect(new.viewerKey.used.value == asked + 1 && new.account.devices.map(\.name) == ["New Mac"])
         try await until("the lost Mac is out") { lost.account.phase == .signedOut }
     }
 

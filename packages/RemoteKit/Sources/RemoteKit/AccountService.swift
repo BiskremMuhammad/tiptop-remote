@@ -176,8 +176,9 @@ public final class AccountService {
             introduction = (identity.name ?? claims?.name, claims?.picture.flatMap(URL.init))
             if signedIn.state == .active {
                 // The server has this device on a list that this device doesn't hold. Its word isn't enough, so start over as a new device.
-                if try await takeOwnList(signedIn.account) { return }
-                try await leaveUnverified(signedIn.account, era)
+                let list = try await readList(signedIn.account)
+                if try await takeOwnList(list, era) { return }
+                try await leaveUnverified(signedIn.account, list, era)
                 signedIn.state = .pending
             }
             if signedIn.state == .new {
@@ -216,13 +217,19 @@ public final class AccountService {
         adopt(try AccountLog(account: account, entries: [entry]))
     }
 
+    /// Nil when it can't be believed.
+    private func readList(_ account: String) async throws -> AccountLog? {
+        let entries = try await server.entries(after: -1)
+        return try? AccountLog(account: account, entries: entries)
+    }
+
     /// Taken without anyone vouching for it only when this is the one device on the list, because then it trusts nobody.
     /// That happens when the answer to the entry that put it there was lost, or its own copy was.
     /// But whoever knows the list's recovery code could replace it, and if the server made this list up, that is the server.
     /// So the code changes first. Its owner may never have seen the old one anyway.
-    private func takeOwnList(_ account: String) async throws -> Bool {
-        let era = era, entries = try await server.entries(after: -1)
-        guard var log = try? AccountLog(account: account, entries: entries), log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
+    private func takeOwnList(_ list: AccountLog?, _ era: Int) async throws -> Bool {
+        guard era == self.era else { throw CancellationError() }
+        guard var log = list, log.devices.count == 1, log.devices[0].id == id, log.devices[0].viewerKey == viewerKey.publicKey else { return false }
         let entry = try await asking { [log] in try await log.entry(.recovery, recoveryKey: makeRecoveryCode(), signedBy: viewerKey, reason: "make a new recovery code") }
         try log.append(entry)
         // Whoever left meanwhile isn't signed in without having seen the new code. Signing in again makes another one.
@@ -236,10 +243,16 @@ public final class AccountService {
         return true
     }
 
-    private func leaveUnverified(_ account: String, _ era: Int) async throws {
-        let head = try await server.head()
+    /// `list`: the one that was just read. This goes right behind it, and the server refuses it when anything changed meanwhile: the others may have left,
+    /// and then nobody would be on the list any more.
+    private func leaveUnverified(_ account: String, _ list: AccountLog?, _ era: Int) async throws {
+        let entry: AccountEntry
+        if let list { entry = try await list.entry(.remove, deviceID: id, signedBy: deviceKey) } else {
+            let head = try await server.head()
+            entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .remove, deviceID: id, signedBy: deviceKey)
+        }
         guard era == self.era else { throw CancellationError() }
-        try await server.post(AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .remove, deviceID: id, signedBy: deviceKey))
+        try await server.post(entry)
         guard era == self.era else { throw CancellationError() }
         try await renew()
     }
@@ -298,25 +311,37 @@ public final class AccountService {
             }
         }
         do {
-            let old = joining?.id, isListed = try await renew() == .active
-            // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
-            if isListed, try await takeOwnList(account) { return }
-            guard era == self.era else { throw CancellationError() }
-            try await ownerIsHere(reason: "make this your only device")
-            guard era == self.era else { throw CancellationError() }
-            if isListed {
-                // The other device has added this one meanwhile, and nobody on a list can recover it. That "yes" is used up, and only the code helps now.
-                try await leaveUnverified(account, era)
+            let old = joining?.id
+            var isListed = try await renew() == .active, wasAsked = false, sent: AccountEntry?
+            while sent == nil {
+                var list: AccountLog?
+                if isListed {
+                    list = try await readList(account)
+                    // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
+                    if try await takeOwnList(list, era) { return }
+                    // Before it leaves for nothing.
+                    if let list, list.recoveryKey != code.key.publicKey { throw AccountError.wrongRecoveryCode }
+                }
+                if !wasAsked { try await ownerIsHere(reason: "make this your only device"); wasAsked = true }
                 guard era == self.era else { throw CancellationError() }
-                letGoOfRequest(nil)
+                if isListed {
+                    // The other device has added this one meanwhile, and nobody on a list can recover it. That "yes" is used up, and only the code helps now.
+                    try await leaveUnverified(account, list, era)
+                    guard era == self.era else { throw CancellationError() }
+                    letGoOfRequest(nil)
+                }
+                let head = try await server.head()
+                guard era == self.era else { throw CancellationError() }
+                let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
+                                                   recoveryKey: makeRecoveryCode(), signedBy: code.key)
+                do { try await deliver(entry, era); sent = entry } catch let refusal as AccountServer.Refusal where refusal.status == 400 {
+                    // It may have been added while its owner was asked.
+                    guard !isListed, try await renew() == .active else { throw AccountError.wrongRecoveryCode }
+                    isListed = true
+                }
             }
-            let head = try await server.head()
-            guard era == self.era else { throw CancellationError() }
-            let entry = try await AccountEntry(account: account, sequence: head.sequence, previous: head.previous, action: .recover, device: record,
-                                               recoveryKey: makeRecoveryCode(), signedBy: code.key)
-            do { try await deliver(entry, era) } catch let refusal as AccountServer.Refusal where refusal.status == 400 { throw AccountError.wrongRecoveryCode }
             let recovered = try AccountLog(account: account, entries: await server.entries(after: -1))
-            guard recovered.entries.last == entry else { throw AccountError.untrustedList }
+            guard recovered.entries.last == sent else { throw AccountError.untrustedList }
             guard era == self.era else { throw CancellationError() }
             // First, or our own "no" to the old request would count as somebody's, and the new code would be forgotten before it is shown.
             joining = nil
