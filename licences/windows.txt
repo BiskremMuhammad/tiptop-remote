@@ -1,6 +1,8 @@
 This app contains software by others.
 
-@@ aead 0.6.1, anyhow 1.0.105, atomic-waker 1.1.2, base16ct 1.0.0, base64 0.23.1, block-buffer 0.10.4, block-buffer 0.12.3, camino 1.2.6, cfg-if 1.0.5, chacha20 0.10.2, chacha20poly1305 0.11.0, cipher 0.5.3, cmov 0.5.4, const-oid 0.10.3, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crypto-bigint 0.7.12, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.9, der 0.8.3, digest 0.10.7, digest 0.11.3, ecdsa 0.17.1, elliptic-curve 0.14.3, equivalent 1.0.3, fastrand 2.5.0, ff 0.14.0, futures-channel 0.3.34, futures-core 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.3.4, getrandom 0.4.4, group 0.14.0, hashbrown 0.17.2, heck 0.5.0, hkdf 0.13.0, hmac 0.13.0, http 1.6.0, httparse 1.10.1, hybrid-array 0.4.16, hyper-rustls 0.27.11, image-webp 0.2.5, indexmap 2.15.0, inout 0.2.6, itoa 1.0.19, libc 0.2.192, log 0.4.35, num-traits 0.2.19, once_cell 1.21.4, p256 0.14.0, pbkdf2 0.13.0, pin-project-lite 0.2.19, pkcs8 0.11.0, poly1305 0.9.1, ppv-lite86 0.2.21, primefield 0.14.0, primeorder 0.14.0, quick-error 2.0.1, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.10.1, rand_core 0.9.5, rfc6979 0.6.0, rustls 0.23.49, rustls-pki-types 1.16.0, sec1 0.8.1, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_json 1.0.157, sha1 0.10.7, sha2 0.11.3, signature 3.0.0, smallvec 1.16.7, socket2 0.6.7, spki 0.8.1, static_assertions 1.1.0, sync_wrapper 1.0.3, tempfile 3.27.0, thiserror 2.0.24, tokio-rustls 0.26.6, tungstenite 0.29.0, typenum 1.20.1, universal-hash 0.6.1, windows 0.101.0, windows-collections 0.101.0, windows-core 0.101.0, windows-future 0.101.0, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.101.0, windows-reference 0.101.0, windows-result 0.101.0, windows-strings 0.101.0, windows-sys 0.61.2, windows-threading 0.101.0, windows-time 0.101.0, wnaf 0.14.1, zerocopy 0.8.66, zeroize 1.9.2, Rust standard library 1.100.1, cfg-if 1.0.4, hashbrown 0.17.1, rustc-demangle 0.1.28, windows-link
+This software is based in part on the work of the Independent JPEG Group.
+
+@@ aead 0.6.1, anyhow 1.0.105, atomic-waker 1.1.2, base16ct 1.0.0, base64 0.23.1, block-buffer 0.10.4, block-buffer 0.12.3, camino 1.2.6, cfg-if 1.0.5, chacha20 0.10.2, chacha20poly1305 0.11.0, cipher 0.5.3, cmov 0.5.4, const-oid 0.10.3, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crypto-bigint 0.7.12, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.9, der 0.8.3, digest 0.10.7, digest 0.11.3, ecdsa 0.17.1, elliptic-curve 0.14.3, equivalent 1.0.3, fastrand 2.5.0, ff 0.14.0, futures-channel 0.3.34, futures-core 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.3.4, getrandom 0.4.4, group 0.14.0, hashbrown 0.17.2, heck 0.5.0, hkdf 0.13.0, hmac 0.13.0, http 1.6.0, httparse 1.10.1, hybrid-array 0.4.16, hyper-rustls 0.27.11, image-webp 0.2.5, indexmap 2.15.0, inout 0.2.6, itoa 1.0.19, jpeg-decoder 0.3.2, jpeg-encoder 0.7.1, libc 0.2.192, log 0.4.35, num-traits 0.2.19, once_cell 1.21.4, p256 0.14.0, pbkdf2 0.13.0, pin-project-lite 0.2.19, pkcs8 0.11.0, poly1305 0.9.1, ppv-lite86 0.2.21, primefield 0.14.0, primeorder 0.14.0, quick-error 2.0.1, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.10.1, rand_core 0.9.5, rfc6979 0.6.0, rustls 0.23.49, rustls-pki-types 1.16.0, sec1 0.8.1, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_json 1.0.157, sha1 0.10.7, sha2 0.11.3, signature 3.0.0, smallvec 1.16.7, socket2 0.6.7, spki 0.8.1, static_assertions 1.1.0, sync_wrapper 1.0.3, tempfile 3.27.0, thiserror 2.0.24, tokio-rustls 0.26.6, tungstenite 0.29.0, typenum 1.20.1, universal-hash 0.6.1, windows 0.101.0, windows-collections 0.101.0, windows-core 0.101.0, windows-future 0.101.0, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.101.0, windows-reference 0.101.0, windows-result 0.101.0, windows-strings 0.101.0, windows-sys 0.61.2, windows-threading 0.101.0, windows-time 0.101.0, wnaf 0.14.1, zerocopy 0.8.66, zeroize 1.9.2, Rust standard library 1.100.1, cfg-if 1.0.4, hashbrown 0.17.1, rustc-demangle 0.1.28, windows-link
 Apache-2.0
 
 Apache License
@@ -626,6 +628,49 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+@@ jpeg-encoder 0.7.1
+IJG
+
+jpeg-encoder IJG License
+========================
+
+The jpeg-encoder crate declares license "(MIT OR Apache-2.0) AND IJG". The published crate includes MIT and Apache license files, but it does not currently include a top-level IJG license file. This Chromium-local file documents the IJG terms for the IJG-derived portions of jpeg-encoder until the crate publishes the missing license file upstream.
+
+The IJG-derived portions include, at least:
+
+- src/fdct.rs, which is ported from mozjpeg to Rust and states that it was part of the Independent JPEG Group's software.
+- src/avx2/fdct.rs, which is ported from mozjpeg / jfdctint-avx2.asm to Rust and states that it is based on the x86 SIMD extension for the IJG JPEG library.
+
+In the IJG terms below, "this software" refers to the IJG-derived portions of jpeg-encoder listed above, not to the jpeg-encoder crate as a whole. The rest of jpeg-encoder remains covered by the crate's MIT OR Apache-2.0 terms.
+
+Conditions of distribution and use
+==================================
+
+In plain English:
+
+1. We don't promise that this software works.  (But if you find any bugs, please let us know!)
+2. You can use this software for whatever you want.  You don't have to pay us.
+3. You may not pretend that you wrote this software. If you use it in a program, you must acknowledge somewhere in your documentation that you've used the IJG code.
+
+In legalese:
+
+The authors make NO WARRANTY or representation, either express or implied, with respect to this software, its quality, accuracy, merchantability, or fitness for a particular purpose.  This software is provided "AS IS", and you, its user, assume the entire risk as to its quality and accuracy.
+
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this software (or portions thereof) for any purpose, without fee, subject to these conditions:
+(1) If any part of the source code for this software is distributed, then this README file must be included, with this copyright and no-warranty notice unaltered; and any additions, deletions, or changes to the original files must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying documentation must state that "this software is based in part on the work of the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts full responsibility for any undesirable consequences; the authors accept NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code, not just to the unmodified library.  If you use our work, you ought to acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name in advertising or publicity relating to this software or products derived from
+it. This software may be referred to only as "the Independent JPEG Group's software".
+
+We specifically permit and encourage the use of this software as the basis of commercial products, provided that all warranty or liability claims are assumed by the product vendor.
 
 @@ memchr 2.8.4
 Notice
