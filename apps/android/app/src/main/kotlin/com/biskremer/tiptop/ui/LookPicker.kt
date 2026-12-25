@@ -40,8 +40,12 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.ViewerService
 import kotlin.math.max
@@ -109,8 +113,12 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
     val measurer = rememberTextMeasurer()
     val names = remember(shapes, density, parts.inside) {
         with(density) {
-            // Measured in each size, because a letter's width is rounded and doesn't shrink evenly.
-            fun fits(high: Float) = shapes.all { (_, name) -> measurer.measure(name, TextStyle(fontSize = high.dp.toSp()), maxLines = 1, softWrap = false).size.width < parts.inside.dp.toPx() - 1 }
+            // Measured in each size and just as they are drawn: a letter's width is rounded, and a line in a narrow space may need more than a free one.
+            val room = Constraints(maxWidth = (parts.inside.dp.roundToPx() - 3).coerceAtLeast(0))
+            fun fits(high: Float) = shapes.all { (_, name) ->
+                val style = TextStyle(fontSize = high.dp.toSp(), fontFamily = FontFamily.Default, lineHeight = 1.32.em, letterSpacing = 0.em)
+                measurer.measure(name, style, TextOverflow.Ellipsis, maxLines = 1, constraints = room).run { !hasVisualOverflow && !isLineEllipsized(0) }
+            }
             generateSequence(parts.letters) { it * 0.96f }.first { it < 7 || fits(it) }.dp.toSp()
         }
     }
