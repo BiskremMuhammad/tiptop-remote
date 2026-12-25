@@ -123,7 +123,8 @@ public struct OwnWallpaper: Sendable, Equatable {
                                                 [0x49, 0x49, 0x2A, 0], [0x4D, 0x4D, 0, 0x2A]]   // the last two: TIFF
     private static let kindsOfHEIF = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"]
 
-    /// By how the file begins, for those older ones: the readers of all other formats never see it.
+    /// By how the file begins, for those older ones. Most other formats never reach ImageIO this way. Camera RAW files that begin like TIFF,
+    /// and AVIF files that begin with "mif1", still do, far enough to be recognised. `drawn` then refuses them before their pixels are decoded.
     static func isKnown(_ bytes: Data) -> Bool {
         let start = Array(bytes.prefix(12))
         if start.count == 12, start[4..<8].elementsEqual("ftyp".utf8) {
