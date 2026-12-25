@@ -10,7 +10,8 @@ final class TiptopUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private func start(_ environment: [String: String]) {
-        app.launchEnvironment = environment
+        // The app remembers the list from one test to the next.
+        app.launchEnvironment = ["TIPTOP_LIST": "0"].merging(environment) { $1 }
         app.launch()
     }
     private func press(_ button: String) {
@@ -93,7 +94,7 @@ final class TiptopUITests: XCTestCase {
         sleep(2)
 
         // The choice stays, also when the app starts again.
-        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8"])
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "stays"])
         XCTAssert(air.waitForExistence(timeout: 30))
         sleep(2)
         air.press(forDuration: 1.2)
@@ -166,8 +167,6 @@ final class TiptopUITests: XCTestCase {
         start(environment)
         let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"]
         XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
-        // It may still show the list from another test.
-        if carousel.exists { carousel.tap() }
         XCTAssert(list.waitForExistence(timeout: 5))
         // Quickly through all of them and back.
         for _ in 0..<7 { place(0.85, 0.4).press(forDuration: 0.01, thenDragTo: place(0.1, 0.4), withVelocity: .fast, thenHoldForDuration: 0) }
