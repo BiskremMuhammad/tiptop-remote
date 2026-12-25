@@ -31,7 +31,7 @@ jobs:
           TIPTOP_TEST_DATABASE="$RUNNER_TEMP/tiptop.db" TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --skip-build --package-path packages/RemoteKit
       - name: Measure how fast a picture gets through, with nothing else running
         timeout-minutes: 5
-        run: TIPTOP_ALONE=1 swift test --skip-build --package-path packages/RemoteKit --filter 'VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)'
+        run: make speed TESTS=.build
       - name: Build the Mac app, unsigned
         run: |
           cd apps/mac && xcodegen generate

@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: licences chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: licences chip-guard test-looks speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -25,8 +25,16 @@ chip-guard:
 
 test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
-	@# How fast a picture gets through, with nothing else running.
-	cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path $(CACHE)/swiftpm --filter 'VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)'
+	@$(MAKE) speed
+
+# How fast a picture gets through, with nothing else running, after the tests were built. GitHub builds them elsewhere and sets TESTS.
+# It counts what was measured, because a filter that finds no test passes.
+TESTS ?= $(CACHE)/swiftpm
+SPEED_TESTS ?= VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)
+speed:
+	@mkdir -p $(CACHE)
+	@cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path "$(TESTS)" --filter '$(SPEED_TESTS)' > $(CACHE)/speed.txt 2>&1; ended=$$?; cat $(CACHE)/speed.txt; exit $$ended
+	@[ `grep -o 'SPEED ' $(CACHE)/speed.txt | wc -l` -eq 4 ] || { echo "Not all four speeds were measured."; exit 1; }
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
 test-looks:
