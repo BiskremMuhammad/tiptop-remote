@@ -15,10 +15,14 @@ final class TiptopUITests: XCTestCase {
         app.launch()
     }
     private func press(_ button: String) {
-        // For a moment there can be two that do the same: "Leave" of the way out, and of the bar that takes its place.
-        let one = app.buttons[button].firstMatch
-        XCTAssert(one.waitForExistence(timeout: 30), button)
-        one.tap()
+        XCTAssert(app.buttons[button].waitForExistence(timeout: 30), button)
+        if button == "Leave" {
+            // While the picture comes, the way out fades and the bar takes its place. Both have this button, but only for that moment.
+            let all = app.buttons.matching(NSPredicate(format: "label == 'Leave'"))
+            for _ in 0..<20 where all.count > 1 { usleep(250_000) }
+            XCTAssertEqual(all.count, 1, "The way out goes away")
+        }
+        app.buttons[button].tap()
     }
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
