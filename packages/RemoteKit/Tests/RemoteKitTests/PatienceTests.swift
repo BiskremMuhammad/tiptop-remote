@@ -104,11 +104,11 @@ import Testing
 
     let start = ContinuousClock.now
     /// Looks every second, as the app does. Returns when it gave up.
-    func gaveUp(within seconds: Int, heard: (Int) -> Int?, piece: (Int) -> Int?, picture: Int? = nil, asleep: Range<Int> = 0..<0) -> (at: Int, why: Patience.End)? {
+    func gaveUp(within seconds: Int, heard: (Int) -> Int?, piece: (Int) -> Int?, picture: Int? = nil, fails: (Int) -> Bool = { _ in false }, asleep: Range<Int> = 0..<0) -> (at: Int, why: Patience.End)? {
         var patience = Patience(now: start)
         func time(_ second: Int?) -> ContinuousClock.Instant? { second.map { start + .seconds($0) } }
         for second in 1...seconds where !asleep.contains(second) {
-            if let why = patience.look(heard: time(heard(second)), piece: time(piece(second)), hasPicture: picture.map { second >= $0 } ?? false, now: start + .seconds(second)) { return (second, why) }
+            if let why = patience.look(heard: time(heard(second)), piece: time(piece(second)), hasPicture: picture.map { second >= $0 } ?? false, isFailing: fails(second), now: start + .seconds(second)) { return (second, why) }
         }
         return nil
     }
@@ -122,7 +122,19 @@ import Testing
         // A slow network: pieces come in for 50 seconds, and then no more.
         let slow = gaveUp(within: 100, heard: { min($0, 50) }, piece: { min($0, 50) })
         #expect(slow?.at == 65 && slow?.why == .noPicture)
-        #expect(gaveUp(within: 100, heard: { $0 }, piece: { $0 }, picture: 60) == nil)
+        #expect(gaveUp(within: 300, heard: { $0 }, piece: { $0 }, picture: 60) == nil)
+        let endless = gaveUp(within: 300, heard: { $0 }, piece: { $0 })
+        #expect(endless?.at == 120 && endless?.why == .noPicture)
+    }
+
+    @Test func picturesThatCantBeShownEndItToo() {
+        // The first one comes after 3 seconds. Every one fails, or every other one, so that it looks fine now and then.
+        for fails in [{ _ in true }, { $0 % 2 == 0 }] as [(Int) -> Bool] {
+            let dark = gaveUp(within: 60, heard: { $0 }, piece: { $0 }, picture: 3, fails: fails)
+            #expect(dark?.at == 18 && dark?.why == .noPicture)
+        }
+        // It recovers, and a failure much later has its own way back.
+        #expect(gaveUp(within: 100, heard: { $0 }, piece: { $0 }, picture: 3, fails: { $0 < 10 || $0 > 60 }) == nil)
     }
 
     @Test func noAnswerEndsItAfterTwentySeconds() {
@@ -141,10 +153,13 @@ import Testing
         try host.send(.pong, Data(count: 8))
         #expect(try await viewer.receive().type == .pong)
         #expect(viewer.lastHeard != nil && viewer.lastPiece == nil)
+        try host.send(.videoFrame, Data(count: 5000))
+        #expect(try await viewer.receive().payload.count == 5000)
+        let before = try #require(viewer.lastPiece, "A simple screen makes a small picture")
         let big = Data((0..<500_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
         try host.send(.videoFrame, big)
         #expect(try await viewer.receive().payload == big)
-        #expect(viewer.lastPiece != nil)
+        #expect(viewer.lastPiece! > before)
         viewer.close(); host.close()
     }
 

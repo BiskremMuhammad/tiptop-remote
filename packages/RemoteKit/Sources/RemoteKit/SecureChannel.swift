@@ -29,8 +29,8 @@ public final class SecureChannel: @unchecked Sendable {
     private var receiveCounter: UInt64 = 0
     private var limit = 64 * 1024
     static let largestFrame = 32 * 1024 * 1024
-    /// Longer messages are read in pieces of this size, to notice that one is still coming in. A piece of a file fits in one.
-    static let piece = 64 * 1024 + 64
+    /// Pongs and the like are smaller. Longer messages are read in pieces, to notice that one is still coming in, also on a slow network.
+    static let large = 4096, piece = 16 * 1024
     private var heard: ContinuousClock.Instant?, pieced: ContinuousClock.Instant?
     /// When something came from the other side: a message, or a piece of a long one.
     public var lastHeard: ContinuousClock.Instant? { lock.withLock { heard } }
@@ -147,7 +147,7 @@ public final class SecureChannel: @unchecked Sendable {
     }
 
     private func body(_ count: Int) async throws -> Data {
-        guard count > Self.piece else {
+        guard count > Self.large else {
             let all = try await stream.receive(exactly: count)
             lock.withLock { heard = .now }
             return all

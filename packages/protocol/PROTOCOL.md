@@ -124,13 +124,6 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 
 `modifiers` is the sum of: 1 shift, 2 control, 4 option/alt, 8 command/Windows, 16 caps lock, 32 fn. The host also releases everything when the connection ends.
 
-**Never wait for ever.** The viewer sends a ping every second, and the host answers each. The viewer ends the session, says why in a short sentence, and offers to open it again:
-
-- When no first picture came for 15 seconds. While a big message is still coming in, the time starts anew with each piece of it, so a slow network may take longer. An answer to a ping doesn't count here.
-- When nothing at all came for 20 seconds.
-
-Until the first picture there is always a way to call it off. While opening, each side gives up when the other one doesn't answer for 15 seconds. Fingerprint, PIN and comparing the code have their own time. A host whose encoder dropped a picture sends it again after a short pause when no newer one came, a limited number of times.
-
 **Keys and text.** A `key` is a place on the keyboard: what it types depends on the keyboard language of the host. That is right for a connected keyboard and for shortcuts. An on-screen keyboard has no places, only characters, and may write Arabic, é or emoji. So it sends `text`, and nothing is held down meanwhile. Return, Tab, the space bar, delete, and everything typed while Ctrl, Alt or Command is held still go as `key`. The host leaves out control characters and, on a Mac, U+F700 to U+F8FF, which mean function keys there. Hosts up to 0.26.1223 ignore `text`.
 
 **Choosing the codec.** Every host can make `h264` and every viewer can show it. `hevc` looks better at the same size, so a host sends it unless told otherwise. A viewer that can't show `hevc`, such as a Windows PC without Microsoft's HEVC extension, sends `videoRequest` as its first message after opening. The host then uses the first codec on the list that it can make, starting with a new videoConfig and a keyframe, and ends the session if there is none. Pictures sent before that are still `hevc`: the viewer confirms them without showing them. Hosts up to 0.26.1223 ignore the message and keep sending `hevc`, so a viewer that still gets it after 5 seconds says that Tiptop on that computer needs an update.

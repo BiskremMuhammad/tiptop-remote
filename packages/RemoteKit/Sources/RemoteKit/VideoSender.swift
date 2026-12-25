@@ -22,7 +22,7 @@ public final class VideoSender: @unchecked Sendable {
     private let pause: DispatchTimeInterval
 
     public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
-        self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(250))
+        self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
     }
     init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval) {
         self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause

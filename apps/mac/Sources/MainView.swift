@@ -63,7 +63,7 @@ private struct HomeView: View {
                 }
                 if let session = viewer.session {
                     SessionView(session: session).opacity(uncovered ? 1 : 0)
-                    if !uncovered { WayOut { session.leave() }.padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+                    if !uncovered { WayOut(session: session).padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
                 }
             }
             .animation(Theme.settle, value: page)

@@ -58,7 +58,7 @@ struct HomeView: View {
         .overlay {
             if let session = viewer.session {
                 SessionView(session: session).opacity(uncovered ? 1 : 0)
-                if !uncovered { WayOut { session.leave() }.padding(.bottom, 24).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+                if !uncovered { WayOut(session: session).padding(.bottom, 24).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
             }
         }
         .onChange(of: viewer.opening) { _, now in
