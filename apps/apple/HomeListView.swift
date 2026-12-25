@@ -328,7 +328,7 @@ private struct ListRow<Actions: View>: View {
 
     private var row: some View {
         Button { main.run?() } label: { label }
-        .buttonStyle(RowButton(isMarked: isMarked)).disabled(!canPress || main.run == nil)
+        .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture)).disabled(!canPress || main.run == nil)
         // One element, with everything the menu has.
         .accessibilityElement(children: .ignore).accessibilityLabel(device.name).accessibilityValue(problem ?? state).accessibilityAddTraits(.isButton)
         .accessibilityHint(device.isReachable ? main.name : "").accessibilityAction { if canPress { main.run?() } }.accessibilityActions { actions }
@@ -405,20 +405,24 @@ private struct ListRow<Actions: View>: View {
 }
 
 private struct RowButton: ButtonStyle {
-    let isMarked: Bool
-    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked) }
+    let isMarked: Bool, hasPicture: Bool
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked, hasPicture: hasPicture) }
     private struct Row: View {
-        let configuration: Configuration, isMarked: Bool
+        let configuration: Configuration, isMarked: Bool, hasPicture: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var over = false
         var body: some View {
             configuration.label.background(isMarked || enabled && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
                 #if os(iOS)
                 // iOS lifts a row that is held, with a shadow under it, and ends the press a moment later. A row without a ground would let that shadow through
-                // until its plate comes. So it keeps a ground in the page's own colour a little longer than the press.
+                // until its plate comes. So it keeps a ground in the page's own colour a little longer than the press. Once something opens, it is gone at once:
+                // the large picture is behind the list then.
                 .background {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.base).opacity(configuration.isPressed ? 1 : 0)
-                        .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2).delay(1), value: configuration.isPressed)
+                    if enabled, hasPicture {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.base).opacity(configuration.isPressed ? 1 : 0)
+                            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2).delay(1), value: configuration.isPressed)
+                            .transition(.identity)
+                    }
                 }
                 #endif
                 #if os(macOS)
