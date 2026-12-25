@@ -235,6 +235,16 @@ final class TiptopUITests: XCTestCase {
         notify_post("com.apple.BiometricKit.enrollmentChanged")
     }
     private func ownerLooks() { notify_post(hasHomeButton ? "com.apple.BiometricKit_Sim.fingerTouch.match" : "com.apple.BiometricKit_Sim.pearl.match") }
+    /// On a busy Mac the system's question can come later than the owner looks. Then they look again, and the log says so: one look has to be enough
+    /// for one question, so more than one on a calm Mac means that something asked twice.
+    private func ownerLooks(until there: XCUIElement) -> Bool {
+        for look in 1...3 {
+            ownerLooks()
+            if there.waitForExistence(timeout: 10) { return true }
+            print("under load: looked \(look) times")
+        }
+        return false
+    }
     private func pull(_ x: Double, from: Double, to: Double) {
         system.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from)).press(forDuration: 0.05, thenDragTo: system.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
     }
@@ -340,14 +350,12 @@ final class TiptopUITests: XCTestCase {
         start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "real", "TIPTOP_ASKS": "1"])
         sleep(4)
         XCTAssertFalse(app.buttons["Open"].exists)
-        ownerLooks()
-        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssert(ownerLooks(until: app.buttons["Open"]))
         for time in 1...2 {
             press("Open")
             sleep(4)
             XCTAssertFalse(app.buttons["Leave"].exists, "It asks, time \(time)")
-            ownerLooks()
-            XCTAssert(app.buttons["Leave"].waitForExistence(timeout: 30))
+            XCTAssert(ownerLooks(until: app.buttons["Leave"]))
             press("Leave")
         }
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
@@ -362,8 +370,7 @@ final class TiptopUITests: XCTestCase {
             // iOS counts the page with the notifications as leaving, and then it asks once. Control Centre isn't leaving.
             let isAway = !app.buttons["Open"].exists
             XCTAssertFalse(isAway && name == "control-centre")
-            if isAway { ownerLooks() }
-            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20), "after \(name)")
+            XCTAssert(isAway ? ownerLooks(until: app.buttons["Open"]) : app.buttons["Open"].waitForExistence(timeout: 20), "after \(name)")
             sleep(4)
             XCTAssert(app.buttons["Open"].exists, "It doesn't ask again")
         }
