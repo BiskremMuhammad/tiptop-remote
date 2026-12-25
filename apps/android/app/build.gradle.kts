@@ -1,3 +1,4 @@
+import java.net.URI
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -24,7 +25,12 @@ android {
         versionCode = providers.gradleProperty("tiptop.build").orNull?.toInt() ?: 1
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // the same as in Engine.targets
-        buildConfigField("String", "SERVER", "\"${providers.gradleProperty("tiptop.server").getOrElse("")}\"")
+        val server = providers.gradleProperty("tiptop.server").getOrElse("")
+        buildConfigField("String", "SERVER", "\"$server\"")
+        val apple = providers.gradleProperty("tiptop.apple").orNull == "YES"
+        require(!apple || server.startsWith("https://")) { "Apple only comes back to a server with https" }
+        buildConfigField("boolean", "APPLE", "$apple")
+        manifestPlaceholders += mapOf("appleSignIn" to "$apple", "serverHost" to if (apple) URI(server).host else "off.invalid")
         buildConfigField("String", "GOOGLE_CLIENT", "\"${providers.gradleProperty("tiptop.google.client").getOrElse("")}\"")
     }
     buildTypes {

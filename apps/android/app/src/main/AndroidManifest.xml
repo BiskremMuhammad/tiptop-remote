@@ -34,5 +34,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The way back from Apple's page, which Android gives only to the app our server names. On in copies built with `tiptop.apple`.
+             Exactly this path: a browser stays on our page when the app would take that one too. -->
+        <activity-alias
+            android:name=".AppleAnswer"
+            android:enabled="${appleSignIn}"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${serverHost}" android:path="/v1/apple/app" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
