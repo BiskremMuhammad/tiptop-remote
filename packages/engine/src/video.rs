@@ -27,6 +27,8 @@ const SWITCH: Duration = Duration::from_secs(5);
 /// A picture the encoder dropped is tried again, because on a still screen no other one comes.
 const PAUSE: Duration = Duration::from_millis(100);
 const TRIES: u32 = 20;
+/// For all of them together, because a broken encoder may take a second to fail.
+const TRYING: Duration = Duration::from_secs(5);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
@@ -320,8 +322,9 @@ struct Slot<P> {
     codecs: Option<Vec<String>>,
     latest: Option<Arc<P>>,
     latest_is_sent: bool,
-    /// How often the encoder dropped the latest one, and when it is tried again.
+    /// How often the encoder dropped the latest one, since when, and when it is tried again.
     drops: u32,
+    dropped_since: Option<Instant>,
     pause: Option<Instant>,
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
@@ -336,6 +339,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             latest: None,
             latest_is_sent: true,
             drops: 0,
+            dropped_since: None,
             pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
@@ -394,12 +398,16 @@ impl<P> Slot<P> {
 
     fn send_latest(&mut self) {
         self.latest_is_sent = self.latest.is_none();
-        (self.drops, self.pause) = (0, None);
+        (self.drops, self.dropped_since, self.pause) = (0, None, None);
     }
 
     /// Tries it again a little later, unless there is something newer to send anyway.
     fn dropped(&mut self) {
-        if self.latest_is_sent && self.drops < TRIES {
+        if !self.latest_is_sent {
+            return;
+        }
+        let since = *self.dropped_since.get_or_insert_with(Instant::now);
+        if self.drops < TRIES && since.elapsed() < TRYING {
             self.latest_is_sent = self.latest.is_none();
             self.drops += 1;
             self.pause = Some(Instant::now() + PAUSE);
@@ -487,5 +495,35 @@ impl<P> Desk<P> {
         slot.latest_is_sent = true;
         let keyframe = std::mem::take(&mut slot.needs_keyframe);
         Some(Work::Encode(picture, sequence, keyframe))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The number of tries has a test in `tests/session.rs`.
+    #[test]
+    fn trying_a_dropped_picture_again_ends_after_some_seconds() {
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
+        for (dropped_since, tries_again) in [(None, true), (ago(4), true), (ago(6), false)] {
+            let mut slot = Slot {
+                codecs: None,
+                latest: Some(Arc::new(1)),
+                latest_is_sent: true,
+                drops: 2,
+                dropped_since,
+                pause: None,
+                needs_keyframe: false,
+                unconfirmed: vec![],
+                sequence: 0,
+                over: false,
+            };
+            slot.dropped();
+            assert_eq!(!slot.latest_is_sent, tries_again);
+            // A newer one always gets its chance.
+            slot.send_latest();
+            assert!(!slot.latest_is_sent && slot.dropped_since.is_none());
+        }
     }
 }

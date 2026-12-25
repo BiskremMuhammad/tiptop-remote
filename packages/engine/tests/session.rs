@@ -587,9 +587,13 @@ async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
     // An encoder that never makes one isn't asked for ever, but a new picture gets its chance.
     studio.drops.store(usize::MAX, Ordering::SeqCst);
     studio.video.submit(3);
-    until(|| studio.encoded().len() == 4 + 21).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(studio.encoded().len(), 4 + 21);
+    let mut tried = 0;
+    while studio.encoded().len() - 4 != tried {
+        tried = studio.encoded().len() - 4;
+        assert!(tried <= 21);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(tried > 1);
     studio.drops.store(0, Ordering::SeqCst);
     studio.video.submit(4);
     assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 4);
