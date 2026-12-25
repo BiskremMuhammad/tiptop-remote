@@ -43,12 +43,14 @@ sealed partial class Home : Grid
     readonly Slot live = new();
     readonly Dictionary<string, Prop> props = [];
     readonly Prop empty;
-    string? chosen, opening, named;
+    string? chosen, opening, named, said;
     RemoteSession? session;
     /// The camera has gone into the screen.
     bool inside;
     /// In there, and the picture still isn't.
     bool waits;
+    /// How much of the window the words at the bottom need while a computer is being opened.
+    double taken;
     Task turn = Task.CompletedTask;
 
     public Home(AppModel model, MainWindow window)
@@ -62,6 +64,8 @@ sealed partial class Home : Grid
         SizeChanged += (_, _) => Arrange(still: true);
         // The computer stands in the room above the list of looks.
         picker.SizeChanged += (_, _) => Arrange(still: false);
+        // And above the question, however long its name is.
+        info.SizeChanged += (_, _) => MakeRoom();
         // The arrow keys move along the row.
         KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
         model.Viewer.Changed += Update;
@@ -170,11 +174,24 @@ sealed partial class Home : Grid
 
     // MARK: The stage
 
+    /// Room for the line about a wrong PIN is there from the start, so the computer doesn't move when it comes.
+    void MakeRoom()
+    {
+        if (Viewer.Opening == null) return;
+        var line = Viewer.Stage == Viewer.Step.Pin && Viewer.Question is not PinQuestion.Wrong ? 6 + 18 * Theme.TextScale : 0;
+        var now = info.ActualHeight + info.Margin.Bottom + line;
+        if (now <= taken) return;
+        taken = now;
+        Arrange(still: false);
+    }
+
     void Arrange(bool still)
     {
         var (width, height) = (ActualWidth, ActualHeight);
         if (width == 0) return;
-        var room = height - 176;
+        if (Viewer.Pressed == null) taken = 0;
+        // Its foot is at about 0.95 of the room.
+        var room = Math.Min(height - 176, (height - taken - 8) / 0.95);
         var wide = Math.Max(Math.Min(width * 0.62, room * 1.28), 1);
         var box = new Size(wide, wide * 0.8);
         var center = new Point(width / 2, room / 2 + box.Height * 0.04);
@@ -210,6 +227,7 @@ sealed partial class Home : Grid
     void Words(Device? device)
     {
         var page = window.Page;
+        if (Viewer.Problem == null) said = null;
         // Leave the name alone while they type it.
         if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
         if (waits && session is { } own) info.Show((own, waits), () => Waiting(own), from: 0);
@@ -260,8 +278,14 @@ sealed partial class Home : Grid
         return Ui.Column(0, Explain(), Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
     }
 
-    TextBlock? Explain() => Ui.Problem(Viewer.Problem)?.With(new Thickness(0, 0, 0, 10)) is { } text ? Limit(text) : null;
-    static TextBlock Limit(TextBlock text) { text.MaxWidth = 420; return text; }
+    TextBlock? Explain()
+    {
+        if (Ui.Problem(Viewer.Problem) is not { } text) return null;
+        (text.MaxWidth, text.Margin) = (420, new Thickness(0, 0, 0, 10));
+        // Once, however often the page is made again.
+        text.Loaded += (_, _) => { if (said != text.Text) Ui.Say(text, said = text.Text); };
+        return text;
+    }
 
     /// The way out until there is a picture, which has one of its own.
     static Border Waiting(RemoteSession own) => new()
@@ -272,21 +296,40 @@ sealed partial class Home : Grid
 
     // MARK: Windows Hello and PIN
 
+    /// Which computer the question is about. The name is never cut: two lines are enough for the longest, and text that Windows makes
+    /// bigger gets smaller again until it fits on two, but not smaller than normal.
+    static TextBlock Title(string words)
+    {
+        const double normal = 15, wide = 420;
+        var title = Ui.Text(words, normal, null, FontWeights.SemiBold, wide);
+        title.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
+        if (Theme.TextScale <= 1) return title;
+        title.IsTextScaleFactorEnabled = false;
+        for (var size = normal * Theme.TextScale; ; size--)
+        {
+            title.FontSize = Math.Max(size, normal);
+            title.Measure(new Size(wide, double.PositiveInfinity));
+            // A line is about 1.35 of the size.
+            if (size <= normal || title.DesiredSize.Height < title.FontSize * 3.2) return title;
+        }
+    }
+
     UIElement Panel(string name)
     {
         var cancel = Ui.Link("Cancel", Viewer.Cancel).On(VirtualKey.Escape);
         if (Viewer.Session != null) return new Grid();
         if (Viewer.Stage == Viewer.Step.Pin)
         {
-            var wrong = Viewer.Question is PinQuestion.Wrong { Left: var left } ? Ui.Text(left == 1 ? "Wrong PIN. 1 try left." : $"Wrong PIN. {left} tries left.", 13, Theme.Accent) : null;
-            return Ui.Column(6, Ui.Text($"PIN to open {name}", 15, null, FontWeights.SemiBold), wrong, new PinField($"PIN to open {name}", pin => Viewer.AnswerPin(new PinAnswer.Pin(pin))).With(new Thickness(0, 6, 0, 6)),
+            var wrong = Viewer.Question is PinQuestion.Wrong { Left: var left } ? NameWords.Wrong(left) : null;
+            return Ui.Column(6, Title(NameWords.Pin(name)), Ui.Problem(wrong), new PinField(NameWords.Pin(name), pin => Viewer.AnswerPin(new PinAnswer.Pin(pin)), wrong).With(new Thickness(0, 6, 0, 6)),
                 Ui.Across(0, Ui.Link("Use Windows Hello", () => Viewer.AnswerPin(new PinAnswer.Biometric())), cancel).With(across: HorizontalAlignment.Center));
         }
         if (Viewer.Stage == Viewer.Step.Hello && Viewer.CodeCheck == null)
         {
             var icon = new FontIcon { Glyph = "\uE928", FontSize = 42, Foreground = Theme.Soft };
             AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            return Ui.Column(6, icon, Ui.Text($"Windows Hello to open {name}", 15, null, FontWeights.SemiBold).With(new Thickness(0, 4, 0, 0)),
+            return Ui.Column(6, icon, Title(NameWords.Hello(name)).With(new Thickness(0, 4, 0, 0)),
                 // Windows doesn't let an app take its question away.
                 Viewer.HasPin ? Ui.Text("To use your Tiptop PIN instead, close the Windows Hello window.", 13, Theme.Soft) : null, cancel);
         }

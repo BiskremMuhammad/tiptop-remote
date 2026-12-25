@@ -244,7 +244,7 @@ static partial class Demo
             await Until(() => viewer.Question != null && Find<PinField>(window).Any(), "No question");
             Must(viewer.Opening == device.Id && home.Device?.Id == device.Id && viewer.Session == null, what);
             // The page follows a moment after the list.
-            await Until(() => Find<TextBlock>(window).Any(text => text.Text == $"PIN to open {home.Device!.Name}"), "The question names another computer");
+            await Until(() => Find<TextBlock>(window).Any(text => text.Text == NameWords.Pin(home.Device!.Name)), "The question names another computer");
             Log("ok: and the question names it");
         }
         async Task Type() { foreach (var digit in "246810") { Find<PinField>(window).Single().Press(digit); await Task.Delay(40); } }
@@ -293,7 +293,7 @@ static partial class Demo
         await Task.Delay(500);
         Must(viewer.Devices.All(device => device.Id != other.Id) && home.Device?.Id == one.Id, "then it is gone");
         viewer.Open(paired);
-        Must(viewer.Opening == null && viewer.Problem != null, "a removed computer that is still pressed isn't paired again by that");
+        Must(viewer.Opening == null && viewer.Problem == NameWords.Gone(paired.Name), "a removed computer that is still pressed isn't paired again by that");
     }
 
     /// The parts without a screen of their own.

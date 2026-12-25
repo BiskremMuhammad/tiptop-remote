@@ -125,7 +125,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         var key = device.IsPaired ? Peer(device)?.Key : null;
         if (device.IsPaired && key == null)
         {
-            Problem = $"{device.Name} is no longer paired. Pair it again.";
+            Problem = NameWords.Gone(device.Name);
             Refresh();
             Notify();
             return;
@@ -159,7 +159,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice)
         {
             Remove(device);
-            Problem = Words.For(error);
+            Problem = Words.For(error, device.Name);
         }
         catch (Exception error) { Problem = Words.For(error); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);

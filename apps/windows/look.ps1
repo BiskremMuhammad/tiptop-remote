@@ -27,6 +27,12 @@ See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full w
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
+# The longest name there can be, and one from right to left. Each on its own, because three wrong PINs are the last.
+foreach ($look in 'light', 'dark') {
+    See "pin-wrong-$look" @('--look', $look, '--pin') "press:Open wait:3000 type:123456 wait:3000 shot:pin-wrong-$look"
+    See "pin-long-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:The_quiet_MacBook_Air_on_the_desk_in_the_library wait:700 press:Open wait:3000 shot:pin-long-$look type:123456 wait:3000 shot:pin-long-wrong-$look"
+    See "pin-arabic-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب_الكبيرة wait:700 press:Open wait:3000 type:123456 wait:3000 shot:pin-arabic-wrong-$look"
+}
 See 'pressed' @('--look', 'light', '--pin') 'pressed'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
 See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wallpaper wait:700 shot:wallpaper-off press:Done wait:700 press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 shot:wallpapers-off press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look'

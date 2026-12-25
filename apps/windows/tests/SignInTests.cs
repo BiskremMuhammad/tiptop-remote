@@ -161,6 +161,15 @@ await Test("Opening: the computer that was pressed stays in front", () =>
     Same("aAir cTower", string.Join(' ', Ids(left, null, "aAir", "bStudio", "cTower")));
     return Task.CompletedTask;
 });
+await Test("Opening: the words name the computer, whichever way its name is written", () =>
+{
+    Same("PIN to open \u2068MacBook Air\u2069", NameWords.Pin("MacBook Air"));
+    Same("Windows Hello to open \u2068MacBook Air\u2069", NameWords.Hello("MacBook Air"));
+    Same("\u2068حاسوب\u2069 is no longer paired. Pair it again.", NameWords.Gone("حاسوب"));
+    Same("Wrong PIN. 2 tries left.", NameWords.Wrong(2));
+    Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
+    return Task.CompletedTask;
+});
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
