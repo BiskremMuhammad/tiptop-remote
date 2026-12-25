@@ -236,6 +236,17 @@ class PicturesTest {
         coroutineContext.cancelChildren()
     }
 
+    @Test fun `a step that is being drawn when the turn begins isn't drawn again`() = runBlocking {
+        val loaded = mutableListOf<Int>()
+        val turn = TurnPlayer(this) { _, _, step -> loaded += step; delay(50); picture() }
+        turn.prepare("a", look)
+        delay(20)
+        turn.face("a", look, still = false); turn.finished()
+        assertEquals("$loaded", loaded.distinct(), loaded)
+        assertEquals(1f, turn.turned("a", look))
+        coroutineContext.cancelChildren()
+    }
+
     @Test fun `a slow phone leaves steps out instead of turning slower`() = runBlocking {
         val loaded = mutableListOf<Int>()
         val turn = TurnPlayer(this) { _, _, step -> loaded += step; delay(200); picture() }
