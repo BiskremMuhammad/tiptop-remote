@@ -1,11 +1,12 @@
 import RemoteKit
 import SwiftUI
 
+/// On the page that opens Tiptop itself. The one that opens a computer names it.
 extension PINQuestion {
     var title: String {
         switch self {
         case .first: "Enter your PIN"
-        case .wrong(let left): left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
+        case .wrong(let left): NameWords.wrong(left)
         }
     }
 }

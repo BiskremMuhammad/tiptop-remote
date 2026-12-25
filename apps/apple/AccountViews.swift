@@ -39,17 +39,46 @@ struct Card<Content: View>: View {
     let content: Content
     init(_ title: String, _ note: String = "", @ViewBuilder content: () -> Content) { self.title = title; self.note = note; self.content = content() }
     var body: some View {
-        ZStack {
-            Theme.base.opacity(0.7).ignoresSafeArea().contentShape(.rect).onTapGesture {}
+        CardFrame {
             VStack(spacing: 14) {
-                Text(title).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center)
-                if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+                CardWords(title: title, note: note)
                 content
             }
-            .padding(Theme.cardPadding).frame(maxWidth: 400).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
+        }
+    }
+}
+
+private struct CardWords: View {
+    let title: String, note: String
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(title).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
+private struct CardFrame<Content: View>: View {
+    var widest: CGFloat = 400, edge = Theme.cardPadding
+    @ViewBuilder let content: Content
+    var body: some View {
+        ZStack {
+            Theme.base.opacity(0.7).ignoresSafeArea().contentShape(.rect).onTapGesture {}
+            content
+            .padding(.horizontal, Theme.cardPadding).padding(.vertical, edge).frame(maxWidth: widest).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
             .padding(.horizontal, 16)
         }
         .transition(.opacity)
+    }
+}
+
+/// Below the title of the page for the PIN. Said at once by itself, because a screen reader is on the field then.
+struct WrongPIN: View {
+    let question: PINQuestion
+    private var words: String? { if case .wrong(let left) = question { NameWords.wrong(left) } else { nil } }
+    var body: some View {
+        ZStack { if let words { Text(words).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center) } }
+            .onChange(of: words, initial: true) { if let words { AccessibilityNotification.Announcement(words).post() } }
     }
 }
 
@@ -63,16 +92,34 @@ struct CodeText: View {
 
 /// Both screens show a code, and the person says whether they are the same.
 struct PairingCard: View {
+    /// The numbers for a phone on its side are those of the card on Android.
+    @Environment(\.verticalSizeClass) private var height
     let title: String, code: String
     var note = ""
     let no: String, yes: String
     let answer: (Bool) -> Void
     var body: some View {
-        Card(title, note) {
-            CodeText(code: code)
-            Button(yes) { answer(true) }.buttonStyle(MainButton())
-            Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        if height == .compact {
+            CardFrame(widest: 640, edge: 18) { HStack(spacing: 26) { words.frame(maxWidth: .infinity); VStack(spacing: 6) { held }.frame(maxWidth: .infinity) } }
+        } else {
+            CardFrame { VStack(spacing: 14) { words; held } }
         }
+    }
+
+    /// When long names need more room than there is, only this scrolls. The code and the buttons are always there.
+    private var words: some View {
+        ViewThatFits(in: .vertical) {
+            CardWords(title: title, note: note)
+            // Fades out where there is more below.
+            ScrollView { CardWords(title: title, note: note).frame(maxWidth: .infinity) }
+                .contentMargins(.bottom, 24, for: .scrollContent).scrollIndicatorsFlash(onAppear: true)
+                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24) } }
+        }
+    }
+    @ViewBuilder private var held: some View {
+        CodeText(code: code)
+        Button(yes) { answer(true) }.buttonStyle(MainButton())
+        Button(no) { answer(false) }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
     }
 }
 

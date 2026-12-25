@@ -186,7 +186,7 @@ import Testing
         var strangers = Strangers()
         strangers.add(far, from: "relay")
         let hosting = Task { try await host.authenticate(far) }
-        let viewing = Task { try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        let viewing = Task { try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         try await until { key.asked.value == 1 }
         await turnOn().value
         control.turnOff()
@@ -216,7 +216,7 @@ import Testing
             let (near, far) = try await connectedPair()
             async let answered: Void = { @MainActor [control] in if control.letsIn(far) { _ = try? await host.authenticate(far) } }()
             defer { near.close() }
-            let (_, peer) = try await viewer.authenticate(near, expected: hostKey.publicKey)
+            let (_, peer) = try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
             await answered
             return peer.name
         }

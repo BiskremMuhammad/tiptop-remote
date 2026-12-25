@@ -20,7 +20,7 @@ import Testing
     func meet(_ host: HostAuthenticator, _ viewer: ViewerAuthenticator, expected: Data? = nil) async throws -> (host: Result<Peer, Error>, viewer: Result<Peer, Error>) {
         let (near, far) = try await connectedPair()
         async let h = result { try await host.authenticate(far) }
-        async let v = result { try await viewer.authenticate(near, expected: expected) }
+        async let v = result { try await viewer.authenticate(near, picked: expected.map { .known($0, name: "Air") } ?? .new(id: Peer.id(of: host.key.publicKey))) }
         return await (h, v)
     }
     func result(_ work: () async throws -> (SecureChannel, Peer)) async -> Result<Peer, Error> {

@@ -26,6 +26,8 @@ final class TiptopUITests: XCTestCase {
     }
     /// The name stands between marks that nobody sees, for names in another direction of writing.
     private static func noLongerPaired(_ name: String) -> String { "\u{2068}\(name)\u{2069} is no longer paired. Pair it again." }
+    /// The page for opening a computer names it. The one for the app itself says "Enter your PIN".
+    private var pinTitle: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'PIN to open '")).firstMatch }
     private func noLongerPaired(_ name: String) -> XCUIElement { app.staticTexts[Self.noLongerPaired(name)] }
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -48,7 +50,7 @@ final class TiptopUITests: XCTestCase {
         start(["TIPTOP_DEMO": "pin"])
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
         sleep(2)
-        let open = app.buttons["Open"], asks = app.staticTexts["Enter your PIN"], laptop = above("MacBook Air", 0.45, 0.35)
+        let open = app.buttons["Open"], asks = pinTitle, laptop = above("MacBook Air", 0.45, 0.35)
         // Right of its lid and above its keyboard: inside the picture, but not on the laptop.
         above("MacBook Air", 0.82, 0.5).tap()
         XCTAssertFalse(asks.waitForExistence(timeout: 2), "In the air of its picture")
@@ -78,7 +80,7 @@ final class TiptopUITests: XCTestCase {
     /// The list of computers: one tap opens a row and asks as always, one that is away doesn't open, and everything is reachable from the row.
     func testList() {
         start(["TIPTOP_DEMO": "pin", "TIPTOP_COMPUTERS": "8"])
-        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], asks = app.staticTexts["Enter your PIN"]
+        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], asks = pinTitle
         XCTAssert(list.waitForExistence(timeout: 30) || carousel.exists)
         if carousel.exists { carousel.tap(); XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5)) }
         list.tap()
@@ -259,7 +261,7 @@ final class TiptopUITests: XCTestCase {
         }
         // Called off, the next one asks again.
         start(["TIPTOP_DEMO": "pin", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
-        let pin = app.staticTexts["Enter your PIN"]
+        let pin = pinTitle
         XCTAssert(app.buttons[one].waitForExistence(timeout: 30))
         sleep(2)
         app.buttons[one].tap()
@@ -284,7 +286,7 @@ final class TiptopUITests: XCTestCase {
     private func opensWhatItNames(_ asks: XCUIElement, one of: [String]) throws {
         XCTAssert(asks.waitForExistence(timeout: 10), "It asks")
         let question = asks.label
-        let name = try XCTUnwrap(of.first { question.hasSuffix(" to open \($0)") }, question)
+        let name = try XCTUnwrap(of.first { question.hasSuffix(" to open \u{2068}\($0)\u{2069}") }, question)
         XCTAssertEqual(opened(), [name], question)
         press("Leave")
         XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 20))
@@ -403,7 +405,7 @@ final class TiptopUITests: XCTestCase {
     /// Two quick taps open it once. Behind another page the picture does nothing.
     func testPicturePressedTwiceAndBehindPages() {
         start(["TIPTOP_DEMO": "pin"])
-        let open = app.buttons["Open"], asks = app.staticTexts["Enter your PIN"]
+        let open = app.buttons["Open"], asks = pinTitle
         XCTAssert(open.waitForExistence(timeout: 30))
         sleep(2)
         press("Change look")
@@ -439,7 +441,7 @@ final class TiptopUITests: XCTestCase {
     func testPIN() {
         start(["TIPTOP_DEMO": "pin"])
         press("Open")
-        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
+        XCTAssert(pinTitle.waitForExistence(timeout: 30))
         for digit in "111111" { app.buttons[String(digit)].tap() }
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
         for digit in "246810" { app.buttons[String(digit)].tap() }
@@ -642,7 +644,7 @@ final class TiptopUITests: XCTestCase {
     func testSwitcherOnThePINPages() {
         start(["TIPTOP_DEMO": "pin", "TIPTOP_LOCK": "yes"])
         press("Open")
-        XCTAssert(app.staticTexts["Enter your PIN"].waitForExistence(timeout: 30))
+        XCTAssert(pinTitle.waitForExistence(timeout: 30))
         lookAtSwitcher("computer-pin")
         app.terminate()
         start(["TIPTOP_DEMO": "1", "TIPTOP_LOCK": "cancel"])
