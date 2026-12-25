@@ -301,11 +301,14 @@ func temporarySettings() -> WallpaperSettings {
 }
 
 /// Keeps everything in memory, so that no files stay behind.
-private final class Volatile: UserDefaults, @unchecked Sendable {
+final class Volatile: UserDefaults, @unchecked Sendable {
+    /// Whether saving works, and whether somebody else decides, so that nothing set here counts.
+    var saves = true, isManaged = false
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     override func object(forKey name: String) -> Any? { lock.withLock { values[name] } }
-    override func set(_ value: Any?, forKey name: String) { lock.withLock { values[name] = value } }
-    override func set(_ value: Bool, forKey name: String) { lock.withLock { values[name] = value } }
+    override func set(_ value: Any?, forKey name: String) { lock.withLock { if !isManaged { values[name] = value } } }
+    override func set(_ value: Bool, forKey name: String) { lock.withLock { if !isManaged { values[name] = value } } }
+    override func synchronize() -> Bool { saves }
     override func removeObject(forKey name: String) { lock.withLock { values[name] = nil } }
 }

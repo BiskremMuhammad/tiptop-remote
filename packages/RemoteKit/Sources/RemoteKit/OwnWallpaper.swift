@@ -183,6 +183,27 @@ public struct OwnWallpaper: Sendable, Equatable {
     }
 }
 
+/// "Share my wallpaper": what the owner chose on this Mac. On until they turn it off.
+public struct WallpaperSharingSetting {
+    struct NotSaved: LocalizedError { var errorDescription: String? { "Couldn’t save this. Try again." } }
+
+    private static let name = "shareWallpaper"
+    private let defaults: UserDefaults
+    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    public var isOn: Bool { defaults.object(forKey: Self.name) as? Bool ?? true }
+
+    /// When it can't be saved it stays as it was: otherwise it would look turned off, and be on again after a restart.
+    public func set(_ on: Bool) throws {
+        let before = defaults.object(forKey: Self.name)
+        defaults.set(on, forKey: Self.name)
+        // Read again, because a company's rules for a Mac win over what is set here.
+        if defaults.synchronize(), isOn == on { return }
+        if let before { defaults.set(before, forKey: Self.name) } else { defaults.removeObject(forKey: Self.name) }
+        throw NotSaved()
+    }
+}
+
 /// Keeps what the owner's devices get up to date, while it is on. While it is off nothing is looked at, and they hear that there is none.
 /// Turning it off also ends the visits that are going on.
 @MainActor public final class WallpaperSharing {

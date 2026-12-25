@@ -188,6 +188,27 @@ import UniformTypeIdentifiers
 
     // MARK: On and off
 
+    @Test func theSwitchGoesBackWhenItCannotBeSaved() throws {
+        let defaults = try #require(Volatile(suiteName: "tiptop-tests-\(UUID().uuidString)")), setting = WallpaperSharingSetting(defaults)
+        #expect(setting.isOn, "Until somebody turns it off")
+        defaults.saves = false
+        #expect(throws: WallpaperSharingSetting.NotSaved.self) { try setting.set(false) }
+        #expect(setting.isOn && defaults.object(forKey: "shareWallpaper") == nil)
+        defaults.saves = true
+        try setting.set(false)
+        #expect(!setting.isOn && !WallpaperSharingSetting(defaults).isOn)
+        defaults.saves = false
+        #expect(throws: WallpaperSharingSetting.NotSaved.self) { try setting.set(true) }
+        #expect(!setting.isOn)
+        // A company's rules say no.
+        (defaults.saves, defaults.isManaged) = (true, true)
+        #expect(throws: WallpaperSharingSetting.NotSaved.self) { try setting.set(true) }
+        #expect(!setting.isOn)
+        defaults.isManaged = false
+        try setting.set(true)
+        #expect(setting.isOn)
+    }
+
     @MainActor @Test func whileItIsOffNothingIsLookedAt() async throws {
         let home = try home(), path = home + "/Pictures/a.png", visits = WallpaperVisits(), asked = Counter()
         try picture(400, 200).write(to: URL(filePath: path))

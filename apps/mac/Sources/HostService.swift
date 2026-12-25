@@ -40,8 +40,9 @@ final class HostService {
     /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
     @ObservationIgnored let visits = WallpaperVisits()
     @ObservationIgnored private lazy var wallpaper = WallpaperSharing(visits) { WallpaperSharing.ask() }
-    /// "Share my wallpaper", for the owner's own devices only. On until they turn it off, as on Windows.
-    private(set) var sharesWallpaper = UserDefaults.standard.object(forKey: "shareWallpaper") as? Bool ?? true
+    /// "Share my wallpaper", for the owner's own devices only.
+    private(set) var sharesWallpaper = WallpaperSharingSetting().isOn
+    private(set) var sharingProblem: String?
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
@@ -76,9 +77,11 @@ final class HostService {
     }
 
     func setSharesWallpaper(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: "shareWallpaper")
-        sharesWallpaper = on
-        wallpaper.isOn = isOn && on
+        // Also when it fails twice in a row, the switch has to go back.
+        sharingProblem = nil
+        do { try WallpaperSharingSetting().set(on); sharesWallpaper = on } catch { sharingProblem = error.localizedDescription }
+        // While this Mac can't be opened, nobody could get it. `start` says it then.
+        wallpaper.isOn = isOn && sharesWallpaper
     }
 
     func settingsChanged() { awake.update(hosting: isOn) }
@@ -106,6 +109,7 @@ final class HostService {
     private func start() {
         guard listener == nil else { return }
         problem = nil
+        sharingProblem = nil
         do {
             let listener = try NWListener(using: NetworkStream.parameters, on: port)
             listener.service = NWListener.Service(name: name, type: LocalService.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
