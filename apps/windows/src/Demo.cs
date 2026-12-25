@@ -121,7 +121,7 @@ static partial class Demo
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
-                    case "dive": await Dive(window, model, value); break;
+                    case "zoom": await Zoom(window, value); break;
                     default: throw new ArgumentException(step);
                 }
             }
@@ -402,20 +402,28 @@ static partial class Demo
         await Save(name, size, Copy(place.X, place.Y, size.Width, size.Height));
     }
 
-    /// Going into the screen, picture after picture.
-    static async Task Dive(MainWindow window, AppModel model, string name)
+    /// The way into the screen of the open computer, held at five places. A picture takes longer than the whole movement. Its end is
+    /// what the app itself calculated and moved to, and its start is no movement at all. All four numbers move on the same curve,
+    /// so the real movement goes through each of these places.
+    static async Task Zoom(MainWindow window, string name)
     {
-        window.ComeForward();
-        for (var i = 0; model.Viewer.Session == null; i++)
+        var home = Find<Home>(window).Single();
+        var camera = (CompositeTransform)home.Children[0].RenderTransform;
+        // The other computer's picture lies over it by now.
+        var session = Find<SessionView>(window).Single();
+        var (scale, x, y) = (camera.ScaleX, camera.TranslateX, camera.TranslateY);
+        Must(scale > 1.2 && Math.Abs(camera.CenterX + x - home.ActualWidth / 2) < 1 && Math.Abs(camera.CenterY + y - home.ActualHeight / 2) < 1, "the app went into the middle of the screen");
+        session.Visibility = Visibility.Collapsed;
+        foreach (var percent in (int[])[0, 25, 50, 75, 100])
         {
-            if (i > 1000) throw new TimeoutException($"Never open. {model.Viewer.Problem}");
-            await Task.Delay(10);
+            var far = percent / 100.0;
+            var held = 1 + (scale - 1) * far;
+            foreach (var (path, value) in ((string, double)[])[("ScaleX", held), ("ScaleY", held), ("TranslateX", x * far), ("TranslateY", y * far)])
+                Motion.To(camera, path, value, Motion.Dive, still: true);
+            await Picture(window, $"{name}-{percent:000}");
+            Must(Math.Abs(camera.ScaleX - held) < 0.001 && Math.Abs(camera.TranslateY - y * far) < 0.1, $"held at {percent} percent");
         }
-        var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
-        var shots = new List<byte[]>();
-        // Away from the window's thread, which draws the movement.
-        for (var i = 0; i < 12; i++) { shots.Add(await Task.Run(() => Copy(place.X, place.Y, size.Width, size.Height))); await Task.Delay(70); }
-        for (var i = 0; i < shots.Count; i++) await Save($"{name}-{i:00}", size, shots[i]);
+        session.Visibility = Visibility.Visible;
     }
 
     static async Task Save(string name, Windows.Graphics.SizeInt32 size, byte[] pixels)
