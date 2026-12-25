@@ -72,14 +72,39 @@ CREATE INDEX joins_by_account ON joins (account);
 CREATE INDEX joins_by_device ON joins (device);
 ";
 /// What came later, one step for each version of the file.
-const STEPS: [&str; 1] = ["
+/// Never make `accounts` anew: dropping it would delete every list and device with it.
+const STEPS: [&str; 2] = [
+    "
 -- The person's name and picture and what they call their devices. For showing only.
 CREATE TABLE profiles (
     account BLOB PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
     version INTEGER NOT NULL,
     body BLOB NOT NULL
 ) STRICT;
-"];
+",
+    "
+-- Other ways to sign in to an account. The one that made it stays in `accounts`.
+CREATE TABLE sign_ins (
+    provider TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    PRIMARY KEY (provider, subject)
+) STRICT;
+CREATE INDEX sign_ins_by_account ON sign_ins (account);
+-- The fingerprint of the person's address, at one account only.
+ALTER TABLE accounts ADD COLUMN address BLOB;
+CREATE UNIQUE INDEX accounts_by_address ON accounts (address);
+-- How a device that waits signed in. It counts for the account once the device is on the list.
+ALTER TABLE devices ADD COLUMN provider TEXT;
+ALTER TABLE devices ADD COLUMN subject TEXT;
+ALTER TABLE devices ADD COLUMN address BLOB;
+-- Shows whether the fingerprints were made with the key that the server has now. At most one row.
+CREATE TABLE address_key (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    check_value BLOB NOT NULL
+) STRICT;
+",
+];
 const VERSION: i64 = 1 + STEPS.len() as i64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
