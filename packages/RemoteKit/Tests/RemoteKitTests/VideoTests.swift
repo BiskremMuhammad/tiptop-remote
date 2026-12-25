@@ -19,30 +19,29 @@ import VideoToolbox
     }
 
     /// Picture -> encoder -> encryption -> TCP -> decryption -> decoder, at MacBook resolution.
+    /// How fast that is can only be measured with `TIPTOP_ALONE=1` and nothing else running: beside hundreds of other tests the times say nothing.
     /// GitHub's Macs are up to three times slower than a real one, and not always. So every picture also goes through the bare encoder and decoder,
-    /// in turns with the real trip, and what counts there is what our own code adds.
+    /// in turns with the real trip, which shows what our own code adds.
     @Test(arguments: [VideoCodec.hevc, .h264]) func picturesSurviveTheWholeTripQuickly(codec: VideoCodec) async throws {
         let trip = try await times(codec, VideoEncoder(width: 3024, height: 1964, codec: codec))
+        guard Self.isAlone else { return }
         print("SPEED \(codec) \(trip)")
-        if Self.isGitHub {
-            // Until ten runs have shown which limit fits, only a sender that is much too slow fails.
-            #expect(trip.added < .milliseconds(100))
-        } else {
-            #expect(trip.median < .milliseconds(60))
-            #expect(trip.added < Self.mostAdded)
-        }
+        #expect(trip.median < .milliseconds(60))
+        #expect(trip.added < Self.mostAdded)
     }
 
     /// The proof that the test above notices something: a sender that is slower by this much would fail it.
-    @Test(arguments: [10, 20]) func aSlowSenderIsNoticed(milliseconds: Int) async throws {
+    @Test(.enabled(if: isAlone), arguments: [10, 20]) func aSlowSenderIsNoticed(milliseconds: Int) async throws {
         let trip = try await times(.hevc, SlowEncoder(milliseconds))
         print("SPEED hevc, \(milliseconds) ms slower on purpose: \(trip)")
+        // Until ten runs there have shown which limit fits, GitHub's Macs only say what they measure.
         if !Self.isGitHub { #expect(trip.added > Self.mostAdded) }
     }
 
+    private static let isAlone = ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"
     private static let isGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-    /// What encryption, sending, receiving and unpacking may add, on a real Mac.
-    private static let mostAdded = Duration.milliseconds(8)
+    /// What encryption, sending, receiving and unpacking may add. The 8 ms are for a real Mac.
+    private static let mostAdded = Duration.milliseconds(isGitHub ? 100 : 8)
 
     private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
         private let pause: Double

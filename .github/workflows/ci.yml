@@ -29,6 +29,9 @@ jobs:
           TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_DATABASE="$RUNNER_TEMP/tiptop.db" TIPTOP_LISTEN=127.0.0.1:8080 target/debug/tiptop-server --test-provider &
           for i in $(seq 30); do curl -sf -X POST http://127.0.0.1:8080/v1/challenge && break; sleep 1; done
           TIPTOP_TEST_DATABASE="$RUNNER_TEMP/tiptop.db" TIPTOP_TEST_SERVER=http://127.0.0.1:8080 swift test --skip-build --package-path packages/RemoteKit
+      - name: Measure how fast a picture gets through, with nothing else running
+        timeout-minutes: 5
+        run: TIPTOP_ALONE=1 swift test --skip-build --package-path packages/RemoteKit --filter 'VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)'
       - name: Build the Mac app, unsigned
         run: |
           cd apps/mac && xcodegen generate

@@ -25,6 +25,8 @@ chip-guard:
 
 test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
+	@# How fast a picture gets through, with nothing else running.
+	cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path $(CACHE)/swiftpm --filter 'VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)'
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
 test-looks:
