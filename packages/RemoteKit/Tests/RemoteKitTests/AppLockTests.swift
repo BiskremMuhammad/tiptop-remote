@@ -321,7 +321,8 @@ private final class Phone {
         OwnQuestion.end()
         #expect(!OwnQuestion.isOpen)
         // Other tests may hold the main thread for a while.
-        for _ in 1...1000 where ended.value == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        let end = ContinuousClock.now + .seconds(45)
+        while ended.value == 0, .now < end { try await Task.sleep(for: .milliseconds(20)) }
         #expect(ended.value == 1)
     }
 

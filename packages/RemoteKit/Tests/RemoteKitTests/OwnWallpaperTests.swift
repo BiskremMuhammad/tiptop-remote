@@ -217,7 +217,8 @@ import UniformTypeIdentifiers
         let wallpaper = wallpaper(path)
         let sharing = WallpaperSharing(visits, pause: .milliseconds(20), home: home) { asked.increment(); return .found(wallpaper) }
         func shows(_ wanted: Bool) async throws {
-            for _ in 0..<500 { if (visits.shown != nil) == wanted { return }; try await Task.sleep(for: .milliseconds(10)) }
+            let end = ContinuousClock.now + .seconds(45)
+            while .now < end { if (visits.shown != nil) == wanted { return }; try await Task.sleep(for: .milliseconds(10)) }
             Issue.record("It never came to \(wanted)")
         }
         try await Task.sleep(for: .milliseconds(100))

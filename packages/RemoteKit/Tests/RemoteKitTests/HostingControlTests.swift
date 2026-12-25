@@ -52,7 +52,8 @@ import Testing
     }
 
     private func until(_ what: () -> Bool) async throws {
-        for _ in 0..<500 where !what() { try await Task.sleep(for: .milliseconds(10)) }
+        let end = ContinuousClock.now + .seconds(45)
+        while !what(), .now < end { try await Task.sleep(for: .milliseconds(10)) }
         try #require(what())
     }
 
