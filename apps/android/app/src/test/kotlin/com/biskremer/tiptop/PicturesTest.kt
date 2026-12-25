@@ -236,6 +236,17 @@ class PicturesTest {
         coroutineContext.cancelChildren()
     }
 
+    @Test fun `a slow phone leaves steps out instead of turning slower`() = runBlocking {
+        val loaded = mutableListOf<Int>()
+        val turn = TurnPlayer(this) { _, _, step -> loaded += step; delay(200); picture() }
+        turn.face("a", look, still = false)
+        // All of them would take 1600 ms.
+        withTimeout(1300) { turn.finished() }
+        assertEquals(1f, turn.turned("a", look))
+        assertTrue("$loaded", 15 in loaded && loaded.size < 12)
+        coroutineContext.cancelChildren()
+    }
+
     @Test fun `it gets to the end when a step is missing, and back`() = runBlocking {
         val all = List(16) { picture() }
         val turn = TurnPlayer(this) { _, _, step -> if (step == 7) null else all[step] }
@@ -309,15 +320,15 @@ class PicturesTest {
         override fun onClear() {}
     }
 
-    @Test fun `a place in the looks is empty until its own picture is there`() = runBlocking {
+    @Test fun `a place in the looks is empty until its own picture is there`() = onScreen {
         val server = DeviceLook(DeviceLook.Kind.Tower, "server", DeviceLook.Finish.Sand)
         val easel = DeviceLook(DeviceLook.Kind.Desktop, "easel", DeviceLook.Finish.Sand)
         val olive = easel.copy(finish = DeviceLook.Finish.Olive)
         val coming = listOf(server, easel, olive).associateWith { CompletableDeferred<String?>() }
         var place by mutableStateOf(server)
         var shown: String? = null
-        val recomposer = Recomposer(coroutineContext + screen)
-        launch(screen) { recomposer.runRecomposeAndApplyChanges() }
+        val recomposer = Recomposer(coroutineContext)
+        launch { recomposer.runRecomposeAndApplyChanges() }
         val composition = Composition(NoTree(), recomposer)
         composition.setContent { shown = pictureOf(place, null) { look, _ -> coming.getValue(look).await() } }
         // More than once: what arrives meanwhile has to be told too.

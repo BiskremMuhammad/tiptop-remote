@@ -362,8 +362,12 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
         playing = scope.launch {
             if (still) { fetch(LAST..LAST); if (LAST in frames) frame = LAST; return@launch }
             val there = List(LAST + 1) { CompletableDeferred<Unit>() }
-            launch { fetch(1..LAST) { there[it].complete(Unit) } }
-            for (step in frame + 1..LAST) { there[step].await(); if (step in frames) { frame = step; delay(34) } }
+            val first = frame + 1
+            val begun = System.nanoTime()
+            /** Until the step after this one is due, in milliseconds. A slow phone leaves steps out instead of turning slower. */
+            fun left(step: Int) = (step + 1 - first) * PACE - (System.nanoTime() - begun) / 1_000_000
+            launch { fetch(1..LAST, isOver = { it < LAST && left(it) <= 0 }) { there[it].complete(Unit) } }
+            for (step in first..LAST) { there[step].await(); if (step in frames) { frame = step; delay(left(step)) } }
         }
     }
     suspend fun finished() { playing?.join() }
@@ -372,7 +376,7 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     fun goBack() {
         playing?.cancel()
         playing = scope.launch {
-            for (step in frame - 1 downTo 0) { delay(34); if (step == 0 || step in frames) frame = step }
+            for (step in frame - 1 downTo 0) { delay(PACE); if (step == 0 || step in frames) frame = step }
             frames.keys.toList().forEach { if (it > FIRST) frames.remove(it) }
         }
     }
@@ -385,10 +389,10 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     }
 
     /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
-    private suspend fun fetch(steps: IntRange, done: (Int) -> Unit = {}) = coroutineScope {
+    private suspend fun fetch(steps: IntRange, isOver: (Int) -> Boolean = { false }, done: (Int) -> Unit = {}) = coroutineScope {
         val left = steps.iterator()
-        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
+        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames && !isOver(step)) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
     }
 
-    private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1 }
+    private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1; const val PACE = 34L }
 }
