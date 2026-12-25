@@ -331,7 +331,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
         var ring by remember { mutableStateOf<Ring?>(null) }
-        val taps = Modifier.pointerInput(device?.id) {
+        // As with the buttons: another computer, or another meaning for the same one, ends the press.
+        val taps = Modifier.pointerInput(device?.id, main?.name) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val at = down.position / size.width.toFloat()
