@@ -187,13 +187,16 @@ internal const val LETTERS = 12.4f
 /** Under a computer that asks for the PIN, or for a new look. */
 internal const val PIN = 376f
 internal const val LOOKS = 352f
+/** The same with the shapes as low as one row of them, and the switch. */
+internal const val LOW_LOOKS = 290f
 
 /**
  * How much the looks take: one row of shapes, or several and then the switch for the wallpaper as well. `free`: from under the
  * top row to the lower edge. The computer keeps 200 of that, and then the shapes scroll.
+ * In a low window, such as half a phone, one row of shapes comes first and the computer gets what is left.
  */
 internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float) =
-    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(200f, free - 200))
+    (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(min(free, LOW_LOOKS), free - 200))
 
 private const val TALLER = 1.12f
 

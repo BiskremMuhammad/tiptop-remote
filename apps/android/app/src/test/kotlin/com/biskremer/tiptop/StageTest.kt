@@ -94,6 +94,12 @@ class StageTest {
         }
     }
 
+    /** Everything but the shapes takes 215. */
+    @Test fun `half a phone still shows a row of shapes`() {
+        for (shapes in listOf(5, 12)) for (free in listOf(290f, 350f, 450f)) assertTrue("$shapes in $free", looksRoom(shapes, hasSwitch = true, isPhone = true, free) - 215 >= 75)
+        assertEquals("Never more than there is", 250f, looksRoom(12, hasSwitch = true, isPhone = true, free = 250f), 0f)
+    }
+
     @Test fun `the chosen shape can be seen when the looks open`() {
         for (room in listOf(120, 200, 354)) for (row in 0..3) {
             val scrolled = scrollFor(row, rows = 4, most = 354 - room, room = room)
