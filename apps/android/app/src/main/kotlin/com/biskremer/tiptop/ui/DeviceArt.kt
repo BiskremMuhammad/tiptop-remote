@@ -57,7 +57,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 /** What is on a computer's screens: its own `wallpaper`, a JPEG, or ours when that is null, and the bar of its system over it. `hasLightBar`: on Windows it may be dark. */
@@ -114,8 +113,6 @@ class DeviceArt(context: Context) {
     private val thumbnails = LastFew<Key, ImageBitmap>(if (isSmall) 20 else 48) { it.lit?.wallpaper }
     private val outlines = LruCache<DeviceLook, ImageBitmap>(12)
     private val resting = Lamp(if (isSmall) 1 else 2)
-    /** The small ones, of which twelve come at once. The big one of a new kind would wait for all of them. */
-    private val listed = Lamp(if (isSmall) 1 else 2)
     private val turning = Lamp(2)
     /** By their file, or by the name of ours. */
     private val wallpapers = LastFew<Any, ScreenPicture>(if (isSmall) 1 else 3) { it as? ByteArray }
@@ -135,16 +132,12 @@ class DeviceArt(context: Context) {
     private val edges by lazy { readEdges(assets.open("edges.txt").bufferedReader().use { it.readText() }) }
     fun edges(look: DeviceLook) = edges[look.id] ?: Edges(Rect(0.12f, 0.16f, 0.86f, 0.88f), Offset(0.49f, 0.88f))
 
-    private val floors by lazy { try { readFloors(assets.open("floor.json").bufferedReader().use { it.readText() }) } catch (_: IOException) { emptyMap() } }
-    /** Where the middle of the shadow is at this step of the turn, as a fraction of the picture's height. */
-    fun shadow(look: DeviceLook, step: Int) = shadowUnder(floors[look.hint]?.get(step))
-
     /** Only these files are left. Nothing stays that was drawn with another one. */
     fun keep(files: Collection<ByteArray>) { stills.keep(files); thumbnails.keep(files); wallpapers.keep(files) }
 
     fun ready(look: DeviceLook, lit: Lit?): ImageBitmap? = stills[Key(look, lit)]
     suspend fun still(look: DeviceLook, lit: Lit?) = ready(look, lit) ?: resting.light { load("${look.id}-00", look, 0, lit) { stills[Key(look, lit)] = it } }
-    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: listed.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
+    suspend fun thumbnail(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: resting.light { load("s-${look.id}", look, 0, lit) { thumbnails[Key(look, lit)] = it } }
     /** For the moment until the big one is there. */
     fun small(look: DeviceLook, lit: Lit?) = thumbnails[Key(look, lit)] ?: outline(look)
     /** The same view, but small, and with nothing on its screens. A few kilobytes, so it is there right away. In the usual memory, so that one can look into it. */
@@ -217,24 +210,6 @@ class DeviceArt(context: Context) {
             return Shape(Rect(across.min(), down.min(), across.max(), down.max()), places, screens.map { if (it.isNull("bar")) null else it.getString("bar") })
         }
 
-        /**
-         * The lower edge of each shape at every step of its turn, as fractions of the picture's height and the same for all finishes:
-         * `{"laptop-pro": [16 numbers], ...}`. What can't be read is left out.
-         */
-        fun readFloors(text: String): Map<String, List<Float>> {
-            val all = try { JSONObject(text) } catch (_: JSONException) { return emptyMap() }
-            return buildMap {
-                for (key in all.keys()) {
-                    val row = all.optJSONArray(key) ?: continue
-                    val edges = List(row.length()) { row.optDouble(it).toFloat() }
-                    if (edges.size == FRAMES && edges.all { it > 0 && it <= 1 }) put(key, edges)
-                }
-            }
-        }
-
-        /** A little under the lower edge of the computer. Without one, where most of them stand. */
-        fun shadowUnder(edge: Float?) = if (edge == null) 0.895f else edge + 0.02f
-
         /** What `design/devices/edges.py` measured in the pictures. */
         fun readEdges(text: String) = text.trim().lines().associate { line ->
             val parts = line.split(" ")
@@ -247,23 +222,19 @@ class DeviceArt(context: Context) {
 /** The light a tap leaves on a computer. `at` in fractions of the picture's width, `far` from 0, just touched, to 1, gone. */
 class Ring(val at: Offset, val far: () -> Float)
 
-/** Half as wide as the shadow, for a picture that is 1 wide, and how flat it lies. */
-internal const val SHADOW_WIDE = 0.47f
-internal const val SHADOW_FLAT = 0.32f
-
-/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. `shadow`: see [DeviceArt.shadow]. `below`: what `image` fades in over, `far` from 0 to 1. */
+/** The pictures on their soft shadow. Five wide and four high; anything below that is only for the shadow. `below`: what `image` fades in over, `far` from 0 to 1. */
 @Composable
-fun DevicePicture(image: ImageBitmap?, shadow: Float, modifier: Modifier = Modifier, ring: Ring? = null, below: ImageBitmap? = null, far: () -> Float = { 1f }) {
-    val dark = Theme.colors.shadow
+fun DevicePicture(image: ImageBitmap?, modifier: Modifier = Modifier, ring: Ring? = null, below: ImageBitmap? = null, far: () -> Float = { 1f }) {
+    val shadow = Theme.colors.shadow
     Canvas(modifier) {
         // No shadow without a computer.
         if (image == null) return@Canvas
         val size = Size(size.width, size.width * 0.8f)
         // Faded and wide, under where the computer stands.
-        val center = Offset(size.width / 2, size.height * shadow)
-        val radius = size.width * SHADOW_WIDE
-        scale(1f, SHADOW_FLAT, center) {
-            drawCircle(Brush.radialGradient(0f to dark, 0.35f to dark.copy(alpha = dark.alpha * 0.78f), 0.7f to dark.copy(alpha = dark.alpha * 0.22f), 1f to dark.copy(alpha = 0f), center = center, radius = radius), radius, center)
+        val center = Offset(size.width / 2, size.height * 0.895f)
+        val radius = size.width * 0.47f
+        scale(1f, 0.32f, center) {
+            drawCircle(Brush.radialGradient(0f to shadow, 0.35f to shadow.copy(alpha = shadow.alpha * 0.78f), 0.7f to shadow.copy(alpha = shadow.alpha * 0.22f), 1f to shadow.copy(alpha = 0f), center = center, radius = radius), radius, center)
         }
         fun draw(image: ImageBitmap, alpha: Float = 1f) = drawImage(image, IntOffset.Zero, IntSize(image.width, image.height), IntOffset.Zero, IntSize(size.width.toInt(), size.height.toInt()), alpha, filterQuality = FilterQuality.High)
         fun picture() { if (below != null) draw(below); draw(image, if (below == null) 1f else far()) }
@@ -341,10 +312,8 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
 
     /** Null while the still picture is the right one. */
     fun image(id: String, look: DeviceLook): ImageBitmap? = if (id == this.id && look == this.look && frame > 0) frames[frame] else null
-    /** Which picture of the turn it is at. 0: at rest. */
-    fun step(id: String, look: DeviceLook): Int = if (id == this.id && look == this.look) frame else 0
     /** From 0, at rest, to 1, facing you. */
-    fun turned(id: String, look: DeviceLook): Float = step(id, look) / LAST.toFloat()
+    fun turned(id: String, look: DeviceLook): Float = if (id == this.id && look == this.look) frame / LAST.toFloat() else 0f
 
     /** Has the first steps at hand, so that the turn begins at once. The rest is too large to keep. */
     fun prepare(id: String, look: DeviceLook, lit: Lit? = null) {

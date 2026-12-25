@@ -39,7 +39,7 @@ import Testing
             try await channel.send(.hostAuth, json: HostAuth(name: "Air", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: "")))
             _ = try await channel.receive()
         }
-        let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, expected: hostKey.publicKey) }
+        let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         #expect(error.map(isTimedOut) == true && ContinuousClock.now - started < .seconds(10), "\(String(describing: error))")
         _ = try? await host.value
         far.close()
@@ -64,7 +64,7 @@ import Testing
         _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
         let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(30), patience: .seconds(2)) { _ in nil }
         async let accepted = host.authenticate(far)
-        let (channel, peer) = try await viewer(key: Slow(key: viewerKey), hosts: trusted(), patience: .seconds(2)).authenticate(near, expected: hostKey.publicKey)
+        let (channel, peer) = try await viewer(key: Slow(key: viewerKey), hosts: trusted(), patience: .seconds(2)).authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
         _ = try await accepted
         #expect(peer.name == "Air")
         channel.close()
@@ -73,7 +73,7 @@ import Testing
     /// Cancel works at once, also while the computer says nothing.
     @Test func callingItOffEndsTheWait() async throws {
         let (near, far) = try await connectedPair(), viewer = try self.viewer(hosts: trusted(), patience: .seconds(30))
-        let opening = Task { [hostKey] in try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        let opening = Task { [hostKey] in try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         try await Task.sleep(for: .milliseconds(200))
         let started = ContinuousClock.now
         opening.cancel()
@@ -384,7 +384,10 @@ import Testing
             }
         }
         #expect(ContinuousClock.now - started < .seconds(1.9) && late.value == 0)
-        try await Task.sleep(for: .seconds(3))
+        // It answers after two seconds. A busy Mac may need much longer to get to it.
+        let limit = ContinuousClock.now + .seconds(30)
+        while late.value == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(300))
         #expect(late.value == 1, "What came too late is put away, once")
     }
 

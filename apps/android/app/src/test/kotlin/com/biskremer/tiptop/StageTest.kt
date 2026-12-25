@@ -10,10 +10,7 @@ import com.biskremer.tiptop.ui.LookParts
 import com.biskremer.tiptop.ui.ONE_SHAPES
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
-import com.biskremer.tiptop.ui.SHADOW_FLAT
-import com.biskremer.tiptop.ui.SHADOW_WIDE
 import com.biskremer.tiptop.ui.SIDE_LOOKS
-import com.biskremer.tiptop.ui.TALLER
 import com.biskremer.tiptop.ui.besideKeyboard
 import com.biskremer.tiptop.ui.canTap
 import com.biskremer.tiptop.ui.looksRoom
@@ -48,26 +45,6 @@ class StageTest {
             val hash = MessageDigest.getInstance("SHA-256").run { for (step in listOf("00", "15")) update(pictures.resolve("$look-$step.webp").readBytes()); digest() }
             assertEquals("$look was changed: run design/devices/edges.py", hash.take(8).joinToString("") { "%02x".format(it) }, line.substringAfterLast(" "))
         }
-    }
-
-    /** `floor.json` as it ships. The app's own reader needs Android: see OnDeviceTest. */
-    private val floors = Regex("\"([a-z]+-[a-z]+)\":\\[([^]]*)]").findAll(File("../../mac/Resources/Devices/floor.json").readText())
-        .associate { it.groupValues[1] to it.groupValues[2].split(",").map(String::toFloat) }
-
-    @Test fun `the shadow lies under every computer, at rest and once it faces you`() {
-        assertEquals(DeviceLook.Kind.entries.flatMap { kind -> kind.shapes.keys.map { "${kind.id}-$it" } }.toSet(), floors.keys)
-        for (look in looks) {
-            val floor = floors.getValue(look.substringBeforeLast("-"))
-            assertEquals(look, DeviceArt.FRAMES, floor.size)
-            assertEquals(look, edges.getValue(look).rest.bottom + 0.02f, DeviceArt.shadowUnder(floor.first()), 0.0001f)
-            assertEquals(look, edges.getValue(look).foot.y + 0.02f, DeviceArt.shadowUnder(floor.last()), 0.0001f)
-        }
-        assertEquals("Without the list", 0.895f, DeviceArt.shadowUnder(null))
-    }
-
-    @Test fun `the lowest shadow isn't cut off`() {
-        val lowest = DeviceArt.shadowUnder(floors.values.maxOf { it.max() }) + SHADOW_WIDE * SHADOW_FLAT / 0.8f
-        assertTrue("$lowest", lowest <= TALLER)
     }
 
     @Test fun `every computer stands on one line, as far above its name`() {

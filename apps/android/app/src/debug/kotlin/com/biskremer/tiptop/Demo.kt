@@ -2,13 +2,6 @@ package com.biskremer.tiptop
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
-import androidx.core.graphics.createBitmap
 import com.biskremer.tiptop.account.PretendAccount
 import com.biskremer.tiptop.screen.Computer
 import com.biskremer.tiptop.screen.DemoComputer
@@ -26,7 +19,6 @@ import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.engine.WallpaperEvents
 import com.biskremer.tiptop.engine.WallpapersInterface
 import com.biskremer.tiptop.security.AppLock
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -41,14 +33,16 @@ import kotlinx.coroutines.launch
  *
  * | Extra | |
  * |---|---|
- * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none. `five`: five computers, four with a wallpaper of their own |
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `files` | `1`: a file was copied on the pretend computer |
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`: screenshots work everywhere |
+ * | `calls` | what a new computer calls itself, instead of the name on the page |
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
+ * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
@@ -71,7 +65,7 @@ object Demo {
         val mode = intent.getStringExtra("demo") ?: return null
         val settings = Settings(context, "demo")
         lateinit var viewer: ViewerService
-        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far")) { viewer.prompting() }
+        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC") { viewer.prompting() }
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
         viewer.account = account
@@ -79,8 +73,7 @@ object Demo {
         intent.getStringExtra("forgets")?.toLong()?.let { scope.launch { delay(it * 1000); opener.forget(opener.hosts.first()); viewer.refresh() } }
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
         val art = DeviceArt(context)
-        val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five") FIVE else emptyMap()) }
-        wallpapers.whenKept = art::keep
+        val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }, ::PretendWallpapers)
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
     }
 
@@ -97,50 +90,23 @@ object Demo {
     }
 }
 
-/** The one that isn't here is a Mac with our own. */
-private val FIVE = mapOf("b" to (0xFF1F6F8B to 0xFFF2C78F), "c" to (0xFF5B2A86 to 0xFFF08A5D), "d" to (0xFF14342B to 0xFFBBDFC5), "e" to (0xFF7A1E2C to 0xFFF6E7CB))
-
-/** As large as a real one, and as plain as the engine wants it: without what Android writes about the colours. */
-private fun wallpaper(colors: Pair<Long, Long>): ByteArray {
-    val picture = createBitmap(1280, 800)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = LinearGradient(0f, 0f, 1280f, 800f, colors.first.toInt(), colors.second.toInt(), Shader.TileMode.CLAMP) }
-    Canvas(picture).run { drawPaint(paint); drawCircle(880f, 300f, 170f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255) }) }
-    val file = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
-    val plain = ByteArrayOutputStream().apply { write(file, 0, 2) }
-    var at = 2
-    while (file[at + 1] != 0xDA.toByte()) {
-        val next = at + 2 + (file[at + 2].toInt() and 0xFF shl 8) + (file[at + 3].toInt() and 0xFF)
-        if (file[at + 1].toInt() and 0xFF !in 0xE1..0xEF) plain.write(file, at, next - at)
-        at = next
-    }
-    return plain.apply { write(file, at, file.size - at) }.toByteArray()
-}
-
-/** The computers in `colors` have a wallpaper. The switches work for all of them. */
-private class PretendWallpapers(private val events: WallpaperEvents, colors: Map<String, Pair<Long, Long>>) : WallpapersInterface {
-    private val all = colors.mapValues { (id, both) -> KeptWallpaper(wallpaper(both), null, id != "e") }
+/** Has none, but its switches work. */
+private class PretendWallpapers(private val events: WallpaperEvents) : WallpapersInterface {
     private val off = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var isAllOn = true
     override fun setInUse(isInUse: Boolean) {}
     override fun setNear(computers: List<NearHost>) {}
-    override fun wallpaper(id: String) = all[id]
+    override fun wallpaper(id: String): KeptWallpaper? = null
     override fun isOn() = isAllOn
     override fun setOn(on: Boolean) { isAllOn = on; events.changed() }
     override fun isOnFor(id: String) = id !in off
     override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; events.changed() }
 }
 
-private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val prompting: () -> Unit) : Opener {
-    private fun host(id: String, name: String, look: String, system: HostSystem = HostSystem.MAC) = Opener.Host(id, name, id.toByteArray(), look, isFromAccount = isFar && id == "a", system = system)
-    override var hosts = when (mode) {
-        "empty" -> emptyList()
-        "five" -> listOf(
-            host("a", name, "laptop-slim"), host("b", "Curved PC", "desktop-curved", HostSystem.WINDOWS), host("c", "Linux tent", "laptop-tent", HostSystem.LINUX),
-            host("d", "Studio Mac", "desktop-upright"), host("e", "Gaming PC", "tower-showcase", HostSystem.WINDOWS),
-        )
-        else -> listOf(host("a", name, "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame"))
-    }; private set
-    val found = if (mode == "five") hosts.map { Nearby(it.id, it.name, "", 1, it.look) } else listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", "Tower PC", "", 3, "tower-classic"))
+private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val calls: String?, new: String, private val prompting: () -> Unit) : Opener {
+    private fun host(id: String, name: String, look: String) = Opener.Host(id, name, id.toByteArray(), look, isFromAccount = isFar && id == "a", system = HostSystem.MAC)
+    override var hosts = if (mode == "empty") emptyList() else listOf(host("a", name, "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame")); private set
+    val found = listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", new, "", 3, "tower-classic"))
 
     override var hasPin = true; private set
     override suspend fun setPin(pin: String) { delay(700); hasPin = true }
@@ -154,7 +120,7 @@ private class DemoOpener(private val mode: String, name: String, private val isF
         return if (isPinLocked) Verdict.Locked else Verdict.Wrong(5u - failures)
     }
     override suspend fun forgivePin() { failures = 0u }
-    override fun rename(host: Opener.Host, name: String) { if (name.isNotBlank()) hosts = hosts.map { if (it.id == host.id) host(it.id, name.trim(), it.look!!, it.system!!) else it } }
+    override fun rename(host: Opener.Host, name: String) { if (name.isNotBlank()) hosts = hosts.map { if (it.id == host.id) host(it.id, name.trim(), it.look!!) else it } }
     override fun forget(host: Opener.Host) { hosts = hosts.filter { it.id != host.id } }
 
     override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
@@ -166,10 +132,11 @@ private class DemoOpener(private val mode: String, name: String, private val isF
 
     override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
-        if (!prompts.confirmCode(nearby.name, "482913")) throw EngineException.CodeRejected()
+        val name = calls ?: nearby.name
+        if (!prompts.confirmCode(name, "482913")) throw EngineException.CodeRejected()
         prompting(); delay(1200)
-        hosts = hosts + host(nearby.id, nearby.name, nearby.look!!)
-        return DemoComputer(nearby.id.toByteArray(), nearby.name, listener)
+        hosts = hosts + host(nearby.id, name, nearby.look!!)
+        return DemoComputer(nearby.id.toByteArray(), name, listener)
     }
 
     private suspend fun askPin(prompts: ViewerPrompts, host: String) {

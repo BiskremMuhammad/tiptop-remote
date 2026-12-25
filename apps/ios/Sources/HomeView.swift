@@ -17,34 +17,61 @@ struct HomeView: View {
     @State private var justLeft = false      // the camera is still coming out
     @State private var keyboard: CGFloat = 0     // what it covers in the end. Only for reduced motion.
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
+    @AppStorage(HomeStyle.key) private var wantsList = false
+    @State private var scroll = ListScroll()
+    @State private var listStays = false     // for a moment after the change to the carousel
+    @State private var wasBuilt = false      // the list, once, to have it ready
+    @State private var isThere = false       // the glide to the rows is over
+    @State private var arrived = false       // the pictures are in their rows, and the stage is empty
+    @State private var asked: String?        // the last one that somebody tried to open
+    /// What the status bar takes. It is away while a computer is open, but the list has to stay where it was, or it would come back scrolled less far.
+    @State private var listTop: CGFloat = 0
+    @State private var extra: CGFloat = 0    // how much higher a row is because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
-    private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
+    private var index: Int { HomeRow.front(of: viewer.devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
     private var device: ViewerService.Device? { viewer.devices.isEmpty ? nil : viewer.devices[index] }
     private var busy: Bool { viewer.opening != nil || viewer.session != nil || inside }
+    private var isList: Bool { HomeStyle.shows(wantsList, viewer.devices.count) }
+    /// The rows are what one sees. While a computer opens or gets another look, it stands on the stage as always.
+    private var showsRows: Bool { isList && !busy && page != .look }
+    private var atRest: Bool { showsRows && arrived }
     private var asksPIN: Bool { if viewer.opening != nil, case .pin = viewer.stage { true } else { false } }
 
     var body: some View {
         GeometryReader { space in
             let (size, safe) = room(space)
             let hasHomeBar = (home ?? safe.bottom) > 0
-            let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let plan = Plan(size, safe, home: home, info: infoHeight, title: asksPIN ? PINTitle.more(viewer.openingName, in: size.width) : 0, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extra)
             ZStack {
-                stage(plan)
-                Group {
-                    if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
-                    else if page == .home { info(plan).transition(.opacity.combined(with: .offset(y: -8))) }
-                    else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
-                }
-                .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
-                .opacity(inside ? 0 : 1)
+                ZStack {
+                    stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
+                    if isList || listStays {
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                                     extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
+                    }
+                    Group {
+                        if busy {
+                            // Not again on the way out of the computer.
+                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: viewer.openingName).transition(.opacity.combined(with: .offset(y: 10))) }
+                        }
+                        else if page == .home { ZStack { if !isList { info(plan).transition(.ofOneView) } }.transition(.opacity.combined(with: .offset(y: -8))) }
+                        else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    }
+                    .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
+                    .opacity(inside ? 0 : 1)
 
-                if plan.isUpright, !busy, page == .home { dots.position(x: plan.size.width / 2, y: plan.dots) }
+                    if plan.isUpright, !busy, page == .home { ZStack { if !isList { dots.transition(.ofOneView) } }.position(x: plan.size.width / 2, y: plan.dots) }
+                }
+                // With reduced motion nothing glides: the whole view changes softly.
+                .id(still && isList).transition(.opacity)
 
                 if !busy {
                     HStack(spacing: 0) {
+                        if device != nil, !isList { Button("Change look") { page = page == .look ? .home : .look }.transition(.ofOneView) }
+                        if viewer.devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
                         ThemeSwitch()
-                        if device != nil { Button("Change look") { page = page == .look ? .home : .look } }
                         Button("Settings") { page = .settings }
                     }
                     .buttonStyle(QuietButton()).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
@@ -53,9 +80,11 @@ struct HomeView: View {
             }
             .frame(width: plan.size.width, height: plan.size.height)
             .contentShape(.rect)
-            .gesture(swipe(plan))
+            .gesture(swipe(plan), including: isList ? .subviews : .all)
             .ignoresSafeArea()
+            .onChange(of: safe.top, initial: true) { listTop = max(listTop, $1) }.onChange(of: size.width) { listTop = safe.top }
             .animation(still ? nil : Theme.settle, value: page)
+            .animation(still ? .easeInOut(duration: 0.2) : Theme.glide, value: isList)
             .animation(still ? nil : Theme.settle, value: viewer.opening)
             .animation(still ? nil : Theme.settle, value: asksPIN)
         }
@@ -74,8 +103,28 @@ struct HomeView: View {
             if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
+        .task(id: viewer.devices.map(\.look)) {
+            guard viewer.devices.count > 1 else { return }
+            await RowArt.shared.prepare(viewer.devices.map(\.look))
+            // Built once where nobody sees it. The first time takes the system much longer, and the first change would stand still for it.
+            guard !wasBuilt, !Task.isCancelled else { return }
+            wasBuilt = true
+            if !isList { listStays = true; try? await Task.sleep(for: .milliseconds(300)); listStays = isList }
+        }
+        .task(id: isList) {
+            if !isList { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { listStays = isList }
+        }
+        .task(id: showsRows && isThere) {
+            // The stage brings the pictures to their rows. A moment after they stopped, the rows have their own.
+            guard showsRows, isThere else { arrived = false; return }
+            guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+            arrived = true
+            DeviceArt.forgetStills()
+        }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
+        .onChange(of: viewer.problem) { if let problem = $1 { AccessibilityNotification.Announcement(problem).post() } }
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
     }
@@ -138,7 +187,7 @@ struct HomeView: View {
         /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
         private let ground: CGFloat, largest: CGSize
 
-        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
+        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, title: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
             onSide = size.height < 500 && size.width > size.height
             isUpright = !onSide && size.width < 500
@@ -167,7 +216,7 @@ struct HomeView: View {
                 let middle = top + max(0, free) * 0.48 + size.width * 0.6
                 // Only what wouldn't fit below moves the computer up, and only as far as it needs.
                 let needs: CGFloat = switch shows {
-                case .pin: gap + 376
+                case .pin: gap + 376 + title
                 case .look: gap + looks + 8
                 case .name, .opening: typing ? gap + 73 + underName : 0
                 }
@@ -182,7 +231,7 @@ struct HomeView: View {
                 step = size.width * 0.56
                 box = .zero; center = .zero
             } else {
-                let below: CGFloat = switch shows { case .pin: 390; case .look: min(looks + 20, max(280, size.height * 0.62)); case .name, .opening: 214 }
+                let below: CGFloat = switch shows { case .pin: 390 + title; case .look: min(looks + 20, max(280, size.height * 0.62)); case .name, .opening: 214 }
                 panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
                     : CGRect(x: 0, y: bottom - below, width: size.width, height: below)
                 let room = onSide ? CGRect(x: safe.leading, y: top, width: panel.minX - safe.leading, height: size.height - top - safe.bottom)
@@ -210,7 +259,9 @@ struct HomeView: View {
         }
     }
 
-    private func stage(_ plan: Plan) -> some View {
+    private func stage(_ plan: Plan, _ rows: HomeList) -> some View {
+        // Read here and not in the ForEach, which asks again on its own: with reduced motion the pictures of the view that fades away would jump to the new places.
+        let isList = isList, showsRows = showsRows, atRest = atRest
         let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(of: device?.id))
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
@@ -219,13 +270,16 @@ struct HomeView: View {
         return ZStack {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
-                let box = plan.box(item.look), scale = 0.36 + 0.64 * near
-                DevicePicture(image: turn.image(of: item, away: i - index), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
+                // In a list everybody has a row, and only the one in front leaves it.
+                let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: i - index, inList: isList, atRest: atRest)
+                let box = plan.box(item.look), scale = isRow ? rows.picture(item.look).width / box.width : 0.36 + 0.64 * near
+                DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, scale: scale) : GroundShadow())
                     .frame(width: box.width, height: box.height)
-                    .pressable(front ? turn.image(of: item) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
-                    .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
+                    .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
+                    .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)
             }
@@ -234,7 +288,7 @@ struct HomeView: View {
                 DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
             }
         }
-        .preparing(viewer.devices, around: index)
+        .preparing(viewer.devices, around: index, reach: isList ? (atRest ? nil : 0) : 3)
         .frame(width: size.width, height: size.height)
         .scaleEffect(zoom, anchor: UnitPoint(x: target.x / size.width, y: target.y / size.height))
         .offset(x: inside ? plan.picture.midX - target.x : 0, y: inside ? plan.picture.midY - target.y : 0)
@@ -257,10 +311,13 @@ struct HomeView: View {
             }
     }
 
-    private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id } }
+    private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { choose(viewer.devices[index + by].id) } }
 
     /// What a press on the button or on the device in front does.
-    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { chosen = device.id; viewer.open(device) } }
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
+    /// Only what begins to open comes to the front, and nothing takes its place until that is over.
+    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id; asked = device.id } }
+    private func choose(_ id: String) { if viewer.opening == nil, viewer.session == nil { chosen = id } }
 
     // MARK: Name and button
 
@@ -270,15 +327,15 @@ struct HomeView: View {
             if let device {
                 VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                    Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft)
+                    Text(device.state(account)).foregroundStyle(Theme.soft)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
                 .padding(.bottom, plan.underState)
                 VStack(spacing: 0) {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
-                    if main.isSignIn { Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming && !justLeft) { if let device = self.device { self.main(device).run?() } }
+                    if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
                 // It would shine through the keyboard. It keeps its place, so nothing jumps.
@@ -327,6 +384,17 @@ struct HomeView: View {
 
 // MARK: Face ID and PIN
 
+/// How much room the words above the dots take.
+enum PINTitle {
+    static let widest: CGFloat = 420, message: CGFloat = 17
+    /// More than one short line without a message had: the message, and the second line of a long name.
+    static func more(_ name: String, in width: CGFloat) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: Theme.body, weight: .semibold)
+        let one = (NameWords.pin(name) as NSString).size(withAttributes: [.font: font]).width
+        return 7 + (one > min(widest, width - 48) ? font.lineHeight : 0)
+    }
+}
+
 private struct OpeningPanel: View {
     let viewer: ViewerService
     let name: String
@@ -335,8 +403,13 @@ private struct OpeningPanel: View {
         VStack(spacing: 6) {
             switch viewer.stage {
             case .pin(let question):
-                Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
-                PINField(label: "Your PIN") { viewer.answerPIN(.pin($0)) }
+                VStack(spacing: 3) {
+                    Text(NameWords.pin(name)).fontWeight(.semibold).multilineTextAlignment(.center).lineLimit(2).frame(maxWidth: PINTitle.widest).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    // Its room is always there, so that the keys never move.
+                    WrongPIN(question: question).frame(height: PINTitle.message)
+                }
+                .padding(.bottom, -3)
+                PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }
                 HStack(spacing: 12) {
                     Button("Use \(Biometric.name)") { viewer.answerPIN(.biometric) }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
@@ -344,7 +417,7 @@ private struct OpeningPanel: View {
                 .padding(.top, 4)
             case .biometric where viewer.codeCheck == nil:
                 Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                Text("\(Biometric.name) to open \(name)").fontWeight(.semibold).multilineTextAlignment(.center).padding(.top, 8)
+                Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).padding(.top, 8)
                 Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
             default:
                 ProgressView()

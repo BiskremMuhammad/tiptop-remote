@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AuthError: LocalizedError {
-    case hostNotGenuine, hostChanged, codeRejected, pinDiffers, denied(DenialReason), timedOut
+    case hostNotGenuine, hostChanged, alreadyKnown, otherHost, codeRejected, pinDiffers, denied(DenialReason), timedOut
     /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
     case wasVisit
 
@@ -9,6 +9,8 @@ public enum AuthError: LocalizedError {
         switch self {
         case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
         case .hostChanged: "This isn't the computer you paired with, so it was not opened."
+        case .alreadyKnown: "This computer is already on your list. Open it there."
+        case .otherHost: "A different computer answered, so nothing was paired."
         case .codeRejected: "Pairing cancelled."
         case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
         case .denied(.unknownDevice): "No longer paired. Pair again."
@@ -206,6 +208,14 @@ public enum PINQuestion: Sendable, Equatable {
 }
 public enum PINAnswer: Sendable { case pin(String), biometric, cancel }
 
+/// What the person pressed. It is settled then, and only that opens.
+public enum Picked: Sendable {
+    /// One on the list, by its key and the name it had there. It is never paired.
+    case known(Data, name: String)
+    /// One that isn't, by the id it announced. It is never opened without pairing.
+    case new(id: String)
+}
+
 /// Runs on the device in your hands.
 public struct ViewerAuthenticator: Sendable {
     let key: any SigningKey
@@ -233,8 +243,8 @@ public struct ViewerAuthenticator: Sendable {
         self.askPIN = askPIN; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode; self.wallpapers = wallpapers
     }
 
-    /// `expected` pins the host: pass the stored key whenever the user picked a device they already paired.
-    public func authenticate(_ stream: ByteStream, expected: Data?) async throws -> (SecureChannel, Peer) {
+    /// Whoever answers has to be the one that was `picked`, and that is settled before anybody is asked anything.
+    public func authenticate(_ stream: ByteStream, picked: Picked) async throws -> (SecureChannel, Peer) {
         try await closing(stream, after: timeout) {
             let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
             let (type, payload) = try await answer(channel, stream)
@@ -242,19 +252,26 @@ public struct ViewerAuthenticator: Sendable {
             let host: HostAuth = try payload.decoded()
             // Settle who the host is before asking for a fingerprint.
             guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
-            if let expected, expected != host.key { throw AuthError.hostChanged }
-            hosts.note(system: host.system, of: host.key)
-
-            let hostName = host.name.asDeviceName
-            if let known = hosts.peer(withKey: host.key) {
+            if case .known(host.key, _) = picked { hosts.note(system: host.system, of: host.key) }
+            let known = hosts.peer(withKey: host.key)
+            switch picked {
+            case .known(let key, let name):
+                // Another one, or it was removed since.
+                guard key == host.key, let known else { throw AuthError.hostChanged }
                 // Its first picture may arrive before we get to read that it said yes.
                 stream.allowLargeFrames()
-                // By the name its owner knows it by.
-                try await unlock(channel, stream, known, known.name)
+                // By the name it was picked under, whatever it calls itself.
+                try await unlock(channel, stream, known, name)
+                // People take their time, and it may have been removed meanwhile.
+                try checkTrust(known)
                 channel.allowLargeFrames()
                 wallpapers?.opened(known.id, offersWallpaper: host.wallpaper == true)
                 return (channel, known)
-            } else {
+            case .new(let announced):
+                // Before the id, so that the person hears this wherever it is true.
+                guard known == nil else { throw AuthError.alreadyKnown }
+                guard Peer.id(of: host.key) == announced.lowercased() else { throw AuthError.otherHost }
+                let hostName = host.name.asDeviceName
                 try channel.send(.pairRequest, json: PairRequest(name: name, key: key.publicKey))
                 let theirs = try await withThrowingTaskGroup(of: PairingStep.self) { group in
                     var confirmed = false, theirs: PINRecord?
@@ -285,6 +302,8 @@ public struct ViewerAuthenticator: Sendable {
         }
     }
 
+    private func checkTrust(_ host: Peer) throws { if hosts.peer(withKey: host.key) == nil { throw AuthError.hostChanged } }
+
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.
     private func unlock(_ channel: SecureChannel, _ stream: ByteStream, _ host: Peer, _ hostName: String) async throws {
         var record: PINRecord?
@@ -295,8 +314,11 @@ public struct ViewerAuthenticator: Sendable {
                 tryBiometric = false
                 do {
                     let signature = try await prompt.sign(Proof.unlock(channel, host: host.key), with: key, reason: "open \(hostName)")
+                    try checkTrust(host)
                     try channel.send(.unlock, json: Unlock(key: key.publicKey, signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
-                    return try pin.adopt(checkAccepted(await answer(channel, stream)))
+                    let theirs = try checkAccepted(await answer(channel, stream))
+                    try checkTrust(host)
+                    return try pin.adopt(theirs)
                 } catch IdentityError.cancelled { try Task.checkCancellation() }
             }
             // No PIN to fall back on: dismissing the prompt simply means no.
@@ -376,7 +398,7 @@ private final class Race: @unchecked Sendable {
 
 extension String {
     /// Names come from the other side: keep them short and free of control characters.
-    var asDeviceName: String {
+    public var asDeviceName: String {
         let clean = String(unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !$0.properties.isBidiControl }.prefix(48))
             .trimmingCharacters(in: .whitespaces)
         return clean.isEmpty ? "Unnamed device" : clean

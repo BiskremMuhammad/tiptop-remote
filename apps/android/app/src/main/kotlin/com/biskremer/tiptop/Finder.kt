@@ -85,7 +85,7 @@ class Finder(private val context: Context, private val found: (List<Nearby>) -> 
             val address = best(addresses) ?: return
             val id = text("id")?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return
             // A strange name can't do harm, but it is shown.
-            val name = service.filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.take(48).trim()
+            val name = cleanName(service)
             computers[service] = Nearby(id, name.ifEmpty { "Unnamed device" }, address, info.port, text("look"))
             report()
         }

@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: licences chip-guard test-looks speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -84,6 +84,12 @@ mac: profile
 # Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
+
+# The computer that was pressed is the one that opens, in the Mac app itself. It opens its window behind the others for a few minutes.
+test-opening:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Debug -destination "platform=macOS" -derivedDataPath $(CACHE)/mac-debug -quiet build
+	apps/mac/Tests/opening.sh "$(CACHE)/mac-debug/Build/Products/Debug/Tiptop Remote.app"
 
 # Checks that the iPhone and iPad app builds, unsigned. To run it, open apps/ios/Tiptop.xcodeproj.
 ios:

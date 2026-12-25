@@ -1,3 +1,4 @@
+import RemoteKit
 import SwiftUI
 
 @main
@@ -47,7 +48,7 @@ struct MainView: View {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             if let check = model.viewer.codeCheck {
-                PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
+                PairingCard(title: NameWords.code(check.host), code: check.code, note: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
             }
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
         }

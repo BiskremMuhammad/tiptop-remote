@@ -115,7 +115,7 @@ import Testing
         let hosts = try temporaryStore(), (near, far) = try await connectedPair()
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
-        async let opened = viewer.authenticate(near, expected: hostKey.publicKey)
+        async let opened = viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
         let channel = try await SecureChannel.accept(over: far)
         try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true))
         #expect(try await channel.receive().type == .unlock)
@@ -273,7 +273,7 @@ import Testing
             let host = HostAuthenticator(key: hostKey, name: "Studio", system: system, devices: devices, pin: pin, timeout: .seconds(10), visits: visits) { _ in true }
             let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: store, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
             async let h = host.authenticate(far)
-            async let v = viewer.authenticate(near, expected: nil)
+            async let v = viewer.authenticate(near, picked: hosts.peer(withKey: hostKey.publicKey).map { .known($0.key, name: $0.name) } ?? .new(id: me.id))
             let (theirs, mine) = try await (h, v)
             #expect(mine.1.system == system && hosts.all.map(\.system) == [system])
             theirs.0.close(); mine.0.close()
@@ -558,7 +558,7 @@ import Testing
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Phone", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         async let h = host.authenticate(far)
-        async let v = viewer.authenticate(near, expected: hostKey.publicKey)
+        async let v = viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
         return try await (v.0, h.0)
     }
 

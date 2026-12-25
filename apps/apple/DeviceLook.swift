@@ -101,10 +101,16 @@ enum DeviceArt {
     private static let stills = cache(12), thumbnails = cache(60)
     private static func cache(_ most: Int) -> NSCache<NSString, CGImage> { let cache = NSCache<NSString, CGImage>(); cache.countLimit = most; return cache }
 
+    /// Only if it was read already.
+    static func ready(_ look: DeviceLook) -> CGImage? { stills.object(forKey: "\(look.id)-00" as NSString) }
+    /// The list needs none of them.
+    static func forgetStills() { stills.removeAllObjects() }
     static func still(_ look: DeviceLook) -> CGImage? { cached("\(look.id)-00", in: stills) }
     /// Reads them away from the main thread, so that they are there when somebody looks through the computers.
     static func prepare(_ looks: [DeviceLook]) async {
-        await Task.detached(priority: .utility) { for look in looks { _ = still(look) } }.value
+        // Whoever moves on quickly doesn't wait for those they passed.
+        let reading = Task.detached(priority: .utility) { for look in looks where !Task.isCancelled { _ = still(look) } }
+        await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
     }
     static func thumbnail(_ look: DeviceLook) -> CGImage? { cached("s-\(look.id)", in: thumbnails) }
     private static func cached(_ name: String, in stills: NSCache<NSString, CGImage>) -> CGImage? {

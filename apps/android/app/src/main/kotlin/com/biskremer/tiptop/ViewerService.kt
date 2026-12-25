@@ -13,6 +13,7 @@ import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.engine.ViewerPrompts
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,8 +35,10 @@ private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paire
 /** The same words as on the account. */
 const val NO_SERVER = "Can’t reach the Tiptop server. Check your internet connection."
 
-/** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. */
-class ViewerService(private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000) {
+/** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. `main`: where the questions are asked. */
+class ViewerService(
+    private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000, private val main: CoroutineContext = Dispatchers.Main,
+) {
     data class Device(
         val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
         /** Not on this network, but connected to the account server. */
@@ -54,7 +58,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         data class Pin(val question: PinQuestion) : Stage
     }
 
-    data class CodeCheck(val host: String, val code: String)
+    /** `picked`: the name on the page, `host`: the one the computer gives itself, under which it is saved. */
+    data class CodeCheck(val picked: String, val host: String, val code: String)
 
     var devices by mutableStateOf(emptyList<Device>()); private set
     /** The one being opened, as it was when it was pressed. Whatever changes meanwhile, the question names this one. */
@@ -68,6 +73,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
     var account: Account? = null
     private var nearby = emptyMap<String, Nearby>()
     private var attempt: Job? = null
+    private var questions: Questions? = null
     /** The one that is open, or was last. */
     var last by mutableStateOf<Device?>(null); private set
     /** All of them as they were when that one was pressed. */
@@ -198,6 +204,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         refusal = null
         // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val prompts = Questions(coroutineContext.job).also { questions = it }
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
                 session.start(
@@ -210,16 +217,17 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
+                val name = opening?.name ?: device.name
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
                 problem = when {
                     isUnknown && host != null && !device.isOwnPair -> "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                     // Removed after it was pressed.
-                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(device.name)
-                    else -> explain(error, device.name)
+                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(name)
+                    else -> explain(error, name)
                 }
             } finally {
-                opening = null; codeCheck = null; attempt = null
+                opening = null; codeCheck = null; attempt = null; questions = null
                 refresh()
             }
         }
@@ -271,19 +279,32 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         waiting.complete(reply)
     }
 
-    fun answerCode(matches: Boolean) { answer?.complete(matches) }
+    /** From the yes on, the page and every message use the name the computer gives itself, as the system's question does. */
+    fun answerCode(matches: Boolean) {
+        val waiting = answer ?: return
+        val named = codeCheck?.let { opening?.copy(name = it.host) }
+        // Only the first answer counts: a yes after Cancel changes nothing.
+        if (!waiting.complete(matches)) return
+        if (matches && named != null) { opening = named; last = named; held = held.map { if (it.id == named.id) named else it } }
+    }
 
-    private val prompts = object : ViewerPrompts {
-        override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(Dispatchers.Main) {
+    /** The questions of one attempt. Once it was cancelled or is over they are answered with no, also while another one goes on. */
+    private inner class Questions(private val attempt: Job) : ViewerPrompts {
+        private val isOn get() = questions === this && attempt.isActive && opening != null
+
+        override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(main) {
+            if (!isOn) return@withContext PinAnswer.Cancel
             val waiting = CompletableDeferred<PinAnswer>().also { pinAnswer = it }
             stage = Stage.Pin(question)
-            try { waiting.await() } finally { pinAnswer = null }
+            try { waiting.await() } finally { if (pinAnswer === waiting) pinAnswer = null }
         }
 
-        override suspend fun confirmCode(host: String, code: String): Boolean = withContext(Dispatchers.Main) {
+        override suspend fun confirmCode(host: String, code: String): Boolean = withContext(main) {
+            val pressed = opening
+            if (!isOn || pressed == null) return@withContext false
             val waiting = CompletableDeferred<Boolean>().also { answer = it }
-            codeCheck = CodeCheck(host, code)
-            try { waiting.await() } finally { answer = null; codeCheck = null }
+            codeCheck = CodeCheck(pressed.name, host, code)
+            try { waiting.await() } finally { if (answer === waiting) { answer = null; codeCheck = null } }
         }
     }
 }

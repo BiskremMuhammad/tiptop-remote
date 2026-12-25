@@ -2,21 +2,12 @@ package com.biskremer.tiptop.ui
 
 import androidx.compose.ui.graphics.Color
 
-/** One of the 180 device styles: 12 shapes for each kind, 5 finishes for each shape. */
+/** One of the 75 device styles: 5 shapes for each kind, 5 finishes for each shape. The pictures come from `design/devices/render.py`. */
 data class DeviceLook(val kind: Kind, val shape: String, val finish: Finish) {
     enum class Kind(val label: String, val icon: Icon, val shapes: Map<String, String>, val usual: Finish) {
-        Desktop("Screen", Icon.Desktop, mapOf(
-            "studio" to "Studio", "frame" to "All-in-one", "wide" to "Wide", "round" to "Round", "duo" to "Mini", "curved" to "Curved",
-            "two" to "Two", "upright" to "Upright", "arena" to "Gaming", "easel" to "Easel", "desk" to "Desk", "stack" to "Stack",
-        ), Finish.Bronze),
-        Laptop("Laptop", Icon.Laptop, mapOf(
-            "classic" to "Classic", "slim" to "Slim", "pro" to "Pro", "power" to "Power", "fold" to "Tablet", "office" to "Office",
-            "arena" to "Gaming", "tent" to "Tent", "slate" to "Slate", "duo" to "Two", "school" to "School", "tough" to "Tough",
-        ), Finish.Sand),
-        Tower("Tower", Icon.Tower, mapOf(
-            "classic" to "Classic", "cube" to "Cube", "glass" to "Glass", "slim" to "Slim", "mini" to "Mini", "showcase" to "Gaming",
-            "office" to "Office", "drum" to "Round", "station" to "Station", "server" to "Server", "rack" to "Rack", "board" to "Board",
-        ), Finish.Graphite);
+        Desktop("Screen", Icon.Desktop, mapOf("studio" to "Studio", "frame" to "All-in-one", "wide" to "Wide", "round" to "Round", "duo" to "Mini"), Finish.Bronze),
+        Laptop("Laptop", Icon.Laptop, mapOf("classic" to "Classic", "slim" to "Slim", "pro" to "Pro", "power" to "Power", "fold" to "Tablet"), Finish.Sand),
+        Tower("Tower", Icon.Tower, mapOf("classic" to "Classic", "cube" to "Cube", "glass" to "Glass", "slim" to "Slim", "mini" to "Mini"), Finish.Graphite);
 
         val id = name.lowercase()
     }
