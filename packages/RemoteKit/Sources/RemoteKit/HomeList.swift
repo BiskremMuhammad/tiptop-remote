@@ -17,7 +17,9 @@ public struct HomeList: Equatable, Sendable {
     public let inset: CGFloat, gap: CGFloat
     /// Text sizes.
     public let name: CGFloat, state: CGFloat
-    /// Where the first row is before anybody scrolls, and what stays free below the last one.
+    /// How high the fade at the bottom is, when there is more than fits.
+    public let fade: CGFloat
+    /// Where the first row is before anybody scrolls, and what stays free below the last one. Scrolled to the end, that one stands clear of the fade.
     public let first: CGFloat, below: CGFloat
     public let scrolls: Bool
     public let count: Int
@@ -26,8 +28,7 @@ public struct HomeList: Equatable, Sendable {
     /// `extra`: how much higher the rows are together because of a long message in one of them.
     public init(_ kind: Kind, in size: CGSize, top: CGFloat, safe: CGFloat, count: Int, extra: CGFloat = 0) {
         let isMac = kind == .mac, smallest: CGFloat = isMac ? 84 : 96, largest: CGFloat = isMac ? 104 : 116
-        below = max(16, safe)
-        let room = max(0, size.height - below - top)
+        let least = max(16, safe), room = max(0, size.height - least - top)
         let q = min(1, max(0, (room / CGFloat(max(1, count)) - smallest) / (largest - smallest)))
         func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * q }
         self.q = q; self.count = count
@@ -39,6 +40,8 @@ public struct HomeList: Equatable, Sendable {
         (inset, gap, name, state) = isMac ? (12, 16, 15, 13) : (8, 12, 17, 15)
         let free = room - CGFloat(count) * row - extra
         scrolls = free < 0
+        fade = max(28, safe + 14)
+        below = free < 0 ? max(48, fade) : least
         first = top + max(0, free) * 0.44
     }
 

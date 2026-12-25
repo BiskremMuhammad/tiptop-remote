@@ -19,6 +19,7 @@ struct HomeView: View {
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
     @AppStorage(HomeStyle.key) private var wantsList = false
     @State private var scroll = ListScroll()
+    @State private var listStays = false     // for a moment after the change to the carousel
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
     @State private var asked: String?        // the last one that somebody tried to open
     @State private var extra: CGFloat = 0    // how much higher a row is because of a message
@@ -42,12 +43,15 @@ struct HomeView: View {
             ZStack {
                 ZStack {
                     stage(plan, rows).animation(nil) { $0.opacity(atRest ? 0 : 1) }
-                    if isList {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: safe.top + 52, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows, atRest: atRest, canPress: !busy && !justLeft && page == .home,
-                                     extra: $extra, main: main, pair: open, changeLook: { chosen = $0.id; page = .look }, looksAt: { chosen = $0.id }).transition(.ofOneView)
+                    if isList || listStays {
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: safe.top + 52, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                                     extra: $extra, main: main, pair: open, changeLook: { chosen = $0.id; page = .look }, looksAt: { chosen = $0.id }).transition(.ofList)
                     }
                     Group {
-                        if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
+                        if busy {
+                            // Not again on the way out of the computer.
+                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
+                        }
                         else if page == .home { ZStack { if !isList { info(plan).transition(.ofOneView) } }.transition(.opacity.combined(with: .offset(y: -8))) }
                         else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     }
@@ -75,6 +79,7 @@ struct HomeView: View {
             .gesture(swipe(plan), including: isList ? .subviews : .all)
             .ignoresSafeArea()
             .animation(still ? nil : Theme.settle, value: page)
+            .animation(still ? .easeInOut(duration: 0.2) : Theme.glide, value: isList)
             .animation(still ? nil : Theme.settle, value: viewer.opening)
             .animation(still ? nil : Theme.settle, value: asksPIN)
         }
@@ -94,6 +99,10 @@ struct HomeView: View {
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
         .task(id: viewer.devices.map(\.look)) { if viewer.devices.count > 1 { await RowArt.shared.prepare(viewer.devices.map(\.look)) } }
+        .task(id: isList) {
+            if !isList { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { listStays = isList }
+        }
         .task(id: showsRows) {
             // The stage brings the pictures to their rows. A moment after they stopped, the rows have their own.
             guard showsRows else { arrived = false; return }

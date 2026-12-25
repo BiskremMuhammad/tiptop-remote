@@ -127,6 +127,70 @@ final class TiptopUITests: XCTestCase {
         picture("list-carousel")
     }
 
+    /// The fades at the top and the bottom, and the plate under a row that is held.
+    func testListEdges() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8"])
+        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"], last = app.buttons["Attic Mac"]
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
+        if list.exists { list.tap() }
+        XCTAssert(air.waitForExistence(timeout: 10))
+        sleep(2)
+        let from = place(0.6, 0.6), before = air.frame.minY
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -50)), withVelocity: 60, thenHoldForDuration: 0.6)
+        sleep(1)
+        print("under scrolled by", before - air.frame.minY)
+        picture("list-scrolled")
+        app.swipeUp(); app.swipeUp()
+        sleep(1)
+        print("under free below the last row", app.frame.maxY - last.frame.maxY)
+        XCTAssertGreaterThanOrEqual(app.frame.maxY - last.frame.maxY, 47)
+        picture("list-end")
+        app.swipeDown(); app.swipeDown()
+        sleep(1)
+        air.press(forDuration: 1.2)
+        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5))
+        picture("list-held")
+        place(0.5, 0.95).tap()
+        sleep(1)
+        XCTAssertFalse(app.buttons["Rename"].exists)
+        carousel.tap()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5))
+    }
+
+    /// For a film of the change between the two views, and of opening from a row. TEST_RUNNER_TIPTOP_COMPUTERS says how many there are.
+    func testListGlide() throws {
+        let given = ProcessInfo.processInfo.environment
+        guard let devices = given["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
+        var environment = ["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": given["TIPTOP_WALLPAPERS"] ?? "1", "TIPTOP_DEVICES": devices]
+        environment["TIPTOP_COMPUTERS"] = given["TIPTOP_COMPUTERS"]
+        start(environment)
+        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"]
+        XCTAssert(list.waitForExistence(timeout: 30))
+        // Quickly through all of them and back.
+        for _ in 0..<7 { place(0.85, 0.4).press(forDuration: 0.01, thenDragTo: place(0.1, 0.4), withVelocity: .fast, thenHoldForDuration: 0) }
+        for _ in 0..<7 { place(0.15, 0.4).press(forDuration: 0.01, thenDragTo: place(0.9, 0.4), withVelocity: .fast, thenHoldForDuration: 0) }
+        sleep(3)
+        for _ in 0..<2 {
+            list.tap()
+            sleep(2)
+            carousel.tap()
+            sleep(2)
+        }
+        list.tap()
+        sleep(2)
+        // Again before it has arrived.
+        carousel.tap(); list.tap()
+        sleep(2)
+        air.tap()
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(2)
+        press("Leave")
+        XCTAssert(air.waitForExistence(timeout: 20))
+        sleep(2)
+        carousel.tap()
+        sleep(2)
+    }
+
     /// A message takes the place of the state, and another tap tries again.
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])

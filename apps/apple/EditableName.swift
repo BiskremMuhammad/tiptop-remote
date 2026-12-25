@@ -49,7 +49,7 @@ struct EditableName: View {
         Group {
             if editing {
                 TextField(placeholder, text: $typed).textFieldStyle(.plain).focused($focused).multilineTextAlignment(isBig ? .center : .leading)
-                    .submitLabel(.done).onSubmit(finish).autocorrectionDisabled()
+                    .tint(Theme.accent).submitLabel(.done).onSubmit(finish).autocorrectionDisabled()
                     #if os(macOS)
                     .onExitCommand { editing = false }
                     #endif

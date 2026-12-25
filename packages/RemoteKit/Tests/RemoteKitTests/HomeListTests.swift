@@ -23,7 +23,9 @@ struct HomeListTests {
         let list = phone(8)
         #expect(list.q == 0 && list.row == 96 && list.slot == 104 && list.device == CGSize(width: 92, height: 66))
         #expect(list.scrolls && list.first == 111)
-        #expect(small(8).scrolls && small(8).first == 72 && small(8).below == 16)
+        #expect(small(8).scrolls && small(8).first == 72)
+        #expect(list.fade == 48 && list.below == 48 && small(8).fade == 28 && small(8).below == 48, "The last row stands clear of the fade")
+        #expect(phone(3).below == 34 && small(3).below == 16)
     }
 
     /// In between, everything follows the same number, and all rows fit exactly.

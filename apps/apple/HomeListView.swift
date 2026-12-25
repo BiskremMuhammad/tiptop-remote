@@ -14,7 +14,6 @@ enum HomeStyle {
 /// Shows what one will get, not what there is.
 struct HomeStyleButton: View {
     @Binding var isList: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
     #if os(macOS)
     private static let size: CGFloat = 18
     #else
@@ -22,7 +21,7 @@ struct HomeStyleButton: View {
     #endif
 
     var body: some View {
-        Button { withAnimation(still ? .easeInOut(duration: 0.2) : Theme.glide) { isList.toggle() } } label: {
+        Button { isList.toggle() } label: {
             ZStack {
                 HomeStyleIcon(list: true).opacity(isList ? 0 : 1)
                 HomeStyleIcon(list: false).opacity(isList ? 1 : 0)
@@ -37,7 +36,7 @@ struct HomeStyleButton: View {
     }
 }
 
-/// Chosen by the owner: three rows that get stronger from top to bottom, and one computer between two others. From the designer's 3-pile-list.svg and show-carousel.svg.
+/// Chosen by the owner: three rows that get stronger from top to bottom, and one computer between two others. From the designer's 3-pile-list.svg and show-carousel.svg; the rows are 55, 80 and 100% strong.
 struct HomeStyleIcon: View {
     let list: Bool
     var body: some View {
@@ -45,7 +44,7 @@ struct HomeStyleIcon: View {
             let drawn: CGFloat = list ? 20 : 18
             context.scaleBy(x: size.width / drawn, y: size.height / drawn)
             if list {
-                for (y, strength) in [(1.9, 0.45), (8, 0.7), (14.1, 1)] as [(CGFloat, Double)] {
+                for (y, strength) in [(1.9, 0.55), (8, 0.8), (14.1, 1)] as [(CGFloat, Double)] {
                     context.opacity = strength
                     for (x, width) in [(1.6, 4.6), (7.7, 10.7)] as [(CGFloat, CGFloat)] {
                         context.fill(Path(roundedRect: CGRect(x: x, y: y, width: width, height: 4), cornerRadius: 1.3), with: .foreground)
@@ -63,6 +62,8 @@ struct HomeStyleIcon: View {
 }
 
 extension AnyTransition {
+    /// The list goes by itself, and is taken away once nothing of it is left.
+    static var ofList: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.2)), removal: .identity) }
     /// What belongs to only one of the two views goes at once, and comes when the pictures have almost arrived.
     static var ofOneView: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.2)), removal: .opacity.animation(.easeOut(duration: 0.15))) }
 }
@@ -136,6 +137,14 @@ extension ViewerService.Device {
     var rowOpacity: Double { isReachable ? 1 : 0.45 }
 }
 
+/// There is none at rest. It comes with the first 24 points of scrolling.
+private struct TopFade: View {
+    let scroll: ListScroll
+    var body: some View {
+        LinearGradient(colors: [.black.opacity(1 - min(1, max(0, -scroll.y / 24))), .black], startPoint: .top, endPoint: .bottom)
+    }
+}
+
 struct HomeListView: View {
     let viewer: ViewerService, account: AccountService?, plan: HomeList, scroll: ListScroll
     /// Where the list may begin, from the top of the screen.
@@ -158,8 +167,12 @@ struct HomeListView: View {
     @State private var marked: String?
     @AccessibilityFocusState private var heard: String?
 
-    /// The list begins a little above its first row, so that nothing is cut off there.
-    private static let above: CGFloat = 8
+    /// The list begins a little above its first row, and what scrolls up there fades away over this height.
+    #if os(macOS)
+    private static let above: CGFloat = 10, fade: CGFloat = 20
+    #else
+    private static let above: CGFloat = 8, fade: CGFloat = 24
+    #endif
 
     var body: some View {
         ScrollViewReader { reader in
@@ -183,7 +196,7 @@ struct HomeListView: View {
             VStack(spacing: 0) {
                 ForEach(viewer.devices) { device in
                     let main = main(device)
-                    ListRow(device: device, state: device.state(account), problem: device.id == asked ? viewer.problem : nil, isMarked: device.id == marked, main: main, plan: plan, image: atRest ? RowArt.shared.images[device.look] : nil,
+                    ListRow(device: device, state: device.state(account), problem: device.id == asked ? viewer.problem : nil, isMarked: device.id == marked, main: main, plan: plan, image: RowArt.shared.images[device.look], hasPicture: atRest,
                             screen: viewer.pictures.on(device.id, device.system), canPress: canPress && renaming == nil, extra: $extra,
                             renaming: Binding { renaming == device.id } set: { renaming = $0 ? device.id : nil }, rename: { viewer.rename(device, to: $0) }) { actions(device, main) }
                         .accessibilityFocused($heard, equals: device.id).id(device.id)
@@ -197,13 +210,13 @@ struct HomeListView: View {
         .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.above)
+                TopFade(scroll: scroll).frame(height: Self.fade)
                 Color.black
             }
         }
         .overlay(alignment: .bottom) {
             if plan.scrolls {
-                LinearGradient(colors: [Theme.base.opacity(0), Theme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: max(28, plan.below > 16 ? plan.below + 14 : 0)).allowsHitTesting(false)
+                LinearGradient(colors: [Theme.base.opacity(0), Theme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: plan.fade).allowsHitTesting(false)
             }
         }
     }
@@ -237,8 +250,9 @@ struct HomeListView: View {
 
 private struct ListRow<Actions: View>: View {
     let device: ViewerService.Device, state: String, problem: String?, isMarked: Bool, main: MainAction, plan: HomeList
-    /// Nil while the picture is still on the stage.
     let image: CGImage?
+    /// Until then the picture is still on the stage. The one here is ready all the same, or its screen would be dark for a moment.
+    let hasPicture: Bool
     let screen: OnScreen, canPress: Bool
     @Binding var extra: CGFloat
     @Binding var renaming: Bool
@@ -256,36 +270,48 @@ private struct ListRow<Actions: View>: View {
     }
 
     private var row: some View {
-        Button { main.run?() } label: {
-            HStack(alignment: .top, spacing: plan.gap) {
-                picture
-                words
-            }
-            .padding(.leading, plan.inset).frame(width: plan.wide, alignment: .topLeading).contentShape(.rect)
-        }
+        Button { main.run?() } label: { label }
         .buttonStyle(RowButton(isMarked: isMarked)).disabled(!canPress || main.run == nil)
         // One element, with everything the menu has.
         .accessibilityElement(children: .ignore).accessibilityLabel(device.name).accessibilityValue(problem ?? state).accessibilityAddTraits(.isButton)
         .accessibilityHint(device.isReachable ? main.name : "").accessibilityAction { if canPress { main.run?() } }.accessibilityActions { actions }
         .overlay(alignment: .topTrailing) {
-            Menu { actions } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.soft).frame(width: 44, height: 44).contentShape(.rect) }
+            Menu { actions } label: { dots }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .frame(height: plan.row).padding(.trailing, 6).accessibilityHidden(true)
         }
         #if os(iOS)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
-        #endif
+        // While it is held, the row lies on a plate of its own.
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contextMenu { actions } preview: {
+            label.overlay(alignment: .topTrailing) { dots.frame(height: plan.row).padding(.trailing, 6) }
+                .foregroundStyle(Theme.text).background(Theme.panel).contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        #else
         .contextMenu { actions }
+        #endif
         .onDisappear { if problem != nil { extra = 0 } }
+    }
+
+    private var label: some View {
+        HStack(alignment: .top, spacing: plan.gap) {
+            picture
+            words
+        }
+        .padding(.leading, plan.inset).frame(width: plan.wide, alignment: .topLeading).contentShape(.rect)
+    }
+    private var dots: some View {
+        Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.soft).frame(width: 44, height: 44).contentShape(.rect)
     }
 
     private var picture: some View {
         let look = device.look, size = plan.picture(look), center = plan.center(look, at: CGPoint(x: plan.slot / 2, y: plan.row / 2 - 1))
         return ZStack {
             if let image {
-                DevicePicture(image: image, look: look, screen: screen, size: .row, shadow: plan.shadow(look)).frame(width: size.width, height: size.height).position(center).opacity(device.rowOpacity)
+                DevicePicture(image: image, look: look, screen: screen, size: .row, shadow: plan.shadow(look)).frame(width: size.width, height: size.height).position(center)
             }
         }
+        .animation(nil) { $0.opacity(hasPicture ? device.rowOpacity : 0) }
         .frame(width: plan.slot, height: plan.row).accessibilityHidden(true)
     }
 
