@@ -42,6 +42,8 @@ private struct HomeView: View {
     @AppStorage(HomeStyle.key) private var wantsList = false
     @State private var scroll = ListScroll()
     @State private var listStays = false     // for a moment after the change to the carousel
+    @State private var wasBuilt = false      // the list, once, to have it ready
+    @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
     @State private var asked: String?        // the last one that somebody tried to open
     @State private var extra: CGFloat = 0    // how much higher a row is because of a message
@@ -60,7 +62,7 @@ private struct HomeView: View {
             let size = space.size, rows = HomeList(.mac, in: size, top: 48, safe: 0, count: viewer.devices.count, extra: extra)
             ZStack {
                 ZStack {
-                    stage(size, rows).animation(nil) { $0.opacity(atRest ? 0 : 1) }
+                    stage(size, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
                         HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, asked: asked ?? device?.id, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
                                      extra: $extra, main: main, pair: open, changeLook: { chosen = $0.id; page = .look }, looksAt: { chosen = $0.id }).transition(.ofList)
@@ -110,15 +112,22 @@ private struct HomeView: View {
             if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
-        .task(id: viewer.devices.map(\.look)) { if viewer.devices.count > 1 { await RowArt.shared.prepare(viewer.devices.map(\.look)) } }
+        .task(id: viewer.devices.map(\.look)) {
+            guard viewer.devices.count > 1 else { return }
+            await RowArt.shared.prepare(viewer.devices.map(\.look))
+            // Built once where nobody sees it. The first time takes the system much longer, and the first change would stand still for it.
+            guard !wasBuilt, !Task.isCancelled else { return }
+            wasBuilt = true
+            if !isList { listStays = true; try? await Task.sleep(for: .milliseconds(300)); listStays = isList }
+        }
         .task(id: isList) {
             if !isList { try? await Task.sleep(for: .milliseconds(300)) }
             if !Task.isCancelled { listStays = isList }
         }
-        .task(id: showsRows) {
+        .task(id: showsRows && isThere) {
             // The stage brings the pictures to their rows. A moment after they stopped, the rows have their own.
-            guard showsRows else { arrived = false; return }
-            guard (try? await Task.sleep(for: .milliseconds(900))) != nil else { return }
+            guard showsRows, isThere else { arrived = false; return }
+            guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
             arrived = true
             DeviceArt.forgetStills()
         }

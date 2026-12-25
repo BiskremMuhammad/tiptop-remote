@@ -105,6 +105,24 @@ final class RowArt {
     }
 }
 
+/// Belongs to the stage, and says when its pictures have arrived in their rows. A clock can't know it: on a busy device the glide begins late, and it would be hidden before anybody saw it.
+struct Arrival: ViewModifier {
+    let showsRows: Bool
+    @Binding var isThere: Bool
+    /// Another change may come before the last one is over. Only the end of the newest counts.
+    @State private var changes = Changes()
+    private final class Changes { var last = 0 }
+
+    func body(content: Content) -> some View {
+        content.transaction(value: showsRows) { change in
+            changes.last += 1
+            change.addAnimationCompletion { [mine = changes.last] in if mine == changes.last { isThere = showsRows } }
+        }
+        .onAppear { isThere = showsRows }
+        .onChange(of: showsRows) { if !showsRows { isThere = false } }
+    }
+}
+
 /// How far the list has been scrolled. On its own, so that only the pictures on the stage follow it and not the whole home screen.
 @MainActor @Observable
 final class ListScroll { var y: CGFloat = 0 }
