@@ -213,7 +213,8 @@ struct RustInteropTests {
         #expect(try Data(contentsOf: swiftInbox.appending(path: "Été 🏝️/big.bin")) == big)
         #expect(try FileManager.default.contentsOfDirectory(atPath: swiftInbox.appending(path: "Été 🏝️").path).count == 1502)
         #expect(try Data(contentsOf: rustInbox.appending(path: "one.bin")) == Data([1, 2, 3]))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: rustInbox.path) == ["one.bin"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: rustInbox.path)
+        #expect(left == ["one.bin"])
         channel.close(); files.close(); _ = await reader.result
         #expect(Set(try await rust.report().input ?? []) == ["sent Été 🏝️", "got one.bin"])
     }
