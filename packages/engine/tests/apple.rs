@@ -113,7 +113,7 @@ impl Server {
             ("redirect_uri", &back),
             ("response_type", "code id_token"),
             ("response_mode", "form_post"),
-            ("scope", "name"),
+            ("scope", "name email"),
         ] {
             assert_eq!(asked[name], wanted);
         }

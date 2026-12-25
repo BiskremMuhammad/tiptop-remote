@@ -78,7 +78,7 @@ struct AppleInBrowser {
     func page(nonce: String, server: URL) -> URL {
         let items = [
             ("client_id", Self.servicesID), ("redirect_uri", server.appending(path: "v1/apple/return").absoluteString),
-            ("response_type", "code id_token"), ("response_mode", "form_post"), ("scope", "name"), ("nonce", nonce),
+            ("response_type", "code id_token"), ("response_mode", "form_post"), ("scope", "name email"), ("nonce", nonce),
             ("state", "mac.\(random.hex).\(Data(SHA256.hash(data: secret)).hex)"),
         ]
         // Strictly: a + in the nonce would arrive as a space, and the sign-in would fail now and then.

@@ -19,19 +19,66 @@ import VideoToolbox
     }
 
     /// Picture -> encoder -> encryption -> TCP -> decryption -> decoder, at MacBook resolution.
+    /// How fast that is can only be measured with `TIPTOP_ALONE=1` and nothing else running: beside hundreds of other tests the times say nothing.
+    /// GitHub's Macs are up to three times slower than a real one, and not always. So every picture also goes through the bare encoder and decoder,
+    /// in turns with the real trip, which shows what our own code adds.
     @Test(arguments: [VideoCodec.hevc, .h264]) func picturesSurviveTheWholeTripQuickly(codec: VideoCodec) async throws {
+        let trip = try await times(codec, VideoEncoder(width: 3024, height: 1964, codec: codec))
+        guard Self.isAlone else { return }
+        print("SPEED \(codec) \(trip)")
+        #expect(trip.added < Self.mostAdded)
+        // The whole trip says more about the machine than about our code, so it only counts on a real Mac.
+        if !Self.isGitHub { #expect(trip.median < .milliseconds(60)) }
+    }
+
+    /// The proof that the test above notices something: a sender that is slower by this much would fail it.
+    @Test(.enabled(if: isAlone), arguments: [10, 20]) func aSlowSenderIsNoticed(milliseconds: Int) async throws {
+        let trip = try await times(.hevc, SlowEncoder(milliseconds))
+        print("SPEED hevc, \(milliseconds) ms slower on purpose: \(trip)")
+        #expect(trip.added > Self.mostAdded)
+    }
+
+    private static let isAlone = ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"
+    private static let isGitHub = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+    /// What encryption, sending, receiving and unpacking may add. A real Mac needs about 1 ms, GitHub's Macs 3 to 5 (measured on 25 December 2026).
+    /// Theirs is below their 3 ms and another 10, so that 10 ms more are noticed there too.
+    private static let mostAdded = Duration.milliseconds(isGitHub ? 10 : 8)
+
+    private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
+        private let pause: Double
+        init(_ milliseconds: Int) throws { pause = Double(milliseconds) / 1000; try super.init(width: 3024, height: 1964) }
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+            Thread.sleep(forTimeInterval: pause)
+            try super.encode(image, keyframe: keyframe, completion: completion)
+        }
+    }
+
+    private struct Trip: CustomStringConvertible {
+        let whole: [Duration], bare: [Duration]
+        /// The faster quarter: what slows a machine down for a moment isn't in it.
+        private func quick(_ times: [Duration]) -> Duration { times.sorted()[times.count / 4] }
+        var added: Duration { quick(whole) - quick(bare) }
+        var median: Duration { whole.sorted()[whole.count / 2] }
+        var description: String {
+            func ms(_ time: Duration) -> String { String(format: "%.1f", time / .milliseconds(1)) }
+            return "added \(ms(added)) ms, whole trip \(ms(quick(whole))), bare \(ms(quick(bare))), median \(ms(median)), worst after first \(ms(whole.dropFirst().max()!))"
+        }
+    }
+
+    /// 30 pictures, each once through all of our code and once without it.
+    private func times(_ codec: VideoCodec, _ encoder: VideoEncoder) async throws -> Trip {
         let (near, far) = try await connectedPair()
         async let v = SecureChannel.connect(over: near)
         async let h = SecureChannel.accept(over: far)
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
-        let sender = VideoSender(encoder: try VideoEncoder(width: 3024, height: 1964, codec: codec), channel: host)
+        let sender = VideoSender(encoder: encoder, channel: host), bare = try BareVideo(codec, 3024, 1964)
         let acks = Task { while let m = try? await host.receive() { if m.type == .videoAck { sender.confirm(try m.payload.decoded(as: VideoAck.self).sequence) } } }
 
-        var assembler = VideoAssembler(), decoder: VTDecompressionSession?, times: [Duration] = []
+        var assembler = VideoAssembler(), decoder: VTDecompressionSession?, whole: [Duration] = [], bareTimes: [Duration] = []
         for shade in stride(from: UInt8(40), to: 220, by: 6) {
-            let started = ContinuousClock.now
-            sender.submit(picture(3024, 1964, shade: shade))
+            let image = picture(3024, 1964, shade: shade), started = ContinuousClock.now
+            sender.submit(image)
             while true {
                 let (type, payload) = try await viewer.receive()
                 if type == .videoConfig { try assembler.configure(payload.decoded()); continue }
@@ -42,25 +89,69 @@ import VideoToolbox
                     VTDecompressionSessionCreate(allocator: nil, formatDescription: sample.formatDescription!, decoderSpecification: nil,
                                                  imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder)
                 }
-                let luma = Codes()
-                VTDecompressionSessionDecodeFrame(try #require(decoder), sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
-                    guard status == noErr, let image else { return }
-                    CVPixelBufferLockBaseAddress(image, .readOnly)
-                    luma.add(String(CVPixelBufferGetBaseAddressOfPlane(image, 0)!.load(fromByteOffset: 2000, as: UInt8.self)))
-                    CVPixelBufferUnlockBaseAddress(image, .readOnly)
-                }
-                VTDecompressionSessionWaitForAsynchronousFrames(decoder!)
-                times.append(ContinuousClock.now - started)
-                let seen = try #require(luma.all.first.flatMap(Int.init))
-                #expect(abs(seen - Int(shade)) <= 4)
+                let seen = shown(sample, by: try #require(decoder))
+                whole.append(ContinuousClock.now - started)
+                #expect(abs(try #require(seen) - Int(shade)) <= 4)
                 try viewer.send(.videoAck, json: VideoAck(sequence: frame.sequence))
                 break
             }
+            let again = ContinuousClock.now
+            let seen = try await bare.trip(image) { shown($0, by: $1) }
+            bareTimes.append(ContinuousClock.now - again)
+            #expect(abs(try #require(seen) - Int(shade)) <= 4)
         }
-        let sorted = times.sorted()
-        print("\(codec) picture to decoded: median \(sorted[sorted.count / 2]), worst after first \(times.dropFirst().max()!)")
-        #expect(sorted[sorted.count / 2] < .milliseconds(60))
         viewer.close(); _ = try await acks.value
+        return Trip(whole: whole, bare: bareTimes)
+    }
+
+    /// How light the decoded picture is.
+    private func shown(_ sample: CMSampleBuffer, by decoder: VTDecompressionSession) -> Int? {
+        let luma = Codes()
+        VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
+            guard status == noErr, let image else { return }
+            CVPixelBufferLockBaseAddress(image, .readOnly)
+            luma.add(String(CVPixelBufferGetBaseAddressOfPlane(image, 0)!.load(fromByteOffset: 2000, as: UInt8.self)))
+            CVPixelBufferUnlockBaseAddress(image, .readOnly)
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        return luma.all.first.flatMap(Int.init)
+    }
+
+    /// Apple's encoder and decoder alone. The settings are written out here, so that a bad change to those of VideoEncoder shows as a difference.
+    private final class BareVideo {
+        private let encoder: VTCompressionSession
+        private var decoder: VTDecompressionSession?
+        private struct Sample: @unchecked Sendable { let buffer: CMSampleBuffer? }
+
+        init(_ codec: VideoCodec, _ width: Int32, _ height: Int32) throws {
+            var made: VTCompressionSession?
+            VTCompressionSessionCreate(allocator: nil, width: width, height: height, codecType: codec == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                                       encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &made)
+            encoder = try #require(made)
+            let settings: [CFString: Any] = [
+                kVTCompressionPropertyKey_RealTime: true, kVTCompressionPropertyKey_AllowFrameReordering: false,
+                kVTCompressionPropertyKey_ProfileLevel: codec == .hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel,
+                kVTCompressionPropertyKey_ExpectedFrameRate: 60, kVTCompressionPropertyKey_AverageBitRate: 40_000_000, kVTCompressionPropertyKey_MaxKeyFrameInterval: 100_000,
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: true, kVTCompressionPropertyKey_MaxFrameDelayCount: 0]
+            // Not every encoder supports the last two.
+            for (key, value) in settings { VTSessionSetProperty(encoder, key: key, value: value as CFTypeRef) }
+            VTCompressionSessionPrepareToEncodeFrames(encoder)
+        }
+        deinit { VTCompressionSessionInvalidate(encoder) }
+
+        func trip(_ image: CVPixelBuffer, _ show: (CMSampleBuffer, VTDecompressionSession) -> Int?) async throws -> Int? {
+            let made = await withCheckedContinuation { (done: CheckedContinuation<Sample, Never>) in
+                let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: image, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid,
+                                                             frameProperties: nil, infoFlagsOut: nil) { _, _, sample in done.resume(returning: Sample(buffer: sample)) }
+                if status != noErr { done.resume(returning: Sample(buffer: nil)) }
+            }
+            let sample = try #require(made.buffer)
+            if decoder == nil {
+                VTDecompressionSessionCreate(allocator: nil, formatDescription: sample.formatDescription!, decoderSpecification: nil,
+                                             imageBufferAttributes: nil, outputCallback: nil, decompressionSessionOut: &decoder)
+            }
+            return show(sample, try #require(decoder))
+        }
     }
 
     /// A stalled viewer must cost frames, not delay: when it catches up it gets the newest picture.
