@@ -117,6 +117,7 @@ static partial class Demo
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
+                    case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
@@ -142,7 +143,12 @@ static partial class Demo
     {
         var found = Find<ButtonBase>(window).Where(button => button.IsEnabled && NameOf(button) == name).ToArray();
         if (found.Length == 0) throw new KeyNotFoundException($"No button “{name}”. There are: {string.Join(", ", Find<ButtonBase>(window).Select(NameOf))}");
-        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(found[0]);
+        Press(found[0]);
+    }
+
+    static void Press(ButtonBase button)
+    {
+        var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
         if (peer.GetPattern(PatternInterface.Invoke) is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider invoke) invoke.Invoke();
         else if (peer.GetPattern(PatternInterface.SelectionItem) is Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider choice) choice.Select();
         else ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
@@ -219,6 +225,127 @@ static partial class Demo
         Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
         Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
+    /// Whatever else happens after a computer was pressed, that one stays in front, and no other opens. With `--pin`, whose question waits.
+    /// `isRemoved`: only that it is removed while the question is open, and is still nearby.
+    static async Task Pressed(MainWindow window, AppModel model, bool isRemoved)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        async Task Until(Func<bool> isSo, string what)
+        {
+            for (var i = 0; !isSo(); i++)
+            {
+                if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
+                await Task.Delay(50);
+            }
+        }
+        async Task Asked(Device device, string what)
+        {
+            await Until(() => viewer.Question != null && Find<PinField>(window).Any(), "No question");
+            Must(viewer.Opening == device.Id && home.Device?.Id == device.Id && viewer.Session == null, what);
+            // The page follows a moment after the list.
+            await Until(() => Find<TextBlock>(window).Any(text => text.Text == NameWords.Pin(device.Name)), "The question names another computer");
+            Log("ok: and the question names it");
+        }
+        // Until the page is the one of this computer again, with its button.
+        async Task Ready(Device device, string name, string button = "Open") => await Until(() => !home.IsBusy && home.Device?.Id == device.Id && home.Device.Name == name
+            && Find<TextBlock>(window).Any(text => text.Text == name) && Find<ButtonBase>(window).Any(part => part.IsEnabled && NameOf(part) == button), $"The page of {name} never came");
+        async Task Type() { foreach (var digit in "246810") { Find<PinField>(window).Single().Press(digit); await Task.Delay(40); } }
+
+        var (one, other) = (home.Device!, viewer.Devices.First(device => device.IsPaired && device.Id != home.Device!.Id));
+        if (isRemoved)
+        {
+            Press(window, "Open");
+            await Asked(one, "it asks");
+            viewer.Remove(one);
+            await Until(() => home.Device is { IsPaired: false }, "Never removed");
+            await Asked(one, "removed and still nearby, it is still the one in front");
+            await Type();
+            await Ready(one, one.Name, "Pair");
+            Must(viewer.Session == null && viewer.Problem == NameWords.Gone(one.Name), "it doesn't open, and is back as a new one");
+            Press(window, "Pair");
+            await Until(() => viewer.CodeCheck != null, "No code");
+            Must(viewer.Opening == one.Id && viewer.Session == null, "from there it is only paired by comparing the code");
+            viewer.Cancel();
+            await Ready(one, one.Name, "Pair");
+            Must(viewer.Session == null && viewer.Devices.Any(device => device.Id == one.Id && !device.IsPaired), "and cancelled, it stays new");
+            return;
+        }
+        var beside = Find<Prop>(window).Single(prop => NameOf(prop) == other.Name);
+        // Both before anything on the screen could change.
+        Press(window, "Open");
+        Press(beside);
+        await Asked(one, "a computer pressed right after another doesn't take its place");
+        Press(beside);
+        await Task.Delay(300);
+        await Asked(one, "nor one that is pressed while the question is open");
+        viewer.Rename(one, "Zebra");
+        await Task.Delay(300);
+        Must(home.Device?.Name == one.Name, "renamed meanwhile, it keeps the name it was pressed under");
+        await Asked(one, "and is still the one that is asked about");
+        string? answered = null;
+        viewer.Finished = host => answered = host.Id();
+        await Type();
+        await Until(() => viewer.Session != null, "Never open");
+        Must(answered == one.Id && viewer.Session!.Name == one.Name && home.Device?.Id == one.Id, "and that one opens");
+        viewer.Session!.Leave();
+        await Ready(one, "Zebra");
+        Log("ok: closed again, it has its new name");
+        viewer.Rename(one, one.Name);
+        await Ready(one, one.Name);
+
+        var finished = false;
+        viewer.Finished = _ => { finished = true; viewer.Cancel(); };
+        Press(window, "Open");
+        await Asked(one, "after that it asks again");
+        await Type();
+        await Until(() => finished && !home.IsBusy, "Never finished");
+        viewer.Finished = null;
+        await Ready(one, one.Name);
+        Must(viewer.Session == null && viewer.Pressed == null && viewer.Problem == null, "cancelled when the engine was already done, nothing is shown");
+
+        Nearby[] around = [.. viewer.Devices.Where(device => device.Address != null).Select(device => new Nearby(device.Id, device.Name, device.Look.Hint, device.Address!, device.Port))];
+        var fresh = viewer.Devices.First(device => !device.IsPaired);
+        viewer.Open(fresh);
+        await Until(() => viewer.CodeCheck != null, "No code");
+        ((NearbyEvents)viewer).Found([.. around.Select(computer => computer.Id == fresh.Id ? computer with { Name = "Zebra" } : computer)]);
+        await Task.Delay(500);
+        Must(home.Device is { } shown && shown.Id == fresh.Id && shown.Name == fresh.Name, "a new computer keeps the name it was pressed under");
+        viewer.Cancel();
+        await Ready(fresh, "Zebra", "Pair");
+        ((NearbyEvents)viewer).Found(around);
+        await Ready(fresh, fresh.Name, "Pair");
+
+        Press(beside);
+        await Ready(other, other.Name);
+        Press(window, "Open");
+        await Asked(other, "the other way round it is the other one");
+        viewer.Cancel();
+        await Ready(other, other.Name);
+        Must(viewer.Session == null && viewer.Pressed == null, "cancelled, nothing opens");
+        Press(window, "Open");
+        await Asked(other, "and the next time it asks again");
+        var paired = home.Device!;
+        ((NearbyEvents)viewer).Found([]);
+        viewer.Remove(other);
+        await Task.Delay(500);
+        await Asked(other, "gone from the list, it is still the one in front");
+        await Type();
+        await Until(() => !home.IsBusy && home.Device?.Id == one.Id, "Never given up");
+        Must(viewer.Session == null && viewer.Problem == NameWords.Gone(paired.Name), "and as it was removed, it doesn't open");
+        Must(viewer.Devices.All(device => device.Id != other.Id) && home.Device?.Id == one.Id, "then it is gone");
+        viewer.Open(paired);
+        Must(viewer.Opening == null && viewer.Problem == NameWords.Gone(paired.Name), "a computer that isn't paired any more doesn't open");
+
+        ((NearbyEvents)viewer).Found([.. around.Where(computer => computer.Id == one.Id)]);
+        await Until(() => home.Device is { IsReachable: true }, "Never there again");
+        var prepared = false;
+        viewer.Preparing = () => { prepared = true; viewer.Remove(one); };
+        viewer.Open(home.Device!);
+        await Until(() => prepared && !home.IsBusy, "Never given up");
+        viewer.Preparing = null;
+        Must(viewer.Session == null && viewer.Question == null && viewer.Problem == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
     }
 
     /// The parts without a screen of their own.

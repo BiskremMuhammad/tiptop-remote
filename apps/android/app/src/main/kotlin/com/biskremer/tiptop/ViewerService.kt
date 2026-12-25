@@ -153,8 +153,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     fun open(device: Device) {
         if (opening != null || session != null) return
-        // The stored one, so that nothing else can answer in its place.
-        val host = opener.hosts.find { it.id == device.id }
+        // The stored one, so that nothing else can answer in its place. One pressed as new has none, also if it came onto the list since.
+        val host = if (device.isPaired) opener.hosts.find { it.id == device.id } else null
         // Pairing would be another question than the one that was pressed.
         if (device.isPaired && host == null) return removed(device.name)
         start(device, host)
@@ -186,8 +186,11 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
     /** Without a `host` it pairs, and then no files go along. With files it waits for a computer that isn't there yet. */
     private fun start(device: Device, host: Opener.Host?, files: List<Picked> = emptyList()) {
-        val isThere = device.nearby != null || (host != null && device.isRemote)
-        if (!isThere && (host == null || files.isEmpty())) return
+        val near = device.nearby
+        val isThere = near != null || (device.isPaired && device.isRemote)
+        // What was pressed decides, never whether something was found for it. Only files wait, and they only go to a paired one.
+        val waits = device.isPaired && files.isNotEmpty()
+        if ((device.isPaired && host == null) || (!isThere && !waits)) return
         opening = device
         last = device
         held = if (devices.any { it.id == device.id }) devices.map { if (it.id == device.id) device else it } else devices + device
@@ -198,17 +201,24 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
             try {
-                val near = if (isThere || host == null) device.nearby else comesBack(host)
-                session.start(opener.open(host, near, prompts, session))
+                session.start(
+                    if (device.isPaired) opener.open(host!!, if (isThere) near else comesBack(host), prompts, session)
+                    else opener.pair(near!!, prompts, session),
+                )
                 if (session.isOver) problem = session.reason else {
                     this@ViewerService.session = session
-                    if (host != null && files.isNotEmpty()) session.files.send(files)
+                    if (device.isPaired && files.isNotEmpty()) session.files.send(files)
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
-                problem = if (isUnknown && host != null && !device.isOwnPair) "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again." else explain(error, device.name)
+                problem = when {
+                    isUnknown && host != null && !device.isOwnPair -> "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
+                    // Removed after it was pressed.
+                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(device.name)
+                    else -> explain(error, device.name)
+                }
             } finally {
                 opening = null; codeCheck = null; attempt = null
                 refresh()
@@ -229,6 +239,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         is EngineException.Broken -> "The connection was tampered with or broken, so it was closed."
         is EngineException.HostNotGenuine -> "That computer couldn’t prove who it is, so it was not opened."
         is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
+        is EngineException.AlreadyKnown -> "This computer is already on your list. Open it there."
+        is EngineException.OtherHost -> "A different computer answered, so nothing was paired."
         is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
         is EngineException.Denied -> when (error.reason) {
             DenialReason.UNKNOWN_DEVICE -> noLongerPaired(name)

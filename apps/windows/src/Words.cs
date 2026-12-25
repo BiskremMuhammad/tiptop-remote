@@ -5,7 +5,8 @@ namespace Tiptop;
 /// What the person reads when something didn't work. The same words as on the Mac.
 static class Words
 {
-    public static string For(Exception error) => error switch
+    /// `computer`: its name, where it is known.
+    public static string For(Exception error, string computer = "That computer") => error switch
     {
         EngineException.NotTiptop => "That address isn't running Tiptop.",
         EngineException.WrongVersion => "The two devices run different versions of Tiptop. Update both.",
@@ -15,11 +16,13 @@ static class Words
         EngineException.Away => "That device isn't online.",
         EngineException.HostNotGenuine => "That device couldn't prove who it is, so it was not opened.",
         EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",
+        EngineException.AlreadyKnown => "This computer is already on your list. Open it there.",
+        EngineException.OtherHost => "A different computer answered, so nothing was paired.",
         EngineException.CodeRejected => "Pairing cancelled.",
         EngineException.PinDiffers => "Your PIN was changed on one of these computers. Open it once with Windows Hello to match them.",
         EngineException.Denied denied => denied.reason switch
         {
-            DenialReason.UnknownDevice => "No longer paired. Pair again.",
+            DenialReason.UnknownDevice => NameWords.Gone(computer),
             DenialReason.PairingClosed => "On the other device, click Add a Device first, then try again.",
             DenialReason.Declined => "The other device declined.",
             DenialReason.PinNotSet => "That computer doesn't have your PIN yet. Open it once with Windows Hello.",

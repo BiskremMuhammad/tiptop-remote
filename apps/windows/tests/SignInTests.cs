@@ -137,6 +137,39 @@ await Test("Licences: names, licences and paragraphs, with either line ends", ()
     }
     return Task.CompletedTask;
 });
+await Test("Opening: the computer that was pressed stays in front", () =>
+{
+    // The first letter is the id, the rest the name.
+    string[] Ids(string[] found, string? pressed, params string[] before) => [.. Row.With(found, pressed, before, one => one[..1])];
+    string Front(string[] row, string? pressed, string? chosen, string ready = "") => row[Row.InFront(row, pressed, chosen, one => one[..1], one => one[..1] == ready)];
+    string[] all = ["aAir", "bStudio", "cTower"];
+    Same("bStudio", Front(all, null, "b"));
+    Same("bStudio", Front(all, "b", "a"));
+    Same("aAir", Front(all, "a", "c", ready: "b"));
+    Same("cTower", Front(all, null, "gone", ready: "c"));
+    Same("aAir", Front(all, null, null));
+    // Renamed, and in another order.
+    Same("bNew", Front(["bNew", "aAir"], "b", "a"));
+    // Gone from the list, it stays, under the last name it had.
+    string[] left = ["aAir", "cTower"];
+    Same("aAir cTower bNew", string.Join(' ', Ids(left, "bStudio", "aAir", "bNew", "cTower")));
+    Same("aAir cTower bStudio", string.Join(' ', Ids(left, "bStudio")));
+    Same("bNew", Front(Ids(left, "bStudio", "bNew"), "b", "a", ready: "a"));
+    Same("bStudio", string.Join(' ', Ids([], "bStudio")));
+    // Neither twice nor longer than it is needed.
+    Same("aAir bNew", string.Join(' ', Ids(["aAir", "bNew"], "bStudio", "bStudio")));
+    Same("aAir cTower", string.Join(' ', Ids(left, null, "aAir", "bStudio", "cTower")));
+    return Task.CompletedTask;
+});
+await Test("Opening: the words name the computer, whichever way its name is written", () =>
+{
+    Same("PIN to open \u2068MacBook Air\u2069", NameWords.Pin("MacBook Air"));
+    Same("Windows Hello to open \u2068MacBook Air\u2069", NameWords.Hello("MacBook Air"));
+    Same("\u2068حاسوب\u2069 is no longer paired. Pair it again.", NameWords.Gone("حاسوب"));
+    Same("Wrong PIN. 2 tries left.", NameWords.Wrong(2));
+    Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
+    return Task.CompletedTask;
+});
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
