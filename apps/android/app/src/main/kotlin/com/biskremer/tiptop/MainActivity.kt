@@ -125,6 +125,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); if (app.page.isIt(this)) app.lock.toFront() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
     override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
+    /**
+     * A swipe up to the recent apps doesn't pause the app: it is only not the first one any more, and goes on being drawn there.
+     * Beside another app it stays visible, whichever of the two is used.
+     */
+    override fun onTopResumedActivityChanged(isTop: Boolean) {
+        super.onTopResumedActivityChanged(isTop)
+        if (!app.page.isIt(this)) return
+        if (isTop) app.lock.toFront() else if (!isInMultiWindowMode) app.lock.behind()
+    }
 
     /** Not visible any more: another app, the home screen, or the screen went off. */
     override fun onStop() {
