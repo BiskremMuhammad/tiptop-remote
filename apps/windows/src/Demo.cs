@@ -118,6 +118,16 @@ static partial class Demo
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
+                    case "names": await Names(window, model); break;
+                    case "cancelled": await Cancelled(window, model); break;
+                    case "large": await Large(window, value); break;
+                    // The new computer as it is announced, and as it calls itself when it answers. Nothing: as it really does.
+                    case "picked": Announce(model.Viewer, value); break;
+                    case "called": model.Viewer.Called = value == "" ? null : value; break;
+                    case "small":
+                        var scale = Native.GetDpiForWindow(window.Handle) / 96.0;
+                        window.AppWindow.Resize(new((int)(820 * scale), (int)(600 * scale)));
+                        break;
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
@@ -209,6 +219,9 @@ static partial class Demo
 
     static void Must(bool isTrue, string what) { if (!isTrue) throw new InvalidOperationException(what); Log("ok: " + what); }
 
+    /// Real keys go to whatever window is in front, so they are only pressed while that is the demo's.
+    static void InFront(bool isIt) { if (!isIt) throw new InvalidOperationException("Stopped: the demo's window isn't in front, and the keys would go to another one"); }
+
     /// Really presses keys on this PC while the other computer is in front, and looks at what arrived there.
     static async Task Keys(MainWindow window)
     {
@@ -217,7 +230,8 @@ static partial class Demo
         EngineTools.DemoHeard();
         var (place, size) = (window.AppWindow.Position, window.AppWindow.Size);
         var (x, y) = ((place.X + size.Width / 2.0) / Native.GetSystemMetrics(0), (place.Y + size.Height / 2.0) / Native.GetSystemMetrics(1));
-        await Task.Run(() => EngineTools.DemoPress(x, y));
+        // It looks before each of them.
+        InFront(await Task.Run(() => EngineTools.DemoPress(window.Handle, x, y)));
         await Task.Delay(800);
         var heard = string.Join(", ", EngineTools.DemoHeard());
         Log("heard: " + heard);
@@ -227,19 +241,137 @@ static partial class Demo
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
     }
 
+    static async Task Until(Viewer viewer, Func<bool> isSo, string what)
+    {
+        for (var i = 0; !isSo(); i++)
+        {
+            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
+            await Task.Delay(50);
+        }
+    }
+
+    /// Gives the new computer another name on the network.
+    static void Announce(Viewer viewer, string name) => ((NearbyEvents)viewer).Found([.. viewer.Devices.Where(device => device.Address != null)
+        .Select(device => new Nearby(device.Id, device.IsPaired ? device.Name : name, device.Look.Hint, device.Address!, device.Port))]);
+
+    /// A new computer is announced under one name and gives another one when it answers.
+    static async Task Names(MainWindow window, AppModel model)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        var fresh = viewer.Devices.First(device => !device.IsPaired);
+        async Task Card(string picked, string called, string line, string what)
+        {
+            Announce(viewer, picked);
+            await Until(viewer, () => viewer.Devices.Any(device => device.Id == fresh.Id && device.Name == picked), "Never announced");
+            viewer.Open(viewer.Devices.First(device => device.Id == fresh.Id));
+            bool Shows(string words) => Find<TextBlock>(window).Any(text => text.Text == words);
+            await Until(viewer, () => viewer.CodeCheck != null && Shows(NameWords.Code(called)), "No code");
+            Must(line == "" ? !Find<TextBlock>(window).Any(text => text.Text.StartsWith("You picked")) : Shows(line), what);
+        }
+        async Task No()
+        {
+            Press(window, "No");
+            await Until(viewer, () => !home.IsBusy, "Never cancelled");
+        }
+        await Card(fresh.Name, fresh.Name, "", "the same name, nothing more to say");
+        await No();
+        viewer.Called = "Caf\u00E9";
+        await Card("Cafe\u0301", "Caf\u00E9", "", "the same letters written in another way, nothing either");
+        await No();
+        viewer.Called = null;
+        await Card("Office PC", fresh.Name, NameWords.Picked("Office PC", fresh.Name), "another name, and the card says both");
+        Press(window, "Yes, pair");
+        await Until(viewer, () => home.Device?.Name == fresh.Name, "Never the name it is saved under");
+        await Until(viewer, () => viewer.Session != null, "Never open");
+        Must(viewer.Session!.Name == fresh.Name, "once paired, it is open under the name it is saved under");
+        viewer.Session!.Leave();
+        await Until(viewer, () => !home.IsBusy, "Never closed");
+        Must(viewer.Devices.Single(device => device.Id == fresh.Id) is { IsPaired: true } saved && saved.Name == fresh.Name, "and so it is on the list");
+    }
+
+    /// Cancel is pressed when a question is already on its way to the screen. With `--pin`.
+    static async Task Cancelled(MainWindow window, AppModel model)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        bool IsAsked() => viewer.Question != null || viewer.CodeCheck != null;
+        foreach (var isPaired in (bool[])[false, true])
+        {
+            var (device, what) = (viewer.Devices.First(one => one.IsPaired == isPaired), isPaired ? "PIN" : "code");
+            var (stepped, looked, appeared) = (0, false, false);
+            viewer.Asking = () =>
+            {
+                stepped++;
+                // Its turn comes right after the question's, before anything else that Cancel leads to.
+                window.DispatcherQueue.TryEnqueue(() => (looked, appeared) = (true, IsAsked()));
+                viewer.Cancel();
+            };
+            viewer.Open(device);
+            await Until(viewer, () => looked && !home.IsBusy, $"Never cancelled before the {what}");
+            await Task.Delay(500);
+            Must(stepped == 1 && !appeared && !IsAsked(), $"cancelled just before the {what} is asked for, no question appears");
+            Must(viewer.Session == null && viewer.Opening == null && viewer.Pressed == null && viewer.Problem == null, "nothing opens, and nothing is said");
+            Must(viewer.Devices.Single(one => one.Id == device.Id).IsPaired == isPaired, "and nothing is paired by it");
+            viewer.Asking = null;
+            viewer.Open(viewer.Devices.Single(one => one.Id == device.Id));
+            await Until(viewer, () => isPaired ? viewer.Question != null && Find<PinField>(window).Any() : viewer.CodeCheck != null && Find<TextBlock>(window).Any(text => text.Text == NameWords.Code(device.Name)), $"The {what} isn't asked for");
+            Must(viewer.Opening == device.Id && viewer.Session == null, $"the next time it asks for the {what} as always");
+            viewer.Cancel();
+            await Until(viewer, () => !home.IsBusy, "Never cancelled");
+        }
+    }
+
+    [LibraryImport("user32.dll")] private static partial void keybd_event(byte key, byte code, uint flags, nuint extra);
+
+    static async Task Key(MainWindow window, Windows.System.VirtualKey key)
+    {
+        InFront(Native.GetForegroundWindow() == window.Handle);
+        keybd_event((byte)key, 0, 0, 0);
+        keybd_event((byte)key, 0, 2, 0);
+        await Task.Delay(300);
+    }
+
+    /// The card with the code in the smallest window with text at 200 %: from the top, and then to the end with the keyboard.
+    static async Task Large(MainWindow window, string name)
+    {
+        if (Theme.TextScale > 1.9) Log($"large text: from Windows, {Theme.TextScale:P0}");
+        else
+        {
+            Log($"large text: set by the demo as Windows would at 200 %, because Windows says {Theme.TextScale:P0}");
+            // Windows makes big letters grow less than small ones.
+            foreach (var text in Find<TextBlock>(window).ToArray()) text.FontSize += Math.Max(18 - Math.E * Math.Log(text.FontSize), 0);
+            await Task.Delay(700);
+        }
+        var root = (FrameworkElement)window.Content;
+        var scroll = Find<ScrollViewer>(window).FirstOrDefault(one => one.ScrollableHeight > 1) ?? throw new InvalidOperationException("nothing to scroll");
+        var refuse = Find<ButtonBase>(window).Single(button => NameOf(button) == "No");
+        var end = refuse.TransformToVisual(root).TransformPoint(new(0, refuse.ActualHeight)).Y;
+        Must(scroll.VerticalOffset == 0, "the card begins at the top");
+        Must(end < root.ActualHeight, "both buttons are in the window");
+        Must(scroll.Margin.Bottom >= 20 && Math.Abs(Ui.LastLine((Panel)scroll.Content, scroll.ViewportHeight + 1) - scroll.ViewportHeight) < 1.5, "the arrow has a place of its own, below a whole line");
+        await Picture(window, name);
+        await Key(window, Windows.System.VirtualKey.Tab);
+        Must(ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot), scroll), "the first Tab goes to the words");
+        for (var i = 0; i < 6; i++) await Key(window, Windows.System.VirtualKey.PageDown);
+        await Until(() => scroll.VerticalOffset >= scroll.ScrollableHeight - 1);
+        await Picture(window, name + "-end");
+
+        static async Task Until(Func<bool> isSo)
+        {
+            for (var i = 0; !isSo(); i++)
+            {
+                if (i > 60) throw new TimeoutException("The keyboard never reached the end of the words");
+                await Task.Delay(50);
+            }
+            Log("ok: the keyboard reaches the end of the words");
+        }
+    }
+
     /// Whatever else happens after a computer was pressed, that one stays in front, and no other opens. With `--pin`, whose question waits.
     /// `isRemoved`: only that it is removed while the question is open, and is still nearby.
     static async Task Pressed(MainWindow window, AppModel model, bool isRemoved)
     {
         var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
-        async Task Until(Func<bool> isSo, string what)
-        {
-            for (var i = 0; !isSo(); i++)
-            {
-                if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
-                await Task.Delay(50);
-            }
-        }
+        Task Until(Func<bool> isSo, string what) => Demo.Until(viewer, isSo, what);
         async Task Asked(Device device, string what)
         {
             await Until(() => viewer.Question != null && Find<PinField>(window).Any(), "No question");
