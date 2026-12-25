@@ -372,6 +372,22 @@ async fn a_sign_in_that_got_its_own_account_while_it_waited_stays_there() {
     assert!(is_same(&own, &later) && !is_same(&mac, &later));
 }
 
+/// The yes at one account comes when the device already waits at another. What it brought there stays there.
+#[tokio::test]
+async fn a_yes_joins_nothing_of_a_device_that_waits_elsewhere_by_now() {
+    let world = World::start().await;
+    let (mut mac, _) = world.account(GOOGLE, SAM).await;
+    let mut phone = new();
+    assert_eq!(world.sign_in(&mut phone, APPLE, SAM).await, "pending");
+    let other = ("google", "g-9");
+    assert_eq!(world.sign_in(&mut phone, other, "").await, "new");
+    assert!(!is_same(&mac, &phone));
+    world.say_yes(&mut mac, &phone).await;
+    assert_eq!(world.count("members"), 2, "the yes itself counts");
+    assert_eq!(world.noted_and_joined(), (1, 0));
+    assert_eq!(world.count("devices WHERE subject = 'g-9'"), 1);
+}
+
 // MARK: More than one account
 
 #[tokio::test]
@@ -634,9 +650,12 @@ async fn neither_the_address_nor_the_key_is_kept_or_logged() {
     const OTHER_KEY: [u8; 32] = [0x5B; 32];
     let world = World::start().await;
     let address = "zoe@gmail.com";
-    let (mut mac, _) = world.account(("google", "g-zoe"), address).await;
+    // Not "a-zoe": the random account id comes right after it in the file, and would now and then begin with an @.
+    let (mut mac, _) = world.account(("google", "g-zoe-1"), address).await;
     let mut phone = new();
-    world.sign_in(&mut phone, ("apple", "a-zoe"), address).await;
+    world
+        .sign_in(&mut phone, ("apple", "a-zoe-1"), address)
+        .await;
     let mut waiting = new();
     let who = ("apple", "a-zoe-2");
     world.sign_in(&mut waiting, who, address).await;

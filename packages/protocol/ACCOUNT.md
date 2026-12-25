@@ -166,7 +166,7 @@ Somebody signs in one way for the first time, and an account that was made the o
 - Only between two providers: a second Apple id, or a second Google account, is never joined.
 - The address is noted when a device gets on the list, once, and never replaced. It is noted at one account only. Accounts that exist already are never joined.
 - Two such devices can wait at once, or a sign-in gets an account of its own while its device waits. Then the device is added as always, but its sign-in isn't joined.
-- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. The server also does without it while it takes new accounts. `THREATS.md` says why.
+- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. The server also does without it while it takes new accounts. `THREATS.md` says why.
 
 ### Signing in with Apple in a browser
 
