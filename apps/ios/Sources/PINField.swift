@@ -1,4 +1,14 @@
+import RemoteKit
 import SwiftUI
+
+extension PINQuestion {
+    var title: String {
+        switch self {
+        case .first: "Enter your PIN"
+        case .wrong(let left): left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
+        }
+    }
+}
 
 /// Six dots and our own number keys. Deliberately not a text field: the system, password managers and other keyboards have
 /// nothing to fill in, save, suggest or read.

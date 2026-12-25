@@ -139,6 +139,56 @@ struct AppleSignInTests {
         #expect(account.phase == .active, "and then it still works")
     }
 
+    /// The app may be left and locked before the page opens, and again while it is open, to fetch a code. "Not now" still counts then.
+    @Test func aLockedAppSignsInOnlyOnceItIsOpen() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        var isLocked = false, waits = 0, pages = 0
+        mac.account.untilUnlocked = {
+            waits += 1
+            while isLocked { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        for saysNo in [true, false] {
+            (isLocked, waits, pages) = (true, 0, 0)
+            let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in
+                pages += 1
+                let answer = try await apple.signIn(address)
+                isLocked = true
+                return answer
+            }) }
+            try await until("it waits before the page") { waits == 1 }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(pages == 0 && mac.account.phase == .working)
+            isLocked = false
+            try await until("it waits with Apple's answer") { waits == 2 }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(pages == 1 && mac.account.phase == .working)
+            if saysNo { mac.account.stopAsking() }
+            isLocked = false
+            await signingIn.value
+            #expect(mac.account.phase == (saysNo ? .signedOut : .active) && mac.account.problem == nil)
+        }
+    }
+
+    /// Leaving to fetch a code and coming back. The server doesn't know this device yet, and must not be asked about it.
+    @Test func comingBackDuringASignInDoesNotEndIt() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        var isLocked = true, isWaiting = false
+        mac.account.untilUnlocked = {
+            isWaiting = true
+            while isLocked { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) }) }
+        try await until("it waits for the lock") { isWaiting }
+        mac.account.pause()
+        mac.account.resume()
+        try await Task.sleep(for: .seconds(1))
+        #expect(mac.account.phase == .working && mac.account.problem == nil)
+        isLocked = false
+        await signingIn.value
+        #expect(mac.account.phase == .active && mac.account.problem == nil)
+        try await until("it connects by itself") { mac.account.isConnected }
+    }
+
     @Test func anAnswerToAnotherSignInIsRefused() async throws {
         let apple = try Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
         // Somebody else's finished sign-in, slipped to this person: with its own random value, and with ours.

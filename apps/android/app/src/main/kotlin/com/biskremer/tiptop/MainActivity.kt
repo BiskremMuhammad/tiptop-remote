@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.asker.attach(this)
+        // Android also starts it with an old link: when it makes the page again, and from the list of recent apps.
+        isLink(intent, isNew = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
         // Asked by the page before this one, which Android has replaced meanwhile.
         app.asker.passcode.name?.let(::passcodeLauncher)
         if (app.model == null) Demo.prepare(intent)
@@ -107,7 +110,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); app.begin(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isLink(intent, isNew = true)) return
+        setIntent(intent)
+        app.begin(intent)
+    }
+
+    /** The way back from Apple's page. It only ever answers a sign-in that waits for it, or says that none does. */
+    private fun isLink(intent: Intent, isNew: Boolean): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        intent.dataString?.let { SignIn.apple?.came(it, isNew) }
+        return true
+    }
 
     override fun onStart() {
         super.onStart()

@@ -17,14 +17,30 @@ struct TiptopApp: App {
 struct MainView: View {
     enum Page { case home, look, settings }
     let model: AppModel
-    @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = "auto"
     @State private var page = Page.home
     @State private var signingIn = false
+    @State private var lock: LockKeeper
+
+    init(model: AppModel) {
+        self.model = model
+        _lock = State(initialValue: LockKeeper(model))
+    }
 
     var body: some View {
         ZStack {
             Backdrop()
+            // Nothing of the app exists before the lock lies over it.
+            if lock.isUp { app }
+        }
+        .background(WindowFinder { lock.start(over: $0) })
+        .foregroundStyle(Theme.text)
+        .font(.system(size: Theme.body))
+        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
+    }
+
+    private var app: some View {
+        ZStack {
             HomeView(viewer: model.viewer, account: model.account, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings)
             if page == .settings {
@@ -34,20 +50,8 @@ struct MainView: View {
                 PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
             }
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
-            // The app switcher keeps a picture of the app. The other computer's screen must not be in it.
-            if phase != .active, model.viewer.session != nil { Backdrop().transition(.identity) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .animation(Theme.settle, value: model.viewer.codeCheck?.code)
-        .foregroundStyle(Theme.text)
-        .font(.system(size: Theme.body))
-        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-        .onChange(of: phase) { _, now in
-            switch now {
-            case .background: model.wentAway()
-            case .active: model.cameBack()
-            default: break   // the Face ID prompt and Control Center also make the app inactive
-            }
-        }
     }
 }
