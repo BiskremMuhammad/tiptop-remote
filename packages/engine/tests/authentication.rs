@@ -167,6 +167,9 @@ async fn pairing_shows_the_same_code_and_remembers_both_sides() {
         codes.len() == 2 && codes[0] == codes[1] && codes[0].len() == 6,
         "{codes:?}"
     );
+    // Both questions name it as it named itself over this connection.
+    assert_eq!(*person.named.lock().unwrap(), ["Air"]);
+    assert_eq!(*meeting.viewer_key.named.lock().unwrap(), ["Air"]);
     let device = meeting
         .host
         .devices
