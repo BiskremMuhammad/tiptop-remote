@@ -17,13 +17,13 @@ enum DemoComputers {
     static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio", system: .mac); return [] }
 
     /// TIPTOP_WALLPAPERS=1: they have wallpapers, and send them as real computers do. Together with TIPTOP_DEVICES, until the app has pictures with black screens.
-    static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
+    nonisolated static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
 
     /// TIPTOP_COMPUTERS=8, or any other number: that many of them, some away and one new.
     private static let many = ProcessInfo.processInfo.environment["TIPTOP_COMPUTERS"].flatMap(Int.init).map { min(max($0, 0), 40) }
     private static let more: [(String, String, Bool, HostSystem)] = [
         ("Home server", "tower-mini", true, .windows), ("MacBook Air", "laptop-slim", true, .mac), ("MacBook Pro", "laptop-pro", true, .mac), ("Office PC", "desktop-curved", true, .windows),
-        ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "desktop-frame", false, .mac)]
+        ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "laptop-tough", false, .mac)]
     private static let away = ["Studio Mac", "Travel laptop"]
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
