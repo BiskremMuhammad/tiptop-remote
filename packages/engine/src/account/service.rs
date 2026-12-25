@@ -91,6 +91,9 @@ pub enum AccountProblem {
     Expired,
     #[error("that recovery code isn't right")]
     WrongRecoveryCode,
+    /// The others have left, maybe just now. This one can only go together with the account, and that is its owner's choice.
+    #[error("this is the only device on the account")]
+    OnlyDevice,
     #[error("too many tries; wait a minute")]
     Busy,
     #[error("can't reach the server")]

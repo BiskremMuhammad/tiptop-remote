@@ -869,18 +869,16 @@ impl Inner {
     }
 
     async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
-        let devices = self.change(era, |state| {
+        let is_out = self.change(era, |state| {
             state.problem = None;
             state.is_leaving = true;
             if state.log.is_none() {
                 self.forget(state);
             }
-            Ok(state.log.as_ref().map_or(0, |log| log.devices().len()))
+            Ok(state.log.is_none())
         })?;
-        match devices {
-            0 => return Ok(()),
-            1 => return self.delete_account(era).await,
-            _ => {}
+        if is_out {
+            return Ok(());
         }
         match self
             .send(
@@ -942,6 +940,11 @@ impl Inner {
             // It was saved after all, and then someone else was quicker with the next one.
             if log.entries().iter().any(|entry| sent.contains(entry)) {
                 return Ok(log);
+            }
+            // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try,
+            // because the others may leave at the same time.
+            if matches!(change, Change::Remove { .. }) && log.devices().len() == 1 {
+                return Err(Fault::Problem(AccountProblem::OnlyDevice));
             }
             let body = log.write(&change, now());
             // Only this device's own removal is signed without a person.

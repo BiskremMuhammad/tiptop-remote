@@ -17,13 +17,13 @@ private let testDatabase = ProcessInfo.processInfo.environment["TIPTOP_TEST_DATA
 struct AccountServerTests {
     /// One pretend device with everything an app has.
     @MainActor final class Machine {
-        let viewerKey: SoftwareKey, deviceKey = SoftwareKey(), hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
+        let viewerKey: SoftwareKey, deviceKey: SoftwareKey, hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
         private(set) var account: AccountService
         var calls: [RelayStream] = []
         private let server: URL
 
-        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!, viewerKey: SoftwareKey = .init()) throws {
-            self.viewerKey = viewerKey; self.name = name; self.platform = platform; self.server = server
+        init(_ name: String, _ platform: DeviceRecord.Platform = .mac, through server: URL = testServer!, viewerKey: SoftwareKey = .init(), deviceKey: SoftwareKey = .init()) throws {
+            self.viewerKey = viewerKey; self.deviceKey = deviceKey; self.name = name; self.platform = platform; self.server = server
             hosts = try temporaryStore(); trusted = try temporaryStore()
             file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
             account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
@@ -229,6 +229,49 @@ struct AccountServerTests {
         #expect(left.value == 1)
         #expect(laptop.account.phase == .signedOut, "\(laptop.account.problem ?? "no problem")")
         try await until("the Mac notices") { mac.trusted.all.isEmpty }
+    }
+
+    private func staysAlone(_ machine: Machine) -> Bool {
+        machine.account.phase == .active && machine.account.problem == AccountError.onlyDevice.localizedDescription && machine.account.devices.map(\.name) == [machine.name] && machine.account.isOnlyDevice
+    }
+
+    /// Its own list still shows two devices.
+    @Test func signingOutNeverLeavesAnEmptyList() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
+        try await add(laptop, by: mac)
+        laptop.account.pause()
+        await mac.account.signOut()
+        #expect(mac.account.phase == .signedOut && laptop.account.devices.count == 2)
+        await laptop.account.signOut()
+        #expect(staysAlone(laptop))
+        // The owner chose that.
+        await laptop.account.deleteAccount()
+        #expect(laptop.account.phase == .signedOut && laptop.account.problem == nil)
+        await mac.account.signIn(SignIn.test(name: person))
+        #expect(mac.account.phase == .active, "It was deleted")
+    }
+
+    @Test func ofTwoThatSignOutAtOnceOneStays() async throws {
+        let (mac, _) = try await first("Studio")
+        // The Mac leaves between the laptop's look at the list and its signature, so the server refuses that one.
+        let isLeaving = Counter()
+        var key = SoftwareKey()
+        key.meanwhile = { if isLeaving.value == 1 { isLeaving.increment(); await mac.account.signOut() } }
+        let laptop = try Machine("Laptop", deviceKey: key)
+        try await add(laptop, by: mac)
+        let used = key.used.value
+        isLeaving.increment()
+        await laptop.account.signOut()
+        #expect(mac.account.phase == .signedOut && staysAlone(laptop))
+        #expect(key.used.value == used + 1, "It signs no second one")
+
+        // And without any order.
+        try await add(mac, by: laptop)
+        async let one: Void = mac.account.signOut()
+        async let other: Void = laptop.account.signOut()
+        _ = await (one, other)
+        #expect((mac.account.phase == .signedOut) != (laptop.account.phase == .signedOut))
+        #expect(staysAlone(mac.account.phase == .signedOut ? laptop : mac))
     }
 
     @Test func theRecoveryCodeWorksOnceAndRemovesEverythingElse() async throws {

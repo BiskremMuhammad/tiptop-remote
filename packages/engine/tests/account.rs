@@ -961,9 +961,69 @@ async fn a_restart_keeps_the_account_and_deleting_forgets_it() {
     assert_eq!((mac.phase(), mac.names().len()), (AccountPhase::Active, 1));
     // The last device can't just leave: nothing could open the account again.
     mac.account.sign_out().await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert_eq!(state.problem, Some(AccountProblem::OnlyDevice));
+    mac.account.delete_account().await;
     assert!(mac.is_out());
     laptop.sign_in("me").await;
     assert_eq!(laptop.phase(), AccountPhase::Active, "it was deleted");
+}
+
+/// Its own list still shows two devices.
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_never_leaves_an_empty_list() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    laptop.account.pause();
+    mac.account.sign_out().await;
+    assert!(mac.is_out());
+    assert_eq!(laptop.names(), ["Studio", "Laptop"]);
+    laptop.account.sign_out().await;
+    stays_alone(&laptop, "Laptop");
+    // The owner chose that.
+    laptop.account.delete_account().await;
+    assert!(laptop.is_out());
+    mac.sign_in("me").await;
+    assert_eq!(mac.phase(), AccountPhase::Active, "it was deleted");
+}
+
+fn stays_alone(machine: &Machine, name: &str) {
+    let state = machine.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert_eq!(state.problem, Some(AccountProblem::OnlyDevice));
+    assert_eq!(machine.names(), [name]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_that_sign_out_at_once_one_stays() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let (mac, laptop) = (
+        Arc::new(mac),
+        Machine::new(&server, "Laptop", DevicePlatform::Windows),
+    );
+    add(&laptop, &mac).await;
+    // The Mac leaves between the laptop's look at the list and its signature, so the server refuses that one.
+    let (other, used) = (mac.clone(), laptop.device_key.used());
+    *laptop.device_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { other.account.sign_out().await }));
+    laptop.account.sign_out().await;
+    assert!(mac.is_out());
+    stays_alone(&laptop, "Laptop");
+    assert_eq!(laptop.device_key.used(), used + 1, "it signs no second one");
+
+    // And without any order.
+    add(&mac, &laptop).await;
+    tokio::join!(mac.account.sign_out(), laptop.account.sign_out());
+    assert_ne!(mac.is_out(), laptop.is_out());
+    if mac.is_out() {
+        stays_alone(&laptop, "Laptop");
+    } else {
+        stays_alone(&mac, "Studio");
+    }
 }
 
 /// The first news after the app started. A computer that was paired by hand stays on the list, but its wallpaper goes.
