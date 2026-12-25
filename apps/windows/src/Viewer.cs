@@ -21,10 +21,12 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
     /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long, under that name.
+    /// Only a new one changes its name, to the one it is saved under, once the person has said yes to that.
     public Device? Pressed { get; private set; }
     public Step Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
-    public (string Host, string Code)? CodeCheck { get; private set; }
+    /// `Picked`: the name it was pressed under. `Host`: the one it gives itself, which it is saved under.
+    public (string Picked, string Host, string Code)? CodeCheck { get; private set; }
     public string? Problem { get; private set; }
     public RemoteSession? Session { get; private set; }
     public AccountModel? Account;
@@ -43,6 +45,10 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
     public Action? Preparing;
     public Action<Peer>? Finished;
+    /// Just before a question is shown.
+    public Action? Asking;
+    /// For the pictures of the code: as if the computer gave itself this name.
+    public string? Called;
 #endif
 
     public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
@@ -160,7 +166,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             if (isGivenUp) opened.Leave();
             else
             {
-                var session = new RemoteSession(Queue, opened, device.Name, settings, events);
+                var session = new RemoteSession(Queue, opened, device.IsPaired ? device.Name : opened.Host().Name, settings, events);
                 session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
                 Session = session;
             }
@@ -215,9 +221,11 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void AnswerCode(bool matches)
     {
         if (code == null) return;
+        if (matches && CodeCheck is { } check && Pressed is { } pressed) Pressed = pressed with { Name = check.Host };
         CodeCheck = null;
         code.TrySetResult(matches);
         code = null;
+        Refresh();
         Notify();
     }
 
@@ -231,7 +239,10 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var asked = viewer.Queue.TryEnqueue(() =>
             {
-                if (viewer.attempt != attempt || attempt == null) { answer.TrySetResult(no); return; }
+#if DEMO
+                viewer.Asking?.Invoke();
+#endif
+                if (viewer.attempt != attempt || attempt == null || viewer.isGivenUp) { answer.TrySetResult(no); return; }
                 show(answer);
                 viewer.Notify();
             });
@@ -242,8 +253,13 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         public Task<PinAnswer> AskPin(string host, PinQuestion question) =>
             Ask<PinAnswer>(new PinAnswer.Cancel(), answer => (viewer.pin, viewer.Question, viewer.Stage) = (answer, question, Step.Pin));
 
-        public Task<bool> ConfirmCode(string host, string code) =>
-            Ask(false, answer => (viewer.code, viewer.CodeCheck) = (answer, (host, code)));
+        public Task<bool> ConfirmCode(string host, string code)
+        {
+#if DEMO
+            host = viewer.Called ?? host;
+#endif
+            return Ask(false, answer => (viewer.code, viewer.CodeCheck) = (answer, (viewer.Pressed!.Name, host, code)));
+        }
     }
 
     /// Hears about the session, also before there is something on the screen to tell.

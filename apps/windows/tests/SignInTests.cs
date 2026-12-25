@@ -170,6 +170,27 @@ await Test("Opening: the words name the computer, whichever way its name is writ
     Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
     return Task.CompletedTask;
 });
+await Test("Pairing: the card says when a computer gives another name than the one that was picked", () =>
+{
+    Same("Does \u2068Studio Mac\u2069 show this code?", NameWords.Code("Studio Mac"));
+    Same("You picked \u2068Office PC\u2069. It will be saved as \u2068Studio Mac\u2069.", NameWords.Picked("Office PC", "Studio Mac"));
+    Same("", NameWords.Picked("Studio Mac", "Studio Mac"));
+    // One letter with its accent, and a letter followed by one.
+    Same("", NameWords.Picked("Cafe\u0301", "Caf\u00E9"));
+    // Capitals and spaces in between count.
+    Same(false, NameWords.Picked("studio Mac", "Studio Mac") == "");
+    Same(false, NameWords.Picked("Studio  Mac", "Studio Mac") == "");
+    // Announced with spaces for its dots, also at the ends. The words keep them.
+    Same("", NameWords.Picked("Dr  Lee s PC", "Dr. Lee.s PC"));
+    Same("", NameWords.Picked("Studio Mac", ".Studio Mac."));
+    Same("", NameWords.Picked("Cafe\u0301 1", "Caf\u00E9.1."));
+    Same(false, NameWords.Picked("StudioMac", "Studio.Mac") == "");
+    Same("You picked \u2068Office PC\u2069. It will be saved as \u2068Studio.Mac\u2069.", NameWords.Picked("Office PC", "Studio.Mac"));
+    // It has no other form, and that is no reason to stop.
+    Same(false, NameWords.Picked("Mac\uFFFE", "Mac") == "");
+    Same("", NameWords.Picked("Mac\uFFFE", "Mac\uFFFE"));
+    return Task.CompletedTask;
+});
 return 0;
 
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
