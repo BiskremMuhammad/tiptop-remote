@@ -294,8 +294,11 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val name = viewer.last?.name.orEmpty()
         val end = insets.calculateEndPadding(direction).value
         val pinWidth = if (onSide) maxWidth.value - end - 12 - besideForPin(maxWidth.value, end) else maxWidth.value
-        val pinWords = pinWords(pinTitle(name), min(pinWidth - 48, 420f))
-        val pinRoom = PinRoom(pinWords.title, pinWords.message, pinWords.buttons, height, if (onSide) 0f else if (isPhone) LEAST else LEAST + PIN_AIR)
+        fun roomFor(words: PinWords) = PinRoom(words.title, words.message, words.buttons, height, if (onSide) 0f else if (isPhone) LEAST else LEAST + PIN_AIR)
+        val usual = pinWords(pinTitle(name), min(pinWidth - 48, 420f))
+        // A phone on its side is low: with large letters the title gives way first, so that it and all keys are there without scrolling.
+        val pinWords = if (onSide && !roomFor(usual).fits) pinWords(pinTitle(name), min(pinWidth - 48, 420f), lines = 1) else usual
+        val pinRoom = roomFor(pinWords)
         val below by animateFloatAsState(if (asksPin) pinRoom.all + (if (isPhone) 0f else PIN_AIR) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val keys by animateFloatAsState(if (asksPin) 1f else 0f, Theme.settle(), label = "keys")
         /** Also while it goes away again. */

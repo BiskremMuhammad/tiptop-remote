@@ -64,6 +64,14 @@ class PinPageTest {
         assertTrue(room(2f, titles = 2, free = 288f, computer = 0f).keepsComputer)
     }
 
+    @Test fun `on its side with letters at 200 % the title and all keys fit once the title is smaller`() {
+        val (message, buttons, free) = Triple(37f, 96f, 288f)
+        fun toTheKeys(title: Float) = PinRoom(title, message, buttons, free, 0f).also { assertTrue(!it.fits) }.all - buttons
+        assertTrue("Two large lines", toTheKeys(2 * 37f) > free)
+        assertTrue("Two normal lines", toTheKeys(2 * 21.12f) < free - 8)
+        assertTrue("Normal letters", room(1f, titles = 1, free = free, computer = 0f).fits)
+    }
+
     @Test fun `in half a phone the page has the top row too`() {
         fun high(isPin: Boolean) = Plan(DpSize(360.dp, 440.dp), 24f, 48f, 0f, 0f, 360f, 2f, 440f, isPin = isPin).panel.height
         assertEquals(440f - 24 - 48, high(true), 0.1f)

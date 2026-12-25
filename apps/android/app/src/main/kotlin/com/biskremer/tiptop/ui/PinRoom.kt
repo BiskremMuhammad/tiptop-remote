@@ -19,12 +19,14 @@ internal class PinWords(val titleSize: TextUnit, val title: Float, val message: 
  * `free`: from the upper to the lower edge. `computer`: what the computer above it should keep of that, 0 where it stands beside it.
  * With large letters or a long name the computer gets smaller first, then the keys, and only when that isn't enough the computer goes.
  */
-internal class PinRoom(title: Float, val message: Float, buttons: Float, free: Float, computer: Float) {
+internal class PinRoom(title: Float, val message: Float, buttons: Float, private val free: Float, computer: Float) {
     private val full = title + 2 * NEXT + message + 20 + 20 + 4 * 54 + 3 * 8 + 4 + buttons
     /** Beside the words it takes nothing from them. */
     val keepsComputer = computer == 0f || full - MOST <= free - computer
     private val less = ((full - (if (keepsComputer) free - computer else free)) / MOST).coerceIn(0f, 1f)
     val all = full - MOST * less
+    /** Otherwise it scrolls. */
+    val fits get() = all <= free + 0.5f
     /** From the dots to the keys, between two keys, one key, and from there to the buttons. */
     val air = 20 - 12 * less
     val gap = 8 - 4 * less
@@ -39,16 +41,16 @@ internal class PinRoom(title: Float, val message: Float, buttons: Float, free: F
     }
 }
 
-/** `width`: what the texts have. */
+/** `width`: what the texts have. `lines`: how many the title should have. A smaller one makes that possible, but where even the normal size needs two, it gets two. */
 @Composable
-internal fun pinWords(title: String, width: Float): PinWords {
+internal fun pinWords(title: String, width: Float, lines: Int = 2): PinWords {
     val measurer = rememberTextMeasurer(0)
     val density = LocalDensity.current
-    return remember(title, width, density) { with(density) {
+    return remember(title, width, lines, density) { with(density) {
         val room = Constraints(maxWidth = width.dp.roundToPx().coerceAtLeast(1))
         fun measure(text: String, size: TextUnit, weight: FontWeight = FontWeight.Normal, lines: Int = Int.MAX_VALUE, room: Constraints = Constraints()) =
             measurer.measure(text, letters(size, weight, align = TextAlign.Center), maxLines = lines, constraints = room)
-        val size = titleSize { measure(title, it, FontWeight.SemiBold, room = room).lineCount <= 2 }
+        val size = titleSize { measure(title, it, FontWeight.SemiBold, room = room).lineCount <= lines }
         val (other, cancel) = listOf(OTHER_WAY, "Cancel").map { measure(it, Theme.small).size.width.toDp().value + 24 }
         val isStacked = other + 12 + cancel > width
         val high = measure(OTHER_WAY, Theme.small, room = Constraints(maxWidth = (width - 24).dp.roundToPx().coerceAtLeast(1))).size.height.toDp().value
