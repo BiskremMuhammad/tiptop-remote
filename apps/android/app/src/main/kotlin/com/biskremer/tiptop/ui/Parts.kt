@@ -43,9 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -125,6 +128,39 @@ fun Card(title: String, note: String = "", content: @Composable () -> Unit) = Bo
     ) {
         Text(title, size = Theme.title * 0.72f, weight = FontWeight.SemiBold, align = TextAlign.Center)
         if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+        content()
+    }
+}
+
+/** The same for words of any length: they scroll where they need to, and `content` always stays visible. In a low window it stands beside them. */
+@Composable
+fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val isLow = maxHeight < 380.dp && maxWidth > 480.dp
+    val card = Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).heightIn(max = maxHeight)
+        .semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = if (isLow) 18.dp else 30.dp)
+    val words = @Composable { modifier: Modifier ->
+        val scroll = rememberScrollState()
+        val panel = Theme.colors.panel
+        Column(
+            modifier.drawWithContent {
+                drawContent()
+                // There is more below.
+                val high = 36.dp.toPx()
+                if (scroll.canScrollForward) drawRect(Brush.verticalGradient(listOf(panel.copy(alpha = 0f), panel), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
+            }.verticalScroll(scroll), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+        ) {
+            Text(title, size = Theme.title * 0.72f, weight = FontWeight.SemiBold, align = TextAlign.Center)
+            if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+        }
+    }
+    if (isLow) Row(card, Arrangement.spacedBy(26.dp), Alignment.CenterVertically) {
+        words(Modifier.weight(1f))
+        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { content() }
+    } else Column(card, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+        words(Modifier.weight(1f, fill = false))
         content()
     }
 }

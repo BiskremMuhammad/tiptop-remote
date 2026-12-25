@@ -54,7 +54,8 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
         data class Pin(val question: PinQuestion) : Stage
     }
 
-    data class CodeCheck(val host: String, val code: String)
+    /** `picked`: the name on the page, `host`: the one the computer gives itself, under which it is saved. */
+    data class CodeCheck(val picked: String, val host: String, val code: String)
 
     var devices by mutableStateOf(emptyList<Device>()); private set
     /** The one being opened, as it was when it was pressed. Whatever changes meanwhile, the question names this one. */
@@ -270,7 +271,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
 
         override suspend fun confirmCode(host: String, code: String): Boolean = withContext(Dispatchers.Main) {
             val waiting = CompletableDeferred<Boolean>().also { answer = it }
-            codeCheck = CodeCheck(host, code)
+            codeCheck = CodeCheck(opening?.name ?: host, host, code)
             try { waiting.await() } finally { answer = null; codeCheck = null }
         }
     }
