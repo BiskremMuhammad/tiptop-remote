@@ -155,8 +155,8 @@ public enum WallpaperNews: Sendable {
     case notOffered
     /// There is none to show, or its owner turned that off.
     case nothing
-    /// The one this device has already.
-    case same
+    /// The picture this device has already. The bar of a Windows PC may have changed without it.
+    case same(hasLightBar: Bool)
     /// That computer doesn't know this device. Never a reason to forget the computer.
     case unknownHere
     case picture(WallpaperNew)
@@ -212,8 +212,10 @@ public struct WallpaperVisitor: Sendable {
         case (let type, _): throw ChannelError.unexpected(type)
         }
 
-        // A sign belongs to a picture that follows, and the colour of the bar to a sign.
-        guard answer.size != nil || answer.sign == nil, answer.sign != nil || answer.lightBar == nil else { throw ChannelError.malformed }
+        // A sign belongs to a picture that follows, and the bar to a picture.
+        guard answer.size != nil || answer.sign == nil, answer.fingerprint != nil || answer.lightBar == nil else { throw ChannelError.malformed }
+        // Left out means light, as Windows itself has it.
+        let hasLightBar = answer.lightBar != false
         guard let fingerprint = answer.fingerprint else {
             guard answer.size == nil else { throw ChannelError.malformed }
             return .nothing
@@ -221,7 +223,7 @@ public struct WallpaperVisitor: Sendable {
         guard fingerprint.count == 32 else { throw ChannelError.malformed }
         if fingerprint == have {
             guard answer.size == nil else { throw ChannelError.malformed }
-            return .same
+            return .same(hasLightBar: hasLightBar)
         }
         guard let size = answer.size, (1...WallpaperFile.largest).contains(size) else { throw ChannelError.malformed }
         if let sign = answer.sign { guard (1...WallpaperSign.largest).contains(sign), sign < size else { throw ChannelError.malformed } }
@@ -234,6 +236,6 @@ public struct WallpaperVisitor: Sendable {
             bytes.append(payload)
             try channel.send(.wallpaperAck, json: WallpaperAck(pieces: piece))
         }
-        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, sign: answer.sign, lightBar: answer.lightBar, bytes: bytes)))
+        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, sign: answer.sign, hasLightBar: hasLightBar, bytes: bytes)))
     }
 }

@@ -122,6 +122,15 @@ static partial class Demo
                     case "copy": EngineTools.DemoCopy([Sample("Notes from there.txt", 3)]); await Task.Delay(700); break;
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
+                    // The PC, once it is paired, with a wallpaper and a dark bar.
+                    case "darkbar":
+                        var pc = model.Viewer.Devices.Single(device => device.Runs == HostSystem.Windows);
+                        string? Bar() => model.Wallpapers.On(pc.Id, pc.Runs)?.Bar;
+                        model.Wallpapers.Pretend(pc.Id, hasLightBar: true);
+                        Must(Bar() == "windows", "a PC with a light bar gets the light one");
+                        model.Wallpapers.Pretend(pc.Id, hasLightBar: false);
+                        Must(Bar() == "windows-dark", "and one with a dark bar the dark one");
+                        break;
                     case "keys": await Keys(window); break;
                     case "front": await InFront(window, model); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;

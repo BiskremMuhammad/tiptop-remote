@@ -104,14 +104,14 @@ import Testing
     /// The connection breaks right after the reason, before anybody read it. Now and then the system itself throws away what it had, and nobody
     /// can prevent that. So this tries a few times: when the app is at fault, it never works.
     @Test func whatArrivedBeforeItBrokeIsStillRead() async throws {
-        let listener = try NWListener(using: .tcp, on: .any)
+        let listener = try localListener()
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { $0.start(queue: .global()); feed.yield($0) }
         listener.start(queue: .global())
         defer { listener.cancel() }
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         for tries in 1...5 {
-            let near = NetworkStream(NWConnection(host: "127.0.0.1", port: listener.port!, using: NetworkStream.parameters))
+            let near = NetworkStream(localCall(listener.port!))
             try await near.start()
             defer { near.close() }
             let far = try #require(try await within("the connection") { await incoming.first { _ in true } })

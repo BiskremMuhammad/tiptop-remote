@@ -40,7 +40,7 @@ public struct PINWrong: Codable, Sendable { public var left: Int }
 
 /// `key` is the viewer key, but the device key signs. `have`: fingerprint of the wallpaper it has from this computer.
 struct WallpaperRequest: Codable { var key: Data; var signature: Data; var have: Data? }
-/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `lightBar` only come from a Windows PC.
+/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `lightBar` mean something only for a Windows PC. No `lightBar`: it is light.
 struct WallpaperAnswer: Codable { var fingerprint: Data?; var size: Int?; var sign: Int?; var lightBar: Bool? }
 struct WallpaperAck: Codable { var pieces: Int }
 

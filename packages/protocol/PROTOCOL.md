@@ -161,7 +161,7 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 | Type | From | Payload |
 |---|---|---|
 | 80 wallpaperRequest | viewer | `key` (the viewer key), `signature` by the device key over `"tiptop wallpaper v1"` `\|` transcript `\|` host key, optional `have`: fingerprint (32 bytes) of the wallpaper it has from this computer |
-| 81 wallpaper | host | optional `fingerprint` (32), `size`. Both left out: there is none to show. With a `size` also optional: `sign`, `lightBar` |
+| 81 wallpaper | host | optional `fingerprint` (32), `size`. Both left out: there is none to show. With a `fingerprint` also optional: `lightBar`. With a `size` also: `sign` |
 | 82 wallpaperData | host | binary: exactly 16,384 bytes |
 | 83 wallpaperAck | viewer | `pieces` received so far |
 
@@ -205,11 +205,12 @@ A computer's own wallpaper, for its picture on the owner's other devices. A devi
 - The file is filled up with zeros to a multiple of 65,536 bytes and sent in pieces of 16,384. So somebody on the line learns only its rough size. The host sends the next piece only after the last one was confirmed. If the visit ends first, the viewer drops what it has.
 - The picture is a baseline JPEG: 8 bits, sRGB, one or three colour components, at most 1280 pixels on its longer side. It has no other information in it: only the segments SOI, APP0, DQT, DHT, SOF0, DRI, SOS and EOI. The host always makes this file itself and never passes on the original. A plain colour is a small picture of that colour. With several screens it is the wallpaper of the main one, and of a moving one it is a still.
 - The host shows only the wallpaper: no windows, icons, file names, widgets or notifications. If it can't get it like that, there is none.
-- A Windows PC may add its own Start sign: a second picture of the same plain kind, exactly 96 by 96 pixels and at most 16,384 bytes, directly after the wallpaper in the same file. `sign` is its size in bytes and has to be smaller than `size`, which counts both, and so does the fingerprint. `lightBar` is true when the PC's bar is light. It comes only together with `sign`, and the sign is drawn on the bar's own colour: E8EDF4 when it is light, 202327 when it is dark. So a sign for the other bar is another picture with another fingerprint.
+- A Windows PC may add its own Start sign: a second picture of the same plain kind, exactly 96 by 96 pixels and at most 16,384 bytes, directly after the wallpaper in the same file. `sign` is its size in bytes and has to be smaller than `size`, which counts both, and so does the fingerprint. The sign is drawn on the bar's own colour: E8EDF4 when it is light, 202327 when it is dark. So a sign for the other bar is another picture with another fingerprint.
 - The viewer splits the file there and checks both pictures in the same five steps. If one fails, it refuses both. It shows the sign only in the drawn bar of a computer that it draws as a Windows PC.
+- `lightBar` says whether a Windows PC's bar is light, with or without a `sign`. It is for the drawn bar only, and means nothing for a computer with another system. It comes with every `fingerprint`, also with that of the picture the viewer has, because the bar can change without the picture. The viewer then keeps the picture and changes only the bar. A PC that can't find it out leaves it out. Left out always means light, never "as before".
 - The PC draws the sign itself from what Windows has installed. It never takes it from the screen: the bar shows open programs and messages.
 
-The host closes the connection on a `have` that isn't 32 bytes, or a wallpaperAck that doesn't fit what it sent. The viewer accepts only `hostAuth`, `denied`, `wallpaper` and `wallpaperData`, in that order. It closes on anything else, on a second wallpaper, a `fingerprint` that isn't 32 bytes, a `size` that is missing, not expected or outside the limits, a piece of another length, or one too many.
+The host closes the connection on a `have` that isn't 32 bytes, or a wallpaperAck that doesn't fit what it sent. The viewer accepts only `hostAuth`, `denied`, `wallpaper` and `wallpaperData`, in that order. It closes on anything else, on a second wallpaper, a `fingerprint` that isn't 32 bytes, a `size` that is missing, not expected or outside the limits, a `sign` without a `size` or outside its limits, a `lightBar` without a `fingerprint`, a piece of another length, or one too many.
 
 A picture that arrives whole but fails the checks below doesn't close the connection. The viewer shows the dark screen and remembers the fingerprint, so that it doesn't get the same one again.
 
@@ -227,6 +228,6 @@ The viewer trusts nothing in the picture. In this order, and away from the threa
 4. A decoder gets it as JPEG only: the system's, or one that is built without any unsafe code. It may use only as much memory as a picture of 1280 by 1280 needs. The size that comes out must be the one that was read in step 2. If it fails in any way, the picture is refused.
 5. The pixels are drawn into a new picture, and only that one is stored. The file that arrived is never written to the disk.
 
-**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once, keeps the dark screen and asks again after 24 hours. When it opens that computer and `hostAuth` now says `wallpaper: true`, those 24 hours are over. An older viewer never asks. An unknown field in `hostAuth` is ignored, as always.
+**Older versions.** An older host doesn't say `wallpaper` in `hostAuth`, so the viewer closes at once, keeps the dark screen and asks again after 24 hours. When it opens that computer and `hostAuth` now says `wallpaper: true`, those 24 hours are over. An older viewer never asks. One that asks but wants a `sign` with every `lightBar` closes, and gets no new wallpaper from a Windows PC until it is updated. An unknown field in `hostAuth` is ignored, as always.
 
-`vectors/wallpaper-v1.json` has a signed request, files that step 2 must take, and files it must refuse, with and without a Start sign. Every platform is tested against it.
+`vectors/wallpaper-v1.json` has a signed request, answers that the viewer must take or refuse, files that step 2 must take, and files it must refuse, with and without a Start sign. Every platform is tested against it.

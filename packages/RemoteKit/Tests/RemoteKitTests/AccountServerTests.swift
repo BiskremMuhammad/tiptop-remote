@@ -661,7 +661,7 @@ private final class LossyNetwork: @unchecked Sendable {
 
     init(to url: URL) async throws {
         server = .hostPort(host: .init(url.host()!), port: .init(rawValue: UInt16(url.port!))!)
-        listener = try NWListener(using: .tcp, on: .any)
+        listener = try localListener()
         listener.newConnectionHandler = { [weak self] in self?.join($0) }
         listener.start(queue: queue)
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
