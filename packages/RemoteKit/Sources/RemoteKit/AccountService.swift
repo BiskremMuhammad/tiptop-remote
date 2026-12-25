@@ -121,7 +121,13 @@ public final class AccountService {
     }
     /// For an app that goes to the background.
     public func pause() { disconnect() }
-    public func resume() { if phase != .signedOut { connect() } }
+    /// Not during a sign-in: the server doesn't know this device yet, and its no would end the sign-in. That one connects by itself.
+    public func resume() {
+        switch phase {
+        case .waiting, .active: connect()
+        case .signedOut, .working: break
+        }
+    }
 
     /// Tells the owner's other devices whether this one can be opened.
     public func setHosting(_ on: Bool) { hosting = on; sayHosting() }

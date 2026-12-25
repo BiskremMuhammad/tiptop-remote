@@ -160,6 +160,26 @@ struct AppleSignInTests {
         }
     }
 
+    /// Leaving to fetch a code and coming back. The server doesn't know this device yet, and must not be asked about it.
+    @Test func comingBackDuringASignInDoesNotEndIt() async throws {
+        let apple = try Apple(), mac = try machine(apple)
+        var isLocked = true, isWaiting = false
+        mac.account.untilUnlocked = {
+            isWaiting = true
+            while isLocked { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) }) }
+        try await until("it waits for the lock") { isWaiting }
+        mac.account.pause()
+        mac.account.resume()
+        try await Task.sleep(for: .seconds(1))
+        #expect(mac.account.phase == .working && mac.account.problem == nil)
+        isLocked = false
+        await signingIn.value
+        #expect(mac.account.phase == .active && mac.account.problem == nil)
+        try await until("it connects by itself") { mac.account.isConnected }
+    }
+
     @Test func anAnswerToAnotherSignInIsRefused() async throws {
         let apple = try Apple(), mac = try machine(apple), failed = AccountError.signInFailed.localizedDescription
         // Somebody else's finished sign-in, slipped to this person: with its own random value, and with ours.
