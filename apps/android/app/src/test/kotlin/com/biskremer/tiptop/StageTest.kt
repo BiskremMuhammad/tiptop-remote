@@ -4,13 +4,17 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.ui.DeviceLook
+import com.biskremer.tiptop.ui.FACING
 import com.biskremer.tiptop.ui.LETTERS
 import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.LookParts
 import com.biskremer.tiptop.ui.ONE_SHAPES
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
+import com.biskremer.tiptop.ui.SHADOW_FLAT
+import com.biskremer.tiptop.ui.SHADOW_WIDE
 import com.biskremer.tiptop.ui.SIDE_LOOKS
+import com.biskremer.tiptop.ui.TALLER
 import com.biskremer.tiptop.ui.besideKeyboard
 import com.biskremer.tiptop.ui.canTap
 import com.biskremer.tiptop.ui.looksRoom
@@ -45,6 +49,45 @@ class StageTest {
             val hash = MessageDigest.getInstance("SHA-256").run { for (step in listOf("00", "15")) update(pictures.resolve("$look-$step.webp").readBytes()); digest() }
             assertEquals("$look was changed: run design/devices/edges.py", hash.take(8).joinToString("") { "%02x".format(it) }, line.substringAfterLast(" "))
         }
+    }
+
+    /** `floor.json` as it ships. The app's own reader needs Android: see OnDeviceTest. */
+    private val floors = Regex("\"([a-z]+-[a-z]+)\":\\[([^]]*)]").findAll(File("../../mac/Resources/Devices/floor.json").readText())
+        .associate { it.groupValues[1] to it.groupValues[2].split(",").map(String::toFloat) }
+
+    @Test fun `the shadow lies under every computer, at rest and once it faces you`() {
+        assertEquals(DeviceLook.Kind.entries.flatMap { kind -> kind.shapes.keys.map { "${kind.id}-$it" } }.toSet(), floors.keys)
+        for (look in looks) {
+            val floor = floors.getValue(look.substringBeforeLast("-"))
+            assertEquals(look, DeviceArt.FRAMES, floor.size)
+            assertEquals(look, edges.getValue(look).rest.bottom + 0.02f, DeviceArt.shadowUnder(floor.first()), 0.0001f)
+            assertEquals(look, edges.getValue(look).foot.y + 0.02f, DeviceArt.shadowUnder(floor.last()), 0.0001f)
+        }
+        assertEquals("Without the list", 0.895f, DeviceArt.shadowUnder(null))
+    }
+
+    @Test fun `on a tablet every computer that faces you stands on one line, above the words`() {
+        // Upright and on its side, with the fingerprint's sign and with the PIN below.
+        for ((wide, high) in listOf(800 to 1280, 1280 to 800, 600 to 960)) for (below in listOf(226f, 420f)) for (look in looks) {
+            val plan = Plan(DpSize(wide.dp, high.dp), 24f, 24f, 0f, 0f, below, 1f, high.toFloat())
+            assertTrue("$wide x $high", !plan.isPhone)
+            val floor = floors.getValue(look.substringBeforeLast("-"))
+            val all = edges.getValue(look)
+            fun foot(step: Int) = plan.spot(all, step / 15f, edge = floor[step]).let { it.center.y + (floor[step] - 0.5f) * it.box.height }
+            val rest = plan.spot(all, 0f, edge = floor[0])
+            assertEquals("$look at rest", plan.spot(all, 0f).center, rest.center)
+            assertEquals("$look facing you", rest.center.y + (FACING - 0.5f) * rest.box.height, foot(15), 0.1f)
+            assertEquals("$look without the list", foot(15), plan.spot(all, 1f).let { it.center.y + (all.foot.y - 0.5f) * it.box.height }, 0.1f)
+            assertTrue("$look on the words", foot(15) <= plan.panel.top)
+            for (step in 1..15) assertTrue("$look jumps at $step", kotlin.math.abs(foot(step) - foot(step - 1)) < rest.box.height * 0.05f)
+        }
+        val phone = Plan(DpSize(891.dp, 411.dp), 24f, 24f, 0f, 0f, 226f, 1f, 411f)
+        for (look in looks) assertEquals("$look on a phone on its side", phone.spot(edges.getValue(look), 0f).center, phone.spot(edges.getValue(look), 1f).center)
+    }
+
+    @Test fun `the lowest shadow isn't cut off`() {
+        val lowest = DeviceArt.shadowUnder(floors.values.maxOf { it.max() }) + SHADOW_WIDE * SHADOW_FLAT / 0.8f
+        assertTrue("$lowest", lowest <= TALLER)
     }
 
     @Test fun `every computer stands on one line, as far above its name`() {

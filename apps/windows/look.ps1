@@ -19,11 +19,25 @@ function See($name, $options, $steps) {
 
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
-    See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look press:Leave wait:1800 shot:left-$look"
+    See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
     # The second time shows that Done went back to the same page of Settings.
     See "licences-$look" @('--look', $look) "press:Settings wait:700 press:Experience wait:700 press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look press:Done wait:900 shot:licences-left-$look press:Licences wait:700 press:Done wait:500 press:Done wait:700 press:Settings wait:500"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
+# The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
+See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
+See 'shadow-low' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 shot:shadow-low-look press:Done wait:900 shot:shadow-low press:Open wait:1300 shot:shadow-low-turned open press:Leave wait:1500'
+See 'turned-stack' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Stack wait:900 press:Done wait:900 press:Open wait:1300 shot:turned-stack open press:Leave wait:1500'
+See 'turned-pin' @('--look', 'light', '--pin') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 press:Open wait:3000 shot:turned-pin'
+See 'into-tent' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 press:Done wait:900 press:Open open zoom:into-tent press:Leave wait:1500 shot:out-of-tent'
+# The desk stands lowest, and the page for the PIN wants room below it.
+foreach ($look in 'light', 'dark') {
+    foreach ($size in '', '-small') {
+        $first = if ($size) { 'small wait:700' } else { 'wait:100' }
+        See "pin-desk$size-$look" @('--look', $look, '--pin') "press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 $first press:Open wait:3500 shot:pin-desk$size-$look apart type:123456 wait:3000 shot:pin-desk-wrong$size-$look apart"
+    }
+}
+See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'

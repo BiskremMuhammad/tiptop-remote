@@ -62,11 +62,16 @@ struct SessionView: View {
 
     private func bar(wide: Bool) -> some View {
         ZStack {
-            Text(session.name).font(.system(size: Theme.small, weight: .semibold)).lineLimit(1).padding(.horizontal, 90)
+            VStack(spacing: 0) {
+                Text(session.name).font(.system(size: Theme.small, weight: .semibold)).lineLimit(1)
+                // No room beside the buttons.
+                if !wide { SlowConnection(session: session) }
+            }
+            .padding(.horizontal, 90)
             HStack(spacing: 0) {
                 Button("Leave") { session.leave() }
                 Spacer()
-                if wide { Text(session.status).font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.soft) }
+                if wide { SlowConnection(session: session).padding(.trailing, 8) }
                 SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }

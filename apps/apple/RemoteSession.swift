@@ -8,7 +8,7 @@ import SwiftUI
 final class RemoteSession {
     let name: String
     private(set) var hasPicture = false
-    private(set) var status = ""
+    private(set) var isSlow = false
     /// Draws the picture and turns the person's hands into messages. Each platform has its own.
     let screen: RemoteScreenView
     let clipboard: ClipboardSync
@@ -23,6 +23,7 @@ final class RemoteSession {
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var patience = Patience()
+    @ObservationIgnored private var slowness = Slowness()
     @ObservationIgnored private let whole = WholePicture()
 
     init(channel: SecureChannel, name: String) {
@@ -90,7 +91,6 @@ final class RemoteSession {
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
-                        meter.countFrame()
                     case .noPicture:
                         let why = try JSONDecoder().decode(NoPicture.self, from: payload)
                         await self?.end(why.isAllowed ? "That computer couldn’t show its screen. Try again." : "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings.")
@@ -124,7 +124,8 @@ final class RemoteSession {
         case nil: break
         }
         try? channel.send(.ping, Meter.stamp())
-        status = meter.summary()
+        let newest = meter.newest(), slow = slowness.look(roundTrip: newest.roundTrip, silence: newest.silence)
+        if slow != isSlow { isSlow = slow }
     }
 }
 
@@ -145,29 +146,36 @@ struct WayOut: View {
     }
 }
 
-/// Frames per second and network round trip, for the bar above the picture.
+/// In the bar above the picture: nothing while all is well.
+struct SlowConnection: View {
+    let session: RemoteSession
+    private static let words = "Slow connection"
+    var body: some View {
+        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.small)).lineLimit(1).foregroundStyle(Theme.soft).transition(.opacity) } }
+            .animation(.easeOut(duration: 0.25), value: session.isSlow)
+            .onChange(of: session.isSlow) { if session.isSlow { AccessibilityNotification.Announcement(Self.words).post() } }
+    }
+}
+
+/// How long the answers take, and whether the system could show the pictures.
 private final class Meter: @unchecked Sendable {
     private let lock = NSLock()
-    private var frames = 0, failures = 0
-    private var roundTrip: Double?
+    private var failures = 0
+    private var roundTrip: Duration?
+    private var answered = ContinuousClock.now
 
     static func stamp() -> Data { withUnsafeBytes(of: DispatchTime.now().uptimeNanoseconds) { Data($0) } }
     /// The system couldn't show a picture.
     func countFailure() { lock.withLock { failures += 1 } }
     /// Whether that happened since the last time this was asked.
     func hasFailed() -> Bool { lock.withLock { defer { failures = 0 }; return failures > 0 } }
-    func countFrame() { lock.withLock { frames += 1 } }
     func countPong(_ payload: Data) {
         guard payload.count == 8 else { return }
         let sent = payload.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }, now = DispatchTime.now().uptimeNanoseconds
-        if now > sent { lock.withLock { roundTrip = Double(now - sent) / 1_000_000 } }
+        if now > sent { lock.withLock { roundTrip = .nanoseconds(Int64(clamping: now - sent)); answered = .now } }
     }
-    func summary() -> String {
-        lock.withLock {
-            defer { frames = 0 }
-            return roundTrip.map { String(format: "%d fps · %.0f ms", frames, $0) } ?? ""
-        }
-    }
+    /// Of the newest answer, and how long ago that came.
+    func newest() -> (roundTrip: Duration?, silence: Duration) { lock.withLock { (roundTrip, ContinuousClock.now - answered) } }
 }
 
 /// "Alt works as Command": on a Windows keyboard, Alt sits where Command does on a Mac.

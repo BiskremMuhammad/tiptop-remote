@@ -156,10 +156,15 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     /** How much higher all of it has to be for words this `high`: a link or a message under the button would run into the dots. With very large letters the computer keeps some room. */
     fun lift(high: Float) = if (isPhone) (line + toName + high + 8 - (dots - 7)).coerceIn(0f, max(0f, line - above - 66)) else 0f
 
-    /** `edges`: where the computer itself is in its picture. On a phone that is what counts: every one is as wide, and none is much higher than a screen. */
-    fun spot(all: DeviceArt.Edges, turned: Float, lift: Float = 0f): Spot {
+    /**
+     * `edges`: where the computer itself is in its picture. On a phone that is what counts: every one is as wide, and none is much higher than a screen.
+     * On a tablet every one that faces you stands at [FACING] of its picture. `edge`: its lower edge at this step of the turn.
+     * Beside the words, on a phone on its side, it stays where it is.
+     */
+    fun spot(all: DeviceArt.Edges, turned: Float, lift: Float = 0f, edge: Float? = null): Spot {
         val edges = all.rest
-        if (!isPhone) return Spot(box, center, 0f)
+        if (onSide) return Spot(box, center, 0f)
+        if (!isPhone) return Spot(box, center + Offset(0f, (FACING - (edge ?: lerp(edges.bottom, all.foot.y, turned))) * box.height * turned), 0f)
         var floor = line - lift
         val most = min(tallest, max(60f, floor - above - 6))
         var wide = min(width * 0.76f / edges.width, most / (edges.height * 0.8f))
@@ -189,6 +194,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     fun begin(floor: Float, isOpening: Boolean = false) = min(floor + if (isOpening) 26f else toName, lowest)
 }
 
+/** The lower edge of a computer that faces you, as a fraction of its picture's height. */
+internal const val FACING = 0.88f
 /** From the lower edge of the screen, or the system's bar there, to the dots. */
 private const val DOTS = 27f
 /** From the top of the box around a name to its capital letters. Measured on a phone. */
@@ -228,7 +235,8 @@ internal fun isOnSide(width: Float, height: Float, free: Float, isLook: Boolean)
 internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float, isHalf: Boolean = false) =
     (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST)) + if (isHalf) TOP_ROOM else 0f))
 
-private const val TALLER = 1.12f
+/** How much higher than the picture itself its place is, for the shadow under the lowest computer. */
+internal const val TALLER = 1.18f
 
 /** What the main button does now. The computer above it does the same. */
 private class MainAction(val name: String, val isOn: Boolean, val run: () -> Unit)
@@ -324,7 +332,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         /** How high the words are: what stands under the button differs. */
         var high by remember { mutableFloatStateOf(0f) }
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
-        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift) }
+        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift, art.floor(it, turn.step(device?.id.orEmpty(), it))) }
         LaunchedEffect(device?.id, device?.look, lit, busy) {
             val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
@@ -410,8 +418,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                 if (abs(i - index) > 2) return@forEachIndexed
                 val resting = stillOf(art, item.look, wallpapers.on(item.id, item.system), item.id)
                 val turning = turn.image(item.id, item.look)
-                val spot = plan.spot(art.edges(item.look), turn.turned(item.id, item.look), lift)
-                DevicePicture(turning ?: resting.now, place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
+                val spot = plan.spot(art.edges(item.look), turn.turned(item.id, item.look), lift, art.floor(item.look, turn.step(item.id, item.look)))
+                DevicePicture(turning ?: resting.now, art.shadow(item.look, if (turning == null) 0 else turn.step(item.id, item.look)), place(spot).zIndex(-abs(i - row.value)).graphicsLayer {
                     val at = i - row.value
                     val near = max(0f, 1 - abs(at))
                     val size = (0.36f + 0.64f * near) * if (i == index) give else 1f
@@ -423,7 +431,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     alpha = (if (i == index) lerp(1f, shown, alone) else shown * alone) * seen
                 }.then(if (i == index && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }) { resting.far }
             }
-            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, place(front).alpha(0.45f))
+            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, art.shadow(DeviceLook.empty, 0), place(front).alpha(0.45f))
         }
 
         // MARK: Below it

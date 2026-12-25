@@ -358,9 +358,8 @@ final class TiptopUITests: XCTestCase {
     private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
 
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
-    func testRealWallpapers() throws {
-        guard let devices = ProcessInfo.processInfo.environment["TIPTOP_DEVICES"] else { throw XCTSkip("Without TIPTOP_DEVICES") }
-        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1", "TIPTOP_DEVICES": devices])
+    func testRealWallpapers() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] ?? "1"])
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
         sleep(4)
         picture("wallpaper-mac")
@@ -446,6 +445,84 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
         for digit in "246810" { app.buttons[String(digit)].tap() }
         XCTAssert(screen.waitForExistence(timeout: 30))
+    }
+
+    /// The shapes that differ most, at rest and facing you: each stands on its shadow and leaves the words below it alone.
+    func testShapes() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let shapes = ["classic", "curved", "desk", "slate", "tent"], looks = "tower-classic,desktop-curved,desktop-desk,laptop-slate,laptop-tent"
+        start(["TIPTOP_DEMO": "pin", "TIPTOP_WALLPAPERS": "1", "TIPTOP_LOOKS": looks])
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+        sleep(6)
+        for (i, name) in shapes.enumerated() {
+            if i > 0 { app.swipeLeft(); sleep(1) }
+            picture("shape-\(name)-rest")
+            press("Open")
+            XCTAssert(app.staticTexts["PIN to open \u{2068}\(name.capitalized)\u{2069}"].waitForExistence(timeout: 30))
+            sleep(1)
+            picture("shape-\(name)-turned")
+            press("Cancel")
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 10))
+            sleep(1)
+        }
+        press("Change look")
+        sleep(1)
+        picture("shape-look")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        start(["TIPTOP_DEMO": "1", "TIPTOP_WALLPAPERS": "1", "TIPTOP_LIST": "1"])
+        XCTAssert(app.buttons["Tower Mac"].waitForExistence(timeout: 30))
+        sleep(4)
+        picture("shape-list-side")
+        app.buttons["Tower Mac"].tap()
+        XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("shape-card-side")
+        press("No")
+    }
+
+    /// On an upright phone it stands below the name, and the bar stays as high as it was.
+    func testSlowConnection() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_LATE": "400"])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["Slow connection"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("slow-connection")
+        XCTAssert(app.buttons["Leave"].isHittable && app.buttons["Keyboard"].isHittable)
+    }
+
+    /// The card with the code says both names when they differ, and its buttons are there also on its side. A long name fits above the keys.
+    func testNamesOnTheQuestions() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (side, turned) in [("upright", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
+            XCUIDevice.shared.orientation = turned
+            let picked = "The computer in the attic of the house, \u{645}\u{643}\u{62A}\u{628}"
+            start(["TIPTOP_DEMO": "pin", "TIPTOP_LIST": "1", "TIPTOP_ANNOUNCED": picked])
+            XCTAssert(app.buttons[picked].waitForExistence(timeout: 30))
+            sleep(2)
+            app.buttons[picked].tap()
+            XCTAssert(app.staticTexts["You picked \u{2068}\(picked)\u{2069}. It will be saved as \u{2068}Tower Mac\u{2069}."].waitForExistence(timeout: 30))
+            sleep(1)
+            picture("names-card-\(side)")
+            XCTAssert(app.buttons["Yes, pair"].isHittable && app.buttons["No"].isHittable)
+            press("No")
+            XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 20))
+            sleep(1)
+            app.buttons["MacBook Air"].press(forDuration: 1.2)
+            press("Rename")
+            XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 5))
+            sleep(1)
+            app.textFields.firstMatch.typeText(" on the desk upstairs by the window\n")
+            sleep(2)
+            app.buttons["MacBook Air on the desk upstairs by the window"].tap()
+            XCTAssert(pinTitle.waitForExistence(timeout: 30))
+            for digit in "111111" { app.buttons[String(digit)].tap() }
+            XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+            sleep(1)
+            picture("names-pin-\(side)")
+            XCTAssert(app.buttons["0"].isHittable && app.buttons["Cancel"].isHittable)
+            press("Cancel")
+        }
     }
 
     /// Nothing of the app can be reached before the owner was there: not at the start, and not after leaving it.

@@ -47,6 +47,8 @@ struct HomeView: View {
             ZStack {
                 ZStack {
                     stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
+                        // On its side its foot would look out from under the card with the code.
+                        .animation(still ? nil : Theme.settle) { $0.opacity(plan.onSide && viewer.codeCheck != nil ? 0 : 1) }
                     if isList || listStays {
                         HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
                                      extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
@@ -223,8 +225,8 @@ struct HomeView: View {
                 // The same for a link or a long message below the button, which would run into the dots.
                 ground = min(middle, bottom - needs, shows == .name && !typing ? dots - 16 - info - gap : .infinity)
                 // On a small phone it then also gets smaller, or it would reach the top row, or the status bar when that row is gone.
-                // Turned to the front, a laptop is up to 15% taller.
-                let room = shows == .pin ? (ground - safe.top - 12) / 1.15 : ground - top - 6
+                // Turned to the front, a laptop is up to 25% taller.
+                let room = shows == .pin ? (ground - safe.top - 12) / 1.25 : ground - top - 6
                 // In a very low window there may be no room at all.
                 largest = CGSize(width: size.width * 0.76, height: max(1, min(size.width * 0.66, room)))
                 panel = shows == .look ? CGRect(x: 0, y: bottom - 8 - looks, width: size.width, height: looks) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
@@ -250,19 +252,22 @@ struct HomeView: View {
             return DeviceShape.of(look).picture(within: largest)
         }
         /// The middle of its picture, `place` computers away from the front, where it is `scale` as large.
-        /// `turned`: at rest the device isn't in the middle of its picture, and facing you it is.
-        func center(_ look: DeviceLook, place: CGFloat = 0, scale: CGFloat = 1, turned: CGFloat = 0) -> CGPoint {
+        /// `step`: which picture of the turn it is. The device isn't in the middle of its picture, and facing you it is somewhere else: from left to right at `middle`.
+        func center(_ look: DeviceLook, place: CGFloat = 0, scale: CGFloat = 1, step turn: Int = 0, middle: CGFloat = 0.5) -> CGPoint {
             let box = box(look), away = min(1, abs(place))
-            guard isUpright else { return CGPoint(x: center.x + place * step, y: center.y + box.height * 0.1 * away) }
-            let device = DeviceShape.of(look).bounds
-            return CGPoint(x: size.width / 2 + place * step - (device.midX - 0.5) * (1 - turned) * box.width * scale, y: ground - away * size.width * 0.14 - (device.maxY - 0.5) * box.height * scale)
+            guard isUpright else {
+                // Beside the words it stays where it is. Above them it must not come too near.
+                return CGPoint(x: center.x + place * step, y: center.y + box.height * (0.1 * away + (onSide ? 0 : DeviceArt.shift(look, step: turn))))
+            }
+            let device = DeviceShape.of(look).bounds, turned = CGFloat(turn) / CGFloat(DeviceArt.frames - 1), edge = turn == 0 ? device.maxY : DeviceArt.floor(look, step: turn) ?? device.maxY
+            return CGPoint(x: size.width / 2 + place * step - (device.midX + (middle - device.midX) * turned - 0.5) * box.width * scale, y: ground - away * size.width * 0.14 - (edge - 0.5) * box.height * scale)
         }
     }
 
     private func stage(_ plan: Plan, _ rows: HomeList) -> some View {
         // Read here and not in the ForEach, which asks again on its own: with reduced motion the pictures of the view that fades away would jump to the new places.
         let isList = isList, showsRows = showsRows, atRest = atRest
-        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(of: device?.id))
+        let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, step: turn.step(of: device?.id), middle: turn.middle)
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
         let zoom = inside ? max(plan.picture.width / (screen.width * box.width), plan.picture.height / (screen.height * box.height)) : 1
@@ -273,12 +278,12 @@ struct HomeView: View {
                 // In a list everybody has a row, and only the one in front leaves it.
                 let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: i - index, inList: isList, atRest: atRest)
                 let box = plan.box(item.look), scale = isRow ? rows.picture(item.look).width / box.width : 0.36 + 0.64 * near
-                DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, scale: scale) : GroundShadow())
+                DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, step: front ? turn.step(of: item.id) : 0, scale: scale) : nil)
                     .frame(width: box.width, height: box.height)
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)

@@ -83,7 +83,7 @@ struct Demo {
             case "click":
                 let n = part[1].split(separator: ",").compactMap { Double($0) }
                 await click(NSPoint(x: n[0], y: window.frame.height - n[1]), in: window)
-            // By its name, with _ for a space, and several at the same moment: "press:MacBook_Air,MacBook_Pro". "says:fps" waits
+            // By its name, with _ for a space, and several at the same moment: "press:MacBook_Air,MacBook_Pro". "says:Leave" waits
             // until that is in the window, then prints every word there.
             case "press":
                 let all = await words(in: window)

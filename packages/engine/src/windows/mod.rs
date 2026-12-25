@@ -524,11 +524,6 @@ impl RemoteScreen {
         KeyboardHook::quiet().as_secs_f64()
     }
 
-    /// Pictures shown since the last call.
-    pub fn count(&self) -> u32 {
-        self.glass.count()
-    }
-
     /// Gives this PC its keyboard back and ends the session.
     pub fn close(&self) {
         self.is_over.store(true, Relaxed);
@@ -561,11 +556,11 @@ mod tests {
         );
         let file = format!("{folder}laptop-slim-sand-08.webp");
         let picture = super::read_webp(file, vec![], None, vec![]).unwrap();
-        assert_eq!((picture.width, picture.height), (900, 720));
-        assert_eq!(picture.pixels.len(), 900 * 720 * 4);
+        assert_eq!((picture.width, picture.height), (800, 640));
+        assert_eq!(picture.pixels.len(), 800 * 640 * 4);
         let (corner, middle) = (
             &picture.pixels[..4],
-            &picture.pixels[(360 * 900 + 450) * 4..][..4],
+            &picture.pixels[(320 * 800 + 400) * 4..][..4],
         );
         assert_eq!(corner, [0; 4], "nothing around the laptop");
         assert_eq!(middle[3], 255);

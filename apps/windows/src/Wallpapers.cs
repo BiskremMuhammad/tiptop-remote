@@ -16,7 +16,7 @@ sealed class RealWallpaper(byte[] file, ScreenPicture picture)
 }
 
 /// The wallpapers of the computers on the list, and the switches for them. The engine keeps both.
-/// It asks no computer yet: that begins with the engine's `SetNear` and `SetInUse`, which nobody calls.
+/// The engine asks for them too, by itself, but only while `InFront` says so. No question ever appears for that, and it opens nothing.
 sealed class WallpaperModel : Observable, WallpaperEvents
 {
     readonly Core core;
@@ -24,6 +24,8 @@ sealed class WallpaperModel : Observable, WallpaperEvents
     Dictionary<string, RealWallpaper> kept = [];
     string[] ids = [];
     Wallpapers? engine;
+    Nearby[] near = [];
+    bool isInFront;
     int look;
 
     public WallpaperModel(DispatcherQueue queue, Core core, Viewer viewer) : base(queue)
@@ -31,21 +33,25 @@ sealed class WallpaperModel : Observable, WallpaperEvents
         (this.core, this.viewer) = (core, viewer);
         // The first computer may only just have been paired.
         viewer.Changed += () => { if (engine == null || !viewer.Devices.Select(device => device.Id).SequenceEqual(ids)) Look(); };
+        viewer.Found += computers => { near = computers; TellNear(); };
         Look();
     }
 
     /// Not before the devices' pictures have a screen to put them on, and a computer that could have one.
     /// Without a computer there may be no key yet either, and the engine would ask for Windows Hello to make it.
-    public bool HasSwitches
+    public bool HasSwitches => engine != null && DeviceArt.HasScreens;
+
+    /// Other computers may be asked now. Without black screens there is nothing to ask for.
+    public bool IsAsking => isInFront && HasSwitches;
+
+    /// See `Front`. On false a visit ends at once.
+    public void InFront(bool now)
     {
-        get
-        {
-#if DEMO
-            if (Demo.IsOn) return engine != null;
-#endif
-            return engine != null && DeviceArt.HasScreens;
-        }
+        isInFront = now;
+        engine?.SetInUse(IsAsking);
     }
+
+    void TellNear() => engine?.SetNear([.. near.Select(one => new NearHost(one.Id, one.Address, one.Port))]);
 
     public bool IsOn => engine?.IsOn() ?? true;
     public bool IsOnFor(string id) => engine?.IsOnFor(id) ?? true;
@@ -74,7 +80,15 @@ sealed class WallpaperModel : Observable, WallpaperEvents
     {
         var own = ++look;
         ids = [.. viewer.Devices.Select(device => device.Id)];
-        try { if (engine == null && core.Hosts().Length > 0) engine = core.Wallpapers(this); }
+        try
+        {
+            if (engine == null && core.Hosts().Length > 0)
+            {
+                engine = core.Wallpapers(this);
+                TellNear();
+                InFront(isInFront);
+            }
+        }
         catch (EngineException) { return; }
         if (engine is not { } asked) return;
         var (all, before) = (ids, kept);

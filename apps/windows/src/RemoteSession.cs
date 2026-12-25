@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Tiptop.Engine;
 
@@ -9,7 +10,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     public readonly string Name;
     public bool HasPicture { get; private set; }
     public (double Width, double Height) Size { get; private set; } = (16, 10);
-    public string Status { get; private set; } = "";
+    public bool IsSlow { get; private set; }
     /// With the reason, if there is something to explain.
     public event Action<string?>? Ended;
 
@@ -19,7 +20,14 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
-    double? roundTrip;
+    readonly Slowness slowness = new();
+    /// Of the newest answer, and when that came.
+    TimeSpan? roundTrip;
+    long answered = Stopwatch.GetTimestamp();
+#if DEMO
+    /// For the picture of a slow connection: every answer took this many milliseconds longer.
+    public double Late;
+#endif
     bool isOver;
 
     public RemoteSession(DispatcherQueue queue, Session session, string name, Settings settings, Viewer.Listener events) : base(queue)
@@ -52,12 +60,19 @@ sealed class RemoteSession : Observable, ScreenEvents
         // A big file may take longer than the person stays. Nobody is using it: any key, click or movement on this PC counts.
         var quiet = Math.Min(Native.Idle().TotalSeconds, screen?.QuietSeconds() ?? double.MaxValue);
         if (settings.IdleMinutes > 0 && quiet > settings.IdleMinutes * 60 && !Files.IsBusy) { End("Closed, because nobody was using it."); return; }
-        var shown = screen?.Count() ?? 0;
-        Status = roundTrip is { } time ? $"{shown} fps · {time:0} ms" : "";
+        var isSlow = slowness.Look(roundTrip, Stopwatch.GetElapsedTime(answered));
+        if (isSlow == IsSlow) return;
+        IsSlow = isSlow;
         Notify();
     }
 
-    public void Measured(double milliseconds) => roundTrip = milliseconds;
+    public void Measured(double milliseconds)
+    {
+#if DEMO
+        milliseconds += Late;
+#endif
+        (roundTrip, answered) = (TimeSpan.FromMilliseconds(milliseconds), Stopwatch.GetTimestamp());
+    }
     public void Received(string text) => clipboard.Receive(text);
     /// They can open it again from where they read this.
     public void Lost() => End(session.Problem() switch
