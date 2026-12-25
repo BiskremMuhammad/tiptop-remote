@@ -15,7 +15,7 @@ struct AccountCards: View {
             if let code = account.recoveryCode { RecoveryCodeCard(code: code) { account.recoveryCodeSaved() } }
             else if let request = account.request { RequestCard(account: account, request: request).id(request.id) }
             else if case .waiting(let code) = account.phase {
-                if recovering { RecoverCard(account: account) { recovering = false } } else { WaitingCard(account: account, code: code, matched: $matched) { recovering = true } }
+                if recovering { RecoverCard(account: account) { recover(false) } } else { WaitingCard(account: account, code: code, matched: $matched) { recover(true) } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
@@ -28,6 +28,9 @@ struct AccountCards: View {
             if case .waiting = now {} else { recovering = false; matched = nil }
         }
     }
+
+    /// What went wrong on one of these cards has nothing to say on the other.
+    private func recover(_ now: Bool) { account.problem = nil; recovering = now }
 }
 
 /// A question in the middle of the window. The rest waits.

@@ -70,6 +70,8 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
         // However a sign-in ends, the next one starts from its first card.
         if (phase !is Phase.Waiting) { recovering = false; matched = null }
     }
+    /** What went wrong on one of these cards has nothing to say on the other. */
+    fun recover(now: Boolean) { account.problemSeen(); recovering = now }
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
         account.request != null -> Shown.Request
@@ -82,8 +84,8 @@ fun AccountCards(account: Account, signingIn: Boolean, codeCanWait: Boolean, cod
         when (it) {
             Shown.RecoveryCode -> RecoveryCodeCard(remember { account.recoveryCode.orEmpty() }) { account.recoveryCodeSaved() }
             Shown.Request -> RequestCard(account, account.request ?: return@AnimatedContent)
-            Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code, matched, { code -> matched = code }) { recovering = true }
-            Shown.Recover -> RecoverCard(account) { recovering = false }
+            Shown.Waiting -> WaitingCard(account, (account.phase as? Phase.Waiting)?.code, matched, { code -> matched = code }) { recover(true) }
+            Shown.Recover -> RecoverCard(account) { recover(false) }
             Shown.SignIn -> SignInCard(account) {
                 close()
                 SignIn.apple?.stop()
