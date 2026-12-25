@@ -20,7 +20,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public Device[] Devices { get; private set; } = [];
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
-    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long.
+    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long, under that name.
     public Device? Pressed { get; private set; }
     public Step Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
@@ -37,6 +37,13 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     Attempt? attempt;
     TaskCompletionSource<PinAnswer>? pin;
     TaskCompletionSource<bool>? code;
+    /// The person pressed Cancel. Also counts when the engine is done already and only this doesn't know yet.
+    bool isGivenUp;
+#if DEMO
+    /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
+    public Action? Preparing;
+    public Action<Peer>? Finished;
+#endif
 
     public Viewer(DispatcherQueue queue, WindowsPc pc, Core core, Settings settings) : base(queue)
     {
@@ -74,7 +81,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
-        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
+        Device Named(Device one) => Pressed is { } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
+        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).Select(Named).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;
         Notify();
@@ -131,6 +139,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             return;
         }
         (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, Step.Reaching, null, new Attempt());
+        isGivenUp = false;
         Refresh();
         Notify();
         var events = new Listener(Queue);
@@ -138,13 +147,28 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         {
             // The first time on this PC, this makes the key, and Windows Hello asks for that too.
             await pc.Prepare();
-            var opened = await pc.Open(key, device.Address, device.Port, attempt, new Prompts(this), events);
-            var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
-            session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
-            Session = session;
+#if DEMO
+            Preparing?.Invoke();
+#endif
+            // By what was pressed. The engine never pairs with a known computer, and never opens a new one.
+            var opened = device.IsPaired
+                ? await pc.Open(key!, device.Address, device.Port, attempt, new Prompts(this), events)
+                : await pc.Pair(device.Id, device.Address!, device.Port, attempt, new Prompts(this), events);
+#if DEMO
+            Finished?.Invoke(opened.Host());
+#endif
+            if (isGivenUp) opened.Leave();
+            else
+            {
+                var session = new RemoteSession(Queue, opened, device.Name, settings, events);
+                session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
+                Session = session;
+            }
         }
         // The person changed their mind; nothing to explain.
-        catch (EngineException error) when (error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        catch (Exception error) when (isGivenUp || error is EngineException.Cancelled or EngineException.CodeRejected) { }
+        // Removed after it was pressed.
+        catch (EngineException.HostChanged) when (device.IsPaired && Peer(device) == null) { Problem = NameWords.Gone(device.Name); }
         catch (EngineException.Platform error)
         {
             // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
@@ -172,6 +196,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 
     public void Cancel()
     {
+        isGivenUp = true;
         AnswerPin(new PinAnswer.Cancel());
         AnswerCode(false);
         attempt?.Cancel();

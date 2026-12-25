@@ -340,7 +340,8 @@ async fn the_viewer_takes_no_wallpaper_while_opening() {
             channel.sender.send(kind, b"{}").unwrap();
             channel
         };
-        let (opened, _channel) = tokio::join!(viewer.authenticate(near, None), fake);
+        let picked = Picked::Known(studio.key.public());
+        let (opened, _channel) = tokio::join!(viewer.authenticate(near, &picked), fake);
         assert!(is_unexpected(&opened.err().unwrap(), kind));
     }
 }

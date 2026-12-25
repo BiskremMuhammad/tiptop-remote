@@ -284,6 +284,7 @@ mod tests {
     use crate::{
         PinAnswer, PinQuestion, SessionEvents, ViewerPrompts,
         bindings::{Session, runtime},
+        message::DenialReason,
         windows::demo::{Memory, SoftKey},
     };
 
@@ -337,9 +338,14 @@ mod tests {
         Arc::new(Tiptop::new(name.into(), key(), key(), storage).unwrap())
     }
 
-    fn open(who: &Arc<Tiptop>, port: u16, key: Option<Vec<u8>>) -> Result<Session, Error> {
+    fn open(who: &Arc<Tiptop>, port: u16, key: Vec<u8>) -> Result<Session, Error> {
+        let (address, person) = (Some("127.0.0.1".into()), Arc::new(Person));
+        runtime()?.block_on(who.open_host(key, address, port, person.clone(), person))
+    }
+
+    fn pair(who: &Arc<Tiptop>, port: u16, id: &str) -> Result<Session, Error> {
         let (address, person) = ("127.0.0.1".into(), Arc::new(Person));
-        runtime()?.block_on(who.open(address, port, key, person.clone(), person))
+        runtime()?.block_on(who.pair(id.into(), address, port, person.clone(), person))
     }
 
     #[test]
@@ -364,15 +370,25 @@ mod tests {
         }
         let (send, news) = mpsc::channel();
         let (pc, laptop) = (device("Office PC"), device("Laptop"));
+        let id = crate::peers::id(&pc.device_key.public_key().unwrap());
         let host = Host::new(pc, "tower-classic".into(), Arc::new(News(send))).unwrap();
         host.start(0);
         let port = host.port().expect("it listens");
         // Nobody opened pairing.
-        assert!(open(&laptop, port, None).is_err());
+        let refused = pair(&laptop, port, &id).err();
+        // This pretend key signs for so long that the PC may have hung up before the laptop reads the refusal.
+        const CLOSED: DenialReason = DenialReason::PairingClosed;
+        assert!(
+            matches!(
+                refused,
+                Some(Error::Denied { reason: CLOSED } | Error::Closed)
+            ),
+            "{refused:?}"
+        );
 
         host.open_pairing();
         let session = std::thread::scope(|scope| {
-            let pairing = scope.spawn(|| open(&laptop, port, None));
+            let pairing = scope.spawn(|| pair(&laptop, port, &id));
             while host.state().request.is_none() {
                 news.recv_timeout(Duration::from_secs(10)).unwrap();
             }
@@ -388,15 +404,15 @@ mod tests {
         assert_eq!(host.state().viewer.as_deref(), Some("Laptop"));
 
         // Opened once more, now as a known device. The newest wins, so the first one ends.
-        let again = open(&laptop, port, Some(session.host().key)).unwrap();
+        let again = open(&laptop, port, session.host().key).unwrap();
         while session.next_picture().is_some() {}
         assert!(again.next_picture().is_some());
 
         // Removed: gone at once, and it can't come back.
         host.remove(host.state().devices[0].key.clone()).unwrap();
         while again.next_picture().is_some() {}
-        assert!(open(&laptop, port, Some(session.host().key)).is_err());
+        assert!(open(&laptop, port, session.host().key).is_err());
         host.stop();
-        assert!(open(&laptop, port, Some(session.host().key)).is_err());
+        assert!(open(&laptop, port, session.host().key).is_err());
     }
 }

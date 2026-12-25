@@ -8,7 +8,7 @@ TCP, port 47110. Integers are big endian. `|` joins bytes. Text labels are UTF-8
 
 TXT `look` is a drawing hint, `kind-shape`, such as `laptop-pro`. Ignore it if unknown.
 
-Hosts advertise `_tiptop._tcp` over Bonjour. TXT `id` is the first 16 bytes of SHA-256(host key), lowercase hex. It is a hint for matching a list entry, never proof.
+Hosts advertise `_tiptop._tcp` over Bonjour. TXT `id` is the first 16 bytes of SHA-256(host key), lowercase hex. It is a hint for matching a list entry, never proof, but a host picked as new must fit it, see [Opening](#opening).
 
 ## Handshake
 
@@ -54,7 +54,8 @@ Names from the other side lose control and format characters and are cut to 48 c
 `system` is exactly `mac`, `windows` or `linux`, and any other value counts as missing; once the signature and the key are checked, the viewer notes what the host says, or that it says nothing, at every opening and every visit, but for a device of the account the `platform` in the account's list wins. It only decides how the computer is drawn, never anything about trust or rights, and without it the drawn screen stays dark and has no bar.
 
 1. The host sends `hostAuth`. The viewer verifies it, and that the key is the one it stored, **before prompting the user**.
-2. Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
+2. The viewer goes by what its user picked, and settles this before any question. A host picked as known is never paired: if its key is no longer on the list, the viewer stops. A host picked as new is never unlocked: if its key is on the list, the viewer stops, and also if the TXT `id` it announced is missing, malformed or doesn't fit its key (compared in lowercase). Questions about a known host use the name on the list, not the one in `hostAuth`. For a new host the questions and the list use the name in `hostAuth`, never the announced one, and if the two differ the app shows both next to the code.
+   Known host: the viewer sends `unlock`. New host: `pairRequest`, both screens show the code, the viewer sends `pairConfirm` once its user says it matches, and the host's user allows it.
 3. The host sends `accepted`. Nothing about the screen may be captured or sent earlier. The only exception is the wallpaper, see there. It never shows what is on the screen.
 
 **Viewer key rule:** it must live in hardware that demands biometrics, or the device passcode as fallback, for every signature. Secure Enclave with user presence; Windows Hello; Android Keystore with per-use authentication. No caching.

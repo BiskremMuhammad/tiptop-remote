@@ -39,12 +39,14 @@ impl SessionEvents for Log {
     }
 }
 
-/// A host that lets anyone pair after a while. Returns its port.
-async fn host(owner: Arc<Owner>) -> (u16, tokio::task::JoinHandle<Result<Opened, Error>>) {
+/// A host that lets anyone pair after a while. Returns its id and port.
+async fn host(owner: Arc<Owner>) -> (String, u16, tokio::task::JoinHandle<Result<Opened, Error>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let key = SoftwareKey::new();
+    let id = id_of(&key.public());
     let host = HostAuthenticator {
-        key: SoftwareKey::new(),
+        key,
         name: "Air".into(),
         look: Some("laptop-pro".into()),
         system: None,
@@ -55,6 +57,7 @@ async fn host(owner: Arc<Owner>) -> (u16, tokio::task::JoinHandle<Result<Opened,
         timeout: Duration::from_secs(10),
     };
     (
+        id,
         port,
         tokio::spawn(async move { host.authenticate(listener.accept().await.unwrap().0).await }),
     )
@@ -82,13 +85,13 @@ async fn an_app_pairs_watches_and_leaves() {
     tiptop.forgive_pin().unwrap();
     assert_eq!(tiptop.is_the_pin("246810".into()).await, Verdict::Right);
 
-    let (port, opening) = host(Owner::new(PairingAnswer::Allow, Duration::ZERO)).await;
+    let (id, port, opening) = host(Owner::new(PairingAnswer::Allow, Duration::ZERO)).await;
     let log = Arc::new(Log::default());
     let session = tiptop
-        .open(
+        .pair(
+            id,
             "127.0.0.1".into(),
             port,
-            None,
             Person::new(Some(true), []),
             log.clone(),
         )
@@ -159,11 +162,11 @@ async fn giving_up_cancels_everything() {
     )
     .unwrap();
     let owner = Owner::new(PairingAnswer::Allow, Duration::from_secs(60));
-    let (port, opening) = host(owner.clone()).await;
-    let open = tiptop.open(
+    let (id, port, opening) = host(owner.clone()).await;
+    let open = tiptop.pair(
+        id,
         "127.0.0.1".into(),
         port,
-        None,
         Person::new(None, []),
         Arc::new(Log::default()),
     );
@@ -192,10 +195,10 @@ async fn nobody_there_is_said_plainly() {
         .unwrap()
         .port();
     let result = tiptop
-        .open(
+        .pair(
+            id_of(&SoftwareKey::new().public()),
             "127.0.0.1".into(),
             closed,
-            None,
             Person::new(None, []),
             Arc::new(Log::default()),
         )

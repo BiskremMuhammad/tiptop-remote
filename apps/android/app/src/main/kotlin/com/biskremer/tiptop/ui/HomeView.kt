@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -37,7 +36,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +69,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,6 +87,8 @@ import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.PinAnswer
+import com.biskremer.tiptop.engine.PinQuestion
+import com.biskremer.tiptop.isolated
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -94,8 +100,8 @@ import kotlinx.coroutines.launch
 /** Where a picture stands. The computer itself ends at `floor`. */
 internal class Spot(val box: Size, val center: Offset, val floor: Float)
 
-/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. */
-internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false) {
+/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. `isPin`: while the PIN is asked for. `keys`: from 0 to 1, how far the words beside the computer have made room for the keys. */
+internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false, isPin: Boolean = false, keys: Float = 0f) {
     private val width = size.width.value
     private val height = size.height.value
     private val onSide = isOnSide(width, height, height - top - bottom - 48, isLook)
@@ -105,8 +111,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     private val box: Size
     private val center: Offset
     private val above = top + if (onSide) 10 else 48
-    /** While a look is picked there is nothing in the top row. In half a phone the computer goes up there, for the looks. */
-    private val roof = if (isPhone && isLook && height < 500) above - TOP_ROOM else above
+    /** While a look is picked there is nothing in the top row. In half a phone the computer goes up there, for the looks. The same as far as the page for the PIN needs more than usual. */
+    private val roof = if (isPhone && isLook && height < 500) above - TOP_ROOM else if (isPhone && isPin) above - (below - PIN).coerceIn(0f, TOP_ROOM) else above
     /** The lower edge of the dots on a phone, and the upper edge of what opens from below. */
     private val dots = height - bottom - DOTS
     private val shelf = height - bottom - below
@@ -133,7 +139,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) max(0f, width - right - 12 - SIDE_LOOKS) else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        // Nothing stands in the top row while the PIN is asked for, and with very large letters in half a phone the page needs it.
+        panel = if (isPhone) Rect(0f, if (isPin) top else above, width, height - bottom) else if (onSide) Rect(if (isLook) min(width * 0.54f, max(0f, width - right - 12 - SIDE_LOOKS)) else lerp(width * 0.54f, besideForPin(width, right), keys), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f
@@ -189,6 +196,8 @@ internal const val LETTERS = 12.4f
 /** Under a computer that asks for the PIN, or for a new look. */
 internal const val PIN = 376f
 internal const val LOOKS = 352f
+/** Above and below the page for the PIN on a tablet, together. */
+private const val PIN_AIR = 51f
 /** The same with the shapes as low as one row of them, and the switch. With less, colours and switch scroll too: see [LookPicker]. */
 internal const val LOW_LOOKS = 290f
 /** The kinds and one row of shapes, and nothing else. */
@@ -199,6 +208,10 @@ internal const val LEAST = 70f
 internal const val TOP_ROOM = 40f
 /** How wide the looks are at least, beside a computer: all five colours. */
 internal const val SIDE_LOOKS = 300f
+/** The same for the PIN: three keys, and 24 on either side. */
+internal const val SIDE_PIN = 3 * 88f + 2 * 8 + 2 * 24
+/** Where the words begin beside the computer while the PIN is asked for. On a small phone the keys need more than the usual share. */
+internal fun besideForPin(width: Float, right: Float) = min(width * 0.54f, max(0f, width - right - 12 - SIDE_PIN))
 
 /**
  * Whether the words stand beside the computer. In half a phone, which may be wider than high, the looks need the whole width.
@@ -231,10 +244,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     /** How far the camera has gone into the screen. */
     val inside = remember { Animatable(0f) }
 
-    val devices = viewer.devices
-    val index = devices.indexOfFirst { it.id == chosen }.takeIf { it >= 0 } ?: max(0, devices.indexOfFirst { it.isPaired && it.isReachable })
-    val device = devices.getOrNull(index)
     val busy = viewer.opening != null || viewer.session != null || inside.value > 0
+    val stage = viewer.onStage(chosen, busy)
+    val (devices, index, device) = Triple(stage.devices, stage.index, stage.device)
     val main = device?.let {
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!it.isPaired && account != null && account.phase != Account.Phase.Active) MainAction("Sign in", true, signIn)
@@ -246,7 +258,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
     LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
     LaunchedEffect(viewer.opening) {
-        val opened = viewer.devices.find { it.id == viewer.opening }
+        val opened = viewer.opening
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
     LaunchedEffect(viewer.session) {
@@ -277,16 +289,32 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val shapes = device?.look?.kind?.shapes?.size ?: 0
         val room = looksRoom(shapes, hasSwitch(device, wallpapers), isPhone, (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value - 48, isHalf = isPhone && isLook && maxHeight < 500.dp)
             .let { if (isPhone) LookParts(maxWidth.value, shapes, hasSwitch(device, wallpapers), true, LocalDensity.current.fontScale).edge(it) else it }
-        val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
+        val height = (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).value
+        val onSide = !isPhone && isOnSide(maxWidth.value, maxHeight.value, height - 48, isLook)
+        val name = viewer.last?.name.orEmpty()
+        val end = insets.calculateEndPadding(direction).value
+        val pinWidth = if (onSide) maxWidth.value - end - 12 - besideForPin(maxWidth.value, end) else maxWidth.value
+        fun roomFor(words: PinWords) = PinRoom(words.title, words.message, words.buttons, height, if (onSide) 0f else if (isPhone) LEAST else LEAST + PIN_AIR)
+        val usual = pinWords(pinTitle(name), min(pinWidth - 48, 420f))
+        // A phone on its side is low: with large letters the title gives way first, so that it and all keys are there without scrolling.
+        val pinWords = if (onSide && !roomFor(usual).fits) pinWords(pinTitle(name), min(pinWidth - 48, 420f), lines = 1) else usual
+        val pinRoom = roomFor(pinWords)
+        val below by animateFloatAsState(if (asksPin) pinRoom.all + (if (isPhone) 0f else PIN_AIR) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
+        val keys by animateFloatAsState(if (asksPin) 1f else 0f, Theme.settle(), label = "keys")
+        /** Also while it goes away again. */
+        val isPin = remember { booleanArrayOf(false) }
+        if (asksPin) isPin[0] = true else if (page == Page.Look) isPin[0] = false
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
-            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook,
+            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook, isPin[0], keys,
         )
 
         // MARK: Computers on stage
         val row = remember { Animatable(index.toFloat()) }
         LaunchedEffect(index, devices.size) { if (abs(row.targetValue - index) > 1.01f) row.snapTo(index.toFloat()) else row.animateTo(index.toFloat(), Theme.settle()) }
         val alone by animateFloatAsState(if (busy || page != Page.Home) 0f else 1f, Theme.settle(), label = "alone")
+        /** Very large letters in a small window leave it no room. */
+        val seen by animateFloatAsState(if (asksPin && !pinRoom.keepsComputer) 0f else 1f, Theme.settle(), label = "seen")
         val currentIndex by rememberUpdatedState(index)
         val canSwipe by rememberUpdatedState(!busy && page == Page.Home && devices.isNotEmpty())
         val unit = LocalDensity.current.density
@@ -313,7 +341,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val give by animateFloatAsState(if (pressed && !still) 0.99f else 1f, tween(150), label = "give")
         val far = remember { Animatable(1f) }
         var ring by remember { mutableStateOf<Ring?>(null) }
-        val taps = Modifier.pointerInput(device?.id) {
+        // As with the buttons: another computer, or another meaning for the same one, ends the press.
+        val taps = Modifier.pointerInput(device?.id, main?.name) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val at = down.position / size.width.toFloat()
@@ -345,7 +374,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     onDragEnd = {
                         val far = at - speed.calculateVelocity().x / unit / plan.step * 0.12f
                         val next = if (!canSwipe) currentIndex else far.roundToInt().coerceIn(currentIndex - 1, currentIndex + 1).coerceIn(viewer.devices.indices)
-                        chosen = viewer.devices.getOrNull(next)?.id
+                        // One is being opened since the finger went down: it stays in front.
+                        if (canSwipe) chosen = viewer.devices.getOrNull(next)?.id
                         scope.launch { row.animateTo(next.toFloat(), Theme.settle()) }
                     },
                     onDragCancel = { scope.launch { row.animateTo(currentIndex.toFloat(), Theme.settle()) } },
@@ -389,7 +419,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     translationX = at * plan.step * unit
                     translationY = spot.box.height * 0.1f * (1 - near) * unit
                     val shown = 0.62f * (2 - abs(at)).coerceIn(0f, 1f) + 0.38f * near
-                    alpha = if (i == index) lerp(1f, shown, alone) else shown * alone
+                    alpha = (if (i == index) lerp(1f, shown, alone) else shown * alone) * seen
                 }.then(if (i == index && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }) { resting.far }
             }
             if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, place(front).alpha(0.45f))
@@ -412,7 +442,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         ) { showing ->
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
-                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, devices.find { it.id == viewer.opening }?.name.orEmpty()) }
+                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { OpeningPanel(viewer, name, pinWords, pinRoom) }
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(room.dp) else Modifier, Alignment.Center) { LookPicker(device, art, wallpapers, plan.panel.width < 500, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     else -> if (device != null && main != null) {
                         Box(words()) {
@@ -460,13 +490,19 @@ private fun Info(
             Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft,
         )
     }
-    MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
-    if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
-    // For one that is gone.
-    if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
+    OnlyFor(device.id, main.name) {
+        MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
+        if (!device.isPaired && account != null && account.phase != Account.Phase.Active) LinkButton("Pair without an account", action = open)
+        // For one that is gone.
+        if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
+    }
     if (isPhone) Problem(viewer, Modifier.padding(top = 10.dp))
     dots()
 }
+
+/** Buttons for one computer. When another one comes to the front, or they mean something else, they are new ones: a finger or a key that is still down on the old ones does nothing. */
+@Composable
+internal fun OnlyFor(id: String, does: String, buttons: @Composable () -> Unit) = key(id, does) { buttons() }
 
 @Composable
 private fun Problem(viewer: ViewerService, modifier: Modifier) {
@@ -511,21 +547,36 @@ private fun Empty(viewer: ViewerService, account: Account?, isBlocked: Boolean, 
 
 // MARK: Fingerprint, face and PIN
 
+internal fun pinTitle(name: String) = "PIN to open ${isolated(name)}"
+
+/** Its room is always there. It comes a moment after the page, because a screen reader only says at once what changes on a page. */
 @Composable
-private fun OpeningPanel(viewer: ViewerService, name: String) = Column(Modifier.padding(horizontal = 24.dp).alpha(if (viewer.session == null) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun WrongPin(question: PinQuestion, modifier: Modifier) {
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(question) { text = question.wrong.orEmpty() }
+    Text(text, modifier.semantics { liveRegion = LiveRegionMode.Assertive }, Theme.small, color = Theme.colors.accent, align = TextAlign.Center, lines = 2)
+}
+
+@Composable
+private fun OpeningPanel(viewer: ViewerService, name: String, words: PinWords, room: PinRoom) = Column(Modifier.padding(horizontal = 24.dp).alpha(if (viewer.session == null) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
     when (val stage = viewer.stage) {
         is ViewerService.Stage.Pin -> {
-            Text(stage.question.title, weight = FontWeight.SemiBold)
-            Spacer(Modifier.height(16.dp))
-            PinField("Your PIN") { viewer.answerPin(PinAnswer.Pin(it)) }
-            Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(12.dp)) {
-                LinkButton("Use fingerprint or face") { viewer.answerPin(PinAnswer.Biometric) }
-                LinkButton("Cancel") { viewer.cancel() }
+            // It only scrolls where nothing else helps: very large letters in half a phone.
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(pinTitle(name), Modifier.widthIn(max = 420.dp).semantics { heading() }, words.titleSize, FontWeight.SemiBold, align = TextAlign.Center, lines = 2)
+                WrongPin(stage.question, Modifier.padding(vertical = PinRoom.NEXT.dp).height(room.message.dp).widthIn(max = 420.dp))
+                PinField(pinTitle(name), room.air.dp, room.gap.dp, room.key.dp) { viewer.answerPin(PinAnswer.Pin(it)) }
+                val buttons = @Composable {
+                    LinkButton(OTHER_WAY) { viewer.answerPin(PinAnswer.Biometric) }
+                    LinkButton("Cancel") { viewer.cancel() }
+                }
+                if (words.isStacked) Column(Modifier.padding(top = room.toButtons.dp), horizontalAlignment = Alignment.CenterHorizontally) { buttons() }
+                else Row(Modifier.padding(top = room.toButtons.dp), Arrangement.spacedBy(12.dp)) { buttons() }
             }
         }
         ViewerService.Stage.Biometric -> if (viewer.codeCheck == null) {
             Icon(Icon.Fingerprint, 52.dp, Theme.colors.soft)
-            Text("Unlock to open $name", Modifier.padding(top = 10.dp), weight = FontWeight.SemiBold, align = TextAlign.Center)
+            Text("Unlock to open ${isolated(name)}", Modifier.padding(top = 10.dp), weight = FontWeight.SemiBold, align = TextAlign.Center)
             LinkButton("Cancel") { viewer.cancel() }
         }
         else -> if (viewer.codeCheck == null) {

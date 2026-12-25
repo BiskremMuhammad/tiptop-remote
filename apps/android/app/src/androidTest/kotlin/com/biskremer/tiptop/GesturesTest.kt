@@ -31,6 +31,7 @@ class GesturesTest {
     private val unit = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
 
     private inner class Listening(override val listener: Computer.Listener) : Computer {
+        override val key = byteArrayOf()
         override val name = "Test"
         override fun draw(on: Surface?) {}
         override fun pointer(at: Point) { heard += "point %.2f %.2f".format(at.x, at.y) }
