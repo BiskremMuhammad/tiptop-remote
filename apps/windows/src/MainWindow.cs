@@ -133,7 +133,7 @@ sealed partial class MainWindow : Window
         var (viewer, host) = (model.Viewer, model.Host);
         if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
         else if (viewer.CodeCheck is { } check)
-            cards.Show(check, () => Pairing($"Does {check.Host} show this code?", "", check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
+            cards.Show(check, () => Pairing(NameWords.Code(check.Host), NameWords.Picked(check.Picked, check.Host), check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
@@ -152,8 +152,13 @@ sealed partial class MainWindow : Window
         return button;
     }
 
-    static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>
-        Ui.Card(title, note, Ui.Code(code), Ui.Primary(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+    static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse)
+    {
+        var digits = Ui.Code(code);
+        // All of it, because the first key goes to a button.
+        digits.Loaded += (_, _) => Ui.Say(digits, $"{title} {note} {string.Join(' ', code.ToCharArray())}");
+        return Ui.TallCard(title, note, digits, Ui.Primary(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+    }
 
     /// Brings it up from wherever it is.
     public void ComeForward()

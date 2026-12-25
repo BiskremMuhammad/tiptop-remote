@@ -118,6 +118,14 @@ static partial class Demo
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
+                    case "names": await Names(window, model); break;
+                    // The new computer as it is announced, and as it calls itself when it answers. Nothing: as it really does.
+                    case "picked": Announce(model.Viewer, value); break;
+                    case "called": model.Viewer.Called = value == "" ? null : value; break;
+                    case "small":
+                        var scale = Native.GetDpiForWindow(window.Handle) / 96.0;
+                        window.AppWindow.Resize(new((int)(820 * scale), (int)(600 * scale)));
+                        break;
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
@@ -227,19 +235,60 @@ static partial class Demo
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
     }
 
+    static async Task Until(Viewer viewer, Func<bool> isSo, string what)
+    {
+        for (var i = 0; !isSo(); i++)
+        {
+            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
+            await Task.Delay(50);
+        }
+    }
+
+    /// Gives the new computer another name on the network.
+    static void Announce(Viewer viewer, string name) => ((NearbyEvents)viewer).Found([.. viewer.Devices.Where(device => device.Address != null)
+        .Select(device => new Nearby(device.Id, device.IsPaired ? device.Name : name, device.Look.Hint, device.Address!, device.Port))]);
+
+    /// A new computer is announced under one name and gives another one when it answers.
+    static async Task Names(MainWindow window, AppModel model)
+    {
+        var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
+        var fresh = viewer.Devices.First(device => !device.IsPaired);
+        async Task Card(string picked, string called, string line, string what)
+        {
+            Announce(viewer, picked);
+            await Until(viewer, () => viewer.Devices.Any(device => device.Id == fresh.Id && device.Name == picked), "Never announced");
+            viewer.Open(viewer.Devices.First(device => device.Id == fresh.Id));
+            bool Shows(string words) => Find<TextBlock>(window).Any(text => text.Text == words);
+            await Until(viewer, () => viewer.CodeCheck != null && Shows(NameWords.Code(called)), "No code");
+            Must(line == "" ? !Find<TextBlock>(window).Any(text => text.Text.StartsWith("You picked")) : Shows(line), what);
+        }
+        async Task No()
+        {
+            Press(window, "No");
+            await Until(viewer, () => !home.IsBusy, "Never cancelled");
+        }
+        await Card(fresh.Name, fresh.Name, "", "the same name, nothing more to say");
+        await No();
+        viewer.Called = "Caf\u00E9";
+        await Card("Cafe\u0301", "Caf\u00E9", "", "the same letters written in another way, nothing either");
+        await No();
+        viewer.Called = null;
+        await Card("Office PC", fresh.Name, NameWords.Picked("Office PC", fresh.Name), "another name, and the card says both");
+        Press(window, "Yes, pair");
+        await Until(viewer, () => home.Device?.Name == fresh.Name, "Never the name it is saved under");
+        await Until(viewer, () => viewer.Session != null, "Never open");
+        Must(viewer.Session!.Name == fresh.Name, "once paired, it is open under the name it is saved under");
+        viewer.Session!.Leave();
+        await Until(viewer, () => !home.IsBusy, "Never closed");
+        Must(viewer.Devices.Single(device => device.Id == fresh.Id) is { IsPaired: true } saved && saved.Name == fresh.Name, "and so it is on the list");
+    }
+
     /// Whatever else happens after a computer was pressed, that one stays in front, and no other opens. With `--pin`, whose question waits.
     /// `isRemoved`: only that it is removed while the question is open, and is still nearby.
     static async Task Pressed(MainWindow window, AppModel model, bool isRemoved)
     {
         var (home, viewer) = (Find<Home>(window).Single(), model.Viewer);
-        async Task Until(Func<bool> isSo, string what)
-        {
-            for (var i = 0; !isSo(); i++)
-            {
-                if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
-                await Task.Delay(50);
-            }
-        }
+        Task Until(Func<bool> isSo, string what) => Demo.Until(viewer, isSo, what);
         async Task Asked(Device device, string what)
         {
             await Until(() => viewer.Question != null && Find<PinField>(window).Any(), "No question");
