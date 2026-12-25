@@ -2,12 +2,31 @@
 mod common;
 use common::{base64, new_database};
 use std::{
-    path::Path,
+    ops::Deref,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
 };
 
 const NO_NEW: (&str, &str) = ("TIPTOP_NO_NEW_ACCOUNTS", "1");
+
+/// Deleted at the end, also when the test fails.
+struct Temporary(PathBuf);
+
+impl Deref for Temporary {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.0.display()));
+        }
+    }
+}
 
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
@@ -60,7 +79,7 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
         "TIPTOP_ADDRESS_KEY is ignored",
         "Apple and Google open the same account",
     );
-    let database = new_database();
+    let database = Temporary(new_database());
     for open in [
         &[key][..],
         &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "0")],
@@ -102,7 +121,7 @@ fn notifications_need_a_whole_key_from_apple() {
     let (team, id) = ("TEAM000001", "KEY0000001");
     let (nobody, broken) = ("nobody is notified when", "TIPTOP_PUSH_KEY aren't");
     let odd = base64([7; 32]);
-    let database = new_database();
+    let database = Temporary(new_database());
     let logged = run(&database, &[]);
     assert!(
         logged.contains(nobody) && !logged.contains(broken),
