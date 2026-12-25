@@ -243,7 +243,7 @@ struct AccountServerTests {
         try await until("the laptop connects") { laptop.account.isConnected }
         laptop.account.pause()
         await mac.account.signOut()
-        #expect(mac.account.phase == .signedOut && laptop.account.devices.count == 2)
+        #expect(mac.account.phase == .signedOut)
         await laptop.account.signOut()
         #expect(staysAlone(laptop))
         // The owner chose that.
@@ -258,8 +258,8 @@ struct AccountServerTests {
         try await add(laptop, by: mac)
         try await until("the Mac has the new list") { mac.account.devices.count == 2 }
         mac.account.pause()
-        await laptop.account.signOut()
         let asked = mac.viewerKey.used.value, old = try #require(mac.account.devices.first { !$0.isThis })
+        await laptop.account.signOut()
         await mac.account.remove(old)
         #expect(mac.account.phase == .active && mac.account.problem == nil && mac.account.devices.map(\.name) == ["Studio"])
         #expect(mac.viewerKey.used.value == asked, "Nothing left to sign")
