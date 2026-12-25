@@ -54,6 +54,10 @@ See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wal
 See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
 See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
+# A PC whose taskbar is dark, in both themes.
+foreach ($look in 'light', 'dark') {
+    See "dark-bar-$look" @('--look', $look) "press:Studio_Mac wait:900 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 darkbar wait:1500 shot:dark-bar-$look"
+}
 See 'names' @('--look', 'light') 'names'
 # Equal names, two that differ, the longest there can be, and one from right to left.
 foreach ($look in 'light', 'dark') {
