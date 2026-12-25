@@ -5,6 +5,7 @@ struct SettingsView: View {
     let model: AppModel
     let signIn: () -> Void
     let done: () -> Void
+    fileprivate var pictures: RealWallpapers { model.viewer.pictures }
     @AppStorage(IdleClose.setting) private var idleMinutes = 15
     @AppStorage(ClipboardSync.setting) private var clipboard = true
     @AppStorage(KeySwap.setting) private var altIsCommand = false
@@ -25,6 +26,10 @@ struct SettingsView: View {
                 Panel("Experience") {
                     ThemePicker()
                     Line()
+                    if pictures.hasSwitches {
+                        SwitchRow("Real wallpapers", "Of each computer", Binding { pictures.isOn } set: { pictures.set($0) })
+                        Line()
+                    }
                     Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
                     Line()
                     Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }

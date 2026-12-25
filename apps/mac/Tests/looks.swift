@@ -6,6 +6,8 @@ import SwiftUI
 struct Looks {
     @MainActor static func main() {
         var wrong = 0, count = 0
+        // Every one of them has its name in the list, or nobody could choose it.
+        let all = DeviceArt.names.filter { $0.hasSuffix("-00") }.count
         for kind in DeviceKind.allCases {
             for shape in DeviceLook.shapes(kind) {
                 for finish in DeviceLook.Finish.allCases {
@@ -20,8 +22,8 @@ struct Looks {
                 }
             }
         }
-        print("\(count) looks, \(wrong) wrong")
-        exit(wrong == 0 && count == 75 ? 0 : 1)
+        print("\(count) of \(all) looks, \(wrong) wrong")
+        exit(wrong == 0 && count == all && count >= 75 ? 0 : 1)
     }
 
     /// The end of the last line with a solid point, as a fraction of the picture's height.

@@ -31,7 +31,7 @@ struct Demo {
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
-        viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "")
+        viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
         let viewer = viewer
         Self.viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); await Self.act() }

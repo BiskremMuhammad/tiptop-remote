@@ -61,6 +61,16 @@ struct Switch: View {
     var body: some View { Toggle(label, isOn: $on).labelsHidden().toggleStyle(.switch).tint(Theme.accent) }
 }
 
+/// The words and the switch are one thing for VoiceOver.
+struct SwitchRow: View {
+    let title: String, note: String
+    @Binding var on: Bool
+    init(_ title: String, _ note: String = "", _ on: Binding<Bool>) { self.title = title; self.note = note; _on = on }
+    var body: some View {
+        Row(title, note) { Switch(title, $on) }.accessibilityRepresentation { Toggle(title, isOn: $on).accessibilityHint(note) }
+    }
+}
+
 // MARK: PIN
 
 struct PINRow: View {

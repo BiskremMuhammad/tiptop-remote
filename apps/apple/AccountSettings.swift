@@ -24,7 +24,7 @@ struct AccountPage: View {
                 Panel("Your devices") {
                     ForEach(account.devices) { device in
                         if device != account.devices.first { Line() }
-                        DeviceRow(device: device, look: device.platform.canBeOpened ? viewer.look(of: device) : nil,
+                        DeviceRow(device: device, look: device.platform.canBeOpened ? viewer.look(of: device) : nil, screen: viewer.pictures.on(device.id, device.platform.system),
                                   rename: { name in Task { await account.rename(device: device.id, to: name) } }, remove: { asking = .remove(device) })
                     }
                 }
@@ -147,14 +147,14 @@ private struct PersonHeader: View {
 // MARK: A device
 
 private struct DeviceRow: View {
-    let device: AccountService.Device, look: DeviceLook?
+    let device: AccountService.Device, look: DeviceLook?, screen: OnScreen
     let rename: (String) -> Void, remove: () -> Void
     @State private var editing = false
 
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                if let look, let image = DeviceArt.thumbnail(look) { Image(decorative: image, scale: 2).resizable().scaledToFit() }
+                if let look, let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: screen, isSmall: true) }
                 else { Image(systemName: device.platform == .ios ? "iphone" : device.platform == .android ? "smartphone" : "desktopcomputer").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.soft) }
             }
             .frame(width: 56, height: 45).accessibilityHidden(true)

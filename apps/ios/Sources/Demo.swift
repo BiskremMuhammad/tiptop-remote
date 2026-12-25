@@ -33,7 +33,7 @@ struct Demo {
         if let port = Self.environment["TIPTOP_HOST"].flatMap(UInt16.init).flatMap(NWEndpoint.Port.init) {
             found = [.init(id: "test", name: "Test Mac", look: "laptop-pro") { .hostPort(host: "127.0.0.1", port: port) }]
         } else { found = mode == "empty" ? [] : mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts) }
-        viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "")
+        viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
         viewer.account = account
         let viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found) }

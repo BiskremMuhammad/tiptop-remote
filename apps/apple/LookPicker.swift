@@ -1,67 +1,133 @@
 import SwiftUI
 
-/// Pick a shape, then a finish.
+/// Pick a shape, then a finish, and whether its own wallpaper shows. When there isn't room for all of it, the shapes scroll.
 struct LookPicker: View {
     let device: ViewerService.Device
+    let pictures: RealWallpapers
+    let isNarrow: Bool
     let pick: (DeviceLook) -> Void
     let done: () -> Void
 
-    var body: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Text("Look for \(device.name)").fontWeight(.semibold).lineLimit(1)
-                Spacer()
-                if !isNarrow { kinds; Spacer() }
-                Button("Done", action: done).buttonStyle(LinkButton()).keyboardShortcut(.defaultAction)
-            }
-            if isNarrow { kinds }
-            HStack(spacing: isNarrow ? 0 : 8) {
-                ForEach(DeviceLook.shapes(device.look.kind), id: \.id) { shape in
-                    let look = DeviceLook(kind: device.look.kind, shape: shape.id, finish: device.look.finish), on = look == device.look
-                    Button { pick(look) } label: {
-                        VStack(spacing: 4) {
-                            if let image = DeviceArt.thumbnail(look) { Image(decorative: image, scale: 2).resizable().aspectRatio(1.25, contentMode: .fit) }
-                            Text(shape.name).font(.system(size: isNarrow ? 12 : 13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Theme.text : Theme.soft)
-                        }
-                        .padding(isNarrow ? 4 : 8).frame(maxWidth: .infinity).background(on ? Theme.fill : .clear, in: .rect(cornerRadius: 16)).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-            HStack(spacing: 14) {
-                ForEach(DeviceLook.Finish.allCases) { finish in
-                    let on = finish == device.look.finish
-                    Button { pick(DeviceLook(kind: device.look.kind, shape: device.look.shape, finish: finish)) } label: {
-                        Circle().fill(finish.swatch).overlay { Circle().strokeBorder(Theme.line) }.frame(width: 28, height: 28)
-                            .padding(4).overlay { Circle().strokeBorder(Theme.accent, lineWidth: on ? 1.5 : 0) }
-                    }
-                    .buttonStyle(.plain).help(finish.name).accessibilityLabel(finish.name).accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-        }
-        .padding(.horizontal, isNarrow ? 14 : 22).padding(.vertical, 18).frame(maxWidth: 720)
-        .background(Theme.panel, in: .rect(cornerRadius: 22)).shadow(color: Theme.shadow, radius: 45, y: 20)
-        .padding(.horizontal, isNarrow ? 12 : 24)
+    private var shapes: [DeviceLook.Shape] { DeviceLook.shapes(device.look.kind) }
+    private var size: Size { Size(shapes: shapes.count, isNarrow: isNarrow, hasSwitch: Self.hasSwitch(device, pictures)) }
+
+    /// One that was never opened has no wallpaper here, so there is nothing to switch.
+    private static func hasSwitch(_ device: ViewerService.Device, _ pictures: RealWallpapers) -> Bool { pictures.hasSwitches && device.isPaired }
+    /// How high it would like to be.
+    static func height(_ device: ViewerService.Device?, _ pictures: RealWallpapers, isNarrow: Bool) -> CGFloat {
+        guard let device else { return 0 }
+        return Size(shapes: DeviceLook.shapes(device.look.kind).count, isNarrow: isNarrow, hasSwitch: hasSwitch(device, pictures)).all
     }
 
-    #if os(macOS)
-    private let isNarrow = false
-    #else
-    @Environment(\.horizontalSizeClass) private var width
-    private var isNarrow: Bool { width == .compact }
-    #endif
+    /// The designer's measures, from top to bottom.
+    private struct Size {
+        static let shape: CGFloat = 85.5, between: CGFloat = 4, colours: CGFloat = 30
+        let columns: Int, shapes: CGFloat, hasSwitch: Bool
+        let top: CGFloat, kinds: CGFloat, underKinds: CGFloat, underShapes: CGFloat, bottom: CGFloat
+        /// Of the row with the switch: above its line, and the row itself.
+        let overLine: CGFloat = 14, row: CGFloat
+
+        init(shapes count: Int, isNarrow: Bool, hasSwitch: Bool) {
+            // One row while they fit, as large as in several.
+            columns = count <= 5 ? max(1, count) : isNarrow ? 3 : 6
+            let rows = CGFloat((max(1, count) + columns - 1) / columns)
+            shapes = rows * Self.shape + (rows - 1) * Self.between
+            self.hasSwitch = hasSwitch
+            #if os(macOS)
+            kinds = 30
+            #else
+            kinds = 42
+            #endif
+            (top, underKinds, underShapes, bottom) = isNarrow ? (20, 14, 18, 38) : (16, 12, 14, 22)
+            // Together with its line, 53 more than without.
+            row = bottom + 53 - 2 * overLine - 1
+        }
+        var all: CGFloat { top + kinds + underKinds + shapes + underShapes + Self.colours + bottom + (hasSwitch ? 53 : 0) }
+    }
+
+    var body: some View {
+        let size = size
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                kinds(size.kinds)
+                Spacer(minLength: 0)
+                Button("Done", action: done).buttonStyle(LinkButton()).keyboardShortcut(.defaultAction)
+            }
+            .frame(height: size.kinds)
+            grid(size).padding(.top, size.underKinds)
+            finishes.frame(height: Size.colours).padding(.top, size.underShapes)
+            if size.hasSwitch {
+                Line().padding(.top, size.overLine)
+                wallpaper.frame(height: size.row).padding(.bottom, size.overLine)
+            } else { Color.clear.frame(height: size.bottom) }
+        }
+        .padding(.horizontal, isNarrow ? 14 : 22).padding(.top, size.top).frame(maxWidth: 720)
+        .background(Theme.panel, in: .rect(cornerRadius: isNarrow ? 26 : 22)).shadow(color: Theme.shadow, radius: 45, y: 20)
+        .padding(.horizontal, isNarrow ? 12 : 24)
+        .accessibilityElement(children: .contain).accessibilityLabel("Change look")
+    }
+
+    private func grid(_ size: Size) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Size.between), count: size.columns), spacing: Size.between) {
+                    ForEach(shapes, id: \.id) { shape in
+                        let look = DeviceLook(kind: device.look.kind, shape: shape.id, finish: device.look.finish), on = look == device.look
+                        Button { pick(look) } label: {
+                            VStack(spacing: 4) {
+                                Group {
+                                    if let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: pictures.on(device.id, device.system), isSmall: true) }
+                                }
+                                .frame(height: 46.5)
+                                Text(shape.name).font(.system(size: isNarrow ? 12 : 13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Theme.text : Theme.soft)
+                            }
+                            .padding(.horizontal, 4).frame(maxWidth: .infinity).frame(height: Size.shape).background(on ? Theme.fill : .clear, in: .rect(cornerRadius: 16)).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(shape.name).accessibilityAddTraits(on ? .isSelected : []).id(shape.id)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+            .frame(maxHeight: size.shapes)
+            // The chosen one is there to see when the page opens. Whoever scrolls after that isn't disturbed.
+            .onAppear { scroll.scrollTo(device.look.shape, anchor: .center) }
+            .onChange(of: device.look.kind) { scroll.scrollTo(device.look.shape, anchor: .center) }
+        }
+    }
+
+    private var finishes: some View {
+        HStack(spacing: 14) {
+            ForEach(DeviceLook.Finish.allCases) { finish in
+                let on = finish == device.look.finish
+                Button { pick(DeviceLook(kind: device.look.kind, shape: device.look.shape, finish: finish)) } label: {
+                    Circle().fill(finish.swatch).overlay { Circle().strokeBorder(Theme.line) }.frame(width: 28, height: 28)
+                        .padding(4).overlay { Circle().strokeBorder(Theme.accent, lineWidth: on ? 1.5 : 0) }
+                        .contentShape(.rect.inset(by: -6))
+                }
+                .buttonStyle(.plain).help(finish.name).accessibilityLabel(finish.name).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var wallpaper: some View {
+        let title = "Real wallpaper", on = Binding { pictures.isOn(for: device.id) } set: { pictures.set($0, for: device.id) }
+        if pictures.isOn {
+            HStack { Text(title); Spacer(); Switch(title, on) }.padding(.horizontal, 4).accessibilityRepresentation { Toggle(title, isOn: on) }
+        } else {
+            HStack { Text(title); Spacer(); Text("Off in Settings").font(.system(size: Theme.small)) }.foregroundStyle(Theme.soft).padding(.horizontal, 4).accessibilityElement(children: .combine)
+        }
+    }
 
     /// The app guesses the kind; this is for when it guessed wrong.
-    private var kinds: some View {
-        HStack(spacing: 2) {
-            ForEach(DeviceKind.allCases, id: \.self) { kind in
-                Button { if kind != device.look.kind { pick(DeviceLook(kind: kind, shape: DeviceLook.shapes(kind)[0].id, finish: device.look.finish)) } } label: {
-                    Image(systemName: kind == .desktop ? "desktopcomputer" : kind == .laptop ? "laptopcomputer" : "macpro.gen3")
-                        .font(.system(size: 13)).foregroundStyle(kind == device.look.kind ? Theme.text : Theme.soft).frame(width: max(36, Theme.tap + 8), height: max(26, Theme.choiceHeight - 4))
-                        .background(kind == device.look.kind ? Theme.fill : .clear, in: .rect(cornerRadius: 9)).contentShape(.rect)
-                }
-                .buttonStyle(.plain).accessibilityLabel(kind == .desktop ? "Screen" : kind == .laptop ? "Laptop" : "Tower").accessibilityAddTraits(kind == device.look.kind ? .isSelected : [])
+    private func kinds(_ height: CGFloat) -> some View {
+        ForEach(DeviceKind.allCases, id: \.self) { kind in
+            let on = kind == device.look.kind
+            Button { if !on { pick(DeviceLook(kind: kind, shape: DeviceLook.shapes(kind)[0].id, finish: device.look.finish)) } } label: {
+                Image(systemName: kind == .desktop ? "desktopcomputer" : kind == .laptop ? "laptopcomputer" : "macpro.gen3")
+                    .font(.system(size: isNarrow ? 17 : 14)).foregroundStyle(on ? Theme.text : Theme.soft).frame(width: height * 1.25, height: height)
+                    .background(on ? Theme.fill : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
             }
+            .buttonStyle(.plain).accessibilityLabel(kind == .desktop ? "Screen" : kind == .laptop ? "Laptop" : "Tower").accessibilityAddTraits(on ? .isSelected : [])
         }
     }
 }

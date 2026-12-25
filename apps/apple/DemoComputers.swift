@@ -15,17 +15,22 @@ enum DemoComputers {
     /// One that was paired and is gone.
     static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio"); return [] }
 
+    /// TIPTOP_WALLPAPERS=1: they have wallpapers, and send them as real computers do. Together with TIPTOP_DEVICES, until the app has pictures with black screens.
+    static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] == "1"
+
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
     static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
-        try [("MacBook Air", "laptop-slim", true), ("Studio Mac", "desktop-studio", true), ("Tower Mac", "tower-classic", false)].map { name, look, paired in
-            let key = SoftKey()
+        let mac = HostSystem.mac, all = [("MacBook Air", "laptop-slim", true, mac), haveWallpapers ? ("Office PC", "desktop-curved", true, .windows) : ("Studio Mac", "desktop-studio", true, mac), ("Tower Mac", "tower-classic", false, mac)]
+        return try all.map { name, look, paired, system in
+            let key = SoftKey(), visits = WallpaperVisits()
+            if haveWallpapers { visits.show(wallpaper(system)) }
             if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look) }
             let listener = try NWListener(using: NetworkStream.parameters, on: .any)
             listener.newConnectionHandler = { connection in
                 _ = Task {
                     let stream = NetworkStream(connection)
                     try await stream.start()
-                    let authenticator = HostAuthenticator(key: key, name: name, look: look, devices: viewers, pin: pin) { _ in true }
+                    let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in true }
                     let (channel, _) = try await authenticator.authenticate(stream)
                     try await play(on: channel)
                 }
@@ -34,6 +39,26 @@ enum DemoComputers {
             listeners.append(listener)
             return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
         }
+    }
+
+    /// Stripes from top to bottom, so that it is easy to see whether they stay straight on a screen that turns.
+    private static func wallpaper(_ system: HostSystem) -> WallpaperFile? {
+        let size = CGSize(width: 1280, height: 800)
+        guard let context = CGContext(data: nil, width: 1280, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for stripe in 0..<16 {
+            let light = 0.35 + 0.4 * Double(stripe % 2) + 0.01 * Double(stripe)
+            context.setFillColor(system == .mac ? CGColor(srgbRed: light, green: light * 0.6, blue: 0.3, alpha: 1) : CGColor(srgbRed: 0.1, green: light * 0.7, blue: light, alpha: 1))
+            context.fill(CGRect(x: CGFloat(stripe) * size.width / 16, y: 0, width: size.width / 16, height: size.height))
+        }
+        return context.makeImage().flatMap(WallpaperFile.init)
+    }
+
+    /// Where the demo keeps what they sent. Nil without wallpapers.
+    static func store(_ folder: URL, _ key: SymmetricKey, _ hosts: PeerStore) -> WallpaperStore? {
+        guard haveWallpapers else { return nil }
+        let name = "tiptop-demo", defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: key, hosts: hosts, settings: WallpaperSettings(defaults))
     }
 
     /// Slow warm bands, enough to see that the picture is alive, and a light square wherever the pointer is.

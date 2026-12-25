@@ -76,10 +76,7 @@ final class AppModel {
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()
-        #if DEBUG
-        // Not in a release before a Mac can offer its picture: until then it would only connect for nothing.
         askForWallpapersInFront()
-        #endif
         #if !DEBUG
         Task {
             try? await Task.sleep(for: .seconds(30))
@@ -92,10 +89,10 @@ final class AppModel {
     }
 
     private func askForWallpapersInFront() {
-        viewer.wallpapers?.isInUse = NSApp?.isActive == true
+        viewer.pictures.isInUse(NSApp?.isActive == true)
         for (name, isInUse) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.viewer.wallpapers?.isInUse = isInUse }
+                MainActor.assumeIsolated { self?.viewer.pictures.isInUse(isInUse) }
             }
         }
     }
