@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.ViewerService
+import com.biskremer.tiptop.codeTitle
+import com.biskremer.tiptop.pickedNote
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -103,7 +105,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility
-            Card("Does ${check.host} show this code?") {
+            HeldCard(codeTitle(check.host), pickedNote(check.picked, check.host)) {
                 BackHandler { viewer.answerCode(false) }
                 CodeText(check.code)
                 MainButton("Yes, pair") { viewer.answerCode(true) }
