@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
@@ -71,9 +72,9 @@ class OpeningTest {
         })
     }
 
-    private fun test(check: suspend (ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
+    private fun test(patience: Long = 5_000, check: suspend (ViewerService, Asking, ViewerService.Device, ViewerService.Device) -> Unit) = runBlocking {
         val asking = Asking()
-        val viewer = ViewerService(asking, settings(), this)
+        val viewer = ViewerService(asking, settings(), this, patience)
         viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim"), Nearby("b", "b", "", 2, "laptop-slim")))
         val (a, b) = viewer.devices.filter { it.isReachable }
         check(viewer, asking, a, b)
@@ -213,6 +214,61 @@ class OpeningTest {
         pickFor(ViewerService.Device("c", "c", Nearby("c", "c", "", 3, "laptop-slim"), false, DeviceLook.fallback), viewer, asking)
         viewer.send(files); settle()
         assertEquals(listOf("c"), asking.asked)
+    }
+
+    /** A computer that is only on the account, and whose account goes away while files are picked. */
+    private inner class Far(private val viewer: ViewerService) {
+        private var online = emptyList<Account.Device>()
+        var isConnected = true
+        init { viewer.account = pretend(Account::class.java) { name, _ -> when (name) { "getDevices" -> online; "isConnected" -> isConnected; else -> null } } }
+        fun comes(isThere: Boolean) {
+            online = if (isThere) listOf(Account.Device("gone", "gone", "gone", "windows", null, isThis = false, isOnline = true, isHosting = true, lastSeen = null)) else emptyList()
+            viewer.refresh()
+        }
+        val device get() = viewer.devices.first { it.id == "gone" }
+    }
+    private fun testFar(patience: Long = 5_000, check: suspend (ViewerService, Asking, Far) -> Unit) = test(patience) { viewer, asking, _, _ ->
+        asking.hosts = asking.hosts.filter { it.id != "gone" } + Opener.Host("gone", "gone", "gone".toByteArray(), null, isFromAccount = true)
+        val far = Far(viewer)
+        far.comes(true)
+        pickFor(far.device, viewer, asking)
+        far.comes(false)
+        viewer.send(files); settle()
+        assertEquals("Nobody is asked before it is there", emptyList<String>(), asking.asked)
+        check(viewer, asking, far)
+    }
+
+    @Test fun `picked files wait until the account is there again`() = testFar { viewer, asking, far ->
+        assertEquals("gone", viewer.opening?.name)
+        far.comes(true); delay(300)
+        assertEquals("And then it asks as always", listOf("gone"), asking.asked)
+        assertNull(viewer.session)
+    }
+
+    @Test fun `if it doesn't come back the person is told`() {
+        for ((isConnected, words) in listOf(true to "That computer isn’t online. Is it on, and is remote access on there?", false to NO_SERVER)) testFar(patience = 200) { viewer, asking, far ->
+            far.isConnected = isConnected
+            delay(500)
+            assertNull(viewer.opening)
+            assertEquals(words, viewer.problem)
+            far.comes(true); delay(300)
+            assertEquals("Later is too late", emptyList<String>(), asking.asked)
+        }
+    }
+
+    @Test fun `waiting for it can be cancelled`() = testFar { viewer, asking, far ->
+        viewer.cancel(); settle()
+        assertNull(viewer.opening); assertNull(viewer.problem)
+        far.comes(true); delay(300)
+        assertEquals(emptyList<String>(), asking.asked)
+    }
+
+    @Test fun `one that was removed meanwhile isn't waited for`() = testFar { viewer, asking, far ->
+        asking.hosts = asking.hosts.filter { it.id != "gone" }
+        far.comes(true); delay(300)
+        assertNull(viewer.opening)
+        assertEquals("\u2068gone\u2069 is no longer paired. Pair it again.", viewer.problem)
+        assertEquals(emptyList<String>(), asking.asked)
     }
 
     @Test fun `opening it again asks again`() = test { viewer, asking, a, _ ->
