@@ -113,13 +113,14 @@ public struct WallpaperSettings: @unchecked Sendable {
             let have = await Task.detached { store.isAsking(id); return store.fingerprint(of: id) }.value
             guard round == mine else { return }
             let news = try? await visit(host, have)
-            // It may have said which system it runs, even if there is no news about the wallpaper.
-            if let now = hosts.peer(withKey: host.key), now.system != host.system { changed() }
-            guard round == mine else { return }
+            // It may have said which system it runs, even if there is no news about the wallpaper. If there is, both are told at once:
+            // our own picture must not light up on a Mac just before its real one comes.
+            let saidSystem = hosts.peer(withKey: host.key).map { $0.system != host.system } ?? false
+            guard round == mine else { if saidSystem { changed() }; return }
             visiting = nil
             // Couldn't be reached, or broke off. Its turn comes again later.
-            guard let news else { continue }
-            if await Task.detached(operation: { store.take(news, from: id) }).value { changed() }
+            guard let news else { if saidSystem { changed() }; continue }
+            if await Task.detached(operation: { store.take(news, from: id) }).value || saidSystem { changed() }
             guard round == mine else { return }
         }
     }

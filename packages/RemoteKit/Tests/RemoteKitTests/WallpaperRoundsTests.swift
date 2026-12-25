@@ -55,6 +55,20 @@ import Testing
     /// Long enough for a round to begin, if one wanted to.
     func moment() async throws { try await Task.sleep(for: .milliseconds(300)) }
 
+    /// Which system it runs and its picture are told together, or our own picture would light up in between.
+    @Test func aFirstVisitIsToldOnce() async throws {
+        let id = studio.peer.id, hosts = hosts, store = store, studio = studio
+        var told: [Bool] = []
+        let rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), pause: .seconds(30),
+                                     reach: { _ in try await studio.connect() }, changed: { told.append(hosts.all.first { $0.id == id }?.system != nil && store.wallpaper(of: id) != nil) })
+        rounds.reachable = [id]
+        rounds.isInUse = true
+        try await until("It was told") { !told.isEmpty }
+        try await moment()
+        #expect(told == [true])
+        rounds.isInUse = false
+    }
+
     /// Until the pictures of the devices have black screens there is nowhere to show a wallpaper.
     @Test func withoutBlackScreensNobodyIsAsked() async throws {
         let calls = Counter(), rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), canShow: false, pause: .milliseconds(50),

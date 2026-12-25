@@ -23,6 +23,8 @@ final class RealWallpapers {
     private(set) var isOn = true
     private var off: Set<String> = []
     private var kept: [String: Wallpaper] = [:]
+    /// The systems as they were when `kept` was read, so that both change together.
+    private var systems: [String: HostSystem] = [:]
     private var isRead: Bool
     @ObservationIgnored private var computers: [String: HostSystem?] = [:]
     /// What is being read is only used if nothing changed meanwhile.
@@ -49,7 +51,7 @@ final class RealWallpapers {
     /// Without a picture of its own only a Mac has something on its screen, and that is ours.
     func on(_ id: String, _ system: HostSystem?) -> OnScreen {
         guard DeviceArt.screens.areBlack, isRead else { return .nothing }
-        guard let system else { return .off }
+        guard system != nil, let system = systems[id] else { return .off }
         if isOn, isOn(for: id), let own = kept[id] { return .showing(own) }
         return system == .mac ? .showing(.ours) : .off
     }
@@ -79,6 +81,7 @@ final class RealWallpapers {
             }.value
             guard mine == self.latest else { return }
             self.kept = found
+            self.systems = known
             for old in before.values where !found.values.contains(old) { ScreenFaces.forget(old) }
             self.isRead = true
         }
