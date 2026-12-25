@@ -9,6 +9,15 @@ public enum OwnQuestion {
     }
     private static let state = State()
 
+    /// The Mac puts the reason into a sentence, "Tiptop Remote is trying to open MacBook Air". iOS shows it alone, as a title.
+    public static func text(_ reason: String) -> String {
+        #if os(macOS)
+        reason
+        #else
+        reason.prefix(1).uppercased() + reason.dropFirst()
+        #endif
+    }
+
     public static var isOpen: Bool { state.lock.withLock { state.open > 0 } }
     public static func begin() { state.lock.withLock { state.open += 1 } }
     public static func end() {

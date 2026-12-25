@@ -96,7 +96,7 @@ public struct EnclaveKey: SigningKey {
             do {
                 // Cancelling the task takes the prompt off the screen, for "Use PIN instead".
                 _ = try await withTaskCancellationHandler {
-                    try await context.evaluateAccessControl(protection.accessControl(), operation: .useKeySign, localizedReason: reason)
+                    try await context.evaluateAccessControl(protection.accessControl(), operation: .useKeySign, localizedReason: OwnQuestion.text(reason))
                 } onCancel: { dismiss.context.invalidate() }
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .authenticationFailed, .invalidContext, .userFallback].contains(error.code) {
                 throw IdentityError.cancelled
