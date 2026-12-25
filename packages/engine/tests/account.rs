@@ -698,9 +698,10 @@ async fn a_no_does_not_stop_a_recovery() {
         let server = Server::start().await;
         let (lost, code) = first(&server, "Lost Mac").await;
         let lost = Arc::new(lost);
-        let new = Machine::new(&server, "New Mac", DevicePlatform::Mac);
+        let new = Arc::new(Machine::new(&server, "New Mac", DevicePlatform::Mac));
         new.sign_in("me").await;
         until("the request arrives", || lost.state().request.is_some()).await;
+        let seen = Arc::new(Mutex::new(None));
         if is_before {
             lost.account.decline();
             until("the new Mac hears it", || new.state().request_ended).await;
@@ -711,13 +712,18 @@ async fn a_no_does_not_stop_a_recovery() {
                 (WAITING, Some(AccountProblem::WrongRecoveryCode))
             );
         } else {
-            let lost = lost.clone();
+            let (lost, own, seen) = (lost.clone(), new.clone(), seen.clone());
             *new.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
                 lost.account.decline();
                 tokio::time::sleep(Duration::from_secs(1)).await;
+                *seen.lock().unwrap() = Some(own.state());
             }));
         }
         new.account.recover(code.clone()).await;
+        if !is_before {
+            let seen = seen.lock().unwrap().take().expect("nobody was asked");
+            assert_eq!((seen.request_ended, seen.problem), (false, None));
+        }
         let state = new.state();
         assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
         assert!(!state.request_ended && state.request.is_none());
