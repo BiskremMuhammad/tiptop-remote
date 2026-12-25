@@ -177,7 +177,7 @@ class ViewerService(private val opener: Opener, private val settings: Settings, 
             }
         }
         val there = found ?: throw when {
-            !host.isFromAccount -> EngineException.Unreachable()
+            !host.isFromAccount -> EngineException.Unreachable("it is not on this network")
             account?.isConnected == false -> IllegalStateException(NO_SERVER)
             else -> EngineException.Away()
         }
