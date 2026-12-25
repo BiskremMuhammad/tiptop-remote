@@ -203,7 +203,7 @@ sealed partial class ListRow : Grid
     DeviceLook? look;
     Bounds bounds = Bounds.Usual;
     HomeList plan = new(0, 0, 0);
-    NameField? field;
+    NameField? typing;
     bool isOver, canPress, hasPicture;
 
     public ListRow(Action<Device> press, Func<Device, (string, Action, bool)[]> actions)
@@ -240,7 +240,7 @@ sealed partial class ListRow : Grid
     }
 
     public bool IsMarked => Main.FocusState == FocusState.Keyboard || more.FocusState == FocusState.Keyboard;
-    public bool IsRenaming => field != null;
+    public bool IsRenaming => typing != null;
     public Task Filled { get; private set; } = Task.CompletedTask;
     public bool HasPicture { set { hasPicture = value; Clear(); } }
 
@@ -281,7 +281,7 @@ sealed partial class ListRow : Grid
         plan = now;
         (MinHeight, slot.Width, picture.Width, picture.Height) = (plan.Row, new GridLength(plan.Slot), plan.Slot, plan.Row);
         Place();
-        if (field != null) field.Margin = FieldRoom;
+        if (typing != null) typing.Margin = FieldRoom;
     }
 
     /// The shadow has the same shape as on the stage, so nothing changes when one picture takes the other's place.
@@ -307,17 +307,17 @@ sealed partial class ListRow : Grid
 
     public void Rename(Action<string> save, Action closed)
     {
-        if (field != null || device is not { } now) return;
-        field = new NameField(now.Name, $"Rename {now.Name}", HomeList.NameSize, save, () => { Close(); closed(); }, isInRow: true) { Margin = FieldRoom };
+        if (typing != null || device is not { } now) return;
+        typing = new NameField(now.Name, $"Rename {now.Name}", HomeList.NameSize, save, () => { Close(); closed(); }, isInRow: true) { Margin = FieldRoom };
         (words.Opacity, main.Opacity, Main.IsHitTestVisible, Main.IsTabStop, more.Visibility) = (0, 0, false, false, Visibility.Collapsed);
-        Children.Add(field);
-        field.Edit();
+        Children.Add(typing);
+        typing.Edit();
     }
 
     void Close()
     {
-        if (field is not { } own) return;
-        field = null;
+        if (typing is not { } own) return;
+        typing = null;
         Children.Remove(own);
         (words.Opacity, main.Opacity, Main.IsHitTestVisible, Main.IsTabStop, more.Visibility) = (1, 1, true, true, Visibility.Visible);
     }
