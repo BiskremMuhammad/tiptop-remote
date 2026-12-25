@@ -3,7 +3,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tiptop_account::clean_name;
 use tokio::sync::watch;
 
@@ -23,6 +23,42 @@ pub trait Storage: Send + Sync {
 
     /// Replaces the whole file, and returns only once it is on disk: wrong PIN tries are counted this way.
     fn save(&self, name: String, bytes: Vec<u8>) -> Result<(), PlatformError>;
+
+    /// Deletes the file. Fine if there is none.
+    fn remove(&self, name: String) -> Result<(), PlatformError>;
+}
+
+/// Which system a computer runs. It only decides how the computer is drawn, never anything about trust or rights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum HostSystem {
+    Mac,
+    Windows,
+    Linux,
+}
+
+impl HostSystem {
+    /// The one this app was built for. `None` on a phone.
+    pub fn here() -> Option<Self> {
+        match std::env::consts::OS {
+            "macos" => Some(Self::Mac),
+            "windows" => Some(Self::Windows),
+            "linux" => Some(Self::Linux),
+            _ => None,
+        }
+    }
+
+    /// For serde. Any value but the three names counts as missing, and never spoils what stands next to it.
+    pub(crate) fn read<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Self>, D::Error> {
+        let said = serde_json::Value::deserialize(from)?;
+        Ok(match said.as_str() {
+            Some("mac") => Some(Self::Mac),
+            Some("windows") => Some(Self::Windows),
+            Some("linux") => Some(Self::Linux),
+            _ => None,
+        })
+    }
 }
 
 /// A device this one trusts.
@@ -41,6 +77,13 @@ pub struct Peer {
     /// What it says it looks like, such as `laptop-pro`. Only for drawing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// What it said last, or for a computer on the account what the account says. Only for drawing it.
+    #[serde(
+        default,
+        deserialize_with = "HostSystem::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub system: Option<HostSystem>,
     /// The account's device list vouches for it, instead of a pairing code.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_account: bool,
@@ -113,6 +156,7 @@ impl PeerStore {
             added,
             device_key,
             look,
+            system: None,
             from_account: false,
         };
         self.update(|peers| {
@@ -135,6 +179,19 @@ impl PeerStore {
                 peer.device_key.clone_from(&device_key);
             }
         })
+    }
+
+    /// What a computer said about its system counts until it says something else, or nothing. For one on the account, the
+    /// account knows. Nothing depends on it, so it is fine if this can't be saved.
+    pub(crate) fn note_system(&self, key: &[u8], system: Option<HostSystem>) {
+        let _ = self.update(|peers| {
+            for peer in peers
+                .iter_mut()
+                .filter(|peer| peer.key == key && !peer.from_account)
+            {
+                peer.system = system;
+            }
+        });
     }
 
     /// Makes the trusted devices match the account's list. Devices paired by hand stay as they are.
@@ -252,6 +309,9 @@ mod tests {
                 false => Ok(()),
             }
         }
+        fn remove(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
     }
 
     #[tokio::test]
@@ -264,6 +324,7 @@ mod tests {
             added: 0,
             device_key: None,
             look: None,
+            system: Some(HostSystem::Linux),
             from_account: true,
         };
         store
@@ -291,6 +352,45 @@ mod tests {
     }
 
     #[test]
+    fn what_a_computer_says_about_its_system_counts_until_it_says_something_else() {
+        let store = PeerStore::hosts(Arc::new(Disk::default())).unwrap();
+        store.trust(&[1], "By hand".into(), None, None).unwrap();
+        let of = |key: u8| store.peer(&[key]).and_then(|peer| peer.system);
+        for system in [Some(HostSystem::Mac), Some(HostSystem::Windows), None] {
+            store.note_system(&[1], system);
+            assert_eq!(of(1), system);
+        }
+        // Nobody gets on the list this way.
+        store.note_system(&[2], Some(HostSystem::Mac));
+        assert_eq!(store.all().len(), 1);
+        // The account wins, also over what was there before.
+        store.note_system(&[1], Some(HostSystem::Mac));
+        let mut listed = store.peer(&[1]).unwrap();
+        (listed.system, listed.from_account) = (Some(HostSystem::Linux), true);
+        store.match_account(vec![listed]).unwrap();
+        store.note_system(&[1], Some(HostSystem::Mac));
+        store.note_system(&[1], None);
+        assert_eq!(of(1), Some(HostSystem::Linux));
+    }
+
+    #[test]
+    fn a_list_without_systems_or_with_strange_ones_still_loads() {
+        let read = |more: &str| {
+            let text = format!(r#"{{"key":"AQ==","name":"Air","added":0{more}}}"#);
+            serde_json::from_str::<Peer>(&text).unwrap()
+        };
+        assert_eq!(read("").system, None);
+        assert_eq!(read(r#","system":"beos""#).system, None);
+        let linux = read(r#","system":"linux""#);
+        assert_eq!(linux.system, Some(HostSystem::Linux));
+        assert!(
+            serde_json::to_string(&linux)
+                .unwrap()
+                .contains(r#""system":"linux""#)
+        );
+    }
+
+    #[test]
     fn names_from_strangers_are_cleaned_up() {
         assert_eq!(device_name(" Studio\u{202E} Mac\n "), "Studio Mac");
         assert_eq!(device_name("\u{200B}\t "), "Unnamed device");
@@ -306,6 +406,7 @@ mod tests {
             added: 0,
             device_key: None,
             look: None,
+            system: None,
             from_account: false,
         };
         assert_eq!(peer.id(), "ba7816bf8f01cfea414140de5dae2223");

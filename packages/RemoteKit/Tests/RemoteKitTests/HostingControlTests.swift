@@ -150,7 +150,7 @@ import Testing
         _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
         _ = try hosts.trust(key: hostKey.publicKey, name: "Air")
         let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(10)) { _ in nil }
-        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: SoftwareKey(), name: "Pro", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: SoftwareKey(), name: "Pro", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         /// The door, as in the app.
         func open() async throws -> String {
             let (near, far) = try await connectedPair()

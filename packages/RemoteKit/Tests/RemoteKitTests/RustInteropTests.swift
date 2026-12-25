@@ -246,7 +246,7 @@ struct RustInteropTests {
         let stream = NetworkStream(NWConnection(host: "127.0.0.1", port: try await rust.port(), using: NetworkStream.parameters))
         try await stream.start()
         let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
-                                         timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
+                                         wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
         return try await viewer.authenticate(stream, expected: confirmCode == nil ? theirs.publicKey : nil)
     }
     func expectRefusal(_ reason: DenialReason, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void) async {

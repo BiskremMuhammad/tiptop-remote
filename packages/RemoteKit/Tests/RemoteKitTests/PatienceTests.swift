@@ -10,7 +10,7 @@ import Testing
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
 
     func viewer(key: (any SigningKey)? = nil, hosts: PeerStore, patience: Duration = .milliseconds(300)) throws -> ViewerAuthenticator {
-        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(30), patience: patience, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
+        ViewerAuthenticator(key: key ?? viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: try temporaryPINs(), wallpapers: nil, timeout: .seconds(30), patience: patience, askPIN: { _, _ in .cancel }, confirmCode: { _, _ in true })
     }
     func trusted() throws -> PeerStore {
         let hosts = try temporaryStore()

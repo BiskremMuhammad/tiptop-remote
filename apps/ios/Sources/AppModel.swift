@@ -45,9 +45,11 @@ final class AppModel {
         let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #endif
         let name = UIDevice.current.name
-        pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: EnclaveSealer.key("storage.key", in: keys, chip: chip))
-        viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: try PeerStore(file: folder.appending(path: "hosts.json")),
-                               pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey))
+        let sealingKey = try EnclaveSealer.key("storage.key", in: keys, chip: chip), hosts = try PeerStore(file: folder.appending(path: "hosts.json"))
+        pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: sealingKey)
+        // It asks for wallpapers only while `wallpapers.isInUse`. The app lock has to say so, when it is open: until then this phone never asks.
+        viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey),
+                               wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
         }
@@ -70,7 +72,7 @@ final class AppModel {
     /// The account says which devices are the owner's. Opening one still asks, every time. Nothing can open this one.
     private func join(_ account: AccountService) {
         viewer.account = account
-        account.trust = { [viewer] records in viewer.trust(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name, look: $0.look) }) }
+        account.trust = { [viewer] records in viewer.trust(records.compactMap(\.computer)) }
         watch(account)
         account.start()
     }
@@ -91,6 +93,7 @@ final class AppModel {
         var task = UIBackgroundTaskIdentifier.invalid
         func done() { UIApplication.shared.endBackgroundTask(task); task = .invalid }
         task = UIApplication.shared.beginBackgroundTask { done() }
+        viewer.wallpapers?.isInUse = false
         viewer.closeAll()
         account?.pause()
         Task { try? await Task.sleep(for: .seconds(2)); if task != .invalid { done() } }

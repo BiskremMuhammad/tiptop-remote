@@ -29,6 +29,64 @@ import Testing
         }
     }
 
+    private final class Caller: ByteStream, @unchecked Sendable {
+        var isClosed = false
+        func send(_ data: Data) {}
+        func receive(exactly count: Int) async throws -> Data { throw StreamError.closed }
+        func close() { isClosed = true }
+    }
+
+    @Test func theOldestGivesWayAndSomebodyTypingThePINLast() {
+        var door = Strangers()
+        let some = (0..<5).map { _ in Caller() }
+        for caller in some[..<3] { door.add(caller, from: "a") }
+        door.isTypingPIN(some[0], device: Data([0]))
+        door.add(some[3], from: "a")
+        #expect(some.map(\.isClosed) == [false, true, false, false, false])
+        for (index, caller) in [some[2], some[3]].enumerated() { door.isTypingPIN(caller, device: Data([UInt8(index + 1)])) }
+        door.add(some[4], from: "a")
+        #expect(some.map(\.isClosed) == [true, true, false, false, false], "When all of them type, the oldest")
+        door.remove(some[2])
+        door.add(Caller(), from: "a")
+        #expect(!some[3].isClosed)
+    }
+
+    /// A stolen device that asks for the PIN again and again has one place, and the others come in.
+    @Test func oneDeviceHasOnePlaceForTypingThePIN() {
+        var door = Strangers()
+        let stolen = (0..<3).map { _ in Caller() }, owner = Caller()
+        for caller in stolen { door.add(caller, from: "relay"); door.isTypingPIN(caller, device: Data([1])) }
+        #expect(stolen.map(\.isClosed) == [true, true, false])
+        door.add(owner, from: "relay")
+        door.isTypingPIN(owner, device: Data([2]))
+        #expect(!owner.isClosed && !stolen[2].isClosed)
+    }
+
+    @Test func aDeviceThatIsRemovedWhileItWaitsIsClosedAtOnce() throws {
+        var door = Strangers()
+        let devices = try temporaryStore(), gone = SoftwareKey().publicKey, stays = SoftwareKey().publicKey, callers = (0..<3).map { _ in Caller() }
+        for key in [gone, stays] { _ = try devices.trust(key: key, name: "Phone") }
+        for caller in callers { door.add(caller, from: "relay") }
+        door.isTypingPIN(callers[0], device: gone)
+        door.isTypingPIN(callers[1], device: stays)
+        door.leaveUntrusted(devices)
+        #expect(callers.allSatisfy { !$0.isClosed })
+        try devices.remove(key: gone)
+        door.leaveUntrusted(devices)
+        #expect(callers.map(\.isClosed) == [true, false, false], "And whoever hasn't said who they are may go on")
+    }
+
+    @Test func aCrowdFromOneNetworkGivesWayFirst() {
+        #expect(Strangers.crowd(["10.0.0.1", "2001:db8::1", "2001:db8::2", "10.0.0.2"]) == [1, 2])
+        #expect(Strangers.crowd([]) == [])
+        var door = Strangers()
+        let alone = Caller(), crowd = (0..<15).map { _ in Caller() }
+        door.add(alone, from: "10.0.0.1")
+        for (index, caller) in crowd.enumerated() { door.add(caller, from: "2001:db8::\(index + 1)") }
+        door.add(Caller(), from: "10.0.0.2")
+        #expect(!alone.isClosed && crowd.map(\.isClosed) == [true] + Array(repeating: false, count: 14))
+    }
+
     @Test func onlyALittleWaitsUntilTheOtherEndIsKnown() async throws {
         let (near, far) = try await relay(), piece = Data(repeating: 7, count: 64 * 1024)
         for _ in 0..<2 { try await send(piece, on: far) }
@@ -131,6 +189,67 @@ import Testing
         #expect(hungUp.withLock { $0 } || ContinuousClock.now - still >= .seconds(2), "It hung up")
         #expect(megabytes < 64)
         print("megabytes taken before hanging up: \(megabytes)")
+    }
+
+    @Test func whatAComputerSaysAboutItsSystemCountsUntilItSaysSomethingElse() throws {
+        let store = try temporaryStore(), key = SoftwareKey().publicKey
+        _ = try store.trust(key: key, name: "By hand")
+        for system in [HostSystem.mac, .windows, nil] {
+            store.note(system: system, of: key)
+            #expect(store.peer(withKey: key)?.system == system)
+        }
+        // Nobody gets on the list this way.
+        store.note(system: .mac, of: SoftwareKey().publicKey)
+        #expect(store.all.count == 1)
+        // The account wins, also over what was there before.
+        store.note(system: .mac, of: key)
+        try store.matchAccount([Peer(key: key, name: "Listed", system: .linux)])
+        store.note(system: .mac, of: key)
+        store.note(system: nil, of: key)
+        #expect(store.peer(withKey: key)?.system == .linux)
+    }
+
+    /// The account's list becomes the list of computers that can be opened, each with its system.
+    @Test func aComputerOnTheAccountBringsItsSystem() throws {
+        let device = SoftwareKey().publicKey, viewer = SoftwareKey().publicKey
+        func record(_ platform: DeviceRecord.Platform) -> DeviceRecord { DeviceRecord(viewerKey: viewer, deviceKey: device, name: "Studio", platform: platform, look: "tower-cube") }
+        let store = try temporaryStore()
+        for (platform, system) in [(DeviceRecord.Platform.mac, HostSystem.mac), (.windows, .windows), (.linux, .linux)] {
+            try store.matchAccount([record(platform)].compactMap(\.computer))
+            let peer = try #require(store.peer(withKey: device))
+            #expect(store.all.count == 1 && peer.system == system && peer.name == "Studio" && peer.look == "tower-cube" && peer.fromAccount == true)
+        }
+        #expect(record(.ios).computer == nil && record(.android).computer == nil)
+    }
+
+    /// Whatever stands there, the rest is still read.
+    @Test func aStrangeSystemCountsAsMissing() throws {
+        for (said, system) in [("", nil), (#","system":"linux""#, HostSystem.linux), (#","system":"windows""#, .windows), (#","system":"mac""#, .mac), (#","system":"beos""#, nil), (#","system":"Mac""#, nil),
+                               (#","system":7"#, nil), (#","system":null"#, nil), (#","system":["mac"]"#, nil), (#","system":{"mac":true}"#, nil)] as [(String, HostSystem?)] {
+            let peer: Peer = try Data(#"{"key":"AQ==","name":"Air","added":0,"look":"laptop-slim","fromAccount":true\#(said)}"#.utf8).decoded()
+            #expect(peer.system == system && peer.look == "laptop-slim" && peer.fromAccount == true, "\(said)")
+            let host: HostAuth = try Data(#"{"name":"Air","key":"AQ==","signature":"Ag==","wallpaper":true\#(said)}"#.utf8).decoded()
+            #expect(host.system == system && host.wallpaper == true, "\(said)")
+            #expect(try JSONEncoder().encode(host).decoded(as: HostAuth.self).system == system && JSONEncoder().encode(peer).decoded(as: Peer.self) == peer)
+        }
+        #expect([DeviceRecord.Platform.mac, .windows, .linux, .ios, .android].map(\.system) == [.mac, .windows, .linux, nil, nil])
+    }
+
+    @Test func aRemovalIsToldAtOnceAndOnlyOnce() throws {
+        let store = try temporaryStore(), gone = SoftwareKey().publicKey, stays = SoftwareKey().publicKey, told = Counter(), never = Counter()
+        for key in [gone, stays] { _ = try store.trust(key: key, name: "Phone") }
+        _ = store.watch(gone) { told.increment() }
+        _ = store.watch(stays) { never.increment() }
+        store.stopWatching(store.watch(gone) { never.increment() })
+        try store.rename(key: gone, to: "Other")
+        #expect(told.value == 0)
+        try store.matchAccount([])
+        try store.remove(key: gone)
+        try store.remove(key: gone)
+        #expect(told.value == 1)
+        _ = store.watch(gone) { told.increment() }
+        #expect(told.value == 2, "It is gone already")
+        #expect(never.value == 0)
     }
 
     @Test func aRemovalCountsEvenWhenItCantBeSaved() throws {

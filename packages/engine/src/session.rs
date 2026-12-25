@@ -70,6 +70,7 @@ impl ViewerSession {
             channel,
             peer,
             trusted,
+            ..
         } = opened;
         let key = peer.key.clone();
         // Hosts send HEVC unless told otherwise. This goes out before anything else.
@@ -335,6 +336,7 @@ impl HostSession {
             channel,
             peer,
             trusted,
+            ..
         } = opened;
         Self {
             viewer: peer,
