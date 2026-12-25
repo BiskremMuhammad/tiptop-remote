@@ -346,6 +346,12 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
             return files.contains { (try? Data(contentsOf: folder.appending(path: $0)))?.count == 5 }
         }
         try Data("mine".utf8).write(to: host.inbox.appending(path: ".tiptop-mine"))
+        // One that can't be deleted now goes another time.
+        let left = try #require(host.hidden.first { $0 != ".tiptop-mine" }), folder = host.inbox.appending(path: left)
+        #expect(chmod(folder.path, 0o500) == 0)
+        FileTransfers.removeLeftovers(in: host.inbox)
+        #expect(host.hidden.contains(left))
+        #expect(chmod(folder.path, 0o700) == 0)
         FileTransfers.removeLeftovers(in: host.inbox)
         #expect(host.hidden == [".tiptop-mine"])
         v.close()

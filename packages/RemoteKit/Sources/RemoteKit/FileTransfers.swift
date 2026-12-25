@@ -673,6 +673,9 @@ public final class FileTransfers: @unchecked Sendable {
 
     private static func remove(_ folder: URL) {
         try? FileManager.default.removeItem(at: folder)
+        // Forgotten only once it is really gone, or it would stay for ever. The next start tries again.
+        var info = stat()
+        guard lstat(folder.path, &info) != 0, errno == ENOENT else { return }
         remember { $0.removeAll { $0 == folder.lastPathComponent } }
     }
 
