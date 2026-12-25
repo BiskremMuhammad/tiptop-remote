@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
@@ -118,6 +119,23 @@ class OpeningTest {
         assertNull(viewer.codeCheck); assertNotNull(viewer.session)
         assertEquals(listOf("c" to "Studio Mac"), (asking.hosts - before.toSet()).map { it.id to it.name })
         assertEquals("Studio Mac", viewer.devices.first { it.id == "c" }.name)
+    }
+
+    @Test fun `after the yes it has the name it gives itself, on the page and in a message`() = test { viewer, asking, _, _ ->
+        asking.calls = "Studio Mac"
+        fun names() = listOf(viewer.opening?.name, viewer.last?.name, viewer.onStage(null, busy = true).device?.name)
+        suspend fun press() { viewer.found(listOf(Nearby("c", "Office PC", "", 3, "laptop-slim"))); viewer.open(viewer.devices.first { it.id == "c" }); settle() }
+        press()
+        assertEquals("Before the answer", List(3) { "Office PC" }, names())
+        viewer.answerCode(false); settle()
+        assertEquals("No changes nothing", listOf(null, "Office PC", "Office PC"), names())
+        press(); viewer.cancel(); settle()
+        assertEquals("Nor does Cancel", listOf(null, "Office PC", "Office PC"), names())
+        press(); viewer.answerCode(true); settle()
+        assertEquals("The system asks now", 1, asking.questions)
+        assertEquals(List(3) { "Studio Mac" }, names())
+        asking.refusal = EngineException.Denied(DenialReason.UNKNOWN_DEVICE); asking.yes.complete(Unit); settle()
+        assertEquals("\u2068Studio Mac\u2069 is no longer paired. Pair it again.", viewer.problem)
     }
 
     @Test fun `with a computer open no other one is asked for`() = test { viewer, asking, a, b ->

@@ -214,13 +214,14 @@ class ViewerService(
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
+                val name = opening?.name ?: device.name
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
                 problem = when {
                     isUnknown && host != null && !device.isOwnPair -> "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                     // Removed after it was pressed.
-                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(device.name)
-                    else -> explain(error, device.name)
+                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(name)
+                    else -> explain(error, name)
                 }
             } finally {
                 opening = null; codeCheck = null; attempt = null
@@ -275,7 +276,13 @@ class ViewerService(
         waiting.complete(reply)
     }
 
-    fun answerCode(matches: Boolean) { answer?.complete(matches) }
+    /** From the yes on, the page and every message use the name the computer gives itself, as the system's question does. */
+    fun answerCode(matches: Boolean) {
+        val waiting = answer ?: return
+        val named = codeCheck?.let { opening?.copy(name = it.host) }
+        if (matches && named != null) { opening = named; last = named; held = held.map { if (it.id == named.id) named else it } }
+        waiting.complete(matches)
+    }
 
     private val prompts = object : ViewerPrompts {
         override suspend fun askPin(host: String, question: PinQuestion): PinAnswer = withContext(main) {

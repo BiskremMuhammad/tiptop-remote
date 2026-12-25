@@ -257,7 +257,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val lit = device?.let { wallpapers.on(it.id, it.system) }
 
     LaunchedEffect(page, device == null) { page.with(hasComputer = device != null).let { if (it != page) go(it) } }
-    LaunchedEffect(viewer.opening) {
+    // Not again when it gets its own name meanwhile.
+    LaunchedEffect(viewer.opening?.id) {
         val opened = viewer.opening
         if (opened != null) { go(Page.Home); turn.face(opened.id, opened.look, wallpapers.on(opened.id, opened.system), still) } else if (viewer.opening == null && viewer.session == null) turn.goBack()
     }
