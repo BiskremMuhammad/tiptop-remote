@@ -57,7 +57,7 @@ private fun PinPage(question: PinQuestion, unlock: () -> Unit, typed: (String) -
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(question.title, Modifier.padding(bottom = 16.dp), weight = FontWeight.SemiBold)
             PinField("Your PIN", typed)
-            LinkButton("Use fingerprint or face", Modifier.padding(top = 4.dp), unlock)
+            LinkButton("Use fingerprint or face", Modifier.padding(top = 4.dp), action = unlock)
         }
     }
     // On a phone that lies on its side the keys need all the height.
