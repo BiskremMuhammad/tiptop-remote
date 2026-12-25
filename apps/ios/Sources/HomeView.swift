@@ -55,7 +55,12 @@ struct HomeView: View {
             .animation(Theme.settle, value: viewer.opening)
             .animation(Theme.settle, value: asksPIN)
         }
-        .overlay { if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) } }
+        .overlay {
+            if let session = viewer.session {
+                SessionView(session: session).opacity(uncovered ? 1 : 0)
+                if !uncovered { WayOut { session.leave() }.padding(.bottom, 24).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+            }
+        }
         .onChange(of: viewer.opening) { _, now in
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device.look, still: still) }
@@ -319,7 +324,7 @@ private struct OpeningPanel: View {
         }
         .buttonStyle(LinkButton())
         .padding(.horizontal, 24)
-        .opacity(viewer.session == nil ? 1 : 0)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 
     private func title(_ question: PINQuestion) -> String {

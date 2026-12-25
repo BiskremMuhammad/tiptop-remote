@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RemoteKit
+import SwiftUI
 
 /// One open device. Leaving ends it; opening again asks again.
 @MainActor @Observable
@@ -20,6 +21,7 @@ final class RemoteSession {
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
+    @ObservationIgnored private var patience = Patience()
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
@@ -96,8 +98,29 @@ final class RemoteSession {
     private func pictureArrived() { hasPicture = true }
 
     private func tick() {
+        switch patience.look(at: channel, hasPicture: hasPicture) {
+        case .noPicture?: return end("That computer couldn’t show its screen. Try again.")
+        case .noAnswer?: return end("The connection to that computer ended.")
+        case nil: break
+        }
         try? channel.send(.ping, Meter.stamp())
         status = meter.summary()
+    }
+}
+
+/// Until the first picture is there, over the screen that the camera went into.
+struct WayOut: View {
+    let leave: () -> Void
+    @State private var shows = false
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Button("Cancel", action: leave).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        }
+        .padding(.leading, 16).padding(.trailing, 6).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
+        .opacity(shows ? 1 : 0)
+        // Most pictures are there before anybody could press it.
+        .task { try? await Task.sleep(for: .seconds(1)); withAnimation(.easeOut(duration: 0.25)) { shows = true } }
     }
 }
 
