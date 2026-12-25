@@ -18,7 +18,7 @@ enum Theme {
     static let base = Color(Color(hex: 0xEFEAE4), Color(hex: 0x171210))
     static let glow = Color(Color(hex: 0xF8F5F1), Color(hex: 0x241C18))
     static let text = Color(Color(hex: 0x241D19), Color(hex: 0xF5EEE7))
-    static let soft = Color(Color(hex: 0x756A62), Color(hex: 0xAB9D92))
+    static let soft = Color(Color(hex: 0x695E56), Color(hex: 0xAB9D92))
     static let line = Color(Color(hex: 0x3C281C, opacity: 0.1), Color(hex: 0xFFEBDC, opacity: 0.09))
     static let fill = Color(Color(hex: 0x463022, opacity: 0.07), Color(hex: 0xFFEBDC, opacity: 0.08))
     static let button = Color(Color(hex: 0x2A211C), Color(hex: 0xF3E9DF))
@@ -27,7 +27,7 @@ enum Theme {
     /// The chosen one in a group, also on top of a panel.
     static let raised = Color(Color(hex: 0xFFFFFF), Color(hex: 0x4A3D36))
     static let shadow = Color(Color(hex: 0x4A3020, opacity: 0.2), Color(hex: 0x000000, opacity: 0.42))
-    static let accent = Color(Color(hex: 0xA4583A), Color(hex: 0xDD9A76))
+    static let accent = Color(Color(hex: 0x9F5437), Color(hex: 0xDD9A76))
 
     #if os(macOS)
     static let body: CGFloat = 15, small: CGFloat = 13, tap: CGFloat = 0, rowHeight: CGFloat = 32, choiceHeight: CGFloat = 30, cardPadding: CGFloat = 32

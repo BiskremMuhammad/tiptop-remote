@@ -402,3 +402,24 @@ import Testing
         viewer.close(); host.close()
     }
 }
+
+@Suite struct SlownessTests {
+    /// What it says after each look, a second apart.
+    func says(_ looks: [(trip: Int?, silence: Int)]) -> [Bool] {
+        var slowness = Slowness()
+        return looks.map { slowness.look(roundTrip: $0.trip.map { .milliseconds($0) }, silence: .milliseconds($0.silence)) }
+    }
+
+    @Test func itComesAndGoesAfterThreeLooks() {
+        #expect(says([(250, 0), (250, 0), (200, 0), (10, 0), (10, 0), (10, 0)]) == [false, false, true, true, true, false])
+        // One slow answer now and then says nothing, and one quick one doesn't end it.
+        #expect(says([(250, 0), (250, 0), (199, 0), (250, 0), (250, 0)]).allSatisfy { !$0 })
+        #expect(says([(250, 0), (250, 0), (250, 0), (10, 0), (250, 0), (10, 0), (10, 0)]).last == true)
+    }
+
+    @Test func noAnswerIsSlowToo() {
+        #expect(says([(nil, 1000), (nil, 2000), (nil, 3000), (nil, 4000), (nil, 5000)]) == [false, false, false, false, true])
+        #expect(says([(10, 3000), (10, 4000), (10, 5000)]).last == true)
+        #expect(says([(nil, 500), (10, 1000), (10, 1000), (10, 1000)]).allSatisfy { !$0 })
+    }
+}

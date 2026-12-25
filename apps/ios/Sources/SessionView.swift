@@ -66,7 +66,7 @@ struct SessionView: View {
             HStack(spacing: 0) {
                 Button("Leave") { session.leave() }
                 Spacer()
-                if wide { Text(session.status).font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.soft) }
+                if wide { SlowConnection(session: session) }
                 SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }

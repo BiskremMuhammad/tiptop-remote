@@ -1,6 +1,28 @@
 import Foundation
 import os
 
+/// On the device that shows a computer: whether the connection is slow. Few pictures don't count, because a still screen sends none.
+public struct Slowness: Sendable {
+    /// From here on, one feels it while typing.
+    static let slow = Duration.milliseconds(200)
+    /// Pings are a second apart. This long without an answer is as bad.
+    static let silent = Duration.seconds(2)
+    /// It comes and goes only after as many looks in a row, or it would flicker.
+    static let looks = 3
+
+    public private(set) var isSlow = false
+    private var others = 0
+    public init() {}
+
+    /// Call it every second. `roundTrip`: of the newest answer. `silence`: how long ago that came, or since the beginning.
+    public mutating func look(roundTrip: Duration?, silence: Duration) -> Bool {
+        let isBad = silence > Self.silent || (roundTrip ?? .zero) >= Self.slow
+        others = isBad == isSlow ? 0 : others + 1
+        if others == Self.looks { (isSlow, others) = (isBad, 0) }
+        return isSlow
+    }
+}
+
 /// On the device that shows a computer: when to stop waiting for it. See "Never waiting for ever" in PROTOCOL.md.
 public struct Patience: Sendable {
     public enum End: Sendable, Equatable { case noPicture, noAnswer }

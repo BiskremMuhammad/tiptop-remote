@@ -129,7 +129,10 @@ enum DemoComputers {
             case .videoAck: sender.confirm(try JSONDecoder().decode(VideoAck.self, from: payload).sequence)
             case .keyframeRequest: sender.requestKeyframe()
             case .videoRequest: try sender.use(try JSONDecoder().decode(VideoRequest.self, from: payload))
-            case .ping: try channel.send(.pong, payload)
+            // TIPTOP_LATE=300: it answers that many milliseconds late.
+            case .ping:
+                if let late = ProcessInfo.processInfo.environment["TIPTOP_LATE"].flatMap(Int.init) { Task { try? await Task.sleep(for: .milliseconds(late)); try? channel.send(.pong, payload) } }
+                else { try channel.send(.pong, payload) }
             case .pointer:
                 let to = try JSONDecoder().decode(Pointer.self, from: payload)
                 pointer.withLock { ($0.x, $0.y) = (inside(to.x), inside(to.y)) }

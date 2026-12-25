@@ -21,7 +21,7 @@ try() {
     echo "FAILED $1: asked for \"$asked\", then $opened"; result=1
 }
 
-both="MacBook_Air MacBook_Pro"; then="says:Touch_ID_to_open says:fps"
+both="MacBook_Air MacBook_Pro"; then="says:Touch_ID_to_open wait:2500 says:Leave"
 try "two rows at the same moment" 1 "press:MacBook_Air,MacBook_Pro $then" "$both"
 try "and the other way round" 1 "press:MacBook_Pro,MacBook_Air $then" "$both"
 try "Return on the row that is marked" 1 "arrow:down,3 return $then" "MacBook_Pro"
@@ -31,6 +31,6 @@ try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 re
 
 # Return right after a computer closed is still meant for that computer.
 out=$folder/left
-open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_COMPUTERS=8 --env "TIPTOP_STEPS=wait:2500 return says:fps press:Leave return wait:1500 says" "$app" --args -homeIsList 0
+open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_COMPUTERS=8 --env "TIPTOP_STEPS=wait:2500 return wait:2500 says:Leave press:Leave return wait:1500 says" "$app" --args -homeIsList 0
 case "$(tail -1 "$out")" in *Leave*|*"to open"*) echo "FAILED Return right after leaving: $(tail -1 "$out")"; result=1;; "says "*) echo "ok     Return right after leaving";; *) echo "FAILED Return right after leaving: nothing was said"; result=1;; esac
 exit $result

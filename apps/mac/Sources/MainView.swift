@@ -365,7 +365,7 @@ private struct SessionView: View {
             Text(session.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             HStack(spacing: 4) {
                 Spacer()
-                Text(session.status).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).padding(.trailing, 6)
+                SlowConnection(session: session)
                 if isFull { Button("Exit full screen") { session.screen.window?.toggleFullScreen(nil) } }
                 Button("Leave") { session.leave() }
             }
