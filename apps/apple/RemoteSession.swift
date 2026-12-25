@@ -151,7 +151,7 @@ struct SlowConnection: View {
     let session: RemoteSession
     private static let words = "Slow connection"
     var body: some View {
-        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.small)).lineLimit(1).foregroundStyle(Theme.soft).padding(.trailing, 8).transition(.opacity) } }
+        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.small)).lineLimit(1).foregroundStyle(Theme.soft).transition(.opacity) } }
             .animation(.easeOut(duration: 0.25), value: session.isSlow)
             .onChange(of: session.isSlow) { if session.isSlow { AccessibilityNotification.Announcement(Self.words).post() } }
     }
