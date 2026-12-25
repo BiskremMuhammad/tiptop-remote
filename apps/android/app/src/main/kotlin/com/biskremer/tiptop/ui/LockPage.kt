@@ -54,7 +54,7 @@ private fun PinPage(question: PinQuestion, unlock: () -> Unit, typed: (String) -
     val keys = @Composable {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(question.wrong ?: "Enter your PIN", Modifier.padding(bottom = 16.dp), weight = FontWeight.SemiBold)
-            PinField("Your PIN", typed)
+            PinField("Your PIN", done = typed)
             LinkButton("Use fingerprint or face", Modifier.padding(top = 4.dp), action = unlock)
         }
     }
