@@ -149,6 +149,8 @@ public final class AccountService {
         isUnwanted = false
         do {
             let nonce = try await server.challenge()
+            // Before asking, so that Apple's or Google's page never opens on a lock, and after it, because of the code.
+            try await untilUnlocked()
             if isUnwanted { throw CancellationError() }
             let identity = try await ask(provider, nonce), idToken = identity.idToken
             try await untilUnlocked()

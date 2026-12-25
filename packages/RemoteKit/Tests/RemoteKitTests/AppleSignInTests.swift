@@ -139,20 +139,29 @@ struct AppleSignInTests {
         #expect(account.phase == .active, "and then it still works")
     }
 
-    /// Someone may have left the app to fetch a code, and locked it that way. "Not now" still counts then.
+    /// The app may be left and locked before the page opens, and again while it is open, to fetch a code. "Not now" still counts then.
     @Test func aLockedAppSignsInOnlyOnceItIsOpen() async throws {
         let apple = try Apple(), mac = try machine(apple)
-        var isLocked = true, isWaiting = false
+        var isLocked = false, waits = 0, pages = 0
         mac.account.untilUnlocked = {
-            isWaiting = true
+            waits += 1
             while isLocked { try await Task.sleep(for: .milliseconds(20)) }
         }
         for saysNo in [true, false] {
-            (isLocked, isWaiting) = (true, false)
-            let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { try await apple.signIn($0) }) }
-            try await until("Apple has answered") { isWaiting }
+            (isLocked, waits, pages) = (true, 0, 0)
+            let signingIn = Task { await mac.account.signIn(SignIn.appleInBrowser { address in
+                pages += 1
+                let answer = try await apple.signIn(address)
+                isLocked = true
+                return answer
+            }) }
+            try await until("it waits before the page") { waits == 1 }
             try await Task.sleep(for: .milliseconds(200))
-            #expect(mac.account.phase == .working)
+            #expect(pages == 0 && mac.account.phase == .working)
+            isLocked = false
+            try await until("it waits with Apple's answer") { waits == 2 }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(pages == 1 && mac.account.phase == .working)
             if saysNo { mac.account.stopAsking() }
             isLocked = false
             await signingIn.value
