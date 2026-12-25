@@ -94,14 +94,16 @@ import kotlinx.coroutines.launch
 /** Where a picture stands. The computer itself ends at `floor`. */
 internal class Spot(val box: Size, val center: Offset, val floor: Float)
 
-/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. */
-internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float) {
+/** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. */
+internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false) {
     private val width = size.width.value
     private val height = size.height.value
-    private val onSide = height < 500 && width > height
+    private val onSide = isOnSide(width, height, height - top - bottom - 48, isLook)
     /** An upright phone: the computer, its name and the button are one group in the middle between the top row and the dots. */
     val isPhone = !onSide && width < 500
     val panel: Rect
+    /** Beside the computer in a low window: the looks reach up to the row at the top, and have a "Done" of their own. */
+    val coversTop: Boolean
     private val box: Size
     private val center: Offset
     private val above = top + if (onSide) 10 else 48
@@ -131,7 +133,8 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     val picture: Rect
 
     init {
-        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(width * 0.54f, top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        panel = if (isPhone) Rect(0f, above, width, height - bottom) else if (onSide) Rect(min(width * 0.54f, if (isLook) width - right - 12 - SIDE_LOOKS else width), top, width - right - 12, height - bottom) else Rect(0f, height - bottom - below, width, height - bottom)
+        coversTop = onSide && isLook && panel.height < 350
         val room = if (onSide) Rect(left, above, panel.left, height - bottom) else Rect(0f, above, width, max(above + 60, panel.top))
         // The pictures have air around the computer, so on a phone they may be wider than the screen.
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f
@@ -193,12 +196,20 @@ internal const val LOW_LOOKS = 290f
 internal const val ONE_SHAPES = 151f
 /** The least a computer has above the looks: 60 for itself, and 10 of air. */
 internal const val LEAST = 70f
+/** How wide the looks are at least, beside a computer: all five colours. */
+internal const val SIDE_LOOKS = 300f
+
+/**
+ * Whether the words stand beside the computer. In half a phone, which may be wider than high, the looks need the whole width.
+ * They stay under the computer as long as both have their least there. `free`: from under the top row to the lower edge.
+ */
+internal fun isOnSide(width: Float, height: Float, free: Float, isLook: Boolean) = height < 500 && width > height && !(isLook && width < 500 && free >= LEAST + ONE_SHAPES)
 
 /**
  * How much the looks take: one row of shapes, or several and then the switch for the wallpaper as well. `free`: from under the
  * top row to the lower edge. The computer keeps 200 of that, and then the shapes scroll.
  * In a low window, such as half a phone, the computer gets smaller first, but keeps [LEAST]. Then colours and switch scroll with
- * the shapes. One row of shapes always shows. Only for that the computer has less still, in windows lower than any phone's half.
+ * the shapes. One row of shapes always shows. In a window too low for both they stand beside each other: see [isOnSide].
  */
 internal fun looksRoom(shapes: Int, hasSwitch: Boolean, isPhone: Boolean, free: Float) =
     (if (shapes <= ONE_ROW) LOOKS else (if (isPhone) 516f else 420f) + if (hasSwitch) SWITCH_ROW else 0f).coerceAtMost(max(free - 200, min(LOW_LOOKS, max(ONE_SHAPES, free - LEAST))))
@@ -253,8 +264,10 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
     BoxWithConstraints(Modifier.fillMaxSize().endsTyping()) {
         // On an upright phone only typing a new name makes room for the keyboard.
-        val isPhone = maxWidth < 500.dp && (maxHeight >= 500.dp || maxWidth <= maxHeight)
-        val insets = (if (isPhone) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing).asPaddingValues()
+        val isLook = page == Page.Look && !busy && device != null
+        val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+        val isPhone = maxWidth < 500.dp && !isOnSide(maxWidth.value, maxHeight.value, (maxHeight - bars.calculateTopPadding() - bars.calculateBottomPadding()).value - 48, isLook)
+        val insets = if (isPhone) bars else WindowInsets.safeDrawing.asPaddingValues()
         val typing by animateFloatAsState(if (renaming && isPhone) 1f else 0f, Theme.settle(), label = "typing")
         val keyboard = if (typing > 0) typing * WindowInsets.ime.getBottom(LocalDensity.current) / LocalDensity.current.density else 0f
         val free = maxHeight.value - keyboard
@@ -263,7 +276,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         val below by animateFloatAsState(if (asksPin) (if (isPhone) PIN else 420f) else if (page == Page.Look) room else if (isPhone) 0f else 226f, Theme.settle(), label = "below")
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
-            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free,
+            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook,
         )
 
         // MARK: Computers on stage
@@ -411,7 +424,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         if (!busy) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
             if (page == Page.Home) ThemeSwitch(settings)
-            if (device != null) QuietButton(if (page == Page.Look) "Done" else "Change look") { go(if (page == Page.Look) Page.Home else Page.Look) }
+            if (device != null && !plan.coversTop) QuietButton(if (page == Page.Look) "Done" else "Change look") { go(if (page == Page.Look) Page.Home else Page.Look) }
             if (page != Page.Look) QuietButton("Settings") { go(Page.Settings) }
         }
     }

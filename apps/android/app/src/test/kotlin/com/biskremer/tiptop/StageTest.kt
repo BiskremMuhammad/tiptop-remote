@@ -9,6 +9,7 @@ import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.ONE_SHAPES
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
+import com.biskremer.tiptop.ui.SIDE_LOOKS
 import com.biskremer.tiptop.ui.besideKeyboard
 import com.biskremer.tiptop.ui.canTap
 import com.biskremer.tiptop.ui.looksRoom
@@ -96,7 +97,7 @@ class StageTest {
         }
     }
 
-    /** The lowest half of a phone leaves about 230. */
+    /** From 221 the looks are under the computer: see the next test. */
     @Test fun `half a phone shows a row of shapes under a computer that isn't too small`() {
         for (free in listOf(225, 230, 280, 350, 359, 360, 450)) for (look in looks) {
             val what = "$look with $free"
@@ -110,6 +111,20 @@ class StageTest {
             assertTrue("$what: under the top row", spot.center.y + (all.rest.top - 0.5f) * spot.box.height >= 100 - 0.1f)
         }
         assertEquals("Lower than that the shapes come first", ONE_SHAPES, looksRoom(12, hasSwitch = true, isPhone = true, free = 200f), 0f)
+    }
+
+    @Test fun `the looks stand where both have room in a small window`() {
+        fun plan(wide: Int, high: Int, isLook: Boolean = true) = Plan(DpSize(wide.dp, high.dp), 24f, 0f, 0f, 0f, looksRoom(5, hasSwitch = true, isPhone = true, high - 72f), 1f, high.toFloat(), isLook)
+        for ((wide, high) in listOf(411 to 440, 411 to 385, 360 to 310, 360 to 293)) assertTrue("$wide x $high", plan(wide, high).isPhone && plan(wide, high).panel.width == wide.toFloat())
+        for ((wide, high) in listOf(411 to 255, 360 to 267)) {
+            val low = plan(wide, high)
+            assertTrue("$wide x $high", !low.isPhone && low.panel.width >= SIDE_LOOKS && low.coversTop)
+            assertTrue("$wide x $high: no computer", low.panel.left >= 48)
+        }
+        // Sideways, and without the looks, nothing changes.
+        assertEquals(891 * 0.54f, plan(891, 411).panel.left)
+        assertTrue(!plan(891, 411).coversTop && !plan(411, 385, isLook = false).isPhone)
+        assertEquals(411 * 0.54f, plan(411, 255, isLook = false).panel.left)
     }
 
     @Test fun `what scrolls along doesn't move the shapes away`() {
