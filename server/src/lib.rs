@@ -12,12 +12,13 @@ mod idtoken;
 mod limits;
 mod live;
 mod patience;
+mod push;
 mod relay;
 mod store;
 mod traffic;
 
 pub use address::AddressKey;
-pub use config::{Config, ProviderConfig, database, is_private};
+pub use config::{Config, ProviderConfig, PushService, PushServices, database, is_private};
 pub use store::Store;
 
 use axum::{
@@ -31,7 +32,7 @@ use axum::{
     },
     middleware::{Next, from_fn_with_state},
     response::Response,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use error::{Fail, Result};
@@ -66,6 +67,8 @@ struct App {
     challenges: challenge::Challenges,
     limits: limits::Limits,
     hub: hub::Hub,
+    /// Only with a key from Apple in the settings.
+    bell: Option<push::Bell>,
     traffic: traffic::Traffic,
     live_slots: Arc<Semaphore>,
     relay_slots: Arc<Semaphore>,
@@ -119,6 +122,13 @@ pub async fn serve(
             }
         }
     }
+    let push = config.push.clone();
+    let (bell, rings) = push::Bell::new(&push).unzip();
+    if bell.is_none() {
+        tracing::info!("Without a key from Apple nobody is notified when a new device asks");
+    }
+    let sending = (bell.as_ref().zip(rings))
+        .map(|(bell, rings)| tokio::spawn(push::send(store.clone(), push, bell.reaches, rings)));
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
@@ -137,6 +147,7 @@ pub async fn serve(
         store,
         challenges: challenge::Challenges::new(),
         hub: Default::default(),
+        bell,
         live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
         relay_slots: Arc::new(Semaphore::new(relays as usize)),
     });
@@ -174,6 +185,9 @@ pub async fn serve(
 
     tracing::info!("stopping");
     cleaning.abort();
+    if let Some(sending) = sending {
+        sending.abort();
+    }
     app.hub.close_all();
     let sockets = async {
         let _ = app.live_slots.acquire_many(LIVE_SOCKETS as u32).await;
@@ -220,6 +234,7 @@ fn router(app: Arc<App>) -> Router {
                 .put(api::set_profile)
                 .layer(DefaultBodyLimit::max(LARGEST_PROFILE)),
         )
+        .route("/push", put(api::set_push).delete(api::unset_push))
         .route("/joins", get(api::joins).post(api::ask))
         .route("/joins/{id}/answer", post(api::answer))
         .route("/joins/{id}/reveal", post(api::reveal))

@@ -1,0 +1,443 @@
+//! Rings the devices of an account through Apple when a new device asks to be added.
+//!
+//! What is sent is the same for everybody and says nothing about anybody. No address, key or signature may get into a log or an error.
+use crate::{
+    config::{PushService, PushServices},
+    error::Result,
+    store::{self, Reach, Store},
+};
+use axum::{
+    body::{Body, to_bytes},
+    http::{HeaderValue, Method, Request, StatusCode, header::AUTHORIZATION},
+};
+use hyper::client::conn::http2::{Builder, SendRequest};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use jsonwebtoken::{Algorithm, Header};
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tiptop_account::Id;
+use tokio::{net::TcpStream, sync::mpsc, task::JoinSet, time::timeout};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{
+        ClientConfig, RootCertStore,
+        crypto::aws_lc_rs::default_provider,
+        pki_types::{CertificateDer, ServerName},
+    },
+};
+
+/// The app on the iPhone and the Mac. The words for the key are in the app.
+const TOPIC: &str = "com.biskremer.tiptop";
+const MESSAGE: &str = r#"{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"sound":"default"}}"#;
+/// A new one takes the place of the last one, so they never pile up.
+const ONE_AT_A_TIME: &str = "request";
+/// Requests whose devices still have to be rung. More are dropped: they are in the app all the same.
+const QUEUE: usize = 64;
+/// For connecting, and then for each answer.
+const PATIENCE: Duration = Duration::from_secs(10);
+const LARGEST_ANSWER: usize = 4 * 1024;
+/// Apple refuses a signature older than an hour, and a new one more often than every 20 minutes.
+const SIGNATURE_LIFETIME: Duration = Duration::from_secs(40 * 60);
+
+/// A device that asks to be added.
+pub struct Ring {
+    pub account: Id,
+    pub device: Id,
+}
+
+/// Takes what is to be sent, and never waits for Apple.
+pub struct Bell {
+    queue: mpsc::Sender<Ring>,
+    dropped: AtomicU64,
+    pub reaches: Reaches,
+}
+
+/// Which of Apple's two services this server has a key for.
+#[derive(Clone, Copy)]
+pub struct Reaches {
+    pub production: bool,
+    pub sandbox: bool,
+}
+
+impl Bell {
+    /// None without a key. Then nothing is rung.
+    pub fn new(services: &PushServices) -> Option<(Bell, mpsc::Receiver<Ring>)> {
+        let reaches = Reaches {
+            production: services.production.is_some(),
+            sandbox: services.sandbox.is_some(),
+        };
+        if !reaches.production && !reaches.sandbox {
+            return None;
+        }
+        let (queue, rings) = mpsc::channel(QUEUE);
+        let bell = Bell {
+            queue,
+            dropped: AtomicU64::new(0),
+            reaches,
+        };
+        Some((bell, rings))
+    }
+
+    pub fn ring(&self, ring: Ring) {
+        if self.queue.try_send(ring).is_err() {
+            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                dropped,
+                "too many notifications wait for Apple, so one is dropped"
+            );
+        }
+    }
+}
+
+/// Sends what is in the queue, one request after the other, until the server stops.
+pub async fn send(
+    store: Store,
+    services: PushServices,
+    reaches: Reaches,
+    mut rings: mpsc::Receiver<Ring>,
+) {
+    let mut production = services.production.map(Apple::new);
+    let mut sandbox = services.sandbox.map(Apple::new);
+    while let Some(Ring { account, device }) = rings.recv().await {
+        // Read only now: meanwhile the request may be answered, or a device removed.
+        let read = store.run(move |db| match store::open_request(db, account, device)? {
+            Some(expires) => Ok((expires, store::reach(db, account, reaches)?)),
+            None => Ok((0, vec![])),
+        });
+        let Ok((expires, reach)) = read.await else {
+            continue;
+        };
+        let (to_sandbox, to_production): (Vec<_>, Vec<_>) =
+            reach.into_iter().partition(|reach| reach.sandbox);
+        for (apple, reach) in [(&mut production, to_production), (&mut sandbox, to_sandbox)] {
+            let (Some(apple), false) = (apple, reach.is_empty()) else {
+                continue;
+            };
+            let gone = apple.push(reach, expires).await;
+            if !gone.is_empty() {
+                let _ = store.run(move |db| store::forget_reach(db, &gone)).await;
+            }
+        }
+    }
+}
+
+/// One of Apple's two services, with one connection.
+struct Apple {
+    service: PushService,
+    tls: TlsConnector,
+    signature: Option<(SystemTime, HeaderValue)>,
+    connection: Option<SendRequest<Body>>,
+}
+
+/// What became of one notification.
+enum Outcome {
+    Sent,
+    Refused(StatusCode, Answer),
+    /// The connection ended before there was an answer.
+    Cut,
+    Silent,
+}
+
+/// Why Apple refuses one. Nothing else is read from it.
+#[derive(Default, Deserialize)]
+struct Answer {
+    #[serde(default)]
+    reason: String,
+    /// Since when the address isn't good any more, in milliseconds.
+    timestamp: Option<i64>,
+}
+
+impl Apple {
+    fn new(service: PushService) -> Self {
+        let mut roots = RootCertStore::empty();
+        match &service.only_trust {
+            Some(root) => {
+                let _ = roots.add(CertificateDer::from(root.clone()));
+            }
+            None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+        }
+        let tls = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("the provider knows today's versions of TLS");
+        let mut tls = tls.with_root_certificates(roots).with_no_client_auth();
+        tls.alpn_protocols = vec![b"h2".to_vec()];
+        Apple {
+            service,
+            tls: TlsConnector::from(Arc::new(tls)),
+            signature: None,
+            connection: None,
+        }
+    }
+
+    /// Returns those that Apple says are gone for good.
+    async fn push(&mut self, mut left: Vec<Reach>, expires: i64) -> Vec<Reach> {
+        let service = self.service.host.clone();
+        let Some(signature) = self.signature(SystemTime::now()) else {
+            tracing::error!(service, "can't sign for Apple, so nobody is notified");
+            return vec![];
+        };
+        let (mut sent, mut problems, mut gone) = (0, BTreeMap::new(), vec![]);
+        // A connection may have ended since the last time, so once more on a new one. Nothing else is tried again: Apple wants
+        // 15 minutes before that, and a request lives 10.
+        for last in [false, true] {
+            let connection = match self.connection().await {
+                Ok(connection) => connection,
+                Err(problem) => {
+                    *problems.entry(problem.to_owned()).or_insert(0) += left.len();
+                    break;
+                }
+            };
+            let mut under_way = JoinSet::new();
+            for reach in std::mem::take(&mut left) {
+                let request = request(&self.service, &signature, &reach.address, expires);
+                let connection = connection.clone();
+                under_way.spawn(async move { (reach, ask(connection, request).await) });
+            }
+            while let Some(Ok((reach, outcome))) = under_way.join_next().await {
+                let problem = match outcome {
+                    Outcome::Sent => {
+                        sent += 1;
+                        continue;
+                    }
+                    Outcome::Refused(status, answer) => {
+                        let problem = answer.name(status);
+                        if answer.is_gone(status, reach.since) {
+                            gone.push(reach);
+                        }
+                        problem
+                    }
+                    Outcome::Cut if !last => {
+                        left.push(reach);
+                        continue;
+                    }
+                    Outcome::Cut => "connection ended".into(),
+                    Outcome::Silent => {
+                        self.connection = None;
+                        "no answer".into()
+                    }
+                };
+                *problems.entry(problem).or_insert(0) += 1;
+            }
+            if left.is_empty() {
+                break;
+            }
+            self.connection = None;
+        }
+        tracing::info!(service, sent, "notified");
+        for (problem, count) in problems {
+            tracing::warn!(service, problem, count, "not notified");
+        }
+        gone
+    }
+
+    /// The same one for everybody, for 40 minutes.
+    fn signature(&mut self, now: SystemTime) -> Option<HeaderValue> {
+        if let Some((made, signature)) = &self.signature
+            && now
+                .duration_since(*made)
+                .is_ok_and(|age| age < SIGNATURE_LIFETIME)
+        {
+            return Some(signature.clone());
+        }
+        let header = Header {
+            kid: Some(self.service.key_id.clone()),
+            ..Header::new(Algorithm::ES256)
+        };
+        let seconds = now.duration_since(UNIX_EPOCH).ok()?.as_secs();
+        let claims = json!({ "iss": self.service.team_id, "iat": seconds });
+        let token = jsonwebtoken::encode(&header, &claims, &self.service.key).ok()?;
+        let mut signature = HeaderValue::try_from(format!("bearer {token}")).ok()?;
+        signature.set_sensitive(true);
+        self.signature = Some((now, signature.clone()));
+        Some(signature)
+    }
+
+    async fn connection(&mut self) -> Result<SendRequest<Body>, &'static str> {
+        if let Some(connection) = self.connection.as_ref().filter(|open| !open.is_closed()) {
+            return Ok(connection.clone());
+        }
+        let connection = timeout(PATIENCE, self.connect())
+            .await
+            .unwrap_or(Err("can't connect in time"))?;
+        self.connection = Some(connection.clone());
+        Ok(connection)
+    }
+
+    async fn connect(&self) -> Result<SendRequest<Body>, &'static str> {
+        let PushService { host, port, .. } = &self.service;
+        let name = ServerName::try_from(host.clone()).map_err(|_| "no such name")?;
+        let stream = TcpStream::connect((host.as_str(), *port)).await;
+        let stream = stream.map_err(|_| "can't connect")?;
+        let _ = stream.set_nodelay(true);
+        // Also when the certificate isn't Apple's. Then nothing was sent.
+        let stream = self.tls.connect(name, stream).await;
+        let stream = stream.map_err(|_| "no safe connection")?;
+        if stream.get_ref().1.alpn_protocol() != Some(b"h2") {
+            return Err("no HTTP/2");
+        }
+        // It stays open for days. Without asking now and then, nobody would notice that it is dead until something is lost on it.
+        let (connection, driver) = Builder::new(TokioExecutor::new())
+            .timer(TokioTimer::new())
+            .keep_alive_interval(Duration::from_secs(60))
+            .keep_alive_timeout(PATIENCE)
+            .keep_alive_while_idle(true)
+            .handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| "no HTTP/2")?;
+        tokio::spawn(async { drop(driver.await) });
+        Ok(connection)
+    }
+}
+
+fn request(
+    service: &PushService,
+    signature: &HeaderValue,
+    address: &[u8],
+    expires: i64,
+) -> Option<Request<Body>> {
+    let address: String = address.iter().map(|byte| format!("{byte:02x}")).collect();
+    let uri = format!(
+        "https://{}:{}/3/device/{address}",
+        service.host, service.port
+    );
+    Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(AUTHORIZATION, signature)
+        .header("apns-topic", TOPIC)
+        .header("apns-push-type", "alert")
+        .header("apns-priority", "10")
+        .header("apns-expiration", expires / 1000)
+        .header("apns-collapse-id", ONE_AT_A_TIME)
+        .body(Body::from(MESSAGE))
+        .ok()
+}
+
+async fn ask(mut connection: SendRequest<Body>, request: Option<Request<Body>>) -> Outcome {
+    let Some(request) = request else {
+        return Outcome::Refused(StatusCode::BAD_REQUEST, Answer::default());
+    };
+    let asked = async {
+        let Ok(answer) = connection.send_request(request).await else {
+            return Outcome::Cut;
+        };
+        let status = answer.status();
+        if status == StatusCode::OK {
+            return Outcome::Sent;
+        }
+        let body = to_bytes(Body::new(answer.into_body()), LARGEST_ANSWER).await;
+        let answer = body
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok());
+        Outcome::Refused(status, answer.unwrap_or_default())
+    };
+    timeout(PATIENCE, asked).await.unwrap_or(Outcome::Silent)
+}
+
+impl Answer {
+    /// For the log. Only a word, whatever was sent.
+    fn name(&self, status: StatusCode) -> String {
+        let is_word = (1..=40).contains(&self.reason.len())
+            && self.reason.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        let reason = if is_word { &self.reason } else { "no reason" };
+        format!("{} {reason}", status.as_u16())
+    }
+
+    /// Whether the address will never work again. A wrong key or topic says nothing about it, or one mistake in the settings
+    /// would delete everybody's. And one that the device sent again after Apple gave it up is good.
+    fn is_gone(&self, status: StatusCode, since: i64) -> bool {
+        match status {
+            StatusCode::GONE => self.timestamp.is_some_and(|given_up| since < given_up),
+            StatusCode::BAD_REQUEST => self.reason == "BadDeviceToken",
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+    };
+    use jsonwebtoken::EncodingKey;
+
+    #[test]
+    fn a_signature_is_used_for_40_minutes() {
+        let random = SystemRandom::new();
+        let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
+        let key = EncodingKey::from_ec_der(key.as_ref());
+        let mut apple = Apple::new(PushService::sandbox("TEAM".into(), "KEY".into(), key));
+        let start = SystemTime::now();
+        let first = apple.signature(start).unwrap();
+        assert!(first.is_sensitive());
+        let mut at = |minutes: u64| apple.signature(start + Duration::from_secs(minutes * 60));
+        assert_eq!(at(39).unwrap(), first);
+        let second = at(40).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(at(79).unwrap(), second);
+        assert_ne!(at(80).unwrap(), second);
+        // The clock was put back.
+        assert_ne!(at(0).unwrap(), second);
+    }
+
+    #[test]
+    fn only_apples_word_about_the_address_itself_deletes_it() {
+        let is_gone = |status: u16, answer: &str| {
+            let answer: Answer = serde_json::from_str(answer).unwrap();
+            answer.is_gone(StatusCode::from_u16(status).unwrap(), 1000)
+        };
+        assert!(is_gone(
+            410,
+            r#"{"reason":"Unregistered","timestamp":1001}"#
+        ));
+        assert!(is_gone(400, r#"{"reason":"BadDeviceToken"}"#));
+        for (status, answer) in [
+            (410, r#"{"reason":"Unregistered","timestamp":1000}"#),
+            (410, r#"{"reason":"Unregistered","timestamp":999}"#),
+            (410, r#"{"reason":"Unregistered"}"#),
+            (400, r#"{"reason":"BadTopic"}"#),
+            (
+                400,
+                r#"{"reason":"DeviceTokenNotForTopic","timestamp":1001}"#,
+            ),
+            (400, "{}"),
+            (403, r#"{"reason":"BadDeviceToken","timestamp":1001}"#),
+            (403, r#"{"reason":"InvalidProviderToken"}"#),
+            (429, r#"{"reason":"TooManyRequests"}"#),
+            (500, r#"{"reason":"InternalServerError"}"#),
+        ] {
+            assert!(!is_gone(status, answer), "{status} {answer}");
+        }
+    }
+
+    #[test]
+    fn the_log_gets_a_word_and_nothing_else() {
+        let name = |reason: &str| {
+            let answer = Answer {
+                reason: reason.into(),
+                timestamp: None,
+            };
+            answer.name(StatusCode::FORBIDDEN)
+        };
+        assert_eq!(name("BadTopic"), "403 BadTopic");
+        for odd in [
+            "",
+            "two words",
+            "a\nnew line",
+            &"a".repeat(41),
+            "\u{e9}t\u{e9}",
+        ] {
+            assert_eq!(name(odd), "403 no reason");
+        }
+    }
+}

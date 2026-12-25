@@ -84,3 +84,50 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
     assert!(logged.contains(ignored), "{logged}");
     assert!(!logged.contains(matches), "{logged}");
 }
+
+/// A key that doesn't work must not keep the server from running.
+#[test]
+fn notifications_need_a_whole_key_from_apple() {
+    let random = aws_lc_rs::rand::SystemRandom::new();
+    let kind = &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+    let key = aws_lc_rs::signature::EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+    let right = base64(&key);
+    let set = |team, id, key| {
+        [
+            ("TIPTOP_PUSH_TEAM_ID", team),
+            ("TIPTOP_PUSH_KEY_ID", id),
+            ("TIPTOP_PUSH_KEY", key),
+        ]
+    };
+    let (team, id) = ("TEAM000001", "KEY0000001");
+    let (nobody, broken) = ("nobody is notified when", "TIPTOP_PUSH_KEY aren't");
+    let odd = base64([7; 32]);
+    let database = new_database();
+    let logged = run(&database, &[]);
+    assert!(
+        logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    for wrong in [
+        set(team, id, ""),
+        set(team, "", &right),
+        set("", id, &right),
+        set("two\nlines", id, &right),
+        set(team, id, "odd"),
+        set(team, id, &right[..right.len() / 2]),
+        set(team, id, &odd),
+    ] {
+        let logged = run(&database, &wrong);
+        assert!(
+            logged.contains(nobody) && logged.contains(broken),
+            "{logged}"
+        );
+        assert!(!logged.contains(&right[..40]), "the key is in the log");
+    }
+    let logged = run(&database, &set(team, id, &right));
+    assert!(
+        !logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    assert!(!logged.contains(&right[..40]), "the key is in the log");
+}

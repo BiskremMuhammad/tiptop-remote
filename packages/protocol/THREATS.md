@@ -36,6 +36,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Attack | What stops it |
 |---|---|
 | Add their own device | A device of yours must approve it. They can make the question appear on your screen, so **never approve one you didn't start** |
+| Ring your devices over and over | At most 5 times a day, and not for a week after you said no twice. **Not stopped:** they can use up the 5, and then your own new device rings nothing that day. Its request is in the app all the same |
 | Use up the limits so that you can't remove a device | Limits count per device, never per account |
 | Delete the account | Needs the biometric on a device on the list |
 | Use an Apple id that was made with your Gmail address | It leads to your account, and there it can do no more than the rows above say. They needed your mailbox once for it, and learn that you have an account |
@@ -49,8 +50,14 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Swap the new device while it is being added | The six digits differ |
 | Hide that a device was removed | **Not stopped.** The app shows when the list was last checked. The removed device still needs your biometric to open anything |
 | Refuse to work | **Not stopped.** Devices on the same network still open each other |
+| Notify you for nothing, not at all, or with false words | **Not stopped.** It can write anything in Tiptop's name, also a warning with a web address. A notification can't approve, open or read anything, and Tiptop never asks for your PIN or recovery code because of one |
 | Join a sign-in that isn't yours to your account | It can, and gains nothing by it: a new device still needs a yes from one of yours, or the recovery code |
 | Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept, only a fingerprint of a Gmail address, so that Apple and Google open the same account. Whoever breaks in and gets the fingerprints' key too can try addresses against it. It never gets the PIN, the recovery code, or anything they could be guessed from |
+
+### Apple, which delivers the notifications
+| Attack | What stops it |
+|---|---|
+| Learn what waits for you | It gets the same fixed words for everybody, and no name, account or device from us. **Not stopped:** it knows which of your devices have Tiptop and when one asked to be added. Several that ring at the same moment probably belong together |
 
 ### Someone holding a device of yours
 | Attack | What stops it |

@@ -63,6 +63,23 @@ With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same accoun
 
 **Copies from before a change** hold the fingerprints of the old key. Whoever has such a copy and the old key can still try addresses, until the copy is deleted: after two weeks at most. After putting one back, the log says that this isn't the key the database was used with, and nothing is matched. Then the same line helps: `docker exec tiptop-server /tiptop-server --forget-addresses && docker restart tiptop-server`. Sign-ins joined since any copy are gone with it, and wait for a yes again.
 
+## The key for notifications
+
+With a key from Apple, the owner's iPhone and Mac ring when a new device asks to be added. Only the server's settings hold it, and the owner's password manager: never git, the database, a backup, a log or a message. Apple lets you download it once.
+
+1. At Apple, by the owner: Push Notifications turned on for `com.biskremer.tiptop`, and a key for Apple Push Notifications that is **topic-specific**, only for that identifier, and only for production. A key for the whole team could write in the name of every app of it.
+2. On the machine, with the file from Apple in a folder that only root can read. This shows nothing:
+
+   ```bash
+   printf '\nTIPTOP_PUSH_TEAM_ID=%s\nTIPTOP_PUSH_KEY_ID=%s\nTIPTOP_PUSH_KEY=%s\n' <team id> <key id> "$(grep -v -- ----- <file>.p8 | tr -d '\r\n')" >> /opt/tiptop/server.env
+   ```
+
+   The team's id is there only once, also with a second key for the sandbox (`TIPTOP_PUSH_SANDBOX_KEY_ID`, `TIPTOP_PUSH_SANDBOX_KEY`).
+3. "Change a setting" above. `docker logs --since 5m tiptop-server 2>&1 | grep -e notified -e TIPTOP_PUSH` finds nothing. A line there means that the key isn't used. Then delete the file.
+4. The server calls `api.push.apple.com` on port 443, so the machine must let that out.
+
+**Stolen or seen by somebody:** revoke it at Apple, make a new one, put it in place of the old one and apply. **To turn it off,** take the lines out and apply.
+
 ## Put a copy back
 
 `tiptop-restore <copy>` stops the server, keeps what is there now as `backups/set-aside-<time>`, puts the copy in place, starts the server and waits until it answers. A copy that is damaged or not our database is refused before anything is stopped. If the server doesn't work with the copy, it says so and names what was set aside. If it is cut off halfway, no update starts anything until it has been run again. Then:
