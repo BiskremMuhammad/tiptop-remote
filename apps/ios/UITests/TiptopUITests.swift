@@ -238,6 +238,51 @@ final class TiptopUITests: XCTestCase {
     }
 
     /// A message takes the place of the state, and another tap tries again.
+    /// The computer that was pressed is the one that opens, and pressing a second one at the same moment does nothing.
+    func testPressedOneOpens() throws {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        let one = "MacBook Air", other = "MacBook Pro"
+        let asks = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' to open '")).firstMatch
+        XCTAssert(app.buttons[one].waitForExistence(timeout: 30))
+        sleep(2)
+        for (first, second) in [(one, other), (other, one), (one, other)] {
+            try Fingers.tap([app.buttons[first], app.buttons[second]])
+            try opensWhatItNames(asks, one: [first, second])
+        }
+        // Called off, the next one asks again.
+        start(["TIPTOP_DEMO": "pin", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        let pin = app.staticTexts["Enter your PIN"]
+        XCTAssert(app.buttons[one].waitForExistence(timeout: 30))
+        sleep(2)
+        app.buttons[one].tap()
+        XCTAssert(pin.waitForExistence(timeout: 30))
+        press("Cancel")
+        XCTAssert(app.buttons[other].waitForExistence(timeout: 10))
+        sleep(2)
+        app.buttons[other].tap()
+        XCTAssert(pin.waitForExistence(timeout: 30), "It asks again")
+        for digit in "246810" { app.buttons[String(digit)].tap() }
+        XCTAssertEqual(opened(), [other])
+    }
+
+    /// The name in the bar above the picture of the open computer.
+    private func opened() -> [String] {
+        XCTAssert(app.buttons["Keyboard"].waitForExistence(timeout: 30))
+        sleep(1)
+        return app.staticTexts.allElementsBoundByIndex.filter { $0.frame.maxY < 100 && $0.frame.height > 0 }.map(\.label).filter { $0.hasPrefix("MacBook") }
+    }
+
+    /// It asks, names the computer, and that one opens. Then back home.
+    private func opensWhatItNames(_ asks: XCUIElement, one of: [String]) throws {
+        XCTAssert(asks.waitForExistence(timeout: 10), "It asks")
+        let question = asks.label
+        let name = try XCTUnwrap(of.first { question.hasSuffix(" to open \($0)") }, question)
+        XCTAssertEqual(opened(), [name], question)
+        press("Leave")
+        XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 20))
+        sleep(2)
+    }
+
     func testListMessage() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
         let list = app.buttons["Show as list"], air = app.buttons["MacBook Air"]
@@ -842,5 +887,29 @@ final class TiptopUITests: XCTestCase {
         screen.typeKey(.escape, modifierFlags: [])
         screen.typeKey("x", modifierFlags: [.control, .shift])
         press("Leave")
+    }
+}
+
+/// Several fingers at the same moment. XCUITest can do it, but only shows it to Objective-C.
+private enum Fingers {
+    static func tap(_ elements: [XCUIElement]) throws {
+        let points = elements.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let path = try XCTUnwrap(NSClassFromString("XCPointerEventPath") as? NSObject.Type), record = try XCTUnwrap(NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type)
+        func alloc(_ type: NSObject.Type) throws -> NSObject { try XCTUnwrap(type.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject) }
+        typealias Named = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
+        typealias Touch = @convention(c) (NSObject, Selector, CGPoint, Double) -> NSObject
+        typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
+        let named = NSSelectorFromString("initWithName:interfaceOrientation:"), touch = NSSelectorFromString("initForTouchAtPoint:offset:"), lift = NSSelectorFromString("liftUpAtOffset:")
+        let event = unsafeBitCast(record.instanceMethod(for: named), to: Named.self)(try alloc(record), named, "tap", 1)
+        for point in points {
+            let finger = unsafeBitCast(path.instanceMethod(for: touch), to: Touch.self)(try alloc(path), touch, point, 0)
+            unsafeBitCast(path.instanceMethod(for: lift), to: Lift.self)(finger, lift, 0.08)
+            event.perform(NSSelectorFromString("addPointerEventPath:"), with: finger)
+        }
+        var failure: NSError?
+        typealias Play = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>) -> Bool
+        let play = NSSelectorFromString("synthesizeWithError:")
+        let done = unsafeBitCast(record.instanceMethod(for: play), to: Play.self)(event, play, &failure)
+        XCTAssert(done, failure?.localizedDescription ?? "The fingers didn't press")
     }
 }

@@ -47,12 +47,12 @@ struct HomeView: View {
                     stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
                         HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: safe.top + 52, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
-                                     extra: $extra, main: main, pair: open, changeLook: { chosen = $0.id; page = .look }, looksAt: { chosen = $0.id }).transition(.ofList)
+                                     extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {
                         if busy {
                             // Not again on the way out of the computer.
-                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
+                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: viewer.openingName).transition(.opacity.combined(with: .offset(y: 10))) }
                         }
                         else if page == .home { ZStack { if !isList { info(plan).transition(.ofOneView) } }.transition(.opacity.combined(with: .offset(y: -8))) }
                         else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
@@ -307,11 +307,13 @@ struct HomeView: View {
             }
     }
 
-    private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id } }
+    private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { choose(viewer.devices[index + by].id) } }
 
     /// What a press on the button or on the device in front does.
     private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
-    private func open(_ device: ViewerService.Device) { chosen = device.id; asked = device.id; viewer.open(device) }
+    /// Only what begins to open comes to the front, and nothing takes its place until that is over.
+    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id; asked = device.id } }
+    private func choose(_ id: String) { if viewer.opening == nil, viewer.session == nil { chosen = id } }
 
     // MARK: Name and button
 
