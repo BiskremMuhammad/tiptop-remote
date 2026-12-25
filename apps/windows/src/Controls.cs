@@ -1,6 +1,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -401,6 +402,10 @@ static class Ui
         (text.FontFamily, text.Margin) = (new FontFamily("Cascadia Mono, Consolas"), new Thickness(0, 6, 0, 8));
         return text.Named(string.Join(' ', code.ToCharArray()));
     }
+
+    /// A screen reader says this at once, wherever the keyboard is.
+    public static void Say(UIElement on, string words) => FrameworkElementAutomationPeer.CreatePeerForElement(on)?
+        .RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantAll, words, "Tiptop");
 
     public static TextBlock? Problem(string? text) => text == null ? null : Text(text, 13, Theme.Accent);
 }
