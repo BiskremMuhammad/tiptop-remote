@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AuthError: LocalizedError {
-    case hostNotGenuine, hostChanged, alreadyKnown, otherHost, codeRejected, pinDiffers, denied(DenialReason), timedOut
+    case hostNotGenuine, hostChanged, notConfirmed, alreadyKnown, otherHost, codeRejected, pinDiffers, denied(DenialReason), timedOut
     /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
     case wasVisit
 
@@ -9,6 +9,7 @@ public enum AuthError: LocalizedError {
         switch self {
         case .hostNotGenuine: "That device couldn't prove who it is, so it was not opened."
         case .hostChanged: "This isn't the computer you paired with, so it was not opened."
+        case .notConfirmed: "That computer couldn't be confirmed, so it was not opened."
         case .alreadyKnown: "This computer is already on your list. Open it there."
         case .otherHost: "A different computer answered, so nothing was paired."
         case .codeRejected: "Pairing cancelled."
@@ -243,21 +244,27 @@ public struct ViewerAuthenticator: Sendable {
         self.askPIN = askPIN; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode; self.wallpapers = wallpapers
     }
 
-    /// Whoever answers has to be the one that was `picked`, and that is settled before anybody is asked anything.
-    public func authenticate(_ stream: ByteStream, picked: Picked) async throws -> (SecureChannel, Peer) {
-        try await closing(stream, after: timeout) {
-            let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
-            let (type, payload) = try await answer(channel, stream)
-            guard type == .hostAuth else { throw ChannelError.unexpected(type) }
-            let host: HostAuth = try payload.decoded()
-            // Settle who the host is before asking for a fingerprint.
-            guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
-            if case .known(host.key, _) = picked { hosts.note(system: host.system, of: host.key) }
+    /// Finds the computer that was `picked`, and asks nobody. Closes every connection that isn't used.
+    public func reach(_ picked: Picked, by ways: Ways) async throws -> ProvedHost {
+        try await ways.prove(picked, hosts: hosts, patience: patience)
+    }
+
+    /// For a connection that is there already.
+    func authenticate(_ stream: any ByteStream, picked: Picked) async throws -> (SecureChannel, Peer) {
+        try await authenticate(ProvedHost.hear(stream, picked, hosts: hosts, patience: patience))
+    }
+
+    /// Asks the person, for exactly this connection. Whatever comes of it is final.
+    public func authenticate(_ proved: ProvedHost) async throws -> (SecureChannel, Peer) {
+        let stream = proved.stream, channel = proved.channel, host = proved.host
+        return try await closing(stream, after: timeout) {
+            // Called off in between, so nothing is asked.
+            try Task.checkCancellation()
             let known = hosts.peer(withKey: host.key)
-            switch picked {
-            case .known(let key, let name):
-                // Another one, or it was removed since.
-                guard key == host.key, let known else { throw AuthError.hostChanged }
+            switch proved.picked {
+            case .known(_, let name):
+                // It was removed since.
+                guard let known else { throw AuthError.hostChanged }
                 // Its first picture may arrive before we get to read that it said yes.
                 stream.allowLargeFrames()
                 // By the name it was picked under, whatever it calls itself.
@@ -267,10 +274,8 @@ public struct ViewerAuthenticator: Sendable {
                 channel.allowLargeFrames()
                 wallpapers?.opened(known.id, offersWallpaper: host.wallpaper == true)
                 return (channel, known)
-            case .new(let announced):
-                // Before the id, so that the person hears this wherever it is true.
+            case .new:
                 guard known == nil else { throw AuthError.alreadyKnown }
-                guard Peer.id(of: host.key) == announced.lowercased() else { throw AuthError.otherHost }
                 let hostName = host.name.asDeviceName
                 try channel.send(.pairRequest, json: PairRequest(name: name, key: key.publicKey))
                 let theirs = try await withThrowingTaskGroup(of: PairingStep.self) { group in
