@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.ViewerService
@@ -109,9 +110,9 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
     val measurer = rememberTextMeasurer()
     val names = remember(shapes, density, parts.inside) {
         with(density) {
-            val size = parts.letters.dp.toSp()
-            val widest = shapes.maxOf { (_, name) -> measurer.measure(name, TextStyle(fontSize = size), maxLines = 1, softWrap = false).size.width }
-            size * min(1f, (parts.inside.dp.toPx() - 1) / widest)
+            // Measured in each size, because a letter's width is rounded and doesn't shrink evenly.
+            fun fits(size: TextUnit) = shapes.all { (_, name) -> measurer.measure(name, TextStyle(fontSize = size), maxLines = 1, softWrap = false).size.width < parts.inside.dp.toPx() - 1 }
+            generateSequence(parts.letters.dp.toSp()) { it * 0.96f }.first { it.value < 6 || fits(it) }
         }
     }
     val lit = wallpapers.on(device.id, device.system)
