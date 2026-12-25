@@ -165,7 +165,10 @@ final class TiptopUITests: XCTestCase {
         environment["TIPTOP_COMPUTERS"] = given["TIPTOP_COMPUTERS"]
         start(environment)
         let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], air = app.buttons["MacBook Air"]
-        XCTAssert(list.waitForExistence(timeout: 30))
+        XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 30))
+        // It may still show the list from another test.
+        if carousel.exists { carousel.tap() }
+        XCTAssert(list.waitForExistence(timeout: 5))
         // Quickly through all of them and back.
         for _ in 0..<7 { place(0.85, 0.4).press(forDuration: 0.01, thenDragTo: place(0.1, 0.4), withVelocity: .fast, thenHoldForDuration: 0) }
         for _ in 0..<7 { place(0.15, 0.4).press(forDuration: 0.01, thenDragTo: place(0.9, 0.4), withVelocity: .fast, thenHoldForDuration: 0) }
