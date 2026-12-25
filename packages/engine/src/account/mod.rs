@@ -435,6 +435,17 @@ impl Inner {
         self.trust(state).and(saved)
     }
 
+    /// After a change of our own. The look at the server that runs beside may have brought that change and a newer one already, and with an
+    /// older list a device that was just removed would be trusted again. An equally long one has our change last too, so nothing is new in it.
+    fn adopt_newer(self: &Arc<Self>, state: &mut State, log: AccountLog) -> Result<(), Fault> {
+        let known = state.log.as_ref().map_or(0, |log| log.entries().len());
+        if log.entries().len() > known {
+            self.adopt(state, log)
+        } else {
+            Ok(())
+        }
+    }
+
     fn save(&self, state: &State) -> Result<(), Fault> {
         let saved = state.log.as_ref().map(|log| Saved {
             server: self.server.url.clone(),
@@ -775,7 +786,7 @@ impl Inner {
         self.change(era, |state| {
             state.dismissed.insert(id);
             state.request.take_if(|request| request.id == id);
-            self.adopt(state, log)
+            self.adopt_newer(state, log)
         })
     }
 
@@ -856,7 +867,7 @@ impl Inner {
         let log = self
             .send(era, change, SignReason::RemoveDevice { device }, None)
             .await?;
-        self.change(era, |state| self.adopt(state, log))
+        self.change(era, |state| self.adopt_newer(state, log))
     }
 
     async fn new_recovery_code(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
@@ -870,7 +881,7 @@ impl Inner {
         let log = self
             .send(era, change, SignReason::NewRecoveryCode, Some(&code))
             .await?;
-        self.change(era, |state| self.adopt(state, log))
+        self.change(era, |state| self.adopt_newer(state, log))
     }
 
     async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
