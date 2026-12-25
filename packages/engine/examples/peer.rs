@@ -231,12 +231,17 @@ async fn trade(opened: Opened, files: Files, is_viewer: bool) -> Vec<String> {
         let session =
             ViewerSession::showing(opened, codecs, Some(files.inbox), Arc::new(Listening(news)));
         let transfers = session.files().unwrap();
+        // Whatever is fetched is offered again at once, under a new number. A person wouldn't press Save twice either.
+        let mut has_fetched = false;
         transfers.send(vec![Outgoing::Path(files.send)]);
         loop {
             tokio::select! {
                 new = told.recv() => match new.map(&mut note) {
-                    Some(Some(id)) => transfers.fetch(id),
-                    Some(None) => {}
+                    Some(Some(id)) if !has_fetched => {
+                        has_fetched = true;
+                        transfers.fetch(id);
+                    }
+                    Some(_) => {}
                     None => break,
                 },
                 // Or the session ends after 15 seconds, because nobody sees anything.
