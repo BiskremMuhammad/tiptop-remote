@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -26,6 +27,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -133,6 +135,11 @@ class MainActivity : ComponentActivity() {
         super.onTopResumedActivityChanged(isTop)
         if (!app.page.isIt(this)) return
         if (isTop) app.lock.toFront() else if (!isInMultiWindowMode) app.lock.behind()
+    }
+    /** Split screen begins in the recent apps, where the app was covered. */
+    override fun onMultiWindowModeChanged(isIn: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isIn, newConfig)
+        if (isIn && app.page.isIt(this) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) app.lock.toFront()
     }
 
     /** Not visible any more: another app, the home screen, or the screen went off. */

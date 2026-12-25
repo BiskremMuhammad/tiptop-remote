@@ -286,6 +286,16 @@ class AppLockTest {
         assertTrue(shown == Page.Choices && ask() != null)
     }
 
+    @Test fun `the button also stays when the app is in front already`() = inFront().run {
+        withoutAnAnswer()
+        time += 2_000
+        assertFalse(toFront())
+        time += 1_000
+        assertEquals(Page.Choices, shown)
+        assertFalse(toFront())
+        assertTrue(shown == Page.Choices && ask() != null)
+    }
+
     @Test fun `leaving with an overdue question is a new lock, which asks by itself`() = inFront().run {
         val old = withoutAnAnswer()
         time += 3_000
