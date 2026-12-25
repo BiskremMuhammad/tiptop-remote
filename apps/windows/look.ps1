@@ -42,6 +42,7 @@ See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_donâ
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Removeâ€¦ wait:900 shot:account-remove'
+See 'account-lost' @('--look', 'light', '--account', 'lost') 'press:Settings wait:900 shot:account-lost press:Sign_in wait:900 shot:account-lost-signin'
 See 'account-signin-dark' @('--look', 'dark', '--account', 'signin') 'press:Settings wait:600 press:Sign_in wait:900 shot:account-signin-dark'
 
 Get-Content $log -Encoding utf8

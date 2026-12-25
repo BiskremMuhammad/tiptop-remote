@@ -98,7 +98,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
             }
         }
         AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            SettingsView(model, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }
+            SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }
         }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
