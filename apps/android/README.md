@@ -44,3 +44,4 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 - Until the pictures in `apps/mac/Resources/Devices` have black screens, nobody is asked at all and the switches don't show: `DeviceArt.hasScreens`.
 - The lock is a window of its own (`ui/LockWindow.kt`) over everything, and nothing of the app is made before it is there. What needs the owner waits for `untilUnlocked`.
 - `FLAG_SECURE` is on while a remote picture, a code or a PIN shows, and while the app is locked. Up to Android 12 it is always on, because only that keeps the app out of the list of recent apps.
+- A swipe up covers the app before it gets smaller. Android 10 only says so once the finger lets go, so until then the app can still be seen there.
