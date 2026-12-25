@@ -62,7 +62,10 @@ private struct HomeView: View {
                     VStack { Spacer(minLength: 250); LookPicker(device: device, pictures: viewer.pictures, isNarrow: false) { viewer.setLook($0, for: device) } done: { page = .home } }
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if let session = viewer.session { SessionView(session: session).opacity(uncovered ? 1 : 0) }
+                if let session = viewer.session {
+                    SessionView(session: session).opacity(uncovered ? 1 : 0)
+                    if !uncovered { WayOut(session: session).padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+                }
             }
             .animation(still ? nil : Theme.settle, value: page)
             .animation(still ? nil : Theme.settle, value: viewer.opening)
@@ -192,7 +195,9 @@ private struct HomeView: View {
     }
 
     private var emptyHelp: String {
-        switch account?.phase {
+        let isStuck = host.control.isStuck
+        return switch account?.phase {
+        case nil where isStuck, .active where isStuck: "This Mac can’t be opened right now. Settings says why."
         case nil where host.isOn && !host.canCapture, .active where host.isOn && !host.canCapture: "Your devices can’t see this Mac yet. Allow screen recording in Settings."
         case nil: host.isOn ? "This Mac is ready to be opened. Go to your other Mac and click Pair there."
             : "Want to open this Mac from another one? Turn it on in Settings.\nWant to open another Mac? Do the same on that Mac."
@@ -232,7 +237,7 @@ private struct OpeningPanel: View {
             }
         }
         .buttonStyle(LinkButton())
-        .opacity(viewer.session == nil ? 1 : 0)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 
     private func title(_ question: PINQuestion) -> String {

@@ -1,4 +1,4 @@
-# Builds the Windows app, a folder that runs anywhere. Needs Rust, the .NET 10 SDK and the C++ build tools of Visual Studio.
+# Builds the Windows app, a folder that runs anywhere. Needs Rust, the .NET SDK of the version in global.json and the C++ build tools of Visual Studio.
 #   apps\windows\build.ps1          the app
 #   apps\windows\build.ps1 -Demo    with pretend computers: start it with --demo
 param([switch]$Demo, [string]$Out = "dist\windows\Tiptop Remote")

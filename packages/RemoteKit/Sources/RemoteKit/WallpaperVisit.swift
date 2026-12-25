@@ -17,6 +17,8 @@ public final class WallpaperVisits: @unchecked Sendable {
     /// Of the time for one visit, for a picture that isn't ready yet, because the computer has only just started.
     static let untilReady = Duration.seconds(10)
     let longest: Duration
+    /// For each confirmation. Nobody has to be asked for one.
+    let patience: Duration
 
     /// What ends the waiting for a picture.
     private enum News { case ready(WallpaperFile?), heard, tooLate }
@@ -31,8 +33,8 @@ public final class WallpaperVisits: @unchecked Sendable {
     private var given: [Data: [ContinuousClock.Instant]] = [:]
 
     public convenience init() { self.init(longest: .seconds(60)) }
-    init(longest: Duration = .seconds(60), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) { self.longest = longest; self.now = now; self.sleep = sleep }
+    init(longest: Duration = .seconds(60), patience: Duration = .seconds(15), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) { self.longest = longest; self.patience = patience; self.now = now; self.sleep = sleep }
 
     /// Nil when there is none, or when the owner doesn't want it shown. Until the first call visits wait a little for it, and then fail.
     public func show(_ file: WallpaperFile?) {
@@ -82,8 +84,10 @@ public final class WallpaperVisits: @unchecked Sendable {
             guard isStillKnown(known, devices) else { throw StreamError.closed }
             let start = piece * WallpaperPieces.piece
             try channel.send(.wallpaperData, bytes.subdata(in: start..<(start + WallpaperPieces.piece)))
-            let type: MessageType, payload: Data
-            if let answer = pending { (type, payload) = try await answer.value; pending = nil } else { (type, payload) = try await channel.receive() }
+            let (type, payload) = try await closing(stream, after: patience) { [pending] in
+                if let pending { try await pending.value } else { try await channel.receive() }
+            }
+            pending = nil
             guard type == .wallpaperAck else { throw ChannelError.unexpected(type) }
             guard try payload.decoded(as: WallpaperAck.self).pieces == piece + 1 else { throw ChannelError.malformed }
         }
@@ -164,10 +168,12 @@ public struct WallpaperNew: Sendable { let parcel: WallpaperParcel }
 /// On the device that shows it. It gets the device key and never the key that asks for a fingerprint, so it can't ask for one by mistake.
 public struct WallpaperVisitor: Sendable {
     let viewerKey: Data, deviceKey: any SigningKey, timeout: Duration
+    /// For each answer. It is longer than the computer waits for a picture that isn't ready yet.
+    let patience: Duration
 
     /// `viewerKey` is only the public one.
-    public init(viewerKey: Data, deviceKey: any SigningKey, timeout: Duration = WallpaperVisitor.longest) {
-        self.viewerKey = viewerKey; self.deviceKey = deviceKey; self.timeout = timeout
+    public init(viewerKey: Data, deviceKey: any SigningKey, timeout: Duration = WallpaperVisitor.longest, patience: Duration = .seconds(15)) {
+        self.viewerKey = viewerKey; self.deviceKey = deviceKey; self.timeout = timeout; self.patience = patience
     }
     public static let longest = Duration.seconds(60)
 
@@ -180,9 +186,13 @@ public struct WallpaperVisitor: Sendable {
         } onCancel: { stream.close() }
     }
 
+    private func answer(_ channel: SecureChannel, _ stream: any ByteStream) async throws -> (type: MessageType, payload: Data) {
+        try await closing(stream, after: patience) { try await channel.receive() }
+    }
+
     private func fetch(_ stream: any ByteStream, _ expected: Data, _ have: Data?, _ hosts: PeerStore?) async throws -> WallpaperNews {
-        let channel = try await SecureChannel.connect(over: stream)
-        let (type, payload) = try await channel.receive()
+        let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
+        let (type, payload) = try await answer(channel, stream)
         guard type == .hostAuth else { throw ChannelError.unexpected(type) }
         let host: HostAuth = try payload.decoded()
         guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
@@ -193,7 +203,7 @@ public struct WallpaperVisitor: Sendable {
         let signature = try await deviceKey.sign(Proof.wallpaper(channel.transcript, host: host.key), reason: "")
         try channel.send(.wallpaperRequest, json: WallpaperRequest(key: viewerKey, signature: signature, have: have))
         let answer: WallpaperAnswer
-        switch try await channel.receive() {
+        switch try await self.answer(channel, stream) {
         case (.wallpaper, let payload): answer = try payload.decoded()
         case (.denied, let payload):
             let reason = try payload.decoded(as: Denied.self).reason
@@ -218,7 +228,7 @@ public struct WallpaperVisitor: Sendable {
 
         var bytes = Data(capacity: WallpaperPieces.total(size))
         for piece in 1...WallpaperPieces.count(size) {
-            let (type, payload) = try await channel.receive()
+            let (type, payload) = try await self.answer(channel, stream)
             guard type == .wallpaperData else { throw ChannelError.unexpected(type) }
             guard payload.count == WallpaperPieces.piece else { throw ChannelError.malformed }
             bytes.append(payload)

@@ -4,7 +4,7 @@ import Testing
 import VideoToolbox
 @testable import RemoteKit
 
-@Suite(.serialized) struct VideoTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct VideoTests {
     func picture(_ width: Int, _ height: Int, shade: UInt8) -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,

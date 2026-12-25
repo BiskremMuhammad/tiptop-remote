@@ -4,7 +4,7 @@ import LocalAuthentication
 import Testing
 @testable import RemoteKit
 
-@Suite struct AuthenticationTests {
+@Suite(.timeLimit(.minutes(1))) struct AuthenticationTests {
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey()
     let deviceKey = SoftwareKey()
     let devices: PeerStore, hosts: PeerStore, hostPIN: PINStore, viewerPIN: PINStore

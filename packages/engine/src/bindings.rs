@@ -17,6 +17,7 @@
 //!     codec.getInputBuffer(index)!!.put(session.readPicture()!!)
 //!     codec.queueInputBuffer(index, 0, picture.size.toInt(), time, 0)
 //! }
+//! session.shown()                                         // once the first one is on the screen, or the session ends
 //! ```
 //!
 //! The owner's account, so that devices find each other without pairing:
@@ -57,7 +58,7 @@ use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
     HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, OPEN_TIMEOUT, Outgoing,
     Peer, PeerStore, Picture, PinStore, PlatformError, RelayStream, SessionEvents, SigningKey,
-    Storage, Stream, ViewerAuthenticator, ViewerPrompts, ViewerSession, WallpaperNews,
+    Storage, Stream, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession, WallpaperNews,
     WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
     reach, remove_leftovers,
@@ -393,6 +394,31 @@ impl Tiptop {
         .await
     }
 
+    /// Too many wrong ones, so the PIN is off until the biometric.
+    pub fn is_pin_locked(&self) -> bool {
+        self.pin.is_locked()
+    }
+
+    /// Whether this is the owner's PIN, for the lock of the app on a phone. Checked on this device alone, and the try counts
+    /// before it is checked. Whatever goes wrong is a no.
+    pub async fn is_the_pin(&self, pin: String) -> Verdict {
+        let store = self.pin.clone();
+        run(async move {
+            tokio::task::spawn_blocking(move || store.is_the_pin(&pin))
+                .await
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })
+        })
+        .await
+        .unwrap_or(Verdict::Locked)
+    }
+
+    /// Clears the wrong tries. Only call it right after the biometric or this device's own passcode unlocked the app.
+    pub fn forgive_pin(&self) -> Result<(), Error> {
+        self.pin.forgive()
+    }
+
     /// Opens one of `hosts`. `address`: where it was found on this network, if it was: its advertisement carries `Peer.id`.
     /// Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
     pub async fn open_host(
@@ -644,7 +670,8 @@ impl Session {
         self.inner.host.clone()
     }
 
-    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate` and `NoPicture`.
+    /// Why it ended, or `None` while it is open. Usually `Closed`. Worth telling the person: `NeedsUpdate`,
+    /// `NoPicture`, also when none came for 15 seconds, and `TimedOut` when the other computer stopped answering.
     pub fn problem(&self) -> Option<Error> {
         self.inner.problem()
     }
@@ -672,6 +699,12 @@ impl Session {
     pub fn read_picture(&self) -> Option<Vec<u8>> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         current.take().map(|picture| picture.data.into())
+    }
+
+    /// Call it when the first picture is on the screen; again does no harm. If that takes more than 15 seconds from its
+    /// arrival, the session ends with `NoPicture`.
+    pub fn shown(&self) {
+        self.inner.shown();
     }
 
     /// The decoder was reset or failed. The next picture will be a keyframe with its `format`.

@@ -1,14 +1,17 @@
 import CryptoKit
 import Foundation
 import Network
+import Testing
 @testable import RemoteKit
 
 struct SoftwareKey: SigningKey {
     let key: P256.Signing.PrivateKey
     let used = Counter()
+    /// What happens while the owner is being asked.
+    var meanwhile: @Sendable () async -> Void = {}
     init(_ key: P256.Signing.PrivateKey = .init()) { self.key = key }
     var publicKey: Data { key.publicKey.x963Representation }
-    func sign(_ message: Data, reason: String) async throws -> Data { used.increment(); return try key.signature(for: message).rawRepresentation }
+    func sign(_ message: Data, reason: String) async throws -> Data { used.increment(); await meanwhile(); return try key.signature(for: message).rawRepresentation }
 }
 
 final class Counter: @unchecked Sendable {
@@ -30,24 +33,35 @@ func temporaryPINs(_ pin: String? = nil, key: SymmetricKey = SymmetricKey(size: 
     return store
 }
 
+struct TooLong: Error { let what: String }
+/// Says what never came, instead of standing still. `work` has to end when it is cancelled.
+func within<T: Sendable>(_ what: String, _ limit: Duration = .seconds(10), _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await work() }
+        group.addTask { try await Task.sleep(for: limit); throw TooLong(what: what) }
+        defer { group.cancelAll() }
+        return try await group.next()!
+    }
+}
+
 /// A real TCP connection over loopback: (viewer end, host end).
 func connectedPair() async throws -> (NetworkStream, NetworkStream) {
     let listener = try NWListener(using: NetworkStream.parameters, on: .any)
     let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
     listener.newConnectionHandler = { feed.yield($0) }
-    let port: NWEndpoint.Port = try await withCheckedThrowingContinuation { continuation in
-        listener.stateUpdateHandler = { state in
-            if case .ready = state { continuation.resume(returning: listener.port!) }
-            if case .failed(let error) = state { continuation.resume(throwing: error) }
-        }
-        listener.start(queue: .global())
+    let (ports, tell) = AsyncThrowingStream.makeStream(of: NWEndpoint.Port.self)
+    listener.stateUpdateHandler = { state in
+        if case .ready = state { tell.yield(listener.port!) }
+        if case .failed(let error) = state { tell.finish(throwing: error) }
     }
+    listener.start(queue: .global())
+    defer { listener.stateUpdateHandler = nil; listener.cancel() }
+    let port = try #require(try await within("a port") { try await ports.first { _ in true } })
     let viewer = NetworkStream(NWConnection(host: "127.0.0.1", port: port, using: NetworkStream.parameters))
     async let started: Void = viewer.start()
-    let host = NetworkStream(await incoming.first { _ in true }!)
+    let connection = try #require(try await within("the connection") { await incoming.first { _ in true } })
+    let host = NetworkStream(connection)
     try await host.start()
     try await started
-    listener.stateUpdateHandler = nil
-    listener.cancel()
     return (viewer, host)
 }

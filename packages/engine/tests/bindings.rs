@@ -75,7 +75,12 @@ async fn an_app_pairs_watches_and_leaves() {
     let tiptop = device();
     assert!(tiptop.hosts().is_empty() && !tiptop.has_pin());
     assert!(tiptop.set_pin("12345".into()).await.is_err());
+    assert_eq!(tiptop.is_the_pin("246810".into()).await, Verdict::Locked);
     tiptop.set_pin("246810".into()).await.unwrap();
+    let wrong = tiptop.is_the_pin("111111".into()).await;
+    assert!(wrong == Verdict::Wrong { left: 4 } && !tiptop.is_pin_locked());
+    tiptop.forgive_pin().unwrap();
+    assert_eq!(tiptop.is_the_pin("246810".into()).await, Verdict::Right);
 
     let (port, opening) = host(Owner::new(PairingAnswer::Allow, Duration::ZERO)).await;
     let log = Arc::new(Log::default());

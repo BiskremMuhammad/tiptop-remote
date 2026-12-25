@@ -104,6 +104,7 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
 
     /** `title` says what the person is agreeing to. */
     suspend fun sign(message: ByteArray, title: String): ByteArray {
+        asker.untilUnlocked()
         val signature = try { Chip.signature(NAME) } catch (_: KeyPermanentlyInvalidatedException) {
             watcher.lost()
             throw PlatformException.Failed(LOST)

@@ -45,6 +45,8 @@ android {
         abortOnError = true
         // New versions are taken on purpose, not because one came out. And there are no fragments here.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "InvalidFragmentVersionForActivityResult")
+        // The lock's icon is drawn for each size. Everything else is made smaller from one.
+        disable += setOf("IconDensities", "IconMissingDensityFolder")
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
@@ -126,7 +128,7 @@ abstract class GenerateBindings : CargoTask() {
 fun CargoTask.engine() {
     packages = repository.resolve("packages")
     target = cargoTarget
-    sources.from(fileTree(repository.resolve("packages")) { include("engine/**", "account/**"); exclude("**/tests/**", "**/examples/**") }, repository.resolve("Cargo.toml"), repository.resolve("Cargo.lock"))
+    sources.from(fileTree(repository.resolve("packages")) { include("engine/**", "account/**"); exclude("**/tests/**", "**/examples/**") }, repository.resolve("Cargo.toml"), repository.resolve("Cargo.lock"), repository.resolve("rust-toolchain.toml"))
 }
 
 val buildEngine = tasks.register<BuildEngine>("buildEngine") {

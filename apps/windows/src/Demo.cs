@@ -116,6 +116,7 @@ static partial class Demo
                     case "saved": await Saved("Notes from there.txt", 3, Inbox); break;
                     case "forget": EngineTools.DemoForget(); break;
                     case "keys": await Keys(window); break;
+                    case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
                     default: throw new ArgumentException(step);
@@ -317,6 +318,7 @@ static partial class Demo
         HostProblem = null;
         if (hadChosen) await host.SetOn(true);
         Must(DeviceLook.Kinds.All(kind => DeviceLook.Shapes(kind).All(shape => DeviceLook.Finishes.All(finish => File.Exists(Path.Combine(AppContext.BaseDirectory, "Devices", $"{kind}-{shape.Id}-{finish.Id}-15.webp"))))), "every picture is there");
+        Must(LicenceText.Read(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Licences.txt"))).Count(piece => piece.Kind == LicenceText.Kind.Name) > 20, "the licences are there");
         Log($"starts as {DeviceLook.ThisPc}, HEVC {EngineTools.CanShowHevc()}, on mains power {EngineTools.IsPluggedIn()}");
     }
 

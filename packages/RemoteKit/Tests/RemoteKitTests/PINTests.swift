@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import RemoteKit
 
-@Suite struct PINTests {
+@Suite(.timeLimit(.minutes(1))) struct PINTests {
     let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), deviceKey = SoftwareKey()
     let devices: PeerStore, hosts: PeerStore
     init() throws {
@@ -168,8 +168,9 @@ import Testing
 
     @Test func allowingAfterTheTimeIsUpAddsNobody() async throws {
         let (near, far) = try await connectedPair(), fresh = try temporaryStore(), dismissed = Counter()
-        let host = HostAuthenticator(key: hostKey, name: "Air", devices: fresh, pin: try temporaryPINs(), timeout: .milliseconds(600)) { _ in
-            do { try await Task.sleep(for: .seconds(3)) } catch { dismissed.increment() }
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: fresh, pin: try temporaryPINs(), timeout: .seconds(3)) { _ in
+            // The question has to be there before the time is up, also on a slow Mac.
+            do { try await Task.sleep(for: .seconds(30)) } catch { dismissed.increment() }
             return true
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: try temporaryStore(), pin: try temporaryPINs(),
