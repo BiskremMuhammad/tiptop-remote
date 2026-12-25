@@ -15,8 +15,10 @@ final class TiptopUITests: XCTestCase {
         app.launch()
     }
     private func press(_ button: String) {
-        XCTAssert(app.buttons[button].waitForExistence(timeout: 30), button)
-        app.buttons[button].tap()
+        // For a moment there can be two that do the same: "Leave" of the way out, and of the bar that takes its place.
+        let one = app.buttons[button].firstMatch
+        XCTAssert(one.waitForExistence(timeout: 30), button)
+        one.tap()
     }
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
