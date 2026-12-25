@@ -43,12 +43,14 @@ sealed partial class Home : Grid
     readonly Slot live = new();
     readonly Dictionary<string, Prop> props = [];
     readonly Prop empty;
-    string? chosen, opening, named;
+    string? chosen, opening, named, said;
     RemoteSession? session;
     /// The camera has gone into the screen.
     bool inside;
     /// In there, and the picture still isn't.
     bool waits;
+    /// How much of the window the words at the bottom need while a computer is being opened.
+    double taken;
     Task turn = Task.CompletedTask;
 
     public Home(AppModel model, MainWindow window)
@@ -62,6 +64,8 @@ sealed partial class Home : Grid
         SizeChanged += (_, _) => Arrange(still: true);
         // The computer stands in the room above the list of looks.
         picker.SizeChanged += (_, _) => Arrange(still: false);
+        // And above the question, however long its name is.
+        info.SizeChanged += (_, _) => MakeRoom();
         // The arrow keys move along the row.
         KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
         model.Viewer.Changed += Update;
@@ -72,20 +76,17 @@ sealed partial class Home : Grid
     }
 
     Viewer Viewer => model.Viewer;
-    int Index
-    {
-        get
-        {
-            var found = Array.FindIndex(Viewer.Devices, device => device.Id == chosen);
-            return Math.Max(found >= 0 ? found : Array.FindIndex(Viewer.Devices, device => device is { IsPaired: true, IsReachable: true }), 0);
-        }
-    }
+    int Index => Row.InFront(Viewer.Devices, Viewer.Pressed?.Id, chosen, device => device.Id, device => device is { IsPaired: true, IsReachable: true });
     public Device? Device => Viewer.Devices.Length == 0 ? null : Viewer.Devices[Index];
     public bool IsBusy => Viewer.Opening != null || Viewer.Session != null || inside;
     public bool IsInside => session != null;
 
     /// Closes the open computer, or gives up on opening one.
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
+
+    /// Nothing else comes to the front while one is being opened or is open.
+    void Choose(string id) { if (!IsBusy) chosen = id; }
+    void Open(Device device) { Choose(device.Id); Viewer.Open(device); }
 
     bool Step(int by)
     {
@@ -109,7 +110,7 @@ sealed partial class Home : Grid
             if (!props.TryGetValue(one.Id, out var prop))
             {
                 var id = one.Id;
-                prop = props[id] = new Prop(() => { chosen = id; Update(); });
+                prop = props[id] = new Prop(() => { Choose(id); Update(); });
                 stage.Children.Add(prop);
             }
             prop.Show(one.Look, model.Wallpapers.On(one.Id, one.Runs));
@@ -173,11 +174,24 @@ sealed partial class Home : Grid
 
     // MARK: The stage
 
+    /// Room for the line about a wrong PIN is there from the start, so the computer doesn't move when it comes.
+    void MakeRoom()
+    {
+        if (Viewer.Opening == null) return;
+        var line = Viewer.Stage == Viewer.Step.Pin && Viewer.Question is not PinQuestion.Wrong ? 6 + 18 * Theme.TextScale : 0;
+        var now = info.ActualHeight + info.Margin.Bottom + line;
+        if (now <= taken) return;
+        taken = now;
+        Arrange(still: false);
+    }
+
     void Arrange(bool still)
     {
         var (width, height) = (ActualWidth, ActualHeight);
         if (width == 0) return;
-        var room = height - 176;
+        if (Viewer.Pressed == null) taken = 0;
+        // Its foot is at about 0.95 of the room.
+        var room = Math.Min(height - 176, (height - taken - 8) / 0.95);
         var wide = Math.Max(Math.Min(width * 0.62, room * 1.28), 1);
         var box = new Size(wide, wide * 0.8);
         var center = new Point(width / 2, room / 2 + box.Height * 0.04);
@@ -213,6 +227,7 @@ sealed partial class Home : Grid
     void Words(Device? device)
     {
         var page = window.Page;
+        if (Viewer.Problem == null) said = null;
         // Leave the name alone while they type it.
         if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
         if (waits && session is { } own) info.Show((own, waits), () => Waiting(own), from: 0);
@@ -234,16 +249,16 @@ sealed partial class Home : Grid
     UIElement Label(Device device)
     {
         var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
-        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => { chosen = device.Id; Viewer.Open(device); }).On(VirtualKey.Enter);
+        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
         named = device.Id;
-        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { chosen = device.Id; Viewer.Rename(device, typed); }, Update)
+        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { Choose(device.Id); Viewer.Rename(device, typed); }, Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!device.IsPaired && model.Account is { IsActive: false })
             return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
-                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => { chosen = device.Id; Viewer.Open(device); }));
+                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
         var remove = device is { IsPaired: true, IsOwnPair: true, IsReachable: false }
             ? Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device))) : null;
         return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);
@@ -263,8 +278,14 @@ sealed partial class Home : Grid
         return Ui.Column(0, Explain(), Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
     }
 
-    TextBlock? Explain() => Ui.Problem(Viewer.Problem)?.With(new Thickness(0, 0, 0, 10)) is { } text ? Limit(text) : null;
-    static TextBlock Limit(TextBlock text) { text.MaxWidth = 420; return text; }
+    TextBlock? Explain()
+    {
+        if (Ui.Problem(Viewer.Problem) is not { } text) return null;
+        (text.MaxWidth, text.Margin) = (420, new Thickness(0, 0, 0, 10));
+        // Once, however often the page is made again.
+        text.Loaded += (_, _) => { if (said != text.Text) Ui.Say(text, said = text.Text); };
+        return text;
+    }
 
     /// The way out until there is a picture, which has one of its own.
     static Border Waiting(RemoteSession own) => new()
@@ -275,21 +296,40 @@ sealed partial class Home : Grid
 
     // MARK: Windows Hello and PIN
 
+    /// Which computer the question is about. The name is never cut: two lines are enough for the longest, and text that Windows makes
+    /// bigger gets smaller again until it fits on two, but not smaller than normal.
+    static TextBlock Title(string words)
+    {
+        const double normal = 15, wide = 420;
+        var title = Ui.Text(words, normal, null, FontWeights.SemiBold, wide);
+        title.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
+        if (Theme.TextScale <= 1) return title;
+        title.IsTextScaleFactorEnabled = false;
+        for (var size = normal * Theme.TextScale; ; size--)
+        {
+            title.FontSize = Math.Max(size, normal);
+            title.Measure(new Size(wide, double.PositiveInfinity));
+            // A line is about 1.35 of the size.
+            if (size <= normal || title.DesiredSize.Height < title.FontSize * 3.2) return title;
+        }
+    }
+
     UIElement Panel(string name)
     {
         var cancel = Ui.Link("Cancel", Viewer.Cancel).On(VirtualKey.Escape);
         if (Viewer.Session != null) return new Grid();
         if (Viewer.Stage == Viewer.Step.Pin)
         {
-            var title = Viewer.Question is PinQuestion.Wrong wrong ? wrong.Left == 1 ? "Wrong PIN. 1 try left." : $"Wrong PIN. {wrong.Left} tries left." : "Enter your PIN";
-            return Ui.Column(6, Ui.Text(title, 15, null, FontWeights.SemiBold), new PinField("Your PIN", pin => Viewer.AnswerPin(new PinAnswer.Pin(pin))).With(new Thickness(0, 6, 0, 6)),
+            var wrong = Viewer.Question is PinQuestion.Wrong { Left: var left } ? NameWords.Wrong(left) : null;
+            return Ui.Column(6, Title(NameWords.Pin(name)), Ui.Problem(wrong), new PinField(NameWords.Pin(name), pin => Viewer.AnswerPin(new PinAnswer.Pin(pin)), wrong).With(new Thickness(0, 6, 0, 6)),
                 Ui.Across(0, Ui.Link("Use Windows Hello", () => Viewer.AnswerPin(new PinAnswer.Biometric())), cancel).With(across: HorizontalAlignment.Center));
         }
         if (Viewer.Stage == Viewer.Step.Hello && Viewer.CodeCheck == null)
         {
             var icon = new FontIcon { Glyph = "\uE928", FontSize = 42, Foreground = Theme.Soft };
             AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            return Ui.Column(6, icon, Ui.Text($"Windows Hello to open {name}", 15, null, FontWeights.SemiBold).With(new Thickness(0, 4, 0, 0)),
+            return Ui.Column(6, icon, Title(NameWords.Hello(name)).With(new Thickness(0, 4, 0, 0)),
                 // Windows doesn't let an app take its question away.
                 Viewer.HasPin ? Ui.Text("To use your Tiptop PIN instead, close the Windows Hello window.", 13, Theme.Soft) : null, cancel);
         }

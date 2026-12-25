@@ -20,6 +20,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public Device[] Devices { get; private set; } = [];
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
+    /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long.
+    public Device? Pressed { get; private set; }
     public Step Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
     public (string Host, string Code)? CodeCheck { get; private set; }
@@ -72,7 +74,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
-        Device[] sorted = [.. all.OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
+        Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
         Devices = sorted;
         Notify();
@@ -119,16 +121,26 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public async void Open(Device device)
     {
         if (Opening != null || Session != null || !device.IsReachable) return;
-        (Opening, Stage, Problem, attempt) = (device.Id, Step.Reaching, null, new Attempt());
+        // Settled now. Without its key, a paired computer isn't opened at all.
+        var key = device.IsPaired ? Peer(device)?.Key : null;
+        if (device.IsPaired && key == null)
+        {
+            Problem = NameWords.Gone(device.Name);
+            Refresh();
+            Notify();
+            return;
+        }
+        (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, Step.Reaching, null, new Attempt());
+        Refresh();
         Notify();
         var events = new Listener(Queue);
         try
         {
             // The first time on this PC, this makes the key, and Windows Hello asks for that too.
             await pc.Prepare();
-            var opened = await pc.Open(device.IsPaired ? Peer(device)?.Key : null, device.Address, device.Port, attempt, new Prompts(this), events);
+            var opened = await pc.Open(key, device.Address, device.Port, attempt, new Prompts(this), events);
             var session = new RemoteSession(Queue, opened, opened.Host().Name, settings, events);
-            session.Ended += reason => { if (Session == session) { Session = null; Problem = reason; Notify(); } };
+            session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
             Session = session;
         }
         // The person changed their mind; nothing to explain.
@@ -147,12 +159,13 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice)
         {
             Remove(device);
-            Problem = Words.For(error);
+            Problem = Words.For(error, device.Name);
         }
         catch (Exception error) { Problem = Words.For(error); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
         attempt.Dispose();
         attempt = null;
+        if (Session == null) Pressed = null;
         Refresh();
         Notify();
     }
