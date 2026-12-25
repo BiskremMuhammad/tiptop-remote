@@ -37,6 +37,8 @@ enum Theme {
     #endif
 
     static let settle = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.6)
+    /// From the carousel to the list and back.
+    static let glide = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.5)
     static let dive = Animation.timingCurve(0.65, 0, 0.2, 1, duration: 0.8)
 }
 

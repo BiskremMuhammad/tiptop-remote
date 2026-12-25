@@ -5,18 +5,26 @@ import SwiftUI
 /// No press effect: the picture itself moves.
 struct StillButton: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
 
+/// The shadow on the ground. The numbers are fractions of the picture.
+struct GroundShadow: Equatable {
+    var x: CGFloat = 0.5, y: CGFloat = 0.895, width: CGFloat = 0.72, height: CGFloat = 0.17
+    var blur: CGFloat = 34
+}
+
 struct DevicePicture: View {
     let image: CGImage?, look: DeviceLook
     /// Which picture of the turn it is.
     var step = 0
     let screen: OnScreen
+    var size = ScreenSize.large
+    var shadow = GroundShadow()
     var body: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { space in
-                Ellipse().fill(Theme.shadow).frame(width: space.size.width * 0.72, height: space.size.height * 0.17).blur(radius: 34)
-                    .position(x: space.size.width / 2, y: space.size.height * 0.895)
+                Ellipse().fill(Theme.shadow).frame(width: space.size.width * shadow.width, height: space.size.height * shadow.height).blur(radius: shadow.blur)
+                    .position(x: space.size.width * shadow.x, y: space.size.height * shadow.y)
             }
-            if let image { LitDevice(image: image, look: look, step: step, screen: screen) }
+            if let image { LitDevice(image: image, look: look, step: step, screen: screen, size: size) }
         }
     }
 }
@@ -38,10 +46,10 @@ struct MainAction {
 }
 
 extension View {
-    /// The pictures of the computers near this one are read before they are needed.
-    func preparing(_ devices: [ViewerService.Device], around index: Int) -> some View {
-        let looks = devices.indices.filter { abs($0 - index) <= 3 }.map { devices[$0].look }
-        return task(id: looks) { await DeviceArt.prepare(looks) }
+    /// The large pictures are read before they are needed: of the computers near this one, or in a list only of the one that comes to the front.
+    func preparing(_ devices: [ViewerService.Device], around index: Int, reach: Int?) -> some View {
+        let looks = reach.map { reach in devices.indices.filter { abs($0 - index) <= reach }.map { devices[$0].look } } ?? []
+        return task(id: looks) { await DeviceArt.prepare(looks); if !Task.isCancelled { RowArt.shared.largeCame() } }
     }
 
     /// Makes the device in this picture something to press. VoiceOver has the button for it.
@@ -142,9 +150,8 @@ final class TurnPlayer {
     private var frame = 0
     @ObservationIgnored private var playing: Task<Void, Never>?
 
-    func image(of device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(device.look) }
-    /// Only those that can be seen or are about to be: the one in front, its neighbours, and one more on each side for while they move.
-    func image(of device: ViewerService.Device, away: Int) -> CGImage? { away == 0 ? image(of: device) : abs(away) <= 2 ? DeviceArt.still(device.look) : nil }
+    /// The one that turns right now.
+    func turning(_ device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : nil }
     /// Which picture that is.
     func step(of id: String?) -> Int { id == self.id && frames.indices.contains(frame) ? frame : 0 }
 

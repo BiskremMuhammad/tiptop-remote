@@ -17,11 +17,20 @@ struct HomeView: View {
     @State private var justLeft = false      // the camera is still coming out
     @State private var keyboard: CGFloat = 0     // what it covers in the end. Only for reduced motion.
     @State private var infoHeight: CGFloat = 0   // the name, the button and what is below it
+    @AppStorage(HomeStyle.key) private var wantsList = false
+    @State private var scroll = ListScroll()
+    @State private var arrived = false       // the pictures are in their rows, and the stage is empty
+    @State private var asked: String?        // the last one that somebody tried to open
+    @State private var extra: CGFloat = 0    // how much higher a row is because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { viewer.devices.firstIndex { $0.id == chosen } ?? viewer.devices.firstIndex { $0.isPaired && $0.isReachable } ?? 0 }
     private var device: ViewerService.Device? { viewer.devices.isEmpty ? nil : viewer.devices[index] }
     private var busy: Bool { viewer.opening != nil || viewer.session != nil || inside }
+    private var isList: Bool { HomeStyle.shows(wantsList, viewer.devices.count) }
+    /// The rows are what one sees. While a computer opens or gets another look, it stands on the stage as always.
+    private var showsRows: Bool { isList && !busy && page != .look }
+    private var atRest: Bool { showsRows && arrived }
     private var asksPIN: Bool { if viewer.opening != nil, case .pin = viewer.stage { true } else { false } }
 
     var body: some View {
@@ -29,22 +38,32 @@ struct HomeView: View {
             let (size, safe) = room(space)
             let hasHomeBar = (home ?? safe.bottom) > 0
             let plan = Plan(size, safe, home: home, info: infoHeight, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let rows = HomeList(.phone, in: plan.size, top: safe.top + 52, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extra)
             ZStack {
-                stage(plan)
-                Group {
-                    if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
-                    else if page == .home { info(plan).transition(.opacity.combined(with: .offset(y: -8))) }
-                    else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
-                }
-                .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
-                .opacity(inside ? 0 : 1)
+                ZStack {
+                    stage(plan, rows).animation(nil) { $0.opacity(atRest ? 0 : 1) }
+                    if isList {
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: safe.top + 52, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                                     extra: $extra, main: main, pair: open, changeLook: { chosen = $0.id; page = .look }, looksAt: { chosen = $0.id }).transition(.ofOneView)
+                    }
+                    Group {
+                        if busy { OpeningPanel(viewer: viewer, name: device?.name ?? "").transition(.opacity.combined(with: .offset(y: 10))) }
+                        else if page == .home { ZStack { if !isList { info(plan).transition(.ofOneView) } }.transition(.opacity.combined(with: .offset(y: -8))) }
+                        else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    }
+                    .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
+                    .opacity(inside ? 0 : 1)
 
-                if plan.isUpright, !busy, page == .home { dots.position(x: plan.size.width / 2, y: plan.dots) }
+                    if plan.isUpright, !busy, page == .home { ZStack { if !isList { dots.transition(.ofOneView) } }.position(x: plan.size.width / 2, y: plan.dots) }
+                }
+                // With reduced motion nothing glides: the whole view changes softly.
+                .id(still && isList).transition(.opacity)
 
                 if !busy {
                     HStack(spacing: 0) {
+                        if device != nil, !isList { Button("Change look") { page = page == .look ? .home : .look }.transition(.ofOneView) }
+                        if viewer.devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
                         ThemeSwitch()
-                        if device != nil { Button("Change look") { page = page == .look ? .home : .look } }
                         Button("Settings") { page = .settings }
                     }
                     .buttonStyle(QuietButton()).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
@@ -53,7 +72,7 @@ struct HomeView: View {
             }
             .frame(width: plan.size.width, height: plan.size.height)
             .contentShape(.rect)
-            .gesture(swipe(plan))
+            .gesture(swipe(plan), including: isList ? .subviews : .all)
             .ignoresSafeArea()
             .animation(still ? nil : Theme.settle, value: page)
             .animation(still ? nil : Theme.settle, value: viewer.opening)
@@ -73,6 +92,14 @@ struct HomeView: View {
             guard let device else { return }
             if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
+        }
+        .task(id: viewer.devices.map(\.look)) { if viewer.devices.count > 1 { await RowArt.shared.prepare(viewer.devices.map(\.look)) } }
+        .task(id: showsRows) {
+            // The stage brings the pictures to their rows. A moment after they stopped, the rows have their own.
+            guard showsRows else { arrived = false; return }
+            guard (try? await Task.sleep(for: .milliseconds(900))) != nil else { return }
+            arrived = true
+            DeviceArt.forgetStills()
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
@@ -210,7 +237,7 @@ struct HomeView: View {
         }
     }
 
-    private func stage(_ plan: Plan) -> some View {
+    private func stage(_ plan: Plan, _ rows: HomeList) -> some View {
         let size = plan.size, look = device?.look ?? .fallback, box = plan.box(look), center = plan.center(look, turned: turn.progress(of: device?.id))
         let screen = DeviceArt.screen(look)
         let target = CGPoint(x: center.x + (screen.midX - 0.5) * box.width, y: center.y + (screen.midY - 0.5) * box.height)
@@ -219,13 +246,16 @@ struct HomeView: View {
         return ZStack {
             ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
-                let box = plan.box(item.look), scale = 0.36 + 0.64 * near
-                DevicePicture(image: turn.image(of: item, away: i - index), look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system))
+                // In a list everybody has a row, and only the one in front leaves it.
+                let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: i - index, inList: isList, atRest: atRest)
+                let box = plan.box(item.look), scale = isRow ? rows.picture(item.look).width / box.width : 0.36 + 0.64 * near
+                DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, scale: scale) : GroundShadow())
                     .frame(width: box.width, height: box.height)
-                    .pressable(front ? turn.image(of: item) : nil, look: item.look, action: front && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
+                    .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
-                    .opacity(front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
+                    .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, turned: front ? turn.progress(of: item.id) : 0))
+                    .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)
             }
@@ -234,7 +264,7 @@ struct HomeView: View {
                 DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
             }
         }
-        .preparing(viewer.devices, around: index)
+        .preparing(viewer.devices, around: index, reach: isList ? (atRest ? nil : 0) : 3)
         .frame(width: size.width, height: size.height)
         .scaleEffect(zoom, anchor: UnitPoint(x: target.x / size.width, y: target.y / size.height))
         .offset(x: inside ? plan.picture.midX - target.x : 0, y: inside ? plan.picture.midY - target.y : 0)
@@ -260,7 +290,8 @@ struct HomeView: View {
     private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { chosen = viewer.devices[index + by].id } }
 
     /// What a press on the button or on the device in front does.
-    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { chosen = device.id; viewer.open(device) } }
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
+    private func open(_ device: ViewerService.Device) { chosen = device.id; asked = device.id; viewer.open(device) }
 
     // MARK: Name and button
 
@@ -270,7 +301,7 @@ struct HomeView: View {
             if let device {
                 VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                    Text(!device.isReachable ? (account?.phase == .active ? "Offline" : "Not on this network") : !device.isPaired ? "New" : device.endpoint == nil ? "Ready, over the internet" : "Ready").foregroundStyle(Theme.soft)
+                    Text(device.state(account)).foregroundStyle(Theme.soft)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
@@ -278,7 +309,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     let main = main(device)
                     Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
-                    if main.isSignIn { Button("Pair without an account") { chosen = device.id; viewer.open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
+                    if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
                 // It would shine through the keyboard. It keeps its place, so nothing jumps.

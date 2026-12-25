@@ -65,6 +65,83 @@ final class TiptopUITests: XCTestCase {
         for digit in "246810" { app.buttons[String(digit)].tap() }
         XCTAssert(screen.waitForExistence(timeout: 30))
     }
+    /// The list of computers: one tap opens a row and asks as always, one that is away doesn't open, and everything is reachable from the row.
+    func testList() {
+        start(["TIPTOP_DEMO": "pin", "TIPTOP_COMPUTERS": "8"])
+        let list = app.buttons["Show as list"], carousel = app.buttons["Show as carousel"], asks = app.staticTexts["Enter your PIN"]
+        XCTAssert(list.waitForExistence(timeout: 30) || carousel.exists)
+        if carousel.exists { carousel.tap(); XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5)) }
+        list.tap()
+        let air = app.buttons["MacBook Air"], away = app.buttons["Studio Mac"]
+        XCTAssert(air.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Change look"].exists)
+        XCTAssertFalse(app.buttons["Open"].exists)
+        sleep(2)
+        picture("list")
+        away.tap()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "One that is away")
+        air.swipeUp()
+        XCTAssertFalse(asks.waitForExistence(timeout: 2), "Scrolled")
+        air.swipeDown()
+        sleep(1)
+        air.tap()
+        XCTAssert(asks.waitForExistence(timeout: 30))
+        sleep(1)
+        picture("list-opening")
+        press("Cancel")
+        XCTAssert(air.waitForExistence(timeout: 10))
+        sleep(2)
+
+        // The choice stays, also when the app starts again.
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8"])
+        XCTAssert(air.waitForExistence(timeout: 30))
+        sleep(2)
+        air.press(forDuration: 1.2)
+        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5))
+        picture("list-menu")
+        press("Rename")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5))
+        sleep(1)
+        picture("list-rename")
+        field.typeText(" 2\n")
+        let named = app.buttons["MacBook Air 2"]
+        XCTAssert(named.waitForExistence(timeout: 5))
+        // The three dots at the end of the row.
+        named.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -28, dy: 0)).tap()
+        press("Change look")
+        XCTAssert(app.buttons["Slim"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("list-look")
+        press("Done")
+        XCTAssert(named.waitForExistence(timeout: 5))
+        named.tap()
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        press("Leave")
+        XCTAssert(named.waitForExistence(timeout: 20))
+        sleep(2)
+        picture("list-after")
+        carousel.tap()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("list-carousel")
+    }
+
+    /// A message takes the place of the state, and another tap tries again.
+    func testListMessage() {
+        start(["TIPTOP_DEMO": "forgotten", "TIPTOP_COMPUTERS": "3"])
+        let list = app.buttons["Show as list"], air = app.buttons["MacBook Air"]
+        XCTAssert(list.waitForExistence(timeout: 30))
+        list.tap()
+        XCTAssert(air.waitForExistence(timeout: 5))
+        sleep(2)
+        air.tap()
+        sleep(4)
+        picture("list-message")
+        app.buttons["Show as carousel"].tap()
+        XCTAssert(app.buttons["Pair"].waitForExistence(timeout: 5) || app.buttons["Open"].exists)
+    }
+
     private func place(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
     /// Above the name of the computer in front, in widths of the screen: the computer stands there at the same place on every phone.
     private func above(_ name: String, _ x: Double, _ up: Double) -> XCUICoordinate {

@@ -154,7 +154,7 @@ private struct DeviceRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                if let look, let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: screen, isSmall: true) }
+                if let look, let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: screen, size: .small) }
                 else { Image(systemName: device.platform == .ios ? "iphone" : device.platform == .android ? "smartphone" : "desktopcomputer").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.soft) }
             }
             .frame(width: 56, height: 45).accessibilityHidden(true)
