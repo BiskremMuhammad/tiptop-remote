@@ -31,7 +31,7 @@ sealed partial class Slot : Grid
     }
 }
 
-/// The owner's computers on a stage, and the way into them.
+/// The owner's computers on a stage or in a list, and the way into them.
 sealed partial class Home : Grid
 {
     readonly AppModel model;
@@ -41,9 +41,22 @@ sealed partial class Home : Grid
     readonly Slot info = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24, 0, 24, 40) };
     readonly Slot picker = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24, 0, 24, 20) };
     readonly Slot live = new();
+    readonly HomeListView list;
     readonly Dictionary<string, Prop> props = [];
     readonly Prop empty;
     string? chosen, opening, named, said;
+    /// The last computer that somebody did something with. A message belongs to it.
+    string? asked;
+    /// The rows are what one sees, or where the pictures are going. While a computer opens or gets another look, it stands on the stage as always.
+    bool rows;
+    /// The pictures are in their rows, and the stage is empty.
+    bool arrived;
+    /// Somebody still clicking in the computer that just closed doesn't mean to open one.
+    bool justLeft;
+    bool wasList, listShows;
+    int glides, listChanges;
+    /// Where the pictures of the rows are, for those on the stage.
+    Dictionary<string, (Point Middle, double Width)> places = [];
     RemoteSession? session;
     /// The camera has gone into the screen.
     bool inside;
@@ -60,14 +73,22 @@ sealed partial class Home : Grid
         empty = new(() => { }) { Opacity = 0.45 };
         AutomationProperties.SetAccessibilityView(empty, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         empty.Show(DeviceLook.Fallback with { Finish = "ceramic" }, null);
-        foreach (var part in (UIElement[])[stage, info, picker, live]) Children.Add(part);
-        SizeChanged += (_, _) => Arrange(still: true);
+        list = new(Press, Actions) { Visibility = Visibility.Collapsed, IsHitTestVisible = false, Opacity = 0 };
+        foreach (var part in (UIElement[])[stage, list, info, picker, live]) Children.Add(part);
+        SizeChanged += (_, _) => { list.Fit(ActualWidth, ActualHeight); Arrange(still: true); };
         // The computer stands in the room above the list of looks.
         picker.SizeChanged += (_, _) => Arrange(still: false);
         // And above the question, however long its name is.
         info.SizeChanged += (_, _) => MakeRoom();
         // The arrow keys move along the row.
         KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
+        // In the list they go up and down, wherever the keyboard is in the window.
+        window.Content.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is not (VirtualKey.Up or VirtualKey.Down) || !CanPress || Ui.InFront != null) return;
+            e.Handled = true;
+            list.Step(e.Key == VirtualKey.Up ? -1 : 1);
+        };
         model.Viewer.Changed += Update;
         model.Wallpapers.Changed += Update;
         model.Host.Changed += Update;
@@ -81,17 +102,133 @@ sealed partial class Home : Grid
     public bool IsBusy => Viewer.Opening != null || Viewer.Session != null || inside;
     public bool IsInside => session != null;
 
+    /// With fewer than two computers there is nothing to list.
+    public bool HasChoice => Viewer.Devices.Length > 1;
+    public bool IsList => model.Settings.HomeIsList && HasChoice;
+    bool CanPress => rows && list.IsHitTestVisible && window.Page == Page.Home && !NameField.IsOpen;
+
+    public void SwitchStyle()
+    {
+        model.Settings.HomeIsList = !model.Settings.HomeIsList;
+        model.Settings.Save();
+        Update();
+    }
+
     /// Closes the open computer, or gives up on opening one.
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
 
     /// Nothing else comes to the front while one is being opened or is open.
     void Choose(string id) { if (!IsBusy) chosen = id; }
-    void Open(Device device) { Choose(device.Id); Viewer.Open(device); }
+    void Open(Device device)
+    {
+        Choose(device.Id);
+        if (!IsBusy) asked = device.Id;
+        Viewer.Open(device);
+    }
+    void Rename(Device device, string typed)
+    {
+        Choose(device.Id);
+        asked = device.Id;
+        Viewer.Rename(device, typed);
+    }
+    void Remove(Device device) => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device));
+
+    /// Signing in on both is the easy way. Pairing stays for whoever wants no account.
+    bool WantsSignIn(Device device) => !device.IsPaired && model.Account is { IsActive: false };
+    static bool CanRemove(Device device) => device is { IsPaired: true, IsOwnPair: true, IsReachable: false };
+    string State(Device device) => !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
+
+    // MARK: The list
+
+    /// A row does what the button on the stage does.
+    void Press(Device device)
+    {
+        if (!CanPress || !device.IsReachable) return;
+        if (WantsSignIn(device)) window.SignIn(); else Open(device);
+    }
+
+    (string, Action, bool)[] Actions(Device device)
+    {
+        var all = new List<(string, Action, bool)>();
+        if (device.IsPaired) all.Add(("Rename", () => { if (CanPress) list.Rename(device.Id, typed => Rename(device, typed), Update); }, false));
+        if (WantsSignIn(device)) all.Add(("Pair without an account", () => { if (CanPress) Open(device); }, false));
+        all.Add(("Change look", () => { if (CanPress) { Choose(device.Id); window.Go(Page.Look); } }, false));
+        if (CanRemove(device)) all.Add(("Remove", () => Remove(device), true));
+        return [.. all];
+    }
+
+    /// Says where the pictures begin to move, when they leave their rows.
+    Dictionary<string, (Point Middle, double Width)>? ShowRows()
+    {
+        // Also while it doesn't show, so that its pictures are there when it does.
+        if (HasChoice) list.Show(Viewer.Devices, device => new(State(device), device.Id == (asked ?? Device?.Id) ? Viewer.Problem : null, !device.IsReachable ? null : WantsSignIn(device) ? "Sign in" : device.IsPaired ? "Open" : "Pair"),
+            device => model.Wallpapers.On(device.Id, device.Runs), Viewer.Problem, asked ?? Device?.Id);
+        var now = IsList && !IsBusy && window.Page != Page.Look;
+        var changes = now != rows;
+        rows = now;
+        Dictionary<string, (Point, double)>? from = null;
+        if (changes && !now)
+        {
+            glides++;
+            if (arrived)
+            {
+                // They may have been scrolled since they arrived.
+                if (list.Visibility == Visibility.Visible) places = list.Places(this);
+                from = places;
+                arrived = list.HasPictures = false;
+                stage.Opacity = 1;
+            }
+        }
+        ShowList(now && window.Page == Page.Home, fades: changes);
+        if (now && !arrived && list.Visibility == Visibility.Visible && ActualWidth > 0)
+        {
+            UpdateLayout();
+            places = list.Places(this);
+        }
+        if (changes && now) Arrive();
+        if (rows && Viewer.Problem is { } problem && said != problem) Ui.Say(list.Voice, said = problem);
+        return from;
+    }
+
+    /// The words of the list come when the pictures have almost arrived. While it doesn't show, nothing in it can have the keyboard.
+    async void ShowList(bool show, bool fades)
+    {
+        if (show == listShows) return;
+        listShows = show;
+        var own = ++listChanges;
+        list.IsHitTestVisible = false;
+        if (show)
+        {
+            var wait = justLeft ? 500 : 200;
+            list.Visibility = Visibility.Visible;
+            Motion.To(list, "Opacity", 1, (0, 0, 0.58, 1, 250), !fades, start: 0, wait);
+            if (fades) await Task.Delay(Theme.IsStill && !justLeft ? 0 : wait);
+            if (own == listChanges) list.IsHitTestVisible = true;
+            return;
+        }
+        if (fades) Motion.To(list, "Opacity", 0, (0, 0, 0.58, 1, 150));
+        await Task.Delay(Theme.IsStill ? 0 : 300);
+        if (own != listChanges) return;
+        list.Visibility = Visibility.Collapsed;
+        list.Leave();
+    }
+
+    /// The stage brings the pictures to their rows. A moment after they stopped, the rows have their own.
+    async void Arrive()
+    {
+        var own = ++glides;
+        // When the app starts there is no way to go.
+        if (ActualWidth > 0) await Task.WhenAll(Task.Delay(Theme.IsStill ? 0 : justLeft ? 950 : 650), turn);
+        await list.Ready;
+        if (own != glides) return;
+        arrived = list.HasPictures = true;
+        stage.Opacity = 0;
+    }
 
     bool Step(int by)
     {
         var next = Index + by;
-        if (IsBusy || window.Page != Page.Home || next < 0 || next >= Viewer.Devices.Length) return false;
+        if (IsBusy || IsList || window.Page != Page.Home || next < 0 || next >= Viewer.Devices.Length) return false;
         chosen = Viewer.Devices[next].Id;
         Update();
         return true;
@@ -119,8 +256,12 @@ sealed partial class Home : Grid
         if (device == null && !stage.Children.Contains(empty)) stage.Children.Add(empty);
         else if (device != null) stage.Children.Remove(empty);
 
+        if (Viewer.Pressed is { } pressed) asked = pressed.Id;
         Follow(device);
-        Arrange(still: false);
+        if (Viewer.Problem == null) said = null;
+        var from = ShowRows();
+        Arrange(still: false, from, wasList != IsList ? Motion.Glide : null);
+        wasList = IsList;
         Words(device);
         window.Layout();
     }
@@ -146,10 +287,18 @@ sealed partial class Home : Grid
         else
         {
             inside = false;
+            Rest();
             window.LeaveFullScreen();
             live.Show(null, () => null);
             if (device != null) turn = props[device.Id].TurnBack();
         }
+    }
+
+    async void Rest()
+    {
+        justLeft = true;
+        await Task.Delay(500);
+        justLeft = false;
     }
 
     async void GoIn(RemoteSession own)
@@ -185,7 +334,8 @@ sealed partial class Home : Grid
         Arrange(still: false);
     }
 
-    void Arrange(bool still)
+    /// `from`: where pictures begin that were in their rows.
+    void Arrange(bool still, Dictionary<string, (Point Middle, double Width)>? from = null, (double, double, double, double, int)? curve = null)
     {
         var (width, height) = (ActualWidth, ActualHeight);
         if (width == 0) return;
@@ -203,16 +353,26 @@ sealed partial class Home : Grid
         var up = picking ? top + above / 2 - center.Y : 0;
 
         foreach (var prop in props.Values.Append(empty)) prop.Fit(box, center);
-        empty.Move(0, 0, 1, 0.45, true);
+        empty.Move((0, 0, 1, 0.45), true);
         for (var i = 0; i < Viewer.Devices.Length; i++)
         {
-            var (prop, place) = (props[Viewer.Devices[i].Id], i - Index);
-            var (front, next) = (place == 0, Math.Abs(place) == 1 && !IsBusy && window.Page == Page.Home);
-            if (front) prop.Move(0, up, picking ? small : 1, 1, still);
-            else prop.Move(place * box.Width * 0.6, box.Height * 0.1, 0.36, next ? 0.62 : 0, still);
+            var device = Viewer.Devices[i];
+            var (prop, place) = (props[device.Id], i - Index);
+            var (front, next) = (place == 0, Math.Abs(place) == 1 && !IsBusy && !IsList && window.Page == Page.Home);
+            var faint = device.IsReachable ? 1 : 0.45;
+            (double, double, double, double)? start = from != null && from.TryGetValue(device.Id, out var row) ? InRow(row, faint) : null;
+            // In a list everybody has a row, and only the one in front leaves it.
+            if (IsList && (rows || !front))
+            {
+                // Nobody sees them there now. When they leave, they begin where the row is then.
+                if (!arrived) prop.Move(places.TryGetValue(device.Id, out var to) ? InRow(to, rows ? faint : 0) : (0, 0, 0.36, 0), still, start, curve);
+            }
+            else if (front) prop.Move((0, up, picking ? small : 1, 1), still, start, curve);
+            else prop.Move((place * box.Width * 0.6, box.Height * 0.1, 0.36, next ? 0.62 : 0), still, start, curve);
             Canvas.SetZIndex(prop, front ? 1 : 0);
             (prop.IsHitTestVisible, prop.IsTabStop) = (next, next);
         }
+        (double, double, double, double) InRow((Point Middle, double Width) row, double opacity) => (row.Middle.X - center.X, row.Middle.Y - center.Y, row.Width / box.Width, opacity);
 
         // Where it is once the computer faces you.
         var look = Device?.Look ?? DeviceLook.Fallback;
@@ -230,11 +390,10 @@ sealed partial class Home : Grid
     void Words(Device? device)
     {
         var page = window.Page;
-        if (Viewer.Problem == null) said = null;
         // Leave the name alone while they type it.
         if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
         if (waits && session is { } own) info.Show((own, waits), () => Waiting(own), from: 0);
-        else if (inside || page == Page.Settings) info.Show(null, () => null);
+        else if (inside || page == Page.Settings || rows) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
         else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
@@ -251,19 +410,17 @@ sealed partial class Home : Grid
 
     UIElement Label(Device device)
     {
-        var state = !device.IsReachable ? model.Account?.IsActive == true ? "Offline" : "Not on this network" : !device.IsPaired ? "New" : device.Address == null ? "Ready, over the internet" : "Ready";
+        var state = State(device);
         var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
         named = device.Id;
-        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => { Choose(device.Id); Viewer.Rename(device, typed); }, Update)
+        FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => Rename(device, typed), Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
-        // Signing in on both is the easy way. Pairing stays for whoever wants no account.
-        if (!device.IsPaired && model.Account is { IsActive: false })
+        if (WantsSignIn(device))
             return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
                 Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
-        var remove = device is { IsPaired: true, IsOwnPair: true, IsReachable: false }
-            ? Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device))) : null;
+        var remove = CanRemove(device) ? Ui.Link("Remove", () => Remove(device)) : null;
         return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);
     }
 
@@ -405,16 +562,18 @@ sealed partial class Prop : Button
         if (turning != null) Stand(turning, step);
     }
 
-    public void Move(double x, double y, double scale, double opacity, bool still)
+    /// From where it is, or from `start`.
+    public void Move((double X, double Y, double Scale, double Opacity) to, bool still, (double X, double Y, double Scale, double Opacity)? start = null, (double, double, double, double, int)? curve = null)
     {
-        if (moved == (x, y, scale, opacity)) return;
-        still |= moved == null;
-        moved = (x, y, scale, opacity);
-        Motion.To(place, "TranslateX", x, Motion.Settle, still);
-        Motion.To(place, "TranslateY", y, Motion.Settle, still);
-        Motion.To(place, "ScaleX", scale, Motion.Settle, still);
-        Motion.To(place, "ScaleY", scale, Motion.Settle, still);
-        Motion.To(this, "Opacity", opacity, Motion.Settle, still);
+        if (moved == to && start == null) return;
+        still |= moved == null && start == null;
+        moved = to;
+        var way = curve ?? Motion.Settle;
+        Motion.To(place, "TranslateX", to.X, way, still, start?.X);
+        Motion.To(place, "TranslateY", to.Y, way, still, start?.Y);
+        Motion.To(place, "ScaleX", to.Scale, way, still, start?.Scale);
+        Motion.To(place, "ScaleY", to.Scale, way, still, start?.Scale);
+        Motion.To(this, "Opacity", to.Opacity, way, still, start?.Opacity);
     }
 
     /// With nothing on it the screen is dark. A wallpaper that comes later fades in together with its bar.
@@ -496,24 +655,23 @@ sealed partial class LookPicker : UserControl
             kinds.Children.Add(button);
         }
         // "Done" has room around it for the mouse. Its text ends where the line and the switch below do.
-        var top = new Grid { Children = { Ui.Line($"Look for {device.Name}", 15, null, FontWeights.SemiBold), kinds.With(across: HorizontalAlignment.Center), Ui.Link("Done", done).On(VirtualKey.Enter).With(new Thickness(0, 0, -11, 0), HorizontalAlignment.Right) } };
+        var top = new Grid { Children = { kinds.With(across: HorizontalAlignment.Left), Ui.Link("Done", done).On(VirtualKey.Enter).On(VirtualKey.Escape).With(new Thickness(0, 0, -11, 0), HorizontalAlignment.Right) } };
 
-        // Six in a row, as in the designer's drawing. Their names are under the mouse.
+        // Six in a row with their names, as on the Mac.
         const int across = 6;
         var all = DeviceLook.Shapes(look.Kind);
-        var shapes = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        var shapes = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         for (var i = 0; i < Math.Min(all.Length, across); i++) shapes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         for (var i = 0; i < all.Length; i += across) shapes.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         foreach (var (id, name) in all)
         {
             var one = look with { Shape = id };
             var isOn = one == look;
-            var image = new Image { Stretch = Stretch.Uniform, Height = 72 };
+            var image = new Image { Stretch = Stretch.Uniform, Height = 46.5 };
             thumbnails.Add((image, one));
             Fill(image, one);
-            var button = Ui.Bare(image, () => pick(one), 16).Named(name);
-            (button.Padding, button.HorizontalAlignment, button.Background) = (new Thickness(8, 5, 8, 5), HorizontalAlignment.Stretch, isOn ? Theme.Fill : Theme.Clear);
-            ToolTipService.SetToolTip(button, name);
+            var button = Ui.Bare(Ui.Column(4, image, Ui.Line(name, 13, isOn ? null : Theme.Soft).With(across: HorizontalAlignment.Center)), () => pick(one), 16).Named(name);
+            (button.Padding, button.MinHeight, button.HorizontalAlignment, button.Background) = (new Thickness(4, 0, 4, 0), 85.5, HorizontalAlignment.Stretch, isOn ? Theme.Fill : Theme.Clear);
             var (row, column) = Math.DivRem(shapes.Children.Count, across);
             SetPlace(button, row, column);
             shapes.Children.Add(button);
@@ -529,6 +687,8 @@ sealed partial class LookPicker : UserControl
             finishes.Children.Add(button);
         }
 
+        // Which computer it is, one sees above. A screen reader says it.
+        this.Named($"Change look, {device.Name}");
         MaxWidth = 720;
         Content = Ui.Lift(new Border
         {

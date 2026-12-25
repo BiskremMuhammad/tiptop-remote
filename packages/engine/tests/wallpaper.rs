@@ -381,15 +381,35 @@ async fn a_start_sign_comes_in_the_same_file() {
     let picture = PlainJpeg::from_pixels(painted()).unwrap();
     let blank = |side: usize| Pixels::new(side as u32, side as u32, vec![200; side * side * 3]);
     let sign = PlainJpeg::from_pixels(blank(96).unwrap()).unwrap();
-    let file = WallpaperFile::with_sign(&picture, &sign, true).unwrap();
+    let file = WallpaperFile::with_sign(&picture, &sign).unwrap();
     studio.visits.show(Some(file));
     let (answer, bytes) = studio.fetch(None).await.unwrap();
     let (size, signs) = (answer.size.unwrap() as usize, answer.sign.unwrap() as usize);
-    assert_eq!(answer.light_bar, Some(true));
+    assert!(answer.light_bar.is_none());
     assert!(bytes[..size - signs] == *picture.data() && bytes[size - signs..size] == *sign.data());
 
     let other = PlainJpeg::from_pixels(blank(95).unwrap()).unwrap();
-    assert!(WallpaperFile::with_sign(&picture, &other, true).is_none());
+    assert!(WallpaperFile::with_sign(&picture, &other).is_none());
+}
+
+/// With or without a sign, and nothing at all while it isn't known.
+#[tokio::test]
+async fn a_pc_says_whether_its_bar_is_light() {
+    let studio = Studio::new();
+    for bar in [Some(true), Some(false), None] {
+        studio.visits.show_bar(bar);
+        let (answer, _) = studio.fetch(None).await.unwrap();
+        assert!(answer.size.is_some() && answer.sign.is_none());
+        assert_eq!(answer.light_bar, bar);
+        // Without the picture too: that one didn't change.
+        let (same, _) = studio.fetch(answer.fingerprint).await.unwrap();
+        assert!(same.fingerprint.is_some() && same.size.is_none());
+        assert_eq!(same.light_bar, bar);
+    }
+    studio.visits.show_bar(Some(true));
+    studio.visits.show(None);
+    let (answer, _) = studio.fetch(None).await.unwrap();
+    assert_eq!(answer, WallpaperAnswer::default());
 }
 
 #[tokio::test]
@@ -881,7 +901,12 @@ async fn both_sides_understand_each_other() {
     assert_eq!((studio.phone.used(), studio.phone_device.used()), (0, 1));
     let have = Some(wallpaper().fingerprint().to_vec());
     let news = studio.visit_as(studio.host(), me(), have).await;
-    assert_eq!(news, Ok(WallpaperNews::Same));
+    assert_eq!(
+        news,
+        Ok(WallpaperNews::Same {
+            has_light_bar: true
+        })
+    );
     studio.visits.show(None);
     let news = studio.visit_as(studio.host(), me(), None).await;
     assert_eq!(news, Ok(WallpaperNews::Nothing));
@@ -966,18 +991,6 @@ async fn the_viewer_closes_on_an_answer_that_does_not_fit() {
             vec![said(Some(&have), json!({ "sign": 5 }))],
         ),
         (
-            "a bar without a sign",
-            vec![said(Some(&new), json!({ "size": 500, "lightBar": true }))],
-        ),
-        (
-            "a bar for the same one",
-            vec![said(Some(&have), json!({ "lightBar": true }))],
-        ),
-        (
-            "a bar without anything",
-            vec![said(None, json!({ "lightBar": false }))],
-        ),
-        (
             "a short fingerprint",
             vec![said(Some(&short), json!({ "size": 5 }))],
         ),
@@ -1002,6 +1015,41 @@ async fn the_viewer_closes_on_an_answer_that_does_not_fit() {
             let news = visited(vec![(kind, b"{}".to_vec())], have.clone()).await;
             assert!(is_unexpected(&news.unwrap_err(), kind), "{kind:?}");
         }
+    }
+}
+
+#[tokio::test]
+async fn the_viewer_takes_and_refuses_the_same_answers_as_everywhere() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let text = include_str!("../../protocol/vectors/wallpaper-v1.json");
+    let answers = &serde_json::from_str::<Value>(text).unwrap()["answers"];
+    let have = STANDARD.decode(answers["have"].as_str().unwrap()).unwrap();
+    let news_of = async |example: &Value| {
+        let answer = serde_json::to_vec(&example["answer"]).unwrap();
+        let mut says = vec![(MessageType::Wallpaper, answer)];
+        // One that is refused is refused before these.
+        says.extend(vec![(MessageType::WallpaperData, vec![0; 16_384]); 4]);
+        visited(says, have.clone()).await
+    };
+    let (good, refused) = (&answers["good"], &answers["refused"]);
+    let (good, refused) = (good.as_array().unwrap(), refused.as_array().unwrap());
+    assert!(good.len() >= 9 && refused.len() >= 13);
+    for example in good {
+        let (brings, bar) = match news_of(example).await.unwrap() {
+            WallpaperNews::Nothing => ("nothing", None),
+            WallpaperNews::Same { has_light_bar } => ("same", Some(has_light_bar)),
+            WallpaperNews::Picture(arrived) => ("picture", Some(arrived.has_light_bar())),
+            other => panic!("{example}: {other:?}"),
+        };
+        assert_eq!(example["brings"], brings, "{example}");
+        assert_eq!(example["lightBar"].as_bool(), bar, "{example}");
+    }
+    for example in refused {
+        let news = news_of(example).await;
+        assert!(
+            matches!(news, Err(Error::Broken { .. })),
+            "{example}: {news:?}"
+        );
     }
 }
 

@@ -189,6 +189,7 @@ struct HomeListView: View {
     /// Chosen with the arrow keys. Before that, Return opens nothing.
     @State private var marked: String?
     @AccessibilityFocusState private var heard: String?
+    @Environment(\.accessibilityVoiceOverEnabled) private var speaks
     /// How much room the message of a computer that isn't in the list any more takes at the bottom.
     @State private var lostHeight: CGFloat = 0
 
@@ -256,19 +257,35 @@ struct HomeListView: View {
                 LinearGradient(colors: [Theme.base.opacity(0), Theme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom).frame(height: plan.fade).allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .bottom) { lost }
+        .overlay(alignment: .bottom) { lost.animation(.easeOut(duration: 0.25), value: viewer.problem) }
     }
 
-    /// A message stands in the row of its computer. When that one is gone from the list, it stands at the bottom, and every row can still be scrolled clear of it.
+    /// A message stands in the row of its computer. When that one is gone from the list, it stands at the bottom until it is pressed or 10 seconds are over, and every row can still be scrolled clear of it.
     @ViewBuilder private var lost: some View {
         if let problem = viewer.problem, !viewer.devices.contains(where: { $0.id == asked }) {
-            Text(problem).font(.system(size: plan.state)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: 20)).shadow(color: Theme.shadow, radius: 18, y: 8)
+            Button { viewer.forgetProblem() } label: {
+                VStack(spacing: 3) {
+                    // As in a row: the name, and what happened below it.
+                    if let name = viewer.problemName { Text(name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1) }
+                    Text(problem).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: plan.state)).multilineTextAlignment(.center)
+                .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+            }
+                .buttonStyle(.plain).shadow(color: Theme.shadow, radius: 18, y: 8)
                 .frame(maxWidth: 420).padding(.horizontal, 16).padding(.bottom, plan.least)
+                .transition(.opacity)
+                // It goes by itself once it was there to be read. Whoever listens may need longer.
+                .task(id: Reading(words: problem, canGo: shows && !speaks)) {
+                    guard shows, !speaks, (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+                    viewer.forgetProblem()
+                }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lostHeight = $0 }
                 .onDisappear { lostHeight = 0 }
         }
     }
+
+    private struct Reading: Equatable { let words: String, canGo: Bool }
 
     /// A row that the keyboard would cover comes up, just as far as it has to.
     private func bring(_ id: String, _ reader: ScrollViewProxy) {
@@ -328,7 +345,7 @@ private struct ListRow<Actions: View>: View {
 
     private var row: some View {
         Button { main.run?() } label: { label }
-        .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture)).disabled(!canPress || main.run == nil)
+        .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture, opens: main.run != nil)).disabled(!canPress)
         // One element, with everything the menu has.
         .accessibilityElement(children: .ignore).accessibilityLabel(device.name).accessibilityValue(problem ?? state).accessibilityAddTraits(.isButton)
         .accessibilityHint(device.isReachable ? main.name : "").accessibilityAction { if canPress { main.run?() } }.accessibilityActions { actions }
@@ -405,14 +422,15 @@ private struct ListRow<Actions: View>: View {
 }
 
 private struct RowButton: ButtonStyle {
-    let isMarked: Bool, hasPicture: Bool
-    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked, hasPicture: hasPicture) }
+    /// `opens`: a computer that is away has a menu like any other, but a press does nothing and shows nothing.
+    let isMarked: Bool, hasPicture: Bool, opens: Bool
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked, hasPicture: hasPicture, opens: opens) }
     private struct Row: View {
-        let configuration: Configuration, isMarked: Bool, hasPicture: Bool
+        let configuration: Configuration, isMarked: Bool, hasPicture: Bool, opens: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var over = false
         var body: some View {
-            configuration.label.background(isMarked || enabled && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
+            configuration.label.background(isMarked || enabled && opens && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
                 #if os(iOS)
                 // iOS lifts a row that is held, with a shadow under it, and ends the press a moment later. A row without a ground would let that shadow through
                 // until its plate comes. So it keeps a ground in the page's own colour a little longer than the press. Once something opens, it is gone at once:

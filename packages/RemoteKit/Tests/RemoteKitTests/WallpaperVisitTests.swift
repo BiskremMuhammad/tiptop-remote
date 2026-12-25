@@ -130,7 +130,7 @@ import Testing
         let before = (try Data(contentsOf: list), try Data(contentsOf: tries))
         let (news, host) = try await visit()
         guard case .picture(let new) = try news.get() else { Issue.record("No picture"); return }
-        #expect(new.parcel.opened()?.wallpaper == wallpaper && new.parcel.sign == nil && new.parcel.lightBar == nil && isWasVisit(host))
+        #expect(new.parcel.opened()?.wallpaper == wallpaper && new.parcel.sign == nil && new.parcel.hasLightBar && isWasVisit(host))
         #expect(viewerKey.used.value == 0 && deviceKey.used.value == 1, "Nobody is asked")
         #expect(try Data(contentsOf: list) == before.0 && Data(contentsOf: tries) == before.1)
     }
@@ -472,9 +472,9 @@ import Testing
     // MARK: A computer that was taken over
 
     /// Says these after a proper hostAuth and the request.
-    func visited(_ says: [(MessageType, Data)]) async throws -> Result<WallpaperNews, any Error> {
+    func visited(_ says: [(MessageType, Data)], have: Data? = nil) async throws -> Result<WallpaperNews, any Error> {
         let (near, far) = try await connectedPair()
-        async let news: WallpaperNews = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, timeout: .seconds(30)).visit(near, host: me, have: wallpaper.fingerprint)
+        async let news: WallpaperNews = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, timeout: .seconds(30)).visit(near, host: me, have: have ?? wallpaper.fingerprint)
         let channel = try await SecureChannel.accept(over: far)
         try await channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: ""), wallpaper: true))
         #expect(try await channel.receive().type == .wallpaperRequest)
@@ -490,9 +490,30 @@ import Testing
     @Test func aStartSignComesInTheSameFile() async throws {
         let sign = try #require(WallpaperFile(painted(96, 96))), both = wallpaper.data + sign.data, bytes = WallpaperPieces.fill(both)
         let pieces = (0..<WallpaperPieces.count(both.count)).map { (MessageType.wallpaperData, bytes.subdata(in: ($0 * 16_384)..<(($0 + 1) * 16_384))) }
-        guard case .picture(let new) = try await visited([said(WallpaperFile.fingerprint(both), both.count, sign: sign.data.count, light: true)] + pieces).get() else { Issue.record("No picture"); return }
+        guard case .picture(let new) = try await visited([said(WallpaperFile.fingerprint(both), both.count, sign: sign.data.count, light: false)] + pieces).get() else { Issue.record("No picture"); return }
         let opened = try #require(new.parcel.opened())
-        #expect(opened.wallpaper == wallpaper && opened.sign == sign && new.parcel.lightBar == true)
+        #expect(opened.wallpaper == wallpaper && opened.sign == sign && !new.parcel.hasLightBar)
+    }
+
+    @Test func theViewerTakesAndRefusesTheSameAnswersAsEverywhere() async throws {
+        let answers = try WallpaperVectors.read().answers
+        // One that is refused is refused before the pieces.
+        func news(_ example: WallpaperVectors.Answer) async throws -> Result<WallpaperNews, any Error> {
+            try await visited([(.wallpaper, example.message)] + Array(repeating: (.wallpaperData, Data(count: 16_384)), count: 4), have: answers.have)
+        }
+        #expect(answers.good.count >= 9 && answers.refused.count >= 13)
+        for example in answers.good {
+            switch try await news(example).get() {
+            case .nothing: #expect(example.brings == "nothing", "\(example.name)")
+            case .same(let hasLightBar): #expect(example.brings == "same" && hasLightBar == example.lightBar, "\(example.name)")
+            case .picture(let new): #expect(example.brings == "picture" && new.parcel.hasLightBar == example.lightBar, "\(example.name)")
+            default: Issue.record("Something else: \(example.name)")
+            }
+        }
+        for example in answers.refused {
+            guard case .failure(let error) = try await news(example) else { Issue.record("Taken: \(example.name)"); continue }
+            #expect(isMalformed(error) || error is DecodingError, "\(example.name): \(error)")
+        }
     }
 
     @Test func theViewerClosesOnAnAnswerThatDoesNotFit() async throws {
@@ -501,7 +522,7 @@ import Testing
             ("no size", [try said(other, nil)]), ("size 0", [try said(other, 0)]), ("less than nothing", [try said(other, -1)]), ("too big", [try said(other, 524_289)]),
             ("a size without a picture", [try said(nil, 5)]), ("a size for the same one", [try said(wallpaper.fingerprint, 5)]), ("a sign bigger than allowed", [try said(other, 20_000, sign: 16_385)]), ("a sign of 0", [try said(other, 500, sign: 0)]),
             ("nothing but a sign", [try said(other, 500, sign: 500)]), ("a sign without a picture", [try said(nil, nil, sign: 5)]),
-            ("a bar without a sign", [try said(other, 500, light: true)]), ("a bar for the same one", [try said(wallpaper.fingerprint, nil, light: true)]), ("a short fingerprint", [try said(Data(count: 31), 5)]),
+            ("a short fingerprint", [try said(Data(count: 31), 5)]),
             ("a piece before the answer", [piece]), ("answered twice", [try said(other, 5), try said(other, 5)]),
             ("a short piece", [try said(other, 5), (.wallpaperData, Data(count: 16_383))]), ("a long piece", [try said(other, 5), (.wallpaperData, Data(count: 16_385))]),
         ]

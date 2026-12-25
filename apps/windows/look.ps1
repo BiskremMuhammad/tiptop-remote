@@ -37,6 +37,14 @@ foreach ($look in 'light', 'dark') {
         See "pin-desk$size-$look" @('--look', $look, '--pin') "press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 $first press:Open wait:3500 shot:pin-desk$size-$look apart type:123456 wait:3000 shot:pin-desk-wrong$size-$look apart"
     }
 }
+# The computers as a list. The mouse goes out of the way again, or it would be in the next pictures.
+foreach ($look in 'light', 'dark') {
+    See "list-$look" @('--look', $look) "over press:Show_as_list wait:1500 shot:list-$look over:Studio_Mac shot:list-over-$look over:More_for_Studio_Mac over press:MacBook_Air open press:Leave wait:2500 shot:list-left-$look press:More_for_MacBook_Air wait:700 shot:list-menu-$look press:Change_look wait:1200 shot:list-look-$look press:Done wait:1500 away:Studio_Mac wait:700 shot:list-away-$look press:Show_as_carousel wait:1200 shot:list-carousel-$look"
+    See "list-many-$look" @('--look', $look) "over press:Show_as_list wait:700 around:12 wait:1500 shot:list-many-$look scroll:250 wait:700 shot:list-scrolled-$look scroll:9000 wait:700 shot:list-end-$look"
+    See "list-small-$look" @('--look', $look) "over small wait:700 around:5 wait:700 press:Show_as_list wait:1500 shot:list-small-$look press:More_for_Studio_Mac wait:700 press:Rename wait:700 shot:list-rename-$look write:Studio wait:700 press:More_for_Studio"
+}
+See 'list-message' @('--look', 'light') 'over press:Show_as_list wait:1500 forget press:MacBook_Air wait:4000 shot:list-message'
+See 'list-asks' @('--look', 'light', '--pin') 'over listed'
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
@@ -54,6 +62,10 @@ See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wal
 See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
 See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
+# A PC whose taskbar is dark, in both themes.
+foreach ($look in 'light', 'dark') {
+    See "dark-bar-$look" @('--look', $look) "press:Studio_Mac wait:900 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 darkbar wait:1500 shot:dark-bar-$look"
+}
 See 'names' @('--look', 'light') 'names'
 # Equal names, two that differ, the longest there can be, and one from right to left.
 foreach ($look in 'light', 'dark') {
