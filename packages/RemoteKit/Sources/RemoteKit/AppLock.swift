@@ -48,6 +48,8 @@ public struct AppLock: Sendable, Equatable {
     // MARK: Where the app is
 
     public var isActive: Bool { phase == .active }
+    /// The owner is here: it was really opened, and the app is in front.
+    public var isInUse: Bool { !isLocked && phase == .active }
 
     public mutating func becameActive() { phase = .active }
     public mutating func becameInactive() { phase = .inactive }

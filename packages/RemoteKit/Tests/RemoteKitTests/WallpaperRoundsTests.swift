@@ -76,6 +76,33 @@ import Testing
         #expect(air.calls == 0)
     }
 
+    /// As on a phone, where `isInUse` always is what the lock says.
+    @Test func aLockThatClosesEndsAVisit() async throws {
+        var lock = AppLock()
+        studio.isSlow = true
+        rounds.reachable = [studio.peer.id]
+        lock.becameActive()
+        rounds.isInUse = lock.isInUse
+        try await moment()
+        #expect(studio.calls == 0, "In front, but locked")
+        let ticket = try #require(lock.askByItself()), isOpen = lock.answered(ticket, .yes)
+        #expect(isOpen)
+        rounds.isInUse = lock.isInUse
+        try await until("a call") { studio.calls == 1 }
+        // Even the app switcher is enough, and then it locks.
+        lock.becameInactive()
+        #expect(!lock.isInUse)
+        rounds.isInUse = lock.isInUse
+        let stream = try #require(studio.streams.first), started = ContinuousClock.now
+        await #expect(throws: (any Error).self) { while true { _ = try await stream.receive(exactly: 1) } }
+        #expect(ContinuousClock.now - started < .seconds(5))
+        lock.wentToBackground()
+        lock.becameActive()
+        rounds.isInUse = lock.isInUse
+        try await moment()
+        #expect(studio.calls == 1 && !has(studio), "Nobody has unlocked it again")
+    }
+
     @Test func oneAfterTheOther() async throws {
         studio.isSlow = true
         rounds.reachable = ids
