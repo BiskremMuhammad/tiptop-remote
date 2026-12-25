@@ -283,8 +283,9 @@ class ViewerService(
     fun answerCode(matches: Boolean) {
         val waiting = answer ?: return
         val named = codeCheck?.let { opening?.copy(name = it.host) }
+        // Only the first answer counts: a yes after Cancel changes nothing.
+        if (!waiting.complete(matches)) return
         if (matches && named != null) { opening = named; last = named; held = held.map { if (it.id == named.id) named else it } }
-        waiting.complete(matches)
     }
 
     /** The questions of one attempt. Once it was cancelled or is over they are answered with no, also while another one goes on. */
