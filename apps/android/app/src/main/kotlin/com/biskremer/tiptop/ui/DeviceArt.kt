@@ -46,6 +46,7 @@ import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -334,6 +335,8 @@ class Still<T : Any>(ready: T?, private var lit: Lit?, waits: Boolean = false, p
 @Stable
 class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (DeviceLook, Lit?, Int) -> ImageBitmap?) {
     private val frames = mutableStateMapOf<Int, ImageBitmap>()
+    /** Being drawn. Whoever needs the step next takes it from here, because drawing doesn't stop half way. */
+    private val coming = mutableMapOf<Int, Deferred<ImageBitmap?>>()
     /** Of the computer. Another one with the same look stays as it is. */
     private var id by mutableStateOf("")
     private var look by mutableStateOf<DeviceLook?>(null)
@@ -372,9 +375,10 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     }
     suspend fun finished() { playing?.join() }
     /** There is no computer any more. */
-    fun forget() { playing?.cancel(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
+    fun forget() { playing?.cancel(); drop(); frames.clear(); frame = 0; id = ""; look = null; lit = null }
     fun goBack() {
         playing?.cancel()
+        drop()
         playing = scope.launch {
             for (step in frame - 1 downTo 0) { delay(PACE); if (step == 0 || step in frames) frame = step }
             frames.keys.toList().forEach { if (it > FIRST) frames.remove(it) }
@@ -384,6 +388,7 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     private fun isFor(id: String, look: DeviceLook, lit: Lit?) = id == this.id && look == this.look && lit == this.lit
     private fun take(id: String, look: DeviceLook, lit: Lit?) {
         if (isFor(id, look, lit)) return
+        drop()
         frames.clear(); frame = 0
         this.id = id; this.look = look; this.lit = lit
     }
@@ -391,8 +396,14 @@ class TurnPlayer(private val scope: CoroutineScope, private val load: suspend (D
     /** In order and a few at a time. All at once, the first would be there no sooner than the last. */
     private suspend fun fetch(steps: IntRange, isOver: (Int) -> Boolean = { false }, done: (Int) -> Unit = {}) = coroutineScope {
         val left = steps.iterator()
-        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames && !isOver(step)) look?.let { load(it, lit, step) }?.let { frames[step] = it }; done(step) } } }
+        repeat(2) { launch { while (left.hasNext()) { val step = left.nextInt(); if (step !in frames && !isOver(step)) draw(step)?.let { frames[step] = it }; done(step) } } }
     }
+
+    private suspend fun draw(step: Int): ImageBitmap? {
+        val (look, lit) = (look ?: return null) to lit
+        return coming.getOrPut(step) { scope.async { load(look, lit, step) } }.await().also { coming.remove(step) }
+    }
+    private fun drop() { coming.values.forEach { it.cancel() }; coming.clear() }
 
     private companion object { const val FIRST = 3; const val LAST = DeviceArt.FRAMES - 1; const val PACE = 34L }
 }
