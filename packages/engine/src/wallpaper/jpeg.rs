@@ -53,19 +53,30 @@ impl Pixels {
         };
         let (width, height) = (scaled(self.width), scaled(self.height));
         let columns: Vec<_> = (0..width).map(|x| cover(x, self.width, width)).collect();
+        let all = u64::from(self.width) * u64::from(self.height);
         let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+        // Down first, a whole row at a time, and then across. It is a lot quicker than pixel by pixel, and the sums are the same.
+        // They fit: no picture is 16 million pixels high.
+        let mut line = vec![0u32; self.width as usize * 3];
         for y in 0..height {
-            let rows = cover(y, self.height, height);
+            line.fill(0);
+            for (row, tall) in cover(y, self.height, height) {
+                let tall = tall as u32;
+                let old = &self.rgb[row * line.len()..][..line.len()];
+                for (sum, colour) in line.iter_mut().zip(old) {
+                    *sum += tall * u32::from(*colour);
+                }
+            }
+            // As most of a bar is.
+            if line.iter().all(|sum| *sum == 0) {
+                rgb.resize(rgb.len() + width as usize * 3, 0);
+                continue;
+            }
             for across in &columns {
-                let (mut sum, mut all) = ([0u64; 3], 0);
-                for (row, tall) in &rows {
-                    for (column, wide) in across {
-                        let at = (*row * self.width as usize + *column) * 3;
-                        let weight = tall * wide;
-                        all += weight;
-                        for (sum, colour) in sum.iter_mut().zip(&self.rgb[at..at + 3]) {
-                            *sum += weight * u64::from(*colour);
-                        }
+                let mut sum = [0; 3];
+                for (column, wide) in across {
+                    for (sum, colour) in sum.iter_mut().zip(&line[column * 3..][..3]) {
+                        *sum += wide * u64::from(*colour);
                     }
                 }
                 rgb.extend(sum.map(|sum| ((sum + all / 2) / all) as u8));
@@ -83,8 +94,9 @@ impl Pixels {
         f64::from(self.width) / f64::from(self.height)
     }
 
-    /// The colour at a place between 0 and 1 each way, mixed from the four pixels around it.
-    pub(super) fn at(&self, u: f64, v: f64) -> [f64; 3] {
+    /// The four pixels around a place between 0 and 1 each way.
+    #[inline]
+    pub(super) fn around(&self, u: f64, v: f64) -> Around {
         let around = |place: f64, side: u32| {
             let last = f64::from(side - 1);
             let place = (place * f64::from(side) - 0.5).clamp(0.0, last);
@@ -93,17 +105,37 @@ impl Pixels {
         };
         let (left, right, across) = around(u, self.width);
         let (top, bottom, down) = around(v, self.height);
-        let part = |x: usize, y: usize, part: usize| {
-            f64::from(self.rgb[(y * self.width as usize + x) * 3 + part])
-        };
-        std::array::from_fn(|colour| {
-            let row = |y: usize| {
-                let (left, right) = (part(left, y, colour), part(right, y, colour));
-                left + (right - left) * across
-            };
-            row(top) + (row(bottom) - row(top)) * down
-        })
+        let at = |x: usize, y: usize| (y * self.width as usize + x) * 3;
+        Around {
+            top: [at(left, top), at(right, top)],
+            bottom: [at(left, bottom), at(right, bottom)],
+            across,
+            down,
+        }
     }
+
+    /// Their colours mixed, or only the first `N` parts of them.
+    #[inline]
+    pub(super) fn mixed<const N: usize>(&self, around: &Around) -> [f64; N] {
+        let row = |[left, right]: [usize; 2]| -> [f64; N] {
+            let (left, right) = (&self.rgb[left..][..N], &self.rgb[right..][..N]);
+            std::array::from_fn(|part| {
+                let (left, right) = (f64::from(left[part]), f64::from(right[part]));
+                left + (right - left) * around.across
+            })
+        };
+        let (top, bottom) = (row(around.top), row(around.bottom));
+        std::array::from_fn(|part| top[part] + (bottom[part] - top[part]) * around.down)
+    }
+}
+
+/// Where four pixels begin, left and right, and how far the place between them is.
+#[cfg(any(test, feature = "uniffi"))]
+pub(super) struct Around {
+    top: [usize; 2],
+    bottom: [usize; 2],
+    across: f64,
+    down: f64,
 }
 
 /// Which of `from` old pixels the new one at `place` covers, and how much of each.

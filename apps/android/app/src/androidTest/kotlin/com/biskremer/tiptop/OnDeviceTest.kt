@@ -31,6 +31,7 @@ import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.lightScreens
 import com.biskremer.tiptop.engine.screenPictureOf
 import com.biskremer.tiptop.ui.DeviceArt
+import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.Lit
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -123,6 +124,16 @@ class OnDeviceTest {
             val every = listOf(Lit(null, HostSystem.MAC), Lit(null, HostSystem.LINUX), Lit(null, HostSystem.WINDOWS), Lit(null, HostSystem.WINDOWS, hasLightBar = false))
             for (bar in shape.bars.filterNotNull()) for (lit in every) assertTrue("$name: ${lit.bar(bar)}", lit.bar(bar) in files)
         }
+    }
+
+    /** Whatever is wrong with the list, the shadow is where it always was, and the app goes on. */
+    @Test fun theShadowIsUnderEveryShape() {
+        val floors = DeviceArt.readFloors(context.assets.open("floor.json").bufferedReader().use { it.readText() })
+        assertEquals(DeviceLook.Kind.entries.flatMap { kind -> kind.shapes.keys.map { "${kind.id}-$it" } }.toSet(), floors.keys)
+        val good = List(DeviceArt.FRAMES) { 0.9 }
+        for (broken in listOf("", "[]", "nothing", """{"laptop-pro": $good""")) assertTrue(broken, DeviceArt.readFloors(broken).isEmpty())
+        for (row in listOf("1", "null", "[]", "${good.drop(1)}", "${good + 0.9}", "${good.drop(1) + 1.2}", "${good.drop(1) + 0}", "${good.drop(1) + "null"}", "${good.drop(1) + "\"a\""}"))
+            assertEquals(row, setOf("laptop-slim"), DeviceArt.readFloors("""{"laptop-pro": $row, "laptop-slim": $good}""").keys)
     }
 
     @Test fun aPickedFileIsReadOnceAndToItsEnd() {
