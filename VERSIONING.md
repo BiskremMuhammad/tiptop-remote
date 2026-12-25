@@ -49,6 +49,10 @@ mac/v0.26.1223+a66000d1    android/v0.27.105+12
 
 The release jobs will create the tags. Nobody does it by hand.
 
+## What changes together
+
+Three things need a second change in the same pull request: Rust in `rust-toolchain.toml` takes the server's image in `server/Dockerfile` and the pages in `licences/` along, .NET in `global.json` takes `licences/windows.txt` along, and WinUI in `apps/windows/Tiptop.csproj` takes the WebView2 line below it and `licences/windows.txt` along. For `licences/windows.txt`, take the file from the artifact "licences" of the Windows run that fails.
+
 ## The wire protocol
 
 Devices update at different times, so an old app must keep working with a new one. After the first public release, **never break the protocol for an app people already have**: only add fields, never remove one or give it a new meaning. A change that can't follow this needs a new protocol version, supported next to the old one.
