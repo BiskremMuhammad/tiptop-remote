@@ -41,6 +41,7 @@ internal fun whyItEnded(problem: EngineException?) = when {
 
 /** An open computer: the engine's session on one side, the decoder on the other. */
 class EngineComputer(private val session: Session, events: EngineEvents, override val listener: Computer.Listener) : Computer {
+    override val key = session.host().key
     override val name = session.host().name
 
     /** Guards what follows: the screen may go away while a picture is on its way to it. */

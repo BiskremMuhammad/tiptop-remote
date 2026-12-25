@@ -124,6 +124,6 @@ private fun PinRow(model: AppModel, typesPin: (Boolean) -> Unit) = Column {
 private fun Field(title: String, next: (String) -> Unit) = key(title) {
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         Text(title, size = Theme.small, color = Theme.colors.soft)
-        PinField(title, next)
+        PinField(title, done = next)
     }
 }

@@ -16,6 +16,8 @@ static class Words
         EngineException.Away => "That device isn't online.",
         EngineException.HostNotGenuine => "That device couldn't prove who it is, so it was not opened.",
         EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",
+        EngineException.AlreadyKnown => "This computer is already on your list. Open it there.",
+        EngineException.OtherHost => "A different computer answered, so nothing was paired.",
         EngineException.CodeRejected => "Pairing cancelled.",
         EngineException.PinDiffers => "Your PIN was changed on one of these computers. Open it once with Windows Hello to match them.",
         EngineException.Denied denied => denied.reason switch

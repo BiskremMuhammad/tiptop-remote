@@ -77,12 +77,16 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     }, content = content)
 }
 
+/** Also for measuring a text before it is drawn. */
+internal fun letters(size: TextUnit, weight: FontWeight, color: Color = Color.Unspecified, align: TextAlign = TextAlign.Start, mono: Boolean = false) =
+    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em)
+
 @Composable
 fun Text(
     text: String, modifier: Modifier = Modifier, size: TextUnit = Theme.body, weight: FontWeight = FontWeight.Normal, color: Color = Theme.colors.text,
     align: TextAlign = TextAlign.Start, lines: Int = Int.MAX_VALUE, mono: Boolean = false, shrinks: Boolean = false,
 ) = BasicText(
     text, modifier,
-    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em),
+    letters(size, weight, color, align, mono),
     overflow = TextOverflow.Ellipsis, maxLines = lines, autoSize = if (shrinks) TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size) else null,
 )

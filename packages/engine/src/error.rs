@@ -26,6 +26,12 @@ pub enum EngineError {
     /// Or it was removed while it was being opened.
     #[error("this isn't the device that was paired")]
     HostChanged,
+    /// Picked as a new one, but it is on the list. Open it from there.
+    #[error("that device is already paired")]
+    AlreadyKnown,
+    /// Picked as a new one, but what answered isn't the one that was announced.
+    #[error("another device answered")]
+    OtherHost,
     #[error("the codes don't match, or pairing was cancelled")]
     CodeRejected,
     /// The PIN was changed on one of the two. Opening once with the biometric matches them.
