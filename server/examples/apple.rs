@@ -1,9 +1,10 @@
 //! The account server with a key of our own in place of Apple's, for the apps' tests. Nobody can use it for anything else:
 //! it listens on this computer only, starts empty, and ends with whoever started it.
 //!
-//! `cargo run -p tiptop-server --example apple -- <database> [off]` prints two addresses: the server's and that of "Apple's page".
+//! `cargo run -p tiptop-server --example apple -- <database> [off] [closed]` prints two addresses: the server's and that of "Apple's page".
 //! The page takes what an app wrote into Apple's address, and answers with the form that Apple would make the browser send.
-//! With `off` the server doesn't know Apple in a browser.
+//! Its `/google?nonce=…` answers with an ID token as Google would make it.
+//! With `off` the server doesn't know Apple in a browser. With `closed` it takes no new accounts.
 #[allow(dead_code)]
 #[path = "../tests/common/keys.rs"]
 mod keys;
@@ -16,6 +17,7 @@ use tiptop_server::{Config, ProviderConfig, serve};
 use tokio::net::TcpListener;
 
 const SERVICES_ID: &str = "com.biskremer.tiptop.web";
+const GOOGLE_ID: &str = "tiptop.apps.googleusercontent.com";
 
 #[tokio::main]
 async fn main() {
@@ -27,9 +29,15 @@ async fn main() {
         ..ProviderConfig::apple(vec![id.into()])
     };
     let mut config = Config::new(vec!["127.0.0.1".into()], arguments[0].clone().into());
-    config.providers = vec![apple("com.biskremer.tiptop")];
+    let google = ProviderConfig {
+        keys_url: keys_url.clone(),
+        ..ProviderConfig::google(vec![GOOGLE_ID.into()])
+    };
+    config.providers = vec![apple("com.biskremer.tiptop"), google];
     config.loose_limits = true;
-    if arguments.get(1).is_none_or(|word| word != "off") {
+    let is_told = |word: &str| arguments[1..].iter().any(|told| told == word);
+    config.new_accounts = !is_told("closed");
+    if !is_told("off") {
         config.apple_web = Some(apple(SERVICES_ID));
     }
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -38,6 +46,17 @@ async fn main() {
     let back = format!("{address}/v1/apple/return");
     println!("{address} http://{}/", page.local_addr().unwrap());
 
+    let own_key = key.clone();
+    let google = async move |Query(asked): Query<BTreeMap<String, String>>| {
+        let claims = json!({
+            "iss": "https://accounts.google.com",
+            "aud": GOOGLE_ID,
+            "sub": "1234567890",
+            "exp": get_current_timestamp() + 3600,
+            "nonce": asked["nonce"],
+        });
+        encode(&keys::header(Algorithm::RS256, "a"), &claims, &own_key).unwrap()
+    };
     // As strict as Apple's, so that a wrong address fails here and not first with a real person.
     let answer = async move |Query(asked): Query<BTreeMap<String, String>>| {
         let of = |name: &str| asked.get(name).cloned().unwrap_or_default();
@@ -66,7 +85,10 @@ async fn main() {
             of("state")
         ))
     };
-    let page = axum::serve(page, Router::new().route("/", get(answer)));
+    let pages = Router::new()
+        .route("/", get(answer))
+        .route("/google", get(google));
+    let page = axum::serve(page, pages);
     tokio::spawn(async { page.await });
     let ended = tokio::task::spawn_blocking(|| std::io::stdin().read_to_end(&mut vec![]));
     let stop = async {

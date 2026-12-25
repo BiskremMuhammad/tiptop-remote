@@ -94,6 +94,9 @@ impl Fault {
         match self {
             Self::Outdated | Self::Cancelled => None,
             Self::Refused { status: 401, .. } => Some(AccountProblem::SignInFailed),
+            Self::Refused { status: 403, code } if code == "noNewAccounts" => {
+                Some(AccountProblem::NoAccountHere)
+            }
             Self::Refused { code, .. } => Some(AccountProblem::Server { code }),
             Self::Lost => Some(AccountProblem::Offline),
             Self::Problem(problem) => Some(problem),
@@ -433,6 +436,17 @@ impl Inner {
         self.connect(state);
         // Whoever was removed is out, even if the disk is full.
         self.trust(state).and(saved)
+    }
+
+    /// After a change of our own. The look at the server that runs beside may have brought that change and a newer one already, and with an
+    /// older list a device that was just removed would be trusted again. An equally long one has our change last too, so nothing is new in it.
+    fn adopt_newer(self: &Arc<Self>, state: &mut State, log: AccountLog) -> Result<(), Fault> {
+        let known = state.log.as_ref().map_or(0, |log| log.entries().len());
+        if log.entries().len() > known {
+            self.adopt(state, log)
+        } else {
+            Ok(())
+        }
     }
 
     fn save(&self, state: &State) -> Result<(), Fault> {
@@ -775,7 +789,7 @@ impl Inner {
         self.change(era, |state| {
             state.dismissed.insert(id);
             state.request.take_if(|request| request.id == id);
-            self.adopt(state, log)
+            self.adopt_newer(state, log)
         })
     }
 
@@ -789,7 +803,12 @@ impl Inner {
                 let is_open = |join: &&Join| {
                     join.answer.is_none() && !join.declined && !state.dismissed.contains(&join.id)
                 };
-                state.request = joins.iter().find(is_open).map(|join| Request {
+                let new = joins.iter().find(is_open);
+                // On the question about the new device it would read like a warning.
+                if new.is_some() && state.problem == Some(AccountProblem::OnlyDevice) {
+                    state.problem = None;
+                }
+                state.request = new.map(|join| Request {
                     id: join.id,
                     platform: join.platform.chars().take(24).collect(),
                     commit: join.commit,
@@ -851,7 +870,7 @@ impl Inner {
         let log = self
             .send(era, change, SignReason::RemoveDevice { device }, None)
             .await?;
-        self.change(era, |state| self.adopt(state, log))
+        self.change(era, |state| self.adopt_newer(state, log))
     }
 
     async fn new_recovery_code(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
@@ -865,22 +884,20 @@ impl Inner {
         let log = self
             .send(era, change, SignReason::NewRecoveryCode, Some(&code))
             .await?;
-        self.change(era, |state| self.adopt(state, log))
+        self.change(era, |state| self.adopt_newer(state, log))
     }
 
     async fn sign_out(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
-        let devices = self.change(era, |state| {
+        let is_out = self.change(era, |state| {
             state.problem = None;
             state.is_leaving = true;
             if state.log.is_none() {
                 self.forget(state);
             }
-            Ok(state.log.as_ref().map_or(0, |log| log.devices().len()))
+            Ok(state.log.is_none())
         })?;
-        match devices {
-            0 => return Ok(()),
-            1 => return self.delete_account(era).await,
-            _ => {}
+        if is_out {
+            return Ok(());
         }
         match self
             .send(
@@ -942,6 +959,15 @@ impl Inner {
             // It was saved after all, and then someone else was quicker with the next one.
             if log.entries().iter().any(|entry| sent.contains(entry)) {
                 return Ok(log);
+            }
+            // It has just left by itself, and that is all its owner wanted.
+            if matches!(change, Change::Remove { device } if log.device(device).is_none()) {
+                return Ok(log);
+            }
+            // Nothing could open an empty list again, except a recovery code that may never have been saved. Asked on every try,
+            // because the others may leave at the same time.
+            if matches!(change, Change::Remove { .. }) && log.devices().len() == 1 {
+                return Err(Fault::Problem(AccountProblem::OnlyDevice));
             }
             let body = log.write(&change, now());
             // Only this device's own removal is signed without a person.

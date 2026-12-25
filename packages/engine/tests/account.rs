@@ -40,6 +40,14 @@ struct Network {
     is_misdirected: AtomicBool,
     /// This many replies to new entries get lost after the server acted on them.
     lose_replies: AtomicU32,
+    /// For the next new entry.
+    hold_reply: Mutex<Option<HeldReply>>,
+}
+
+/// The server has acted, but whoever asked doesn't hear it yet.
+struct HeldReply {
+    is_there: oneshot::Sender<()>,
+    go: oneshot::Receiver<()>,
 }
 
 impl Server {
@@ -118,7 +126,7 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
     }
     let mut server = TcpStream::connect(server).await.unwrap();
     let (mut from_app, mut from_server) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
-    let mut is_lost = false;
+    let (mut is_lost, mut held) = (false, None);
     loop {
         tokio::select! {
             count = app.read(&mut from_app) => {
@@ -126,11 +134,16 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
                 if from_app[..count].starts_with(b"POST /v1/entries") {
                     let lose = network.lose_replies.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
                     is_lost = lose.is_ok();
+                    held = network.hold_reply.lock().unwrap().take();
                 }
                 if server.write_all(&from_app[..count]).await.is_err() { return }
             }
             count = server.read(&mut from_server) => {
                 let Ok(count @ 1..) = count else { return };
+                if let Some(HeldReply { is_there, go }) = held.take() {
+                    let _ = is_there.send(());
+                    let _ = go.await;
+                }
                 if is_lost || app.write_all(&from_server[..count]).await.is_err() { return }
             }
             _ = down.changed() => return,
@@ -350,6 +363,7 @@ async fn compare(new: &Machine, old: &Machine) {
         request.name.is_none() && request.code.is_none(),
         "nothing is shown before the person chose to look"
     );
+    assert_eq!(old.state().problem, None);
     old.account.look(request.id).await;
     until("the old device shows a code", || {
         old.state().request.is_some_and(|new| new.code.is_some())
@@ -961,9 +975,144 @@ async fn a_restart_keeps_the_account_and_deleting_forgets_it() {
     assert_eq!((mac.phase(), mac.names().len()), (AccountPhase::Active, 1));
     // The last device can't just leave: nothing could open the account again.
     mac.account.sign_out().await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert_eq!(state.problem, Some(AccountProblem::OnlyDevice));
+    mac.account.delete_account().await;
     assert!(mac.is_out());
     laptop.sign_in("me").await;
     assert_eq!(laptop.phase(), AccountPhase::Active, "it was deleted");
+}
+
+/// Its own list still shows two devices.
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_never_leaves_an_empty_list() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    until("the laptop connects", || laptop.state().is_connected).await;
+    laptop.account.pause();
+    mac.account.sign_out().await;
+    assert!(mac.is_out());
+    laptop.account.sign_out().await;
+    stays_alone(&laptop, "Laptop");
+    // The owner chose that.
+    laptop.account.delete_account().await;
+    assert!(laptop.is_out());
+    mac.sign_in("me").await;
+    assert_eq!(mac.phase(), AccountPhase::Active, "it was deleted");
+}
+
+fn stays_alone(machine: &Machine, name: &str) {
+    let state = machine.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert_eq!(state.problem, Some(AccountProblem::OnlyDevice));
+    assert_eq!(machine.names(), [name]);
+}
+
+/// The phone leaves right after a change that the Mac makes. The Mac's own look at the server brings both, before it hears that its change
+/// was taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_does_not_bring_a_removed_device_back() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let mac = Arc::new(mac);
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Ios);
+    add(&laptop, &mac).await;
+    let id = Id::of(&public(&laptop.device_key)).to_string();
+    for change in ["remove", "approve", "new code"] {
+        add(&phone, &mac).await;
+        if change == "approve" {
+            compare(&laptop, &mac).await;
+        }
+        let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+        *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+        let (own, id) = (mac.clone(), id.clone());
+        let changing = tokio::spawn(async move {
+            match change {
+                "remove" => own.account.remove(id).await,
+                "approve" => own.account.approve().await,
+                _ => own.account.new_recovery_code().await,
+            }
+        });
+        arrives.await.unwrap();
+        phone.account.sign_out().await;
+        assert!(phone.is_out());
+        let is_gone = || {
+            let viewer = public(&phone.viewer_key);
+            let is_trusted = mac.trusted.all().iter().any(|peer| peer.key[..] == viewer);
+            !is_trusted && !mac.names().contains(&"Phone".into())
+        };
+        until("the Mac sees that the phone left", is_gone).await;
+        go.send(()).unwrap();
+        changing.await.unwrap();
+        assert!(is_gone(), "{change}");
+        let state = mac.state();
+        assert_eq!((state.problem, state.request), (None, None), "{change}");
+        assert_eq!(state.recovery_code.is_some(), change == "new code");
+        let names = if change == "remove" {
+            vec!["Studio"]
+        } else {
+            vec!["Studio", "Laptop"]
+        };
+        assert_eq!(mac.names(), names, "{change}");
+        if change == "remove" {
+            until("the laptop is out", || laptop.is_out()).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_device_that_has_just_left_is_done_already() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    mac.account.pause();
+    laptop.account.sign_out().await;
+    assert!(laptop.is_out());
+    let (id, asked) = (
+        Id::of(&public(&laptop.device_key)).to_string(),
+        mac.viewer_key.used(),
+    );
+    mac.account.remove(id).await;
+    let state = mac.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_eq!(mac.names(), ["Studio"]);
+    assert_eq!(mac.viewer_key.used(), asked, "nothing left to sign");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_that_sign_out_at_once_one_stays() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let (mac, laptop) = (
+        Arc::new(mac),
+        Machine::new(&server, "Laptop", DevicePlatform::Windows),
+    );
+    add(&laptop, &mac).await;
+    // Connecting signs with the same key.
+    until("the laptop connects", || laptop.state().is_connected).await;
+    // The Mac leaves between the laptop's look at the list and its signature, so the server refuses that one.
+    let (other, used) = (mac.clone(), laptop.device_key.used());
+    *laptop.device_key.meanwhile.lock().unwrap() =
+        Some(Box::pin(async move { other.account.sign_out().await }));
+    laptop.account.sign_out().await;
+    assert!(mac.is_out());
+    stays_alone(&laptop, "Laptop");
+    assert_eq!(laptop.device_key.used(), used + 1, "it signs no second one");
+
+    // And without any order. The message has nothing to say on the question about the new device, which `add` checks.
+    add(&mac, &laptop).await;
+    tokio::join!(mac.account.sign_out(), laptop.account.sign_out());
+    assert_ne!(mac.is_out(), laptop.is_out());
+    if mac.is_out() {
+        stays_alone(&laptop, "Laptop");
+    } else {
+        stays_alone(&mac, "Studio");
+    }
 }
 
 /// The first news after the app started. A computer that was paired by hand stays on the list, but its wallpaper goes.

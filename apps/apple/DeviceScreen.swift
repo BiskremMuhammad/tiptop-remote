@@ -54,7 +54,8 @@ final class RealWallpapers {
 
     /// One may have come or gone.
     func look() {
-        guard let rounds else { return }
+        // The demo without wallpapers. Its Macs still show ours.
+        guard let rounds else { shown.read([:], computers.compactMapValues { $0 }); return }
         latest += 1
         isOn = rounds.settings.isOn
         off = Set(computers.keys.filter { !rounds.settings.isOn(for: $0) })
@@ -110,6 +111,8 @@ private enum ScreenFaces {
             if let ready = ScreenFaces.ready(need) { return ready }
             guard !Task.isCancelled, let screens = DeviceArt.screens.shapes[need.shape]?.screens else { return nil }
             let image = need.wallpaper.flatMap { self.image($0) }
+            // One that can't be opened isn't remembered as a screen that is off. The next time it is tried again.
+            if need.wallpaper != nil, image == nil { return nil }
             let faces = screens.compactMap { screen in
                 // In the small pictures a bar would only be a line.
                 let bar = image == nil || need.isSmall ? nil : need.wallpaper.flatMap { wallpaper in screen.bar.flatMap { DeviceArt.load("bar-\(wallpaper.bar)-\($0)") } }

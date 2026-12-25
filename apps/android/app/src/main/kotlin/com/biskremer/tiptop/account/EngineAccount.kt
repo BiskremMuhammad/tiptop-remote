@@ -66,9 +66,11 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.Declined -> "The request was declined, so this device was not added."
         AccountProblem.Expired -> "That took too long. Try again."
         AccountProblem.WrongRecoveryCode -> "That recovery code isn’t right. Check it and try again."
+        AccountProblem.OnlyDevice -> "This is now your only device. Signing out deletes your account."
         AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
         AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
+        AccountProblem.NoAccountHere -> "No account here with this sign-in. Try the one you used before."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
         is AccountProblem.Device -> problem.why
     }
