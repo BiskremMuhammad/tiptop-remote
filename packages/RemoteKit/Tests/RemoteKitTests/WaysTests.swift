@@ -110,15 +110,44 @@ import Testing
         #expect(near.opened.value == 0 && far.opened.value == 1 && viewerKey.used.value == 1)
     }
 
-    @Test(arguments: Answer.allCases) func withoutARelayItSaysThatItWasNotProved(_ answer: Answer) async throws {
-        let near = End(), direct = wrong(answer, near)
-        let ways = Ways(direct: { limit in #expect(limit == .seconds(10)); return try await direct() })
-        do {
-            _ = try await viewer(patience: answer == .nothing ? .milliseconds(300) : .seconds(15)).reach(picked, by: ways)
-            Issue.record("It went on")
-        } catch AuthError.hostNotGenuine {}
-        #expect(await near.heard().isEmpty && near.calls.value == 1 && viewerKey.used.value == 0)
+    /// The only way there is: direct, or the relay.
+    func only(_ way: @escaping @Sendable () async throws -> any ByteStream, relay: Bool) -> Ways {
+        relay ? Ways(direct: nil, relay: way) : Ways(direct: { limit in #expect(limit == .seconds(10)); return try await way() })
+    }
+
+    @Test(arguments: Answer.allCases, [false, true]) func onTheLastWayItSaysThatItWasNotProved(_ answer: Answer, relay: Bool) async throws {
+        let end = End(), viewer = try viewer(patience: answer == .nothing ? .milliseconds(300) : .seconds(15))
+        do { _ = try await viewer.reach(picked, by: only(wrong(answer, end), relay: relay)); Issue.record("It went on") } catch AuthError.hostNotGenuine {}
+        #expect(await end.heard().isEmpty && end.calls.value == 1 && viewerKey.used.value == 0)
         #expect(hosts.peer(withKey: hostKey.publicKey) != nil, "It stays on the list")
+    }
+
+    /// Each of the two steps alone would be in time.
+    @Test(arguments: [false, true]) func theHandshakeAndTheProofHaveOneLimitTogether(relay: Bool) async throws {
+        let end = End(), hostKey = hostKey
+        let slow: @Sendable () async throws -> any ByteStream = {
+            let (near, far) = try await connectedPair()
+            end.add(Task {
+                defer { far.close() }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let channel = try? await SecureChannel.accept(over: far) else { return [] }
+                try? await Task.sleep(for: .milliseconds(600))
+                try? channel.send(.hostAuth, json: HostAuth(name: "Studio", key: hostKey.publicKey, signature: try await hostKey.sign(Proof.host(channel), reason: "")))
+                // Ends when the other side closes.
+                return ((try? await channel.receive().type).map { [$0] }) ?? []
+            })
+            return near
+        }
+        do { _ = try await viewer(patience: .seconds(1)).reach(picked, by: only(slow, relay: relay)); Issue.record("It went on") } catch AuthError.hostNotGenuine {}
+        #expect(await end.heard().isEmpty && viewerKey.used.value == 0)
+    }
+
+    @Test func removedAfterThePressItIsNoLongerPaired() async throws {
+        let near = End(), direct = try right(near), viewer = try viewer()
+        let proved = try await viewer.reach(picked, by: only(direct, relay: false))
+        try hosts.remove(key: hostKey.publicKey)
+        do { _ = try await viewer.authenticate(proved); Issue.record("It opened") } catch AuthError.hostChanged {}
+        #expect(viewerKey.used.value == 0)
     }
 
     @Test func withoutARelayOneThatIsAwayIsJustAway() async throws {
@@ -166,6 +195,17 @@ import Testing
         #expect(far.calls.value == 0 && viewerKey.used.value == 0)
     }
 
+    @Test(arguments: [false, true]) func calledOffOnTheLastWayItEndsAtOnce(relay: Bool) async throws {
+        let end = End(), viewer = try viewer(patience: .seconds(50)), ways = only(wrong(.nothing, end), relay: relay)
+        let opening = Task { [picked] in try await viewer.reach(picked, by: ways) }
+        try await within("the connection") { while !end.isConnected { try await Task.sleep(for: .milliseconds(5)) } }
+        let started = ContinuousClock.now
+        opening.cancel()
+        await #expect(throws: CancellationError.self) { try await opening.value }
+        _ = await end.heard()
+        #expect(ContinuousClock.now - started < .seconds(20) && viewerKey.used.value == 0)
+    }
+
     @Test func calledOffAfterTheProofNothingIsAsked() async throws {
         let near = End(), direct = try right(near), viewer = try viewer()
         let proved = try await viewer.reach(picked, by: Ways(direct: { _ in try await direct() }))
@@ -184,5 +224,16 @@ import Testing
         // This one has no wallpapers to give.
         guard case .notOffered = try await WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey).visit(ways, host: host, have: nil, hosts: hosts) else { Issue.record("Something came"); return }
         #expect(await near.heard().isEmpty && far.calls.value == 1 && deviceKey.used.value == 0 && viewerKey.used.value == 0)
+    }
+
+    @Test func theTimeOfAVisitStartsWithConnecting() async throws {
+        let near = End(), direct = try right(near), host = try #require(hosts.peer(withKey: hostKey.publicKey))
+        let visitor = WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey, timeout: .milliseconds(300))
+        do {
+            _ = try await visitor.visit(Ways(direct: { _ in try await Task.sleep(for: .milliseconds(400)); return try await direct() }), host: host, have: nil)
+            Issue.record("It went on")
+        } catch AuthError.timedOut {}
+        _ = await near.heard()
+        #expect(deviceKey.used.value == 0)
     }
 }

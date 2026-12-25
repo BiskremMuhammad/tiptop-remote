@@ -177,21 +177,26 @@ public struct WallpaperVisitor: Sendable {
     }
     public static let longest = Duration.seconds(60)
 
-    /// By the same ways as an opening, and only once it has proved to be `host`. `timeout` starts then. Always closes the stream. Cancelling the
-    /// task ends the visit at once. `have` came from this same computer. Of what `hosts` knows about it, only its system changes.
+    /// By the same ways as an opening, and only once it has proved to be `host`. `timeout` is for everything, from connecting on.
+    /// Always closes the stream. Cancelling the task ends the visit at once. `have` came from this same computer. Of what `hosts` knows
+    /// about it, only its system changes.
     func visit(_ ways: Ways, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
-        try await visit(ways.prove(.known(host.key, name: host.name), hosts: hosts, patience: patience), have)
+        let end = ContinuousClock.now + timeout
+        return try await visit(ways.prove(.known(host.key, name: host.name), hosts: hosts, patience: patience), have, until: end)
     }
 
     /// For a connection that is there already.
     func visit(_ stream: any ByteStream, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
-        try await visit(ProvedHost.hear(stream, .known(host.key, name: host.name), hosts: hosts, limit: patience), have)
+        let end = ContinuousClock.now + timeout
+        return try await visit(ProvedHost.hear(stream, .known(host.key, name: host.name), hosts: hosts, limit: patience), have, until: end)
     }
 
-    private func visit(_ proved: ProvedHost, _ have: Data?) async throws -> WallpaperNews {
+    private func visit(_ proved: ProvedHost, _ have: Data?, until end: ContinuousClock.Instant) async throws -> WallpaperNews {
         defer { proved.stream.close() }
+        let left = end - .now
+        guard left > .zero else { throw AuthError.timedOut }
         return try await withTaskCancellationHandler {
-            try await closing(proved.stream, after: timeout) { try await fetch(proved, have) }
+            try await closing(proved.stream, after: left) { try await fetch(proved, have) }
         } onCancel: { proved.stream.close() }
     }
 

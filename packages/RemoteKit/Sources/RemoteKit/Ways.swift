@@ -16,7 +16,7 @@ public struct ProvedHost: Sendable {
             guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
             switch picked {
             case .known(let key, _):
-                guard key == host.key else { throw AuthError.hostChanged }
+                guard key == host.key else { throw AuthError.hostNotGenuine }
                 hosts?.note(system: host.system, of: host.key)
             case .new(let announced):
                 // Before the id, so that the person hears this wherever it is true.
@@ -55,34 +55,29 @@ public struct Ways: Sendable {
 
     /// The first connection on which it proved to be the one that was picked. Each way starts from zero.
     func prove(_ picked: Picked, hosts: PeerStore?, patience: Duration) async throws -> ProvedHost {
-        guard let direct else {
-            guard let relay else { throw StreamError.closed }
-            return try await ProvedHost.hear(relay(), picked, hosts: hosts, limit: patience)
-        }
-        guard let relay else {
-            let stream = try await direct(Self.connecting)
-            do { return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: patience) } catch {
+        if let direct {
+            guard relay != nil else { return try await Self.last(direct(Self.connecting), picked, hosts, patience) }
+            let end = ContinuousClock.now + directLimit
+            do {
+                let stream = try await direct(directLimit), left = end - .now
+                guard left > .zero else { stream.close(); throw AuthError.timedOut }
+                return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: left)
+            } catch {
+                // Called off, so no other way is tried either.
                 try Task.checkCancellation()
-                throw Self.reason(error, picked)
             }
         }
-        let end = ContinuousClock.now + directLimit
-        do {
-            let stream = try await direct(directLimit)
-            let left = end - .now
-            guard left > .zero else { stream.close(); throw AuthError.timedOut }
-            return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: left)
-        } catch {
-            // Called off, so no other way is tried either.
-            try Task.checkCancellation()
-        }
-        return try await ProvedHost.hear(relay(), picked, hosts: hosts, limit: patience)
+        guard let relay else { throw StreamError.closed }
+        return try await Self.last(relay(), picked, hosts, patience)
     }
 
-    /// What the person hears when there is no other way. Of one on the list only that it didn't prove who it is, whatever went wrong.
-    private static func reason(_ error: any Error, _ picked: Picked) -> any Error {
-        guard case .known = picked else { return error }
-        if case ChannelError.wrongVersion = error { return error }
-        return AuthError.hostNotGenuine
+    /// There is no other way after this one, so the person hears why. Of one on the list only that it didn't prove who it is, whatever went wrong.
+    private static func last(_ stream: any ByteStream, _ picked: Picked, _ hosts: PeerStore?, _ patience: Duration) async throws -> ProvedHost {
+        do { return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: patience) } catch {
+            try Task.checkCancellation()
+            guard case .known = picked else { throw error }
+            if case ChannelError.wrongVersion = error { throw error }
+            throw AuthError.hostNotGenuine
+        }
     }
 }
