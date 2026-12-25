@@ -22,7 +22,8 @@ public final class HostingControl {
     private enum Listener: Equatable { case starting, ready, notAllowed, noNetwork, failed(String) }
     private var listener = Listener.starting
     /// Whether the account's connection stands, over which the relay calls. The second one forgets that only after a moment.
-    private var hasRelay = false, hadRelay = false
+    private var hasRelay = false
+    private var hadRelay = false
 
     public var isOpen: Bool { isChosen && !isStuck }
     public var problem: String? {
@@ -46,12 +47,14 @@ public final class HostingControl {
 
     @ObservationIgnored private let saved: HostingSwitch
     /// How long nothing works before anybody hears of it, and how long until the first new try.
-    @ObservationIgnored private let calm: Duration, pause: Duration
+    @ObservationIgnored private let calm: Duration
+    @ObservationIgnored private let pause: Duration
     static let longestPause = Duration.seconds(60)
     /// While the owner is asked, somebody can click again. Only the last click counts.
     @ObservationIgnored private var clicks = 0
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var retry: Task<Void, Never>?, alarm: Task<Void, Never>?
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var alarm: Task<Void, Never>?
 
     public convenience init(_ saved: HostingSwitch) { self.init(saved, calm: .seconds(3), pause: .seconds(5)) }
     init(_ saved: HostingSwitch, calm: Duration, pause: Duration) { self.saved = saved; self.calm = calm; self.pause = pause }
