@@ -53,7 +53,7 @@ sealed partial class SettingsView : UserControl
             case Tab.Account: content.Show((tab, mine!.State, mine.Trouble), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsOn, host.State.Problem ?? host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
@@ -140,11 +140,11 @@ sealed partial class SettingsView : UserControl
     {
         const string title = "Let my devices open this PC", login = "Open Tiptop when I sign in to this PC", awake = "Keep this PC awake while plugged in";
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? toggle = null;
-        toggle = Ui.Switch(title, host.IsOn, async on =>
+        toggle = Ui.Switch(title, host.IsChosen, async on =>
         {
             await host.SetOn(on);
             // Windows Hello may have said no.
-            toggle!.IsChecked = host.IsOn;
+            toggle!.IsChecked = host.IsChosen;
             Fill();
         });
         var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);

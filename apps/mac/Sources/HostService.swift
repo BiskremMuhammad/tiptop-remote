@@ -40,8 +40,7 @@ final class HostService {
     @ObservationIgnored private var starts = 0
     @ObservationIgnored private var session: HostSession?
     @ObservationIgnored private var viewerKey: Data?
-    /// Connections that haven't proved anything yet, oldest first.
-    @ObservationIgnored private var strangers: [(address: String, stream: any ByteStream)] = []
+    @ObservationIgnored private var strangers = Strangers()
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
@@ -125,6 +124,7 @@ final class HostService {
         hostingChanged?(isChosen)
         settingsChanged()
         guard !isChosen else { return }
+        strangers.leaveAll()
         closePairing()
         disconnectViewer()
     }
@@ -139,31 +139,18 @@ final class HostService {
     /// Someone is at the door, over this network or through the relay. Nobody gets further than `HostAuthenticator` without proof.
     func welcome(_ stream: any ByteStream, from address: String) async {
         guard control.letsIn(stream) else { return }
-        // Bounds what someone on the network can tie up without proving anything.
-        // The oldest gives way, so idle connections can't lock the owner out.
-        if strangers.filter({ $0.address == address }).count >= 3, let i = strangers.firstIndex(where: { $0.address == address }) { strangers.remove(at: i).stream.close() }
-        else if strangers.count >= 16 { strangers.remove(at: Self.crowd(strangers.map(\.address))).stream.close() }
-        strangers.append((address, stream))
+        strangers.add(stream, from: address)
         let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin) { prompt in await self.askToPair(prompt) }
         do {
             let (channel, peer) = try await authenticator.authenticate(stream)
-            strangers.removeAll { $0.stream === stream }
+            // Turned off at the last moment, and perhaps on again.
+            guard strangers.remove(stream) else { return channel.close() }
             devices = store.all
             await serve(peer, channel)
         } catch {
-            strangers.removeAll { $0.stream === stream }
+            strangers.remove(stream)
             log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    /// The first of whoever has the most places. One machine can have any number of IPv6 addresses, but they start the same.
-    static func crowd(_ addresses: [String]) -> Int {
-        let networks = addresses.map { address in
-            guard let ip = IPv6Address(address), ip.asIPv4 == nil else { return address }
-            return ip.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined()
-        }
-        let counts = networks.map { network in networks.count { $0 == network } }
-        return counts.firstIndex(of: counts.max() ?? 0) ?? 0
     }
 
     private func serve(_ peer: Peer, _ channel: SecureChannel) async {

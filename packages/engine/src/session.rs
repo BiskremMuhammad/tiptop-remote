@@ -27,6 +27,8 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 /// Someone who answers pings has been gone for this long. TCP alone would take many minutes to notice, and through the relay
 /// it is not even our TCP.
 const SILENCE: Duration = Duration::from_secs(20);
+/// After a longer break between two looks this device slept, and nothing could arrive meanwhile.
+const SLEPT: Duration = Duration::from_secs(5);
 
 /// What a viewer hears about besides pictures. Return quickly: these run on the thread that reads from the network.
 #[cfg_attr(feature = "uniffi", uniffi::export(foreign))]
@@ -232,22 +234,28 @@ async fn keep_reading(
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // While pictures wait for the decoder nothing is read, and that isn't silence.
     let mut busy = started;
+    let (mut looked, mut awake) = (started, started);
     loop {
         let (kind, payload) = tokio::select! {
             message = receiver.receive() => message?,
             _ = ticks.tick() => {
-                if receiver.heard().max(busy).elapsed() > SILENCE {
+                if looked.max(busy).elapsed() > SLEPT {
+                    awake = Instant::now();
+                }
+                looked = Instant::now();
+                if receiver.heard().max(busy).max(awake).elapsed() > SILENCE {
                     return Err(Error::TimedOut);
                 }
                 if pictures.is_useless() {
                     return Err(Error::NeedsUpdate);
                 }
                 // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
-                let since = pictures.began_again().unwrap_or(started);
-                let nothing_new = since.max(receiver.arriving()).elapsed() > PATIENCE;
+                let since = pictures.began_again().unwrap_or(started).max(awake);
+                let arriving = receiver.arriving().max(awake);
+                let nothing_new = since.max(arriving).elapsed() > PATIENCE;
                 let endless = since.elapsed() > OPEN_TIMEOUT && !pictures.is_shown();
                 let never_came = nothing_new && !pictures.has_begun();
-                if never_came || endless || pictures.stays_dark(receiver.arriving()) {
+                if never_came || endless || pictures.stays_dark(arriving) {
                     return Err(Error::NoPicture { allowed: true });
                 }
                 if pictures.stays_old(receiver.arriving(), receiver.heard()) {
@@ -357,23 +365,22 @@ impl HostSession {
         input: &mut dyn HostInput,
     ) -> Error {
         let input = ReleaseWhenDone(input);
-        // Only viewers that ping promise to be heard.
-        let mut pings = false;
+        // Every viewer there ever was sends a ping each second, so one that never does is gone too.
+        let started = Instant::now();
         let mut removal = pin!(self.trusted.removal(&self.viewer.key));
         loop {
-            let gone = self.receiver.heard() + SILENCE;
+            let gone = self.receiver.heard().max(started) + SILENCE;
             let message = tokio::select! {
                 biased;
                 () = &mut removal => Err(Error::Denied { reason: DenialReason::UnknownDevice }),
                 message = self.receiver.receive() => message,
-                () = sleep_until(gone), if pings => {
-                    if self.receiver.heard() + SILENCE > gone {
+                () = sleep_until(gone) => {
+                    if self.receiver.heard().max(started) + SILENCE > gone {
                         continue;
                     }
                     Err(Error::TimedOut)
                 }
             };
-            pings |= matches!(message, Ok((MessageType::Ping, _)));
             if let Err(error) = message.and_then(|(kind, payload)| match kind {
                 kind if kind.is_about_files() => about_files(self.files.as_deref(), kind, payload),
                 kind => apply(kind, &payload, &self.sender, video, input.0),

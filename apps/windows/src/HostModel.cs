@@ -11,6 +11,8 @@ sealed class HostModel : Observable, HostEvents
     /// Why the last thing the person asked for didn't happen.
     public string? Note { get; private set; }
     public bool IsOn => State.IsOn;
+    /// What the owner chose, for the switch. It can be on while this PC can't be opened, and then `State.Problem` says why.
+    public bool IsChosen => app.Settings.HostEnabled;
     /// Somebody has to answer, so the window should come up.
     public event Action? Asked;
 

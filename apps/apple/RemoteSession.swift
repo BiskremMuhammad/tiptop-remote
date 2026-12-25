@@ -19,6 +19,7 @@ final class RemoteSession {
     @ObservationIgnored private let meter = Meter()
     @ObservationIgnored private var reader: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var patience = Patience()
@@ -35,9 +36,13 @@ final class RemoteSession {
             guard let self, reason == nil || !files.isBusy else { return }
             end(reason)
         }
-        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        // The other computer gives up on a device that is silent for 20 seconds. So also while a menu is open, and in a window nobody sees.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Viewing another computer")
+        let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        RunLoop.main.add(ticker, forMode: .common)
+        self.ticker = ticker
         read()
     }
 
@@ -47,6 +52,7 @@ final class RemoteSession {
         guard !ended else { return }
         ended = true
         ticker?.invalidate()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
         idle?.stop()
         clipboard.stop()
         files.close()
@@ -74,7 +80,9 @@ final class RemoteSession {
                         if renderer.status == .failed { meter.countFailure() }
                         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
                             renderer.flush()
-                            if !frame.isKeyframe, whole.isNeeded() { try channel.send(.keyframeRequest) }
+                            // Also when it was a whole one that failed, and the next one is here already.
+                            let isNeeded = whole.isNeeded()
+                            if isNeeded, !frame.isKeyframe { try channel.send(.keyframeRequest) }
                         }
                         if frame.isKeyframe { whole.came() }
                         if !whole.isMissing, let sample = try assembler.sample(frame) {

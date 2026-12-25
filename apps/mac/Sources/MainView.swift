@@ -190,7 +190,7 @@ private struct HomeView: View {
     private var emptyHelp: String {
         let isStuck = host.control.isStuck
         return switch account?.phase {
-        case nil where isStuck, .active where isStuck: "This Mac can’t be opened right now. Settings says why."
+        case nil where isStuck, .active where isStuck: "Your devices may not reach this Mac right now. Settings says why."
         case nil where host.isOn && !host.canCapture, .active where host.isOn && !host.canCapture: "Your devices can’t see this Mac yet. Allow screen recording in Settings."
         case nil: host.isOn ? "This Mac is ready to be opened. Go to your other Mac and click Pair there."
             : "Want to open this Mac from another one? Turn it on in Settings.\nWant to open another Mac? Do the same on that Mac."

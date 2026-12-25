@@ -420,6 +420,10 @@ impl Receiver {
                 return Err(Error::broken("frame too large"));
             }
             self.fill(4 + count).await?;
+            if count > LARGE {
+                // Also when all of it came at once, together with what was before it.
+                self.arriving = self.heard;
+            }
             let mut frame = self.buffer.split_to(4 + count);
             frame.advance(4);
             self.cipher.open(&length, &mut frame)?;

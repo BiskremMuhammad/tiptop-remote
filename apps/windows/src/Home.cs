@@ -212,7 +212,7 @@ sealed partial class Home : Grid
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
         else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
-        else info.Show((Viewer.Problem, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
+        else info.Show((Viewer.Problem, model.Host.IsChosen, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
         if (page == Page.Look && device != null && !IsBusy) picker.Show(device, () => new LookPicker(device, look => Viewer.SetLook(device, look), () => window.Go(Page.Home)), from: 40, isStill: picker.Children.Count > 0);
         else picker.Show(null, () => null);
@@ -239,7 +239,8 @@ sealed partial class Home : Grid
     UIElement Nothing()
     {
         var (isOn, account) = (model.Host.IsOn, model.Account);
-        var help = account == null
+        var help = account is null or { IsActive: true } && model.Host.IsChosen && !isOn ? "Your devices may not reach this PC right now. Settings says why."
+            : account == null
             ? isOn ? "This PC is ready to be opened. Go to your other computer and click Pair there."
                 : "Want to open this PC from another computer? Turn it on in Settings.\nWant to open another computer? Do the same on that one."
             : !account.IsActive ? "Sign in on each of your devices. They find each other by themselves."

@@ -32,6 +32,10 @@ const TRYING: Duration = Duration::from_secs(5);
 /// A whole picture that was asked for may never come, because the host's encoder gave up. On a still screen no other one comes by
 /// itself. It may be large, so this counts from the last piece of something large.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
+/// Also while something large arrives, because it may be a file. Nobody can tell before all of it is there.
+const ASK_BUSY: Duration = Duration::from_secs(10);
+/// This long without a failure, and a whole picture is really on the screen.
+const SETTLED: Duration = Duration::from_secs(2);
 /// Something has to arrive this long after a request before the next one. On a silent line they would only pile up.
 const ANSWERED: Duration = Duration::from_secs(1);
 /// Nobody knows more codecs than this.
@@ -128,9 +132,13 @@ struct Waiting {
     needs_keyframe: bool,
     /// When the host was asked for one.
     asked: Option<Instant>,
-    /// When somebody looked last whether it came, and how long it has been missing, without the time in which the host was silent.
+    /// When a whole one came, until it is certain that it stays on the screen.
+    came: Option<Instant>,
+    /// When somebody looked last, and how long it has been missing, without the time in which the host was silent: since the last
+    /// piece of something large, and in all.
     looked: Instant,
     missed: Duration,
+    lacked: Duration,
     /// When the first picture came that the app can show.
     begun: Option<Instant>,
     /// One is on the screen.
@@ -141,13 +149,25 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// The host is asked for a whole picture now. If one was missing already, that time goes on.
+    /// The host is asked for a whole picture now. If one was missing already, or the last one failed as well, that time goes on.
     fn misses_whole(&mut self) {
         let now = Instant::now();
-        if !self.needs_keyframe || self.asked.is_none() {
-            (self.looked, self.missed) = (now, Duration::ZERO);
+        self.settle();
+        if self.came.is_none() && (!self.needs_keyframe || self.asked.is_none()) {
+            self.start_anew();
+            self.looked = now;
         }
-        (self.needs_keyframe, self.asked) = (true, Some(now));
+        (self.needs_keyframe, self.asked, self.came) = (true, Some(now), None);
+    }
+
+    fn settle(&mut self) {
+        if self.came.is_some_and(|came| came.elapsed() >= SETTLED) {
+            self.start_anew();
+        }
+    }
+
+    fn start_anew(&mut self) {
+        (self.came, self.missed, self.lacked) = (None, Duration::ZERO, Duration::ZERO);
     }
 }
 
@@ -160,8 +180,10 @@ impl Pictures {
             current: None,
             needs_keyframe: true,
             asked: None,
+            came: None,
             looked: Instant::now(),
             missed: Duration::ZERO,
+            lacked: Duration::ZERO,
             begun: None,
             is_shown: false,
             again: None,
@@ -245,7 +267,10 @@ impl Pictures {
                     for old in std::mem::take(&mut state.pictures) {
                         self.confirm(old.sequence);
                     }
-                    state.needs_keyframe = false;
+                    // Others may follow every second. The first one counts, until something fails.
+                    if std::mem::take(&mut state.needs_keyframe) {
+                        state.came = Some(Instant::now());
+                    }
                     picture.config = state.config.clone();
                 } else if state.needs_keyframe {
                     self.confirm(picture.sequence);
@@ -312,23 +337,31 @@ impl Pictures {
     pub fn stays_old(&self, arriving: Instant, heard: Instant) -> bool {
         let mut state = self.lock();
         let before = std::mem::replace(&mut state.looked, Instant::now());
-        let Some(asked) = state.asked else {
-            return false;
-        };
-        if !state.needs_keyframe || state.useless_since.is_some() {
+        state.settle();
+        let is_missing = state.needs_keyframe && state.useless_since.is_none();
+        let missing = state.asked.filter(|_| is_missing);
+        if missing.is_none() && state.came.is_none() {
+            state.start_anew();
             return false;
         }
         // An answer can come at the very moment of a look.
+        if heard >= before {
+            // Not the time this device slept either.
+            let time = before.elapsed().min(ASK_AGAIN);
+            state.missed += time;
+            state.lacked += time;
+        }
         if arriving >= before {
             state.missed = Duration::ZERO;
-        } else if heard >= before {
-            // Not the time this device slept either.
-            state.missed += before.elapsed().min(ASK_AGAIN);
         }
-        if state.missed >= PATIENCE {
+        if state.missed >= PATIENCE || state.lacked >= crate::OPEN_TIMEOUT {
             return true;
         }
-        if asked.max(arriving).elapsed() >= ASK_AGAIN && heard.duration_since(asked) >= ANSWERED {
+        let Some(asked) = missing else {
+            return false;
+        };
+        let is_late = asked.max(arriving).elapsed() >= ASK_AGAIN || asked.elapsed() >= ASK_BUSY;
+        if is_late && heard.duration_since(asked) >= ANSWERED {
             state.asked = Some(Instant::now());
             self.ask();
         }

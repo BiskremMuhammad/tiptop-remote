@@ -144,6 +144,58 @@ import Testing
         #expect((2...4).contains(app.tries))
     }
 
+    @Test func theNewerMessageWins() async throws {
+        await turnOn().value
+        control.waits(isNotAllowed: false)
+        try await until { control.isStuck }
+        control.failure = "Couldn't remove it"
+        #expect(control.problem == "Couldn't remove it")
+        control.waits(isNotAllowed: false)
+        #expect(control.problem == "Couldn't remove it", "Nothing new")
+        control.waits(isNotAllowed: true)
+        #expect(control.problem == "Tiptop Remote may not use this network. Turn on Local Network for it.")
+    }
+
+    /// Whoever is still proving who they are when it is turned off has to come again, also when it is on again a moment later.
+    @Test(.timeLimit(.minutes(1))) func offClosesEveryConnectionAtTheDoor() async throws {
+        let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), devices = try temporaryStore(), hosts = try temporaryStore()
+        _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
+        _ = try hosts.trust(key: hostKey.publicKey, name: "Air")
+        /// Face ID takes until this is told.
+        struct Waiting: SigningKey {
+            let key: SoftwareKey, asked: Counter, goOn: Counter
+            var publicKey: Data { key.publicKey }
+            func sign(_ message: Data, reason: String) async throws -> Data {
+                asked.increment()
+                while goOn.value == 0 { try await Task.sleep(for: .milliseconds(5)) }
+                return try await key.sign(message, reason: reason)
+            }
+        }
+        let key = Waiting(key: viewerKey, asked: Counter(), goOn: Counter())
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(30)) { _ in nil }
+        let viewer = ViewerAuthenticator(key: key, deviceKey: SoftwareKey(), name: "Pro", hosts: hosts, pin: try temporaryPINs(), timeout: .seconds(30), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        let (near, far) = try await connectedPair()
+        var strangers = Strangers()
+        strangers.add(far, from: "relay")
+        let hosting = Task { try await host.authenticate(far) }
+        let viewing = Task { try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        try await until { key.asked.value == 1 }
+        await turnOn().value
+        control.turnOff()
+        strangers.leaveAll()
+        await turnOn().value
+        key.goOn.increment()
+        await #expect(throws: (any Error).self) { try await hosting.value }
+        await #expect(throws: (any Error).self) { try await viewing.value }
+        let isStillThere = strangers.remove(far)
+        #expect(!isStillThere, "Also one that had just proved everything")
+        let (other, next) = try await connectedPair()
+        strangers.add(next, from: "relay")
+        let isThere = strangers.remove(next)
+        #expect(isThere)
+        other.close(); next.close()
+    }
+
     /// Someone who said no to Local Network still opens this Mac from elsewhere. Turned off, nobody does.
     @Test(.timeLimit(.minutes(1))) func openingOverTheRelayWhileTheListenerWaits() async throws {
         let hostKey = SoftwareKey(), viewerKey = SoftwareKey(), devices = try temporaryStore(), hosts = try temporaryStore()
