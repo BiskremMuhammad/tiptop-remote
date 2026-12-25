@@ -17,8 +17,19 @@ public struct Patience: Sendable {
     /// When the first picture came, and when showing it last failed.
     private var begun: ContinuousClock.Instant?, failed: ContinuousClock.Instant?
     private var isShown = false
+    private var asked: ContinuousClock.Instant?
 
     public init(now: ContinuousClock.Instant = .now) { since = now; last = now }
+
+    /// Whether to ask for a whole picture once more, because the system can't go on with what came. It may be large, so not while something large
+    /// is still arriving, and not before the last one had time to begin.
+    public mutating func asksAgain(at channel: SecureChannel, now: ContinuousClock.Instant = .now) -> Bool { asksAgain(piece: channel.lastPiece, now: now) }
+
+    mutating func asksAgain(piece: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+        if let latest = [asked, piece].compactMap({ $0 }).max(), now - latest < Self.settled { return false }
+        asked = now
+        return true
+    }
 
     /// Call it every second. A slow network may bring the first picture late, so the time counts from the last piece of something big.
     /// An answer to a ping only shows that the computer is there, so it doesn't count for the picture.
@@ -38,7 +49,8 @@ public struct Patience: Sendable {
         if isFailing { failed = now }
         if !isShown {
             isShown = now - max(begun, failed ?? begun) >= Self.settled
-            if now - max(begun, since) >= Self.picture, !isShown { return .noPicture }
+            // The next one may be the one that works, and it takes as long on a slow network.
+            if !isShown, now - max(begun, since, piece ?? since) >= Self.picture || now - since >= Self.longest { return .noPicture }
         }
         return now - max(since, heard ?? since) >= Self.answer ? .noAnswer : nil
     }

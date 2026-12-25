@@ -31,17 +31,16 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         defer { files.close() }
         let clipboard = await ClipboardSync(channel: channel, sendsCurrent: false) { files.copied($0) }
         do {
-            let started: (stream: SCStream, display: CGDirectDisplayID)
-            // macOS doesn't always answer. The other device shouldn't wait for that, and this Mac shouldn't stay awake for it.
-            let late = Task { [awake] in
-                try await Task.sleep(for: .seconds(10))
-                log.error("The capture never started")
+            let started: Capture
+            do {
+                // macOS doesn't always answer. Nobody should wait for that, and the menu shouldn't say that somebody is viewing.
+                started = try await giveUp(after: .seconds(10), late: { try? await $0.stream.stopCapture() }) { try await self.startCapture() }
+            } catch {
                 sayNoPicture()
-                channel.close()
-                IOPMAssertionRelease(awake)
+                // What starts too late must show nothing.
+                end()
+                throw error
             }
-            do { started = try await startCapture() } catch { late.cancel(); sayNoPicture(); throw error }
-            late.cancel()
             stream = started.stream
             let input = InputInjector(display: started.display)
             defer { input.releaseAll() }
@@ -78,7 +77,9 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     /// Otherwise the other device only sees that the connection ended.
     private func sayNoPicture() { try? channel.send(.noPicture, json: NoPicture(isAllowed: CGPreflightScreenCaptureAccess())) }
 
-    private func startCapture() async throws -> (stream: SCStream, display: CGDirectDisplayID) {
+    private struct Capture: @unchecked Sendable { let stream: SCStream, display: CGDirectDisplayID }
+
+    private func startCapture() async throws -> Capture {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { throw StreamError.closed }
         let mode = CGDisplayCopyDisplayMode(display.displayID)
@@ -102,7 +103,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
         try await stream.startCapture()
-        return (stream, display.displayID)
+        return Capture(stream: stream, display: display.displayID)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {

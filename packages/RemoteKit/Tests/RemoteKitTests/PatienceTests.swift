@@ -130,11 +130,23 @@ import Testing
     @Test func picturesThatCantBeShownEndItToo() {
         // The first one comes after 3 seconds. Every one fails, or every other one, so that it looks fine now and then.
         for fails in [{ _ in true }, { $0 % 2 == 0 }] as [(Int) -> Bool] {
-            let dark = gaveUp(within: 60, heard: { $0 }, piece: { $0 }, picture: 3, fails: fails)
+            let dark = gaveUp(within: 60, heard: { $0 }, piece: { min($0, 3) }, picture: 3, fails: fails)
             #expect(dark?.at == 18 && dark?.why == .noPicture)
+            // The next one takes 20 seconds, and then it works.
+            #expect(gaveUp(within: 300, heard: { $0 }, piece: { min($0, 23) }, picture: 3, fails: { $0 < 23 && fails($0) }) == nil)
+            // Large ones for ever, and none of them works.
+            let endless = gaveUp(within: 300, heard: { $0 }, piece: { $0 }, picture: 3, fails: fails)
+            #expect(endless?.at == 120 && endless?.why == .noPicture)
         }
         // It recovers, and a failure much later has its own way back.
         #expect(gaveUp(within: 100, heard: { $0 }, piece: { $0 }, picture: 3, fails: { $0 < 10 || $0 > 60 }) == nil)
+    }
+
+    @Test func itAsksAgainOnlyWhenNothingArrives() {
+        var patience = Patience(now: start), asked: [Int] = []
+        // The first answer comes in for 10 seconds, and it can't be shown either.
+        for second in 1...16 where patience.asksAgain(piece: second < 2 ? nil : start + .seconds(min(second, 12)), now: start + .seconds(second)) { asked.append(second) }
+        #expect(asked == [1, 14, 16])
     }
 
     @Test func noAnswerEndsItAfterTwentySeconds() {
@@ -188,6 +200,35 @@ import Testing
         #expect(frame.isKeyframe && encoder.calls.value == drops + 1)
         withExtendedLifetime(sender) {}
         viewer.close(); host.close()
+    }
+
+    /// Also when each try takes long.
+    @Test func itDoesNotTryForLong() async throws {
+        let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
+        encoder.drops = .max
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(100), trying: .milliseconds(350))
+        sender.submit(VideoTests().picture(640, 360, shade: 90))
+        try await Task.sleep(for: .seconds(2))
+        #expect((2...5).contains(encoder.calls.value))
+        withExtendedLifetime(sender) {}
+        viewer.close(); host.close()
+    }
+
+    // MARK: What never answers
+
+    @Test func whatNeverAnswersIsGivenUp() async throws {
+        #expect(try await giveUp(after: .seconds(10)) { 7 } == 7)
+        await #expect(throws: StreamError.self) { try await giveUp(after: .seconds(10)) { () -> Int in throw StreamError.closed } }
+        // It doesn't care about being cancelled either.
+        let late = Counter(), started = ContinuousClock.now
+        await #expect(throws: AuthError.self) {
+            try await giveUp(after: .milliseconds(100), late: { (_: Int) in late.increment() }) {
+                await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 2) { done.resume(returning: 7) } }
+            }
+        }
+        #expect(ContinuousClock.now - started < .seconds(1.9) && late.value == 0)
+        try await Task.sleep(for: .seconds(3))
+        #expect(late.value == 1, "What came too late is put away, once")
     }
 
     @Test func itDoesNotTryForEver() async throws {
