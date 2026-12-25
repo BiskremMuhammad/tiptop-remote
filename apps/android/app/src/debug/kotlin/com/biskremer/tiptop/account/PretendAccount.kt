@@ -6,10 +6,17 @@ import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.account.Account.Device
 import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.Account.Request
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account. */
-class PretendAccount(scene: Scene) : Account {
+/**
+ * `back`: after how many seconds it is connected again when the app comes back. Away from the screen it isn't, and then nobody is online. Null: it always is.
+ *
+ * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account.
+ */
+class PretendAccount(scene: Scene, private val back: Long? = null, private val scope: CoroutineScope? = null, private val changed: () -> Unit = {}) : Account {
     @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, unsaved, devices, lost }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
@@ -27,7 +34,8 @@ class PretendAccount(scene: Scene) : Account {
     override var person by mutableStateOf<String?>("you@example.com"); private set
     override var name by mutableStateOf<String?>("Alex Morgan"); private set
     override var photo by mutableStateOf<ByteArray?>(null); private set
-    override val isConnected = true
+    override var isConnected by mutableStateOf(back == null); private set
+    private var coming: Job? = null
     override val lastChecked: Long? = null
     override val isOnlyDevice get() = devices.size == 1
     override var problem by mutableStateOf<String?>(null); private set
@@ -65,8 +73,9 @@ class PretendAccount(scene: Scene) : Account {
     override fun recoveryCodeSaved() { recoveryCode = null }
     override suspend fun signOut() { phase = Phase.SignedOut }
     override suspend fun deleteAccount() = signOut()
-    override fun resume() {}
-    override fun pause() {}
+    override fun resume() { if (back != null) coming = scope?.launch { delay(back * 1000); connect(true) } }
+    override fun pause() { if (back != null) { coming?.cancel(); connect(false) } }
+    private fun connect(on: Boolean) { isConnected = on; devices = devices.map { if (it.id == "a") it.copy(isOnline = on) else it }; changed() }
 
     private companion object { const val CODE = "402917"; val RECOVERY = listOf("7K2QX", "9MDT4", "HVB3N", "CRW8Z", "PF6JA") }
 }
