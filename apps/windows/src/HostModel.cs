@@ -61,16 +61,17 @@ sealed class HostModel : Observable, HostEvents
         // Only what is copied from now on goes to whoever is viewing.
         if (now.Viewer != null) clipboard ??= new(Queue, sendsCurrent: false, () => app.Settings.ShareClipboard, text => host?.SendClipboard(text), paths => host?.FilesCopied(paths));
         else { clipboard?.Stop(); clipboard = null; }
-        if (now.IsOn) power.Start(); else power.Stop();
         StayAwake();
         Notify();
         if (isNew) Asked?.Invoke();
     }
 
-    /// A sleeping PC can't be opened. While it can be opened and has mains power it stays awake; its screen still turns off.
+    /// A sleeping PC can't be opened. While the owner wants it open and it has mains power it stays awake; its screen still turns off.
+    /// Also while nothing reaches it, because it keeps trying.
     public void StayAwake()
     {
-        var wanted = host != null && IsOn && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
+        if (power.IsRunning != IsChosen) { if (IsChosen) power.Start(); else power.Stop(); }
+        var wanted = host != null && IsChosen && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
         if (wanted) awake ??= new();
         else { awake?.Dispose(); awake = null; }
     }
@@ -104,6 +105,7 @@ sealed class HostModel : Observable, HostEvents
         {
             if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false, Problem = null });
             if (!app.Settings.TurnHostingOff()) Note = Settings.CouldOpen;
+            StayAwake();
             if (!app.Settings.IsSaved) saving.Start();
             Notify();
         }
