@@ -330,7 +330,7 @@ struct HomeView: View {
                 .padding(.bottom, plan.underState)
                 VStack(spacing: 0) {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).keyboardShortcut(.defaultAction)
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming) { if let device = self.device { self.main(device).run?() } }
                     if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }

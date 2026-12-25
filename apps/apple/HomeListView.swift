@@ -270,7 +270,8 @@ struct HomeListView: View {
             Group {
                 Button("Previous computer") { mark(-1) }.keyboardShortcut(.upArrow, modifiers: [])
                 Button("Next computer") { mark(1) }.keyboardShortcut(.downArrow, modifiers: [])
-                if let device = viewer.devices.first(where: { $0.id == marked }) { Button("Open") { main(device).run?() }.keyboardShortcut(.defaultAction) }
+                // Looked up when it is pressed: SwiftUI keeps the first action that a button with this key had.
+                if marked != nil { Button("Open") { if let device = viewer.devices.first(where: { $0.id == marked }) { main(device).run?() } }.keyboardShortcut(.defaultAction) }
             }
             .hidden().accessibilityHidden(true)
         }
