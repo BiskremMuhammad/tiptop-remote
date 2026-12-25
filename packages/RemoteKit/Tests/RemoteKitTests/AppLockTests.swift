@@ -13,7 +13,7 @@ private final class Phone {
     func wentToBackground() { lock.wentToBackground() }
     func askByItself() -> AppLock.Ticket? { lock.askByItself() }
     func ask() -> AppLock.Ticket? { lock.ask() }
-    func usePIN() { lock.usePIN() }
+    @discardableResult func usePIN() -> Bool { lock.usePIN() }
     func isWaiting(for ticket: AppLock.Ticket) -> Bool { lock.isWaiting(for: ticket) }
     func tookTooLong(_ ticket: AppLock.Ticket) -> Bool { lock.tookTooLong(ticket) }
     func checkPIN() -> AppLock.Ticket? { lock.checkPIN() }
@@ -168,11 +168,20 @@ private final class Phone {
     @Test func aQuestionThatTakesTooLongLeavesTheButtons() throws {
         let (lock, slow) = try overdue()
         #expect(!lock.tookTooLong(slow) && lock.askByItself() == nil)
-        lock.usePIN()
+        #expect(lock.usePIN())
         #expect(shown(lock) == .pin(.first) && !lock.isWaiting(for: slow))
         #expect(!lock.answered(slow, .yes) && !lock.answered(slow, .cancelled) && lock.isLocked && shown(lock) == .pin(.first), "The question is over")
         let typed = try #require(lock.checkPIN())
         #expect(lock.answered(typed, PINStore.Verdict.right) && shown(lock) == .open)
+    }
+
+    /// A late tap on "Use PIN" must not end the question that came after it.
+    @Test func thePINWaitsForAnOpenQuestion() throws {
+        let lock = Phone()
+        lock.becameActive()
+        let ticket = try #require(lock.askByItself())
+        #expect(!lock.usePIN() && lock.isWaiting(for: ticket) && shown(lock) == .asking)
+        #expect(lock.answered(ticket, .yes) && !lock.usePIN())
     }
 
     @Test func aQuestionThatTakesTooLongCanBeAskedAgain() throws {

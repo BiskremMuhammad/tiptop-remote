@@ -36,7 +36,7 @@ final class LockKeeper {
             // Not yet. Until then nothing of the app is there.
             Task { [weak app] in
                 try? await Task.sleep(for: .milliseconds(20))
-                if let app { start(over: app) }
+                if let app, window == nil { start(over: app) }
             }
             return
         }
@@ -174,7 +174,14 @@ final class LockKeeper {
 
     /// Face ID, and after it our PIN. The device's own passcode when there is no PIN to use, or no Face ID.
     private static func answer(_ context: LAContext, offersPIN: Bool) async -> AppLock.Answer {
-        guard let hasBiometric = await Biometric.isUsable(within: 5) else { return .failed }
+        var hasBiometric = false
+        if offersPIN {
+            guard let usable = await Biometric.isUsable(within: 5) else { return .failed }
+            hasBiometric = usable
+        } else {
+            // Only for its name on the buttons. Nobody waits for it: without a PIN, the system's question is the only way in.
+            Task { await Biometric.isUsable(within: 5) }
+        }
         #if DEBUG
         if let answer = await PretendOwner.answer() { return answer }
         #endif
@@ -201,7 +208,7 @@ final class LockKeeper {
     private func look(_ page: AppLock.Page) -> LockPage {
         LockPage(page: page, motion: motion, canUsePIN: canUsePIN, pinIsUsedUp: pin.isSet && pin.isLocked,
                  unlock: { [weak self] in guard let self else { return }; if let ticket = lock.ask() { ask(ticket) }; update() },
-                 usePIN: { [weak self] in guard let self else { return }; lock.usePIN(); question?.invalidate(); update() },
+                 usePIN: { [weak self] in guard let self else { return }; if lock.usePIN() { question?.invalidate() }; update() },
                  typed: { [weak self] in self?.check($0) })
     }
 
