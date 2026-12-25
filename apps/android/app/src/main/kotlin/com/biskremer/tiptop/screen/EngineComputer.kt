@@ -49,6 +49,8 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     private var surface: Surface? = null
     private var decoder: Decoder? = null
     @Volatile private var isOver = false
+    /** The engine ends the session when that takes too long. */
+    @Volatile private var hasShown = false
 
     init {
         events.session = session
@@ -87,7 +89,10 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
         decoder = null
         val surface = surface ?: return
         listener.size(format.width.toInt(), format.height.toInt())
-        decoder = Decoder(format, surface, listener::shown)
+        decoder = Decoder(format, surface) {
+            if (!hasShown) { hasShown = true; session.shown() }
+            listener.shown()
+        }
     }
 
     override fun draw(on: Surface?) = lock.withLock {

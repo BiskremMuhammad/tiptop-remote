@@ -125,6 +125,11 @@ impl ViewerSession {
         self.pictures.next().await
     }
 
+    /// Call it when the first picture is on the screen. The session ends when that takes 15 seconds from its arrival.
+    pub fn shown(&self) {
+        self.pictures.shown();
+    }
+
     /// The decoder can't cope with HEVC after all. Computers too old to know this keep sending it.
     pub fn show_only_h264(&self) {
         let codecs = vec![H264.into()];
@@ -238,7 +243,8 @@ async fn keep_reading(
                 }
                 // However well it answers, the person looks at nothing. A picture that is still arriving may take longer.
                 let nothing_new = started.max(receiver.arriving()).elapsed() > PATIENCE;
-                if (nothing_new || started.elapsed() > OPEN_TIMEOUT) && !pictures.has_begun() {
+                let too_long = nothing_new || started.elapsed() > OPEN_TIMEOUT;
+                if (too_long && !pictures.has_begun()) || pictures.stays_dark() {
                     return Err(Error::NoPicture { allowed: true });
                 }
                 sender.send(MessageType::Ping, &(started.elapsed().as_nanos() as u64).to_be_bytes())?;

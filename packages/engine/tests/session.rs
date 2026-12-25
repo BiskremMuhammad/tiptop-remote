@@ -357,6 +357,7 @@ async fn whoever_goes_silent_is_gone() {
         .unwrap();
     host.sender.send(MessageType::VideoFrame, &picture).unwrap();
     assert!(session.next_picture().await.is_some());
+    session.shown();
     // With a picture on the screen a host that answers stays, however little it sends.
     let mut pings = 0;
     while pings < 60 {
@@ -411,6 +412,45 @@ async fn a_host_that_never_sends_a_picture_is_given_up() {
         assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
         while heard.recv().await.unwrap() != Event::Ended {}
     }
+}
+
+/// Such as a decoder that takes everything and gives nothing.
+#[tokio::test(start_paused = true)]
+async fn pictures_that_never_reach_the_screen_end_the_session() {
+    let (viewer, host) = opened(1 << 20).await;
+    let mut host = host.into_channel();
+    let (events, mut heard) = Events::new();
+    let session = ViewerSession::start(viewer, events);
+    host.sender
+        .send_json(MessageType::VideoConfig, &config())
+        .unwrap();
+    let started = tokio::time::Instant::now();
+    // The host sends one for each ping, about one a second.
+    let sending = async {
+        let mut sequence = 0u32;
+        while let Ok((kind, payload)) = host.receiver.receive().await {
+            if kind == MessageType::Ping {
+                sequence += 1;
+                let picture = [&sequence.to_be_bytes()[..], &[1, 0, 0, 0, 1, 7]].concat();
+                host.sender.send(MessageType::Pong, &payload).unwrap();
+                host.sender.send(MessageType::VideoFrame, &picture).unwrap();
+            }
+        }
+    };
+    let taking = async {
+        let mut taken = 0;
+        while session.next_picture().await.is_some() {
+            taken += 1;
+        }
+        taken
+    };
+    let both = async { tokio::join!(sending, taking).1 };
+    let taken = timeout(Duration::from_secs(60), both).await;
+    assert!(taken.expect("it waits for ever") > 10);
+    assert!((15..=17).contains(&started.elapsed().as_secs()));
+    let allowed = true;
+    assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
+    while heard.recv().await.unwrap() != Event::Ended {}
 }
 
 /// On a slow network the first picture may take longer than that, as long as more of it keeps coming.

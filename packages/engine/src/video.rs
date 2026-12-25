@@ -10,6 +10,7 @@ use bytes::{Buf, BytesMut};
 use tokio::{sync::Notify, time::Instant};
 
 use crate::{
+    PATIENCE,
     channel::{Sender, start_frame},
     error::Error,
     message::{MessageType, VideoAck, VideoConfig},
@@ -119,7 +120,10 @@ struct Waiting {
     /// Nothing can be decoded until one arrives.
     needs_keyframe: bool,
     asked: bool,
-    has_begun: bool,
+    /// When the first picture came that the app can show.
+    begun: Option<Instant>,
+    /// One is on the screen.
+    is_shown: bool,
     over: bool,
 }
 
@@ -132,7 +136,8 @@ impl Pictures {
             current: None,
             needs_keyframe: true,
             asked: false,
-            has_begun: false,
+            begun: None,
+            is_shown: false,
             over: false,
         };
         Self {
@@ -165,7 +170,18 @@ impl Pictures {
 
     /// There was a picture the app can show.
     pub fn has_begun(&self) -> bool {
-        self.lock().has_begun
+        self.lock().begun.is_some()
+    }
+
+    /// The app has put one on the screen.
+    pub fn shown(&self) {
+        self.lock().is_shown = true;
+    }
+
+    /// They come, but this device doesn't get any of them on its screen.
+    pub fn stays_dark(&self) -> bool {
+        let state = self.lock();
+        !state.is_shown && state.begun.is_some_and(|begun| begun.elapsed() > PATIENCE)
     }
 
     /// Waits while [`WINDOW`] pictures haven't been taken, which only happens if the host ignores the window. Nothing is read
@@ -194,7 +210,7 @@ impl Pictures {
                 }
                 if state.pictures.len() < WINDOW {
                     state.pictures.push_back(picture);
-                    state.has_begun = true;
+                    state.begun.get_or_insert_with(Instant::now);
                     self.arrived.notify_one();
                     return;
                 }
