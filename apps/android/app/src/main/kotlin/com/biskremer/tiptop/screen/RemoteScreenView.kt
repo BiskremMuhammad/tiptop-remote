@@ -78,12 +78,13 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         viewport.frame.let { video.measure(MeasureSpec.makeMeasureSpec(it.width.roundToInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(it.height.roundToInt(), MeasureSpec.EXACTLY)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start() }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestFocus(); clipboard.start(); session.closing = ::hideKeyboard }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
         stopGliding()
         clipboard.stop()
+        session.closing = null
     }
 
     /** Nothing may stay down on the other computer when this window no longer hears about it. */
@@ -326,8 +327,11 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     /** Shows or hides the on-screen keyboard. */
     fun setTyping(on: Boolean) {
         requestFocus()
-        if (on) keyboard.showSoftInput(this, 0) else keyboard.hideSoftInputFromWindow(windowToken, 0)
+        if (on) keyboard.showSoftInput(this, 0) else hideKeyboard()
     }
+
+    /** Also when the computer closes. Once this view is gone, Android would leave the keyboard where it is. */
+    private fun hideKeyboard() { keyboard.hideSoftInputFromWindow(windowToken, 0) }
 
     override fun onCheckIsTextEditor() = true
 
