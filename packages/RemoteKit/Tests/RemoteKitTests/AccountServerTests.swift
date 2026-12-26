@@ -531,6 +531,28 @@ struct AccountServerTests {
         try await until("the new device is on the account") { new.account.phase == .active }
     }
 
+    /// They said yes there, nobody said anything here, and then the request ended: by a no from the other side, or after its 10 minutes.
+    /// It says that it isn't added only when that is true.
+    @Test(.enabled(if: testDatabase != nil), arguments: [true, false]) func aRequestThatEndsAfterTheYesLeavesTheList(isDeclined: Bool) async throws {
+        let (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac")
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        if isDeclined { try change("UPDATE joins SET declined = 1 WHERE device = X'\(new.id)';") } else { new.account.requestLasts = 0 }
+        try await until("the request ends") { new.account.requestEnded }
+        #expect(new.account.mayBeListed, "Not known yet")
+        try await until("it knows that it is off") { !new.account.mayBeListed }
+        #expect(new.account.phase == .waiting(code: nil) && new.account.endReason == (isDeclined ? AccountError.declined : .expired).localizedDescription && new.hosts.all.isEmpty)
+        try await until("it is off the list there") { (try? mac.list.devices.count) == 2 }
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && other.account.phase == .active)
+        new.account.requestLasts = 600
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        #expect(!new.account.requestEnded && !new.account.mayBeListed)
+    }
+
     /// No network when the no comes after their yes. It never says that it is off before it is, and goes on by itself.
     @Test func sayingNoWithoutANetworkGoesOnTrying() async throws {
         let network = try await LossyNetwork(to: testServer!), (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac", through: network.url)
@@ -739,15 +761,19 @@ struct AccountServerTests {
     /// From now on the server has this list for the account, whatever it was before.
     private func show(_ log: AccountLog) throws {
         func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
-        var sql = "BEGIN; DELETE FROM entries WHERE account = X'\(log.account)';"
+        var sql = "DELETE FROM entries WHERE account = X'\(log.account)';"
         for (number, entry) in log.entries.enumerated() {
             sql += "INSERT INTO entries VALUES (X'\(log.account)', \(number), X'\(hex(entry.body))', X'\(hex(entry.signer))', X'\(hex(entry.signature))');"
         }
+        try change(sql)
+    }
+
+    private func change(_ sql: String) throws {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         try #require(sqlite3_open(testDatabase, &database) == SQLITE_OK)
         sqlite3_busy_timeout(database, 5000)
-        try #require(sqlite3_exec(database, sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
+        try #require(sqlite3_exec(database, "BEGIN; " + sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
     }
 }
 

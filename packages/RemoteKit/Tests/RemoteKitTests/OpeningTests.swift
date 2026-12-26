@@ -278,6 +278,11 @@ import Testing
 }
 
 @Suite struct NameWordsTests {
+    @Test func aNameStaysOnOneLine() {
+        #expect("Studio\u{2028}Mac\u{2029}Air".asDeviceName == "Studio Mac Air" && "\u{2029}\u{2028}".asDeviceName == "Unnamed device" && "Stu\ndio\u{202E}".asDeviceName == "Studio")
+        #expect(String(repeating: "\u{2028}a", count: 60).asDeviceName.unicodeScalars.count <= 48)
+    }
+
     @Test func bothNamesOnlyWhenTheyDiffer() {
         #expect(NameWords.picked("Office PC", "Studio Mac") == "You picked \u{2068}Office PC\u{2069}. It will be saved as \u{2068}Studio Mac\u{2069}.")
         for (one, other) in [("Studio", "Studio"), (" Studio ", "Studio"), ("Stu\u{200B}dio", "Studio"), ("Caf\u{E9}", "Cafe\u{301}"), ("my pc local", "my.pc.local"), ("Studio.", "Studio")] { #expect(NameWords.picked(one, other) == "") }

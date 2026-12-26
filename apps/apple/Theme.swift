@@ -165,9 +165,10 @@ struct LinkButton: ButtonStyle {
     var inBar = false
     /// In a row of Settings. Below the row's words, with the largest text, it starts where they do.
     var inRow = false
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.leading, inRow && Theme.isHuge ? 0 : 10).padding(.trailing, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
-            .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(.rect).opacity(enabled ? configuration.isPressed ? 0.6 : 1 : 0.35)
     }
 }
 

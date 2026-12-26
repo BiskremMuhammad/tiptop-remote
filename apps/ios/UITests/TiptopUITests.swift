@@ -72,11 +72,13 @@ final class TiptopUITests: XCTestCase {
     func testAddingADevice() {
         for (scene, title, buttons) in [("waiting", "Open Tiptop on your other device", ["I don’t have my other devices", "Cancel"]), ("code", "Same code there?", ["Yes, same code", "No", "Cancel"]), ("agreed", "Now say yes there", ["No", "Cancel"]),
                                         ("ended", "Not added", ["Ask again", "I don’t have my other devices", "Cancel"]), ("unsure", "Not finished yet", ["Ask again", "Cancel"]), ("request", "Is this new iPhone yours?", ["Yes, it’s mine", "No"]), ("approve", "Does New iPhone show this code?", ["Yes, add it", "No"])] {
-            start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": scene])
+            start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": scene])
             let words = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", title, title.replacingOccurrences(of: "New iPhone", with: "\u{2068}New iPhone\u{2069}"))).firstMatch
             XCTAssert(words.waitForExistence(timeout: 30), scene)
-            for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(scene): \(button)") }
+            // The page has to be all there.
             sleep(1)
+            for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(scene): \(button)") }
+            XCTAssertFalse(app.buttons["MacBook Air"].isHittable, "\(scene): the computers behind it can't be reached")
             picture("adding-\(scene)")
         }
         start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "ended"])

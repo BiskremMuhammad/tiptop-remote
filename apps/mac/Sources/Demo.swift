@@ -94,6 +94,8 @@ struct Demo {
                     guard let frame = all.first(where: { $0.text == name })?.frame else { print("no \(name)"); continue }
                     await click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window, pause: false)
                 }
+            // What is open or opens, also behind a page.
+            case "open": print("open", viewer.flatMap { viewer in viewer.devices.first { $0.id == viewer.pressed }?.name } ?? "nothing"); fflush(stdout)
             case "return": key("\r", 36, in: window)
             case "says":
                 let wanted = part.count > 1 ? part[1].replacingOccurrences(of: "_", with: " ") : "", end = Date.now + 20

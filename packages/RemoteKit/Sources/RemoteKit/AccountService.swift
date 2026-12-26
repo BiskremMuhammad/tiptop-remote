@@ -50,7 +50,7 @@ public final class AccountService {
     /// Another device said no, or it took too long. Not a `problem`, because it stays true whatever goes wrong afterwards. Nil with
     /// `requestEnded`: this device took it back itself.
     public private(set) var endReason: String?
-    /// After `refuse`: it isn't known yet that this device is off the account's list. It goes on trying.
+    /// After a request ended: it isn't known yet that this device is off the account's list. It goes on trying.
     public private(set) var mayBeListed = false
     /// The person here has said that the codes are the same. Now the other device has to say yes.
     public private(set) var hasAgreed = false
@@ -79,6 +79,8 @@ public final class AccountService {
 
     private struct Saved: Codable { var server: URL; var account: String; var entries: [AccountEntry]; var person: String?; var unsavedCodes: [Data]?; var profile: Profile?; var profileVersion: Int? }
     private struct Joining { var id: String; var nonce: Data; var commit: Data; var head: Data?; var agreed = false; let started = Date.now }
+    /// How long a request may be answered. The server keeps it as long. Tests wait for less.
+    @ObservationIgnored var requestLasts: TimeInterval = 600
 
     @ObservationIgnored private let lists: any Lists
     @ObservationIgnored private let server: AccountServer
@@ -94,7 +96,7 @@ public final class AccountService {
     /// Name and picture from Apple or Google, for an account that has none.
     @ObservationIgnored private var introduction: (name: String?, picture: URL?)?
     @ObservationIgnored private var joining: Joining? { didSet { if hasAgreed != joining?.agreed { hasAgreed = joining?.agreed ?? false } } }
-    /// The last request that was refused here. See `refuse`.
+    /// The last request that ended without this device on the account, whoever ended it. See `takeBack`.
     @ObservationIgnored private var refused: String?
     @ObservationIgnored private var takingBack: Task<Void, Never>?
     @ObservationIgnored private var isAskingAgain = false
@@ -377,6 +379,12 @@ public final class AccountService {
         guard case .waiting = phase, let id = joining?.id, !isRecovering else { return }
         problem = nil
         letGoOfRequest(nil)
+        takeBack(id)
+    }
+
+    /// The request is over, but that doesn't say that this device isn't on the list.
+    private func takeBack(_ id: String?) {
+        guard let id else { return }
         refused = id
         mayBeListed = true
         takeBack()
@@ -466,7 +474,7 @@ public final class AccountService {
             let code = try JoinCode.digits(account: account, commitment: mine.commit, answer: answer.nonce, head: answer.head, nonce: mine.nonce, record: record)
             phase = .waiting(code: code)
         }
-        let isLate = mine.started.timeIntervalSinceNow < -600
+        let isLate = mine.started.timeIntervalSinceNow < -requestLasts
         guard joining?.agreed == true, let head = joining?.head else { if isLate { throw AccountError.expired }; return }
         let answer: Result<[AccountEntry], any Error>
         do { answer = .success(try await server.entries(after: -1)) } catch { answer = .failure(error) }
@@ -948,7 +956,11 @@ public final class AccountService {
         case AccountError.notOnAccount: forget()
         // It goes on waiting, because its owner may still have the recovery code.
         case AccountError.declined, AccountError.expired:
-            return letGoOfRequest(text)
+            let id = joining?.id
+            letGoOfRequest(text)
+            // The other device may have added this one before that, only nobody here said that the codes match.
+            takeBack(id)
+            return
         case AccountError.untrustedList where log != nil, AccountError.needsUpdate where log != nil: break   // keep the last good list
         default: if phase != .active { cancelJoining() }
         }

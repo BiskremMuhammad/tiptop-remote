@@ -7,6 +7,8 @@ struct HomeView: View {
     let viewer: ViewerService
     let account: AccountService?
     let memory: FirstStartMemory
+    /// By a question. Then Return on a keyboard opens nothing here.
+    let isCovered: Bool
     @Binding var page: MainView.Page
     let signIn: () -> Void
     @State private var chosen: String?
@@ -365,7 +367,7 @@ struct HomeView: View {
                 .padding(.bottom, plan.underState)
                 VStack(spacing: 0) {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming && !justLeft) { if let device = self.device { self.main(device).run?() } }
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming && !justLeft && !isCovered && page == .home) { if let device = self.device { self.main(device).run?() } }
                     if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }

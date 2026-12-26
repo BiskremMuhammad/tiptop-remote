@@ -6,17 +6,18 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var page = Page.home
     @State private var signingIn = false
+    @State private var asksAccount = false
 
     var body: some View {
         ZStack {
             Backdrop()
-            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, page: $page) { signingIn = true }
+            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             PairingCards(viewer: model.viewer, host: model.host)
-            if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .foregroundStyle(Theme.text)
@@ -32,6 +33,8 @@ private struct HomeView: View {
     let host: HostService
     let account: AccountService?
     let memory: FirstStartMemory
+    /// By a question. Then no key does anything here.
+    let isCovered: Bool
     @Binding var page: MainView.Page
     let signIn: () -> Void
     @State private var chosen: String?
@@ -77,7 +80,7 @@ private struct HomeView: View {
                 ZStack {
                     stage(size, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && !isCovered && page == .home,
                                      extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     VStack(spacing: 0) {
@@ -227,7 +230,7 @@ private struct HomeView: View {
         .offset(x: inside ? size.width / 2 - target.x : 0, y: inside ? size.height / 2 - target.y : 0)
         .background {
             // The arrow keys move along the row.
-            if !renaming, !isList {
+            if !renaming, !isList, !isCovered {
                 Button("Previous computer") { step(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
                 Button("Next computer") { step(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
             }
@@ -256,7 +259,7 @@ private struct HomeView: View {
                     Text("Return to save, Esc to cancel").font(.system(size: Theme.small)).foregroundStyle(Theme.soft).frame(height: 44)
                 } else {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!justLeft) { if let device = self.device { self.main(device).run?() } }
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!justLeft && !isCovered && page == .home) { if let device = self.device { self.main(device).run?() } }
                     if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }

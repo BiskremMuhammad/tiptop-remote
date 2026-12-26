@@ -5,6 +5,8 @@ import SwiftUI
 struct AccountCards: View {
     @Bindable var account: AccountService
     @Binding var signingIn: Bool
+    /// Something is up, so nothing behind it hears a key.
+    @Binding var isUp: Bool
     @State private var recovering = false
     @State private var codeCanWait = false
 
@@ -18,6 +20,7 @@ struct AccountCards: View {
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
         }
+        .onChange(of: shows, initial: true) { isUp = $1 }
         .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)
         .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering).animation(Theme.settle, value: codeCanWait)
         .onChange(of: account.phase) { _, now in
@@ -25,6 +28,11 @@ struct AccountCards: View {
             // However a sign-in ends, the next one starts from its first card.
             if case .waiting = now {} else { recovering = false }
         }
+    }
+
+    private var shows: Bool {
+        if case .waiting = account.phase { return true }
+        return account.recoveryCode != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait
     }
 
     /// What went wrong on one of these pages has nothing to say on the other.
@@ -347,7 +355,8 @@ private struct RequestPage: View {
                 Trouble(account: account)
                 Button("Yes, it’s mine") { busy = true; Task { await account.look(at: request.id); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 16)
             }
-            Button("No") { account.decline() }.buttonStyle(LinkButton()).padding(.top, 8)
+            // Once they said yes, the way out is the question of the system. Afterwards it may be on its way already.
+            Button("No") { account.decline() }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 8)
         }
     }
 }

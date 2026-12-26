@@ -399,9 +399,9 @@ private final class Race: @unchecked Sendable {
 }
 
 extension String {
-    /// Names come from the other side: keep them short and free of control characters.
+    /// Names come from the other side: keep them short, on one line and free of control characters.
     public var asDeviceName: String {
-        let clean = String(unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !$0.properties.isBidiControl }.prefix(48))
+        let clean = String(String.UnicodeScalarView(unicodeScalars.map { $0 == "\u{2028}" || $0 == "\u{2029}" ? " " : $0 }.filter { !CharacterSet.controlCharacters.contains($0) && !$0.properties.isBidiControl }.prefix(48)))
             .trimmingCharacters(in: .whitespaces)
         return clean.isEmpty ? "Unnamed device" : clean
     }
