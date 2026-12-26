@@ -23,7 +23,6 @@ struct HomeView: View {
     @State private var wasBuilt = false      // the list, once, to have it ready
     @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
-    @State private var asked: String?        // the last one that somebody tried to open
     /// What the status bar takes. It is away while a computer is open, but the list has to stay where it was, or it would come back scrolled less far.
     @State private var listTop: CGFloat = 0
     @State private var extras = RowExtras()  // how much higher rows are because of a message or large text
@@ -52,7 +51,7 @@ struct HomeView: View {
                         // On its side its foot would look out from under the card with the code.
                         .animation(still ? nil : Theme.settle) { $0.opacity(plan.onSide && viewer.codeCheck != nil ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
                                      extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {
@@ -70,6 +69,10 @@ struct HomeView: View {
                 }
                 // With reduced motion nothing glides: the whole view changes softly.
                 .id(still && isList).transition(.opacity)
+
+                if !isList, !busy, page == .home, let problem = viewer.looseProblem {
+                    LooseMessage(viewer: viewer, problem: problem, canGo: true, size: Theme.small).padding(.horizontal, 16).padding(.top, top).frame(maxHeight: .infinity, alignment: .top)
+                }
 
                 if !busy {
                     HStack(spacing: 0) {
@@ -332,20 +335,19 @@ struct HomeView: View {
     private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { choose(viewer.devices[index + by].id) } }
 
     /// What a press on the button or on the device in front does.
-    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, viewer.problem(of: device), signIn: signIn) { open(device) } }
     /// Only what begins to open comes to the front, and nothing takes its place until that is over.
-    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id; asked = device.id } }
+    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id } }
     private func choose(_ id: String) { if viewer.opening == nil, viewer.session == nil { chosen = id } }
 
     // MARK: Name and button
 
     @ViewBuilder private func info(_ plan: Plan) -> some View {
         VStack(spacing: 0) {
-            if !plan.isUpright { problem.padding(.bottom, 10) }
             if let device {
                 VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: Theme.text(30), isTitle: true, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                    Text(device.state(account)).foregroundStyle(Theme.soft).multilineTextAlignment(Theme.isLarge ? .center : .leading)
+                    StageState(device: device, account: account, problem: viewer.problem(of: device))
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
@@ -366,8 +368,6 @@ struct HomeView: View {
                 if viewer.isBlocked { Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(MainButton()) }
                 else if let account, account.phase != .active { Button("Sign in", action: signIn).buttonStyle(MainButton()) }
             }
-            // Below, so that it doesn't push the name and the button away from the computer.
-            if plan.isUpright { problem.padding(.top, 14) }
         }
         .padding(.horizontal, 28)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
@@ -376,12 +376,6 @@ struct HomeView: View {
         }
         .animation(nil, value: device?.id)
         .scrollsWhenLarge()
-    }
-
-    @ViewBuilder private var problem: some View {
-        if let problem = viewer.problem {
-            Text(problem).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     private var dots: some View {
@@ -472,13 +466,12 @@ private struct OpeningPanel: View {
                 .padding(.bottom, -3)
                 PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }
                 HStack(spacing: 12) { pinWays }.padding(.top, 4)
-            case .biometric where viewer.codeCheck == nil:
-                Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).padding(.top, 8)
-                Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
-            default:
-                ProgressView()
-                Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction).padding(.top, 6)
+            case .biometric:
+                OpeningStep(words: NameWords.biometric(name)) {
+                    Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
+                } ways: { Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction) }
+            // The card with the code has its own way out.
+            default: if viewer.codeCheck == nil { OpeningWait(stage: viewer.stage) { viewer.cancel() } }
             }
         }
     }

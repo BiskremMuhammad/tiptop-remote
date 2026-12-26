@@ -45,7 +45,6 @@ private struct HomeView: View {
     @State private var wasBuilt = false      // the list, once, to have it ready
     @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
-    @State private var asked: String?        // the last one that somebody tried to open
     @State private var extras = RowExtras()  // how much higher rows are because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -64,7 +63,7 @@ private struct HomeView: View {
                 ZStack {
                     stage(size, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, asked: asked ?? device?.id, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
                                      extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     VStack(spacing: 0) {
@@ -81,6 +80,9 @@ private struct HomeView: View {
                 // With reduced motion nothing glides: the whole view changes softly.
                 .id(still && isList).transition(.opacity)
 
+                if !isList, !busy, page == .home, let problem = viewer.looseProblem {
+                    LooseMessage(viewer: viewer, problem: problem, canGo: true, size: Theme.small).padding(.horizontal, 24).padding(.top, 48).frame(maxHeight: .infinity, alignment: .top)
+                }
                 if page == .look, let device {
                     VStack { Spacer(minLength: 250); LookPicker(device: device, pictures: viewer.pictures, isNarrow: false) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id) }
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
@@ -216,21 +218,18 @@ private struct HomeView: View {
     }
 
     /// What a press on the button or on the device in front does.
-    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, viewer.problem(of: device), signIn: signIn) { open(device) } }
     /// Only what begins to open comes to the front, and nothing takes its place until that is over.
-    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id; asked = device.id } }
+    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id } }
     private func choose(_ id: String) { if viewer.opening == nil, viewer.session == nil { chosen = id } }
 
     // MARK: Name and button
 
     @ViewBuilder private var info: some View {
         VStack(spacing: 0) {
-            if let problem = viewer.problem {
-                Text(problem).font(.system(size: 13)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 420).padding(.bottom, 10)
-            }
             if let device {
                 EditableName(device.name, "Rename \(device.name)", size: 28, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                Text(device.state(account)).foregroundStyle(Theme.soft).padding(.top, 3).padding(.bottom, 18)
+                StageState(device: device, account: account, problem: viewer.problem(of: device)).padding(.top, 3).padding(.bottom, 18)
                 if renaming {
                     // Return belongs to the name now, not to the button.
                     Text("Return to save, Esc to cancel").font(.system(size: Theme.small)).foregroundStyle(Theme.soft).frame(height: 44)
@@ -281,16 +280,16 @@ private struct OpeningPanel: View {
                     Button("Use Touch ID") { viewer.answerPIN(.biometric) }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
                 }
-            case .biometric where viewer.codeCheck == nil:
-                Image(systemName: "touchid").font(.system(size: 46, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
-                HStack(spacing: 0) {
-                    if viewer.hasPIN { Button("Use PIN instead") { viewer.usePIN() } }
+            case .biometric:
+                OpeningStep(words: NameWords.biometric(name)) {
+                    Image(systemName: "touchid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
+                } ways: {
+                    // A new computer has no PIN yet.
+                    if viewer.hasPIN, !viewer.isPairing { Button("Use PIN") { viewer.usePIN() } }
                     Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
                 }
-            default:
-                ProgressView().controlSize(.small)
-                Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction).padding(.top, 4)
+            // The card with the code has its own way out.
+            default: if viewer.codeCheck == nil { OpeningWait(stage: viewer.stage) { viewer.cancel() } }
             }
         }
         .buttonStyle(LinkButton())

@@ -41,6 +41,8 @@ enum DemoComputers {
             if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look, system: haveWallpapers && !isAway ? nil : system) }
             // Paired, and away right now.
             if isAway { return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { nil } }
+            // An address that is kept free for examples, so nobody is there.
+            if ProcessInfo.processInfo.environment["TIPTOP_DEMO"] == "silent" { return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { .hostPort(host: "192.0.2.1", port: LocalService.port) } }
             let listener = try NWListener(using: NetworkStream.parameters, on: .any)
             listener.newConnectionHandler = { connection in
                 _ = Task {

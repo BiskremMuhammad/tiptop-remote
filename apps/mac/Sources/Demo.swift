@@ -5,7 +5,7 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
-/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list.
+/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer.
 @MainActor
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?

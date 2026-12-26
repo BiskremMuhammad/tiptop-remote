@@ -45,9 +45,10 @@ struct MainAction {
     /// Nil when it can't be done, as for a computer that is away.
     let run: (() -> Void)?
 
-    init(_ device: ViewerService.Device, _ account: AccountService?, signIn: @escaping () -> Void, open: @escaping () -> Void) {
+    /// `problem`: what went wrong with this computer.
+    init(_ device: ViewerService.Device, _ account: AccountService?, _ problem: ViewerService.Problem?, signIn: @escaping () -> Void, open: @escaping () -> Void) {
         isSignIn = !device.isPaired && account.map { $0.phase != .active } ?? false
-        name = isSignIn ? "Sign in" : device.isPaired ? "Open" : "Pair"
+        name = isSignIn ? "Sign in" : problem?.canTryAgain == true ? "Try again" : device.isPaired ? "Open" : "Pair"
         run = isSignIn ? signIn : device.isReachable ? open : nil
     }
 }

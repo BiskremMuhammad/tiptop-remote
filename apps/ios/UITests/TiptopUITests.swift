@@ -49,6 +49,27 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
+    /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
+    func testNoAnswer() {
+        start(["TIPTOP_DEMO": "silent"])
+        press("Open")
+        XCTAssert(app.staticTexts["Connecting…"].waitForExistence(timeout: 5))
+        picture("connecting")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' to open '")).firstMatch.exists, "Nothing asks yet")
+        XCTAssert(app.staticTexts["Didn’t answer. Is it awake?"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["Ready"].exists)
+        sleep(1)
+        picture("no-answer")
+        // It belongs to this computer only.
+        app.swipeLeft()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5) && app.staticTexts["Ready"].exists)
+        app.swipeRight()
+        press("Try again")
+        XCTAssert(app.staticTexts["Connecting…"].waitForExistence(timeout: 5))
+        press("Cancel")
+        XCTAssert(app.staticTexts["Ready"].waitForExistence(timeout: 5) && app.buttons["Open"].exists, "Called off, there is nothing to say")
+    }
+
     /// A tap on the computer itself opens it, and asks as the button does. The air around it, a swipe and a name being typed don't.
     func testOpeningOnThePicture() {
         start(["TIPTOP_DEMO": "pin"])
@@ -356,7 +377,7 @@ final class TiptopUITests: XCTestCase {
     /// A message that doesn't say itself which computer it is about has the name above it, and goes by itself after 10 seconds.
     func testListMessageGoesByItself() {
         start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
-        let attic = app.buttons["Attic Mac"], message = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Attic Mac' AND label CONTAINS 'declined'")).firstMatch
+        let attic = app.buttons["Attic Mac"], message = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Attic Mac' AND label CONTAINS 'said no'")).firstMatch
         XCTAssert(attic.waitForExistence(timeout: 30))
         app.swipeUp(velocity: .fast)
         sleep(2)
