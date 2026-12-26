@@ -1,6 +1,12 @@
 //! What an app sees of the account, and what it can do.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::json;
 use tiptop_account::{AccountLog, Id, Key, Platform, Record, RecoveryCode};
@@ -10,7 +16,7 @@ use tokio::{
     task::AbortHandle,
 };
 
-use super::{CALLS, FILE, Fault, Inner, RelayStream, Saved, Server, State, server};
+use super::{CALLS, FILE, Fault, Inner, JOIN_LIFE, RelayStream, Saved, Server, State, server};
 use crate::{
     error::{Error, PlatformError},
     keys::SigningKey,
@@ -117,8 +123,7 @@ pub struct AccountState {
     pub phase: AccountPhase,
     pub devices: Vec<AccountDevice>,
     pub request: Option<JoinRequest>,
-    /// This device still waits, but nobody can add it any more. The recovery code still works. After `cancel_joining` it can sign in
-    /// and ask again.
+    /// This device still waits, but nobody can add it any more. The recovery code still works, and `ask_again` makes a new request.
     pub request_ended: bool,
     /// `Declined` or `Expired`. Not a `problem`, because it stays true whatever goes wrong afterwards. `None` with `request_ended`:
     /// this device took it back itself.
@@ -139,6 +144,16 @@ pub struct AccountState {
     /// When the list was last checked, in milliseconds since 1970.
     pub last_checked: Option<i64>,
     pub problem: Option<AccountProblem>,
+    /// The person here has said that the codes are the same. Now the other device has to say yes.
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub has_agreed: bool,
+    /// After a request ended: it isn't known yet that this device is off the account's list. It goes on trying. Say that it wasn't
+    /// added only with `request_ended` and without this.
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub may_be_listed: bool,
+    /// `approve` runs, from the yes to its end. A no may come too late then, so don't offer it.
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub is_adding: bool,
 }
 
 /// How the app asks Apple or Google who this is.
@@ -284,6 +299,7 @@ impl AccountService {
             wake: Notify::new(),
             hosting: watch::Sender::new(false),
             turn: tokio::sync::Mutex::new(()),
+            join_life: AtomicU64::new(JOIN_LIFE.as_millis() as u64),
         });
         // Also when there is no account: then nobody may be left over from one.
         (inner.trust(&state)).map_err(|_| broken("the trusted devices can't be saved"))?;
@@ -330,6 +346,13 @@ impl AccountService {
         let state = self.0.shown();
         let found = state.devices.iter().find(|known| known.id == device);
         found.is_some_and(|known| known.is_online && known.is_hosting && !known.is_this)
+    }
+
+    /// Only for tests: how long a request may be answered, for this device.
+    #[doc(hidden)]
+    pub fn set_join_life(&self, life: Duration) {
+        let life = u64::try_from(life.as_millis()).unwrap_or(u64::MAX);
+        self.0.join_life.store(life, Ordering::Relaxed);
     }
 
     /// Runs it to the end, even when nobody waits for the answer any more: half a sign-in helps no one.
@@ -412,11 +435,53 @@ impl AccountService {
                 });
             };
             recovers(true);
+            // This looks after the list by itself.
+            inner.stop_taking_back().await;
             let result = inner.recover(era, &code).await;
             recovers(false);
             inner.report(era, result);
+            let _ = inner.change(era, |state| {
+                inner.take_back(state);
+                Ok(())
+            });
             // Whatever came meanwhile and didn't count.
             inner.wake.notify_one();
+        })
+        .await;
+    }
+
+    /// The person here says no to this request: the codes differ, or they changed their mind. Only the request ends. This device stays
+    /// signed in, and can ask again or use the recovery code.
+    pub fn refuse(&self) {
+        let mut state = self.0.lock();
+        self.0.refuse(&mut state);
+        self.0.publish(&state);
+    }
+
+    /// A new request with a new code, after the last one ended. Nobody has to sign in again for it. Asks for the biometric only if
+    /// all other devices have left meanwhile.
+    pub async fn ask_again(&self) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = {
+                let mut state = inner.lock();
+                if !state.can_ask_again() || state.is_asking_again {
+                    return;
+                }
+                state.is_asking_again = true;
+                state.problem = None;
+                inner.publish(&state);
+                state.era
+            };
+            let _turn = inner.turn.lock().await;
+            let result = inner.ask_again(era).await;
+            inner.report(era, result);
+            let _ = inner.change(era, |state| {
+                state.is_asking_again = false;
+                // It didn't come to a new request, so the old one still has to be taken back.
+                inner.take_back(state);
+                Ok(())
+            });
         })
         .await;
     }
@@ -445,20 +510,40 @@ impl AccountService {
         .await;
     }
 
-    /// The person here says both codes match. Asks for the biometric.
+    /// The person here says both codes match. Asks for the biometric. Sends nothing if the other side took its request back until then.
     pub async fn approve(&self) {
         let inner = self.0.clone();
         self.finish(async move {
+            let (era, id) = {
+                let mut state = inner.lock();
+                let request = state.request.as_ref();
+                let Some(id) = request
+                    .filter(|new| new.revealed.is_some())
+                    .map(|new| new.id)
+                else {
+                    return;
+                };
+                state.is_adding = true;
+                inner.publish(&state);
+                (state.era, id)
+            };
             let _turn = inner.turn.lock().await;
-            let era = inner.era();
-            let result = inner.approve(era).await;
+            let result = inner.approve(era, id).await;
             inner.report(era, result);
+            let _ = inner.change(era, |state| {
+                (state.is_adding, state.is_sending) = (false, false);
+                Ok(())
+            });
         })
         .await;
     }
 
+    /// Does nothing once the yes to this request is on its way. See `is_adding`.
     pub fn decline(&self) {
         let mut state = self.0.lock();
+        if state.is_sending {
+            return;
+        }
         if let Some(request) = state.request.take() {
             state.dismissed.insert(request.id);
             self.0.decline_later(request.id);
@@ -575,7 +660,9 @@ impl AccountService {
 
 impl Drop for AccountService {
     fn drop(&mut self) {
-        self.0.lock().disconnect();
+        let mut state = self.0.lock();
+        state.disconnect();
+        state.nothing_to_take_back();
         self.1.abort();
     }
 }

@@ -203,7 +203,7 @@ async fn nobody_there_is_said_plainly() {
             Arc::new(Log::default()),
         )
         .await;
-    assert!(matches!(result.err(), Some(Error::Unreachable { .. })));
+    assert_eq!(result.err(), Some(Error::NotRunning));
 }
 
 impl WallpaperEvents for Log {

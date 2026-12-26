@@ -242,6 +242,7 @@ class ViewerService(
     private fun explain(error: Exception, name: String): String? = when (error) {
         is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
         is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
+        is EngineException.NotRunning -> "Tiptop isn’t running there. Open it."
         is EngineException.Closed -> "That computer closed the connection."
         is EngineException.Away -> "That computer isn’t online. Is it on, and is remote access on there?"
         is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
