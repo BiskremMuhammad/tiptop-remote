@@ -166,6 +166,13 @@ private struct TopFade: View {
     }
 }
 
+/// How much higher than `HomeList.row` each row is, by the computer's id, because of a message or of large text.
+typealias RowExtras = [String: CGFloat]
+extension RowExtras {
+    /// Of the first `count` rows together.
+    @MainActor func above(_ count: Int, _ devices: [ViewerService.Device]) -> CGFloat { devices.prefix(count).reduce(0) { $0 + (self[$1.id] ?? 0) } }
+}
+
 struct HomeListView: View {
     let viewer: ViewerService, account: AccountService?, plan: HomeList, scroll: ListScroll
     /// Where the list may begin, from the top of the screen.
@@ -176,7 +183,7 @@ struct HomeListView: View {
     var keyboard: CGFloat = 0
     /// Whether the words are there, whether the pictures have arrived, and whether a press opens something.
     let shows: Bool, atRest: Bool, canPress: Bool
-    @Binding var extra: CGFloat
+    @Binding var extras: RowExtras
     let main: (ViewerService.Device) -> MainAction
     let pair: (ViewerService.Device) -> Void
     let changeLook: (ViewerService.Device) -> Void
@@ -233,7 +240,7 @@ struct HomeListView: View {
                 ForEach(viewer.devices) { device in
                     let main = main(device)
                     ListRow(device: device, state: device.state(account), problem: device.id == asked ? viewer.problem : nil, isMarked: device.id == marked, main: main, plan: plan, image: RowArt.shared.images[device.look], hasPicture: atRest,
-                            screen: viewer.pictures.on(device.id, device.system), canPress: canPress && renaming == nil, extra: $extra,
+                            screen: viewer.pictures.on(device.id, device.system), canPress: canPress && renaming == nil, extra: Binding { extras[device.id] ?? 0 } set: { if extras[device.id] ?? 0 != $0 { extras[device.id] = $0 > 0 ? $0 : nil } },
                             renaming: Binding { renaming == device.id } set: { renaming = $0 ? device.id : nil }, rename: { viewer.rename(device, to: $0) }) { actions(device, main) }
                         .accessibilityFocused($heard, equals: device.id).id(device.id)
                 }
@@ -266,7 +273,7 @@ struct HomeListView: View {
             Button { viewer.forgetProblem() } label: {
                 VStack(spacing: 3) {
                     // As in a row: the name, and what happened below it.
-                    if let name = viewer.problemName { Text(name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1) }
+                    if let name = viewer.problemName { Text(name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(Theme.lines(1)) }
                     Text(problem).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.system(size: plan.state)).multilineTextAlignment(.center)
@@ -290,7 +297,7 @@ struct HomeListView: View {
     /// A row that the keyboard would cover comes up, just as far as it has to.
     private func bring(_ id: String, _ reader: ScrollViewProxy) {
         guard let row = viewer.devices.firstIndex(where: { $0.id == id }) else { return }
-        let end = start + CGFloat(row + 1) * plan.row + scroll.y
+        let end = start + CGFloat(row + 1) * plan.row + extras.above(row + 1, viewer.devices) + scroll.y
         if end > height { withAnimation { reader.scrollTo(id, anchor: .bottom) } }
     }
 
@@ -328,6 +335,7 @@ private struct ListRow<Actions: View>: View {
     /// Until then the picture is still on the stage. The one here is ready all the same, or its screen would be dark for a moment.
     let hasPicture: Bool
     let screen: OnScreen, canPress: Bool
+    /// How much higher this row is.
     @Binding var extra: CGFloat
     @Binding var renaming: Bool
     let rename: (String) -> Void
@@ -336,10 +344,10 @@ private struct ListRow<Actions: View>: View {
     var body: some View {
         if renaming {
             HStack(spacing: plan.gap - 10) {
-                picture
-                EditableName(device.name, "Rename \(device.name)", size: plan.name, inRow: true, editing: $renaming, save: rename).padding(.trailing, 6)
+                if plan.slot > 0 { picture }
+                EditableName(device.name, "Rename \(device.name)", size: plan.name, isTitle: false, inRow: true, editing: $renaming, save: rename).padding(.trailing, 6)
             }
-            .padding(.leading, plan.inset).frame(width: plan.wide, height: plan.row)
+            .padding(.leading, plan.inset).frame(width: plan.wide).frame(minHeight: plan.row)
         } else { row }
     }
 
@@ -364,12 +372,12 @@ private struct ListRow<Actions: View>: View {
         #else
         .contextMenu { actions }
         #endif
-        .onDisappear { if problem != nil { extra = 0 } }
+        .onDisappear { extra = 0 }
     }
 
     private var label: some View {
         HStack(alignment: .top, spacing: plan.gap) {
-            picture
+            if plan.slot > 0 { picture }
             words
         }
         .padding(.leading, plan.inset).frame(width: plan.wide, alignment: .topLeading).contentShape(.rect)
@@ -400,24 +408,27 @@ private struct ListRow<Actions: View>: View {
                 name
                 Text(problem).font(.system(size: plan.state)).foregroundStyle(Theme.accent).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, (plan.row - lines) / 2 - 8).padding(.bottom, 2).padding(.trailing, 50)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { extra = max(0, $0 - plan.row) }
+            .padding(.top, max(8, (plan.row - lines) / 2 - 8)).padding(.bottom, Theme.isLarge ? 8 : 2).padding(.trailing, 50)
+            .onGeometryChange(for: CGFloat.self) { [row = plan.row] in max(0, $0.size.height - row) } action: { extra = $0 }
             .frame(maxWidth: .infinity, minHeight: plan.row, alignment: .topLeading)
-            .onDisappear { extra = 0 }
         } else {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     name
-                    Text(state).font(.system(size: plan.state)).foregroundStyle(Theme.soft).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(state).font(.system(size: plan.state)).foregroundStyle(Theme.soft).lineLimit(Theme.lines(2)).multilineTextAlignment(.leading)
+                    if isNew, Theme.isLarge { pair }
                 }
                 Spacer(minLength: 0)
-                if isNew { Text(main.name).font(.system(size: plan.state, weight: .semibold)).foregroundStyle(Theme.accent) }
+                if isNew, !Theme.isLarge { pair }
             }
-            .padding(.trailing, 52).frame(maxWidth: .infinity, minHeight: plan.row, alignment: .leading)
+            .padding(.vertical, Theme.isLarge ? 8 : 0).padding(.trailing, 52)
+            .onGeometryChange(for: CGFloat.self) { [row = plan.row] in max(0, $0.size.height - row) } action: { extra = $0 }
+            .frame(maxWidth: .infinity, minHeight: plan.row, alignment: .leading)
         }
     }
+    private var pair: some View { Text(main.name).font(.system(size: plan.state, weight: .semibold)).foregroundStyle(Theme.accent) }
     private var name: some View {
-        Text(device.name).font(.system(size: plan.name, weight: .semibold)).foregroundStyle(device.isReachable ? Theme.text : Theme.soft).lineLimit(1)
+        Text(device.name).font(.system(size: plan.name, weight: .semibold)).foregroundStyle(device.isReachable ? Theme.text : Theme.soft).lineLimit(Theme.lines(1))
     }
 }
 

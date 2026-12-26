@@ -43,12 +43,12 @@ struct MainView: View {
     private var app: some View {
         ZStack {
             HomeView(viewer: model.viewer, account: model.account, page: $page) { signingIn = true }
-                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings)
+                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings || model.viewer.codeCheck != nil)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             if let check = model.viewer.codeCheck {
-                PairingCard(title: NameWords.code(check.host), code: check.code, note: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
+                PairingCard(title: NameWords.code(check.host), code: check.code, names: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
             }
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
         }

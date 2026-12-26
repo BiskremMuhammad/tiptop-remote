@@ -17,9 +17,9 @@ struct SignInButton: View {
                 case .google: Image("Google").resizable().frame(width: 18, height: 18)
                 case .test: Image(systemName: "hammer").font(.system(size: 15))
                 }
-                Text(title)
+                Text(title).multilineTextAlignment(Theme.isLarge ? .center : .leading)
             }
-            .font(.system(size: Theme.body, weight: .medium)).frame(maxWidth: 300, minHeight: 48)
+            .font(.system(size: Theme.body, weight: .medium)).padding(.horizontal, Theme.isLarge ? 20 : 0).padding(.vertical, Theme.isLarge ? 8 : 0).frame(maxWidth: 300, minHeight: 48)
             .foregroundStyle(text).background(fill, in: .capsule).overlay { Capsule().strokeBorder(line) }.contentShape(.capsule)
         }
         .buttonStyle(Press())

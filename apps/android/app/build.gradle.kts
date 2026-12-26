@@ -1,5 +1,6 @@
 import java.net.URI
 import javax.inject.Inject
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.process.ExecOperations
 
 plugins {
@@ -149,7 +150,25 @@ val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
     mustRunAfter(buildEngine)
 }
 
+// MARK: Licences
+
+/** The page of licences, which the app reads from itself. */
+abstract class TakeLicences : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val page: RegularFileProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction fun take() { page.get().asFile.copyTo(out.get().asFile.resolve("licences.txt"), overwrite = true) }
+}
+val takeLicences = tasks.register<TakeLicences>("takeLicences") { page = repository.resolve("licences/android.txt") }
+
+/** Every library that goes into the app and where it is, for licences/licences.py. */
+tasks.register("libraries") {
+    val inside = configurations.named("releaseRuntimeClasspath").flatMap { it.incoming.artifacts.resolvedArtifacts }
+    doLast { for (one in inside.get()) (one.id.componentIdentifier as? ModuleComponentIdentifier)?.let { println("library ${it.group}:${it.module}:${it.version} ${one.file}") } }
+}
+
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEngine, BuildEngine::out)
+    variant.sources.assets?.addGeneratedSourceDirectory(takeLicences, TakeLicences::out)
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::out)
 }

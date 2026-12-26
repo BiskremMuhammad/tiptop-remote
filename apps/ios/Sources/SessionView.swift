@@ -63,7 +63,7 @@ struct SessionView: View {
     private func bar(wide: Bool) -> some View {
         ZStack {
             VStack(spacing: 0) {
-                Text(session.name).font(.system(size: Theme.small, weight: .semibold)).lineLimit(1)
+                Text(session.name).font(.system(size: Theme.bar, weight: .semibold)).lineLimit(1)
                 // No room beside the buttons.
                 if !wide { SlowConnection(session: session) }
             }
@@ -75,9 +75,9 @@ struct SessionView: View {
                 SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }
-            .buttonStyle(QuietButton())
+            .buttonStyle(QuietButton(inBar: true))
         }
-        .padding(.horizontal, 6).frame(height: 48).background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]) }
+        .padding(.horizontal, 6).frame(minHeight: 48).background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]) }
     }
 
     private func round(_ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {

@@ -27,19 +27,21 @@ public struct HomeList: Equatable, Sendable {
     public let count: Int
 
     /// `top`: where the first row may begin. `safe`: what the system keeps for itself at the bottom.
-    /// `extra`: how much higher the rows are together because of a long message in one of them.
-    public init(_ kind: Kind, in size: CGSize, top: CGFloat, safe: CGFloat, count: Int, extra: CGFloat = 0) {
+    /// `extra`: how much higher the rows are together because of a long message in one of them, or of large text.
+    /// `text`: the sizes of the name and the state when the person wants them larger or smaller. `hasPictures`: whether the words leave room for them.
+    public init(_ kind: Kind, in size: CGSize, top: CGFloat, safe: CGFloat, count: Int, extra: CGFloat = 0, text: (name: CGFloat, state: CGFloat)? = nil, hasPictures: Bool = true) {
         let isMac = kind == .mac, least = max(16, safe), smallest: CGFloat = isMac ? 84 : 96, largest: CGFloat = isMac ? 104 : 116
         let room = max(0, size.height - least - top)
         let q = min(1, max(0, (room / CGFloat(max(1, count)) - smallest) / (largest - smallest)))
         func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * q }
         self.q = q; self.count = count; self.least = least
         row = between(smallest, largest)
-        slot = isMac ? between(104, 128) : between(104, 124)
+        slot = !hasPictures ? 0 : isMac ? between(104, 128) : between(104, 124)
         device = isMac ? CGSize(width: between(88, 112), height: between(60, 76)) : CGSize(width: between(92, 112), height: between(66, 82))
         wide = max(0, isMac ? min(560, size.width - 48) : min(640, size.width - 24))
         left = (size.width - wide) / 2
-        (inset, gap, name, state) = isMac ? (12, 16, 15, 13) : (8, 12, 17, 15)
+        (inset, gap) = isMac ? (12, 16) : (8, hasPictures ? 12 : 8)
+        (name, state) = text ?? (isMac ? (15, 13) : (17, 15))
         let free = room - CGFloat(count) * row - extra
         scrolls = free < 0
         // High enough that a row which ends exactly at the edge still shows that there is more.
@@ -48,7 +50,7 @@ public struct HomeList: Equatable, Sendable {
         first = top + max(0, free) * 0.44
     }
 
-    /// The middle of the device in a row, before anybody scrolls. `above`: how much higher the rows above it are because of a message.
+    /// The middle of the device in a row, before anybody scrolls. `above`: how much higher the rows above it are because of a message or large text.
     public func middle(_ index: Int, above: CGFloat = 0) -> CGPoint {
         CGPoint(x: left + inset + slot / 2, y: first + CGFloat(index) * row + above + row / 2 - 1)
     }
