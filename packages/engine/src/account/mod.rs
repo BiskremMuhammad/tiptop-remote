@@ -13,7 +13,7 @@ mod wire;
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -28,7 +28,7 @@ use tiptop_account::{
 use tokio::{
     runtime::Handle,
     sync::{Notify, Semaphore, watch},
-    task::AbortHandle,
+    task::{AbortHandle, JoinHandle},
     time::{Instant, sleep},
 };
 
@@ -46,8 +46,10 @@ use crate::{
 
 /// The name in [`Storage`].
 const FILE: &str = "account";
-/// A join lasts this long on the server.
+/// How long a request may be answered. The server keeps it as long.
 const JOIN_LIFE: Duration = Duration::from_secs(600);
+/// Between two tries to get off the list.
+const SLOWEST_LEAVING: Duration = Duration::from_secs(30);
 /// A connection that stays silent for this long after a ping is dead.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(25);
@@ -223,11 +225,20 @@ struct State {
     joining: Option<Joining>,
     request_ended: bool,
     end_reason: Option<AccountProblem>,
+    /// The last request that ended without this device on the account, whoever ended it. See [`Inner::take_back`].
+    refused: Option<Id>,
+    may_be_listed: bool,
+    taking_back: Option<JoinHandle<()>>,
+    is_asking_again: bool,
     is_owner_asked: bool,
     /// While the account is being recovered it doesn't matter what others say to the request to join.
     is_recovering: bool,
     held: Vec<Held>,
     request: Option<Request>,
+    /// The person here said yes to a request, and it isn't done yet.
+    is_adding: bool,
+    /// That yes may be on its way to the server, so a no comes too late.
+    is_sending: bool,
     dismissed: HashSet<Id>,
     recovery_code: Option<RecoveryCode>,
     unsaved: Vec<Vec<u8>>,
@@ -259,10 +270,16 @@ impl Default for State {
             joining: None,
             request_ended: false,
             end_reason: None,
+            refused: None,
+            may_be_listed: false,
+            taking_back: None,
+            is_asking_again: false,
             is_owner_asked: false,
             is_recovering: false,
             held: vec![],
             request: None,
+            is_adding: false,
+            is_sending: false,
             dismissed: HashSet::new(),
             recovery_code: None,
             unsaved: vec![],
@@ -310,6 +327,8 @@ struct Inner {
     hosting: watch::Sender<bool>,
     /// One change to the list at a time, so that two taps don't add a device twice.
     turn: tokio::sync::Mutex<()>,
+    /// `JOIN_LIFE` in milliseconds. Tests wait for less.
+    join_life: AtomicU64,
 }
 
 // MARK: How it is done
@@ -405,6 +424,9 @@ impl Inner {
             is_connected: state.is_connected,
             last_checked: state.last_checked,
             problem: state.problem.clone(),
+            has_agreed: state.joining.as_ref().is_some_and(|mine| mine.agreed),
+            may_be_listed: state.may_be_listed,
+            is_adding: state.is_adding,
         }
     }
 
@@ -433,6 +455,7 @@ impl Inner {
         state.phase = AccountPhase::Active;
         state.problem = None;
         (state.joining, state.request_ended, state.end_reason) = (None, false, None);
+        state.nothing_to_take_back();
         self.connect(state);
         // Whoever was removed is out, even if the disk is full.
         self.trust(state).and(saved)
@@ -500,6 +523,7 @@ impl Inner {
         }
         self.server.use_token(None);
         state.disconnect();
+        state.nothing_to_take_back();
         *state = State {
             era: state.era + 1,
             visit: state.visit,
@@ -530,13 +554,20 @@ impl Inner {
     }
 
     /// Nobody will add this device now. It goes on waiting, because its owner may still have the recovery code.
-    fn end_request(&self, era: u64, id: Id, reason: AccountProblem) -> Result<(), Fault> {
+    /// The other device may have added this one before that, only nobody here said that the codes match.
+    fn end_request(
+        self: &Arc<Self>,
+        era: u64,
+        id: Id,
+        reason: AccountProblem,
+    ) -> Result<(), Fault> {
         self.change(era, |state| {
             let is_open = state.joining.as_ref().is_some_and(|mine| mine.id == id);
             if !is_open || state.is_recovering {
                 return Ok(());
             }
             self.let_go_of_request(state, Some(reason));
+            self.not_wanted(state, id);
             Ok(())
         })
     }
@@ -770,21 +801,28 @@ impl Inner {
         }
     }
 
-    async fn approve(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+    /// `id`: the request that the person saw when they said yes.
+    async fn approve(self: &Arc<Self>, era: u64, id: Id) -> Result<(), Fault> {
         let request = self.change(era, |state| {
             state.problem = None;
-            let request = state.request.as_ref();
+            let request = state.request.as_ref().filter(|request| request.id == id);
             Ok(request.and_then(|request| {
                 let new = request.revealed.as_ref()?;
-                Some((request.id, new.record.clone(), new.name.clone()))
+                Some((new.record.clone(), new.name.clone()))
             }))
         })?;
-        let Some((id, record, device)) = request else {
+        let Some((record, device)) = request else {
             return Ok(());
         };
         let change = Change::Add { record: &record };
         let log = self
-            .send(era, change, SignReason::AddDevice { device }, None)
+            .send(
+                era,
+                change,
+                SignReason::AddDevice { device },
+                None,
+                Some(id),
+            )
             .await?;
         self.change(era, |state| {
             state.dismissed.insert(id);
@@ -868,7 +906,7 @@ impl Inner {
         let Some(device) = device else { return Ok(()) };
         let change = Change::Remove { device: id };
         let log = self
-            .send(era, change, SignReason::RemoveDevice { device }, None)
+            .send(era, change, SignReason::RemoveDevice { device }, None, None)
             .await?;
         self.change(era, |state| self.adopt_newer(state, log))
     }
@@ -882,7 +920,7 @@ impl Inner {
         let recovery_key = &code.key().public();
         let change = Change::Recovery { recovery_key };
         let log = self
-            .send(era, change, SignReason::NewRecoveryCode, Some(&code))
+            .send(era, change, SignReason::NewRecoveryCode, Some(&code), None)
             .await?;
         self.change(era, |state| self.adopt_newer(state, log))
     }
@@ -904,6 +942,7 @@ impl Inner {
                 era,
                 Change::Remove { device: self.id },
                 SignReason::Unattended,
+                None,
                 None,
             )
             .await
@@ -944,13 +983,15 @@ impl Inner {
     }
 
     /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new
-    /// list. `code`: the recovery code this change makes the current one.
+    /// list. `code`: the recovery code this change makes the current one. `join`: the request it answers. The other side may take that
+    /// back while the owner here is asked, and then nothing is sent.
     async fn send(
         self: &Arc<Self>,
         era: u64,
         change: Change<'_>,
         reason: SignReason,
         code: Option<&RecoveryCode>,
+        join: Option<Id>,
     ) -> Result<AccountLog, Fault> {
         let mut sent: Vec<Entry> = vec![];
         loop {
@@ -979,8 +1020,23 @@ impl Inner {
                 self.hold(era, log.entries().len(), &entry, code.clone())?;
             }
             log.append(entry.clone())?;
+            if let Some(join) = join {
+                // In one step with the look at the request, so that no "no" fits in between.
+                self.change(era, |state| {
+                    let is_wanted = state.request.as_ref().is_some_and(|now| now.id == join);
+                    state.is_sending = is_wanted;
+                    is_wanted.then_some(()).ok_or(Fault::Cancelled)
+                })?;
+            }
             match self.post(era, &entry).await {
-                Err(fault) if fault.is_refusal(409) && sent.len() < 2 => sent.push(entry),
+                Err(fault) if fault.is_refusal(409) && sent.len() < 2 => {
+                    sent.push(entry);
+                    // It isn't there, and the owner is asked again.
+                    self.change(era, |state| {
+                        state.is_sending = false;
+                        Ok(())
+                    })?;
+                }
                 Err(fault) if fault.is_refusal(403) => return Err(Fault::NOT_ON_ACCOUNT),
                 result => return result.map(|()| log),
             }
@@ -1016,6 +1072,14 @@ impl State {
     fn unsaved_code(&self) -> Option<usize> {
         let current = self.log.as_ref()?.recovery_key()?;
         self.unsaved.iter().position(|key| key[..] == current[..])
+    }
+
+    /// This device is on the list, or no longer signed in.
+    fn nothing_to_take_back(&mut self) {
+        (self.refused, self.may_be_listed) = (None, false);
+        if let Some(going_on) = self.taking_back.take() {
+            going_on.abort();
+        }
     }
 
     fn disconnect(&mut self) {

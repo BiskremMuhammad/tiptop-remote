@@ -170,6 +170,11 @@ impl Inner {
                 AccountPhase::Waiting { .. } => match self.check_join(era).await {
                     // It reports itself how it ends.
                     Err(_) if self.lock().is_recovering => Ok(()),
+                    // Also when their yes was on its way while this device said no.
+                    Ok(()) => self.change(era, |state| {
+                        self.take_back(state);
+                        Ok(())
+                    }),
                     result => result,
                 },
                 AccountPhase::Active => self.check_account(era).await,
