@@ -92,3 +92,10 @@ public enum OpeningProblem: CaseIterable, Sendable {
         }
     }
 }
+
+public extension Error {
+    /// Which case it was, where people read a sentence. Only of these three: others may carry what the other side sent.
+    var forLog: String {
+        self is AuthError || self is StreamError || self is ChannelError ? String(describing: self) : localizedDescription
+    }
+}

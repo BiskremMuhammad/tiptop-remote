@@ -5,8 +5,8 @@ public enum AuthError: LocalizedError {
     /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
     case wasVisit
 
-    /// For the log. What people read is in `OpeningProblem`.
-    public var errorDescription: String? { String(describing: self) }
+    /// The same words wherever it is shown. The log takes `forLog`.
+    public var errorDescription: String? { OpeningProblem(self).words }
 }
 
 /// What each signature means. Distinct labels stop a signature made for one purpose passing as another.

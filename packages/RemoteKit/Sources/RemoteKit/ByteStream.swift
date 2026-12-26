@@ -27,8 +27,8 @@ public enum StreamError: LocalizedError {
     /// The computer is there, but Tiptop doesn't listen on it.
     case refused
 
-    /// For the log. What people read is in `OpeningProblem`.
-    public var errorDescription: String? { String(describing: self) }
+    /// The same words wherever it is shown. The log takes `forLog`.
+    public var errorDescription: String? { OpeningProblem(self).words }
 }
 
 /// What was sent but hasn't left yet. The other end may stop reading at any moment, and that must not fill our memory.

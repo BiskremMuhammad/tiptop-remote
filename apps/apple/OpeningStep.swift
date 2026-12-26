@@ -9,6 +9,10 @@ struct OpeningStep<Sign: View, Ways: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             sign.frame(height: 52)
+                #if os(macOS)
+                // The fingerprint fills more of its place there.
+                .padding(.bottom, 8)
+                #endif
             Text(words).fontWeight(.semibold).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 0) { ways }.padding(.top, 8)
         }

@@ -194,7 +194,7 @@ final class HostService {
             strangers.remove(stream)
         } catch {
             strangers.remove(stream)
-            log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
+            log.info("Connection refused: \(error.forLog, privacy: .public)")
         }
     }
 

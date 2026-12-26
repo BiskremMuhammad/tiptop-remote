@@ -134,6 +134,15 @@ import Testing
         }
     }
 
+    /// These three can end up in any place that shows an error, such as a file that stopped. Nobody reads the name of a case there.
+    @Test func theirNamesAreNeverShown() {
+        let refusals: [AuthError] = [.denied(.unknownDevice), .denied(.pairingClosed), .denied(.declined), .denied(.badSignature), .denied(.pinNotSet), .denied(.pinLocked)]
+        let auth: [AuthError] = refusals + [.hostNotGenuine, .hostChanged, .alreadyKnown, .otherHost, .pinDiffers, .timedOut, .codeRejected, .wasVisit]
+        let all: [any Error] = auth + [StreamError.closed, StreamError.unreachable("No route to host"), StreamError.refused, ChannelError.wrongVersion, ChannelError.commitmentMismatch] as [any Error]
+        for error in all { #expect(error.localizedDescription == OpeningProblem(error).words && !error.localizedDescription.contains("No route"), "\(error)") }
+        #expect(AuthError.hostNotGenuine.forLog == "hostNotGenuine")
+    }
+
     @Test func aRefusedConnectionSaysThatTiptopIsNotRunning() async throws {
         // A port that was free a moment ago.
         let listener = try localListener(), port = try await withCheckedThrowingContinuation { (found: CheckedContinuation<NWEndpoint.Port, any Error>) in
