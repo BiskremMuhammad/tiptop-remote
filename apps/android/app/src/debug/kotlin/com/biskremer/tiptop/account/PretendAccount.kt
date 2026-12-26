@@ -75,6 +75,8 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override fun cancelJoining() { phase = Phase.SignedOut }
     override fun isRecoveryCode(typed: String) = typed.count(Char::isLetterOrDigit) == 25
     override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; devices = devices.take(1); recoveryCode = RECOVERY }
+    /** Another device signs in, whatever is on the screen here. */
+    fun requestArrives() { request = Request("demo", "ios", null, null) }
     override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
     override suspend fun approve() { isAdding = true; delay(1000); request = null; isAdding = false }
     override fun decline() { request = null }

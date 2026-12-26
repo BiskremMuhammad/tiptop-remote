@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
  * |---|---|
  * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
  * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
+ * | `asks` | with `account devices`: after how many seconds a new iPhone asks to be added, whatever is on the screen then |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `first` | `welcome`: the first start is still to come, with `demo empty` and `account signin`. Without it the demo is past it |
  * | `files` | `1`: a file was copied on the pretend computer |
@@ -82,6 +83,7 @@ object Demo {
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
         viewer.account = account
+        intent.getStringExtra("asks")?.toLong()?.let { scope.launch { delay(it * 1000); account?.requestArrives() } }
         if (mode != "empty") viewer.found(opener.found.filter { it.id != "a" || !intent.hasExtra("far") })
         intent.getStringExtra("forgets")?.toLong()?.let { scope.launch { delay(it * 1000); opener.forget(opener.hosts.first()); viewer.refresh() } }
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
