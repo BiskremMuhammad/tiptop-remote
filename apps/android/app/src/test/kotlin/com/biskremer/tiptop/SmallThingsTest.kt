@@ -6,6 +6,7 @@ import com.biskremer.tiptop.ui.DeviceLook.Finish
 import com.biskremer.tiptop.ui.DeviceLook.Kind
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Page
+import com.biskremer.tiptop.ui.back
 import com.biskremer.tiptop.ui.lettersOf
 import com.biskremer.tiptop.ui.with
 import java.io.File
@@ -35,6 +36,7 @@ class SmallThingsTest {
         assertEquals(Page.Home, Page.Look.with(hasComputer = false))
         for (page in Page.entries) assertEquals(page, page.with(hasComputer = true))
         assertEquals(Page.Settings, Page.Settings.with(hasComputer = false))
+        for (page in Page.entries) assertEquals(if (page == Page.Licences) Page.Settings else Page.Home, page.back)
     }
 
     /** The older list names none. */
