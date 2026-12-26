@@ -28,6 +28,8 @@ So it is Windows and the chip that ask, not the app. What this doesn't stop: a p
 
 The first key is made when somebody first signs in or opens a computer, not when the app starts. `FirstStart.cs` says which page the first start shows.
 
+Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
+
 Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
 ## Known limits

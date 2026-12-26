@@ -115,11 +115,19 @@ finally {
 }
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
-foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
+foreach ($scene in 'signin', 'recovery', 'unsaved') {
     $first = if ($scene -eq 'signin') { 'shot:account-outside press:Settings wait:600 press:Sign_in wait:900' } else { 'wait:300' }
     See "account-$scene" @('--look', 'light', '--account', $scene) "$first shot:account-$scene"
 }
-See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
+# Adding a device, one step after the other. What the engine says about each is pretended.
+foreach ($look in 'light', 'dark') {
+    See "adding-new-$look" @('--look', $look, '--account', 'waiting') "says:Open_Tiptop_on_your_other_device shot:adding-waiting-$look scene:code says:Same_code_there? shot:adding-code-$look press:Yes,_same_code says:Now_say_yes_there shot:adding-agreed-$look press:No says:Not_added shot:adding-ended-$look press:Ask_again says:Open_Tiptop_on_your_other_device scene:unsure silent:Not_added says:Not_finished_yet shot:adding-unsure-$look"
+    See "adding-recover-$look" @('--look', $look, '--account', 'ended') "press:I_don’t_have_my_other_devices wait:900 enter:K7Q2M-9XTRA shot:adding-recover-$look scene:wrongcode says:That_recovery_code_isn’t_right._Check_it_and_try_again. kept:K7Q2M-9XTRA shot:adding-wrong-code-$look press:Back wait:900"
+    See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
+}
+See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
+See 'adding-once' @('--look', 'light', '--account', 'code') 'wait:900 pressonce:Yes,_same_code says:Now_say_yes_there'
+See 'adding-small' @('--look', 'light', '--account', 'approve') 'small wait:900 shot:adding-approve-small scene:code wait:500 shot:adding-code-small'
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'

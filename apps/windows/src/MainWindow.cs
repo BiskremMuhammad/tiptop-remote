@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Graphics;
 using Windows.System;
@@ -24,7 +25,10 @@ sealed partial class MainWindow : Window
     readonly Border handle = new() { Background = Theme.Clear };
     readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), licences = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
-    UIElement? drag;
+    /// What moves the window: a page that covers everything, or else what is below it.
+    UIElement? pageDrag, drag;
+    /// Everything but the questions.
+    Cover? behind;
     AppModel? model;
     Home? home;
     HomeStyleButton? style;
@@ -78,10 +82,7 @@ sealed partial class MainWindow : Window
     {
         this.model = model;
         home = new(model, this);
-        root.Children.Add(home);
-        root.Children.Add(settings);
-        root.Children.Add(licences);
-        root.Children.Add(bar);
+        root.Children.Add(behind = new(new Grid { Children = { home, settings, licences, bar } }));
         root.Children.Add(cards);
         void Follow()
         {
@@ -119,6 +120,9 @@ sealed partial class MainWindow : Window
 
     public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }
 
+    /// How much of the bar belongs to Windows' own buttons.
+    public double CaptionWidth => IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4;
+
     /// Everything around the stage follows from the state.
     public void Layout()
     {
@@ -135,7 +139,7 @@ sealed partial class MainWindow : Window
             if (isSeen == Visibility.Visible) Motion.Arrive(settings, from: 0);
         }
 
-        captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
+        captions.Width = new GridLength(CaptionWidth);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
         // While somebody picks a look, there is only the "Done" of that.
         buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
@@ -154,9 +158,26 @@ sealed partial class MainWindow : Window
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
-            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }, comeForward: ComeForward), from: 0);
-        else cards.Show(null, () => null);
+            cards.Show(key, () => AccountCards.Make(account, key, this, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0,
+                // From one page to the next, what is behind must not shine through.
+                isStill: cards.Children.FirstOrDefault() is StepPage);
+        else
+        {
+            // While the last one goes away, the keyboard may go back to what was behind it.
+            Ui.InFront = null;
+            cards.Show(null, () => null);
+        }
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
+        // A menu belongs to what is behind.
+        if (Ui.InFront != null && behind is { IsCovered: false } && root.XamlRoot is { } shown)
+            foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown)) popup.IsOpen = false;
+        if (behind != null) behind.IsCovered = Ui.InFront != null;
+        var page = cards.Children.FirstOrDefault() as StepPage;
+        page?.Refresh();
+        var part = page is { IsLoaded: true } ? page.Drag : null;
+        if (part == pageDrag) return;
+        pageDrag = part;
+        if (!IsFull) Drag();
     }
 
     /// From light to dark and back in one click.
@@ -187,7 +208,8 @@ sealed partial class MainWindow : Window
     }
 
     /// The part of the screen that moves the window. Null: the bar of the window itself.
-    public void DragBy(UIElement? part) => SetTitleBar(drag = part ?? handle);
+    public void DragBy(UIElement? part) { drag = part; Drag(); }
+    void Drag() => SetTitleBar(pageDrag ?? drag ?? handle);
 
     public void ToggleFullScreen()
     {
@@ -197,7 +219,7 @@ sealed partial class MainWindow : Window
         if (!goesFull)
         {
             AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-            SetTitleBar(drag);
+            Drag();
             Colour();
         }
         AppWindow.SetPresenter(goesFull ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);

@@ -111,6 +111,7 @@ sealed class AccountModel : Observable, AccountEvents
 
     /// For the pictures: as if the browser had the question.
     public void PretendBrowser(string who) { InBrowserWith = who; Notify(); }
+    public void PretendTo(AccountState scene) => Pretend(_ => scene);
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -118,7 +119,7 @@ sealed class AccountModel : Observable, AccountEvents
         var before = State.Request?.Id;
         State = service!.State();
         // However a sign-in ends, the next one starts from its first card.
-        if (State.Phase is not AccountPhase.Waiting) (TypedCode, MatchedCode, IsRecovering) = ("", null, false);
+        if (State.Phase is not AccountPhase.Waiting) (TypedCode, IsRecovering) = ("", false);
         Notify();
         if (State.Request is { } request && request.Id != before) Asked?.Invoke();
     });
@@ -194,8 +195,32 @@ sealed class AccountModel : Observable, AccountEvents
             }
         }
     }
-    public Task Look(string request) => Do(() => service?.Look(request));
-    public Task Approve() => Do(() => service?.Approve());
+    /// An answer is on its way, or Windows Hello asks for it. Until then there is no other one.
+    public bool IsAnswering { get; private set; }
+    async Task Answer(Func<Task?> work)
+    {
+        if (IsAnswering) return;
+        IsAnswering = true;
+        Notify();
+        try { await Do(work); }
+        finally
+        {
+            IsAnswering = false;
+            Notify();
+        }
+    }
+    public Task Look(string request) => Answer(() => service?.Look(request));
+    public Task Approve() => Answer(() => service?.Approve());
+    /// The person says that the codes are the same, which asks for Windows Hello. Then `State.HasAgreed`, and the other device has to say yes.
+    public Task CodesMatch() => Answer(() => service?.CodesMatch() ?? Pretend(state => state with { HasAgreed = true }));
+    /// A no to this request only. This PC stays signed in.
+    public void Refuse()
+    {
+        if (service != null) service.Refuse();
+        else Pretend(state => state with { Phase = new AccountPhase.Waiting(null), RequestEnded = true });
+    }
+    /// A new request with a new code, after the last one ended.
+    public Task AskAgain() => Answer(() => service?.AskAgain() ?? Pretend(state => state with { RequestEnded = false, MayBeListed = false }));
     /// An empty name takes it away.
     public Task SetName(string name) => Do(() => service?.SetName(name) ?? Pretend(state => state with { Name = name == "" ? null : name }));
     /// On all the owner's devices. An empty name gives it back its own.
@@ -228,16 +253,10 @@ sealed class AccountModel : Observable, AccountEvents
     public Task NewRecoveryCode() => Do(() => service?.NewRecoveryCode());
     public Task SignOut() => Do(() => service?.SignOut());
     public Task Delete() => Do(() => service?.DeleteAccount());
-    public void Decline() => service?.Decline();
-    /// Asks for Windows Hello. False when it didn't come to that, so that they can try again.
-    /// The code that the person said is the same on both. A new request has another one.
-    public string? MatchedCode { get; private set; }
-    public async Task<bool> CodesMatch(string code)
+    public void Decline()
     {
-        if (service != null && !await service.CodesMatch()) return false;
-        MatchedCode = code;
-        Notify();
-        return true;
+        if (service != null) service.Decline();
+        else Pretend(state => state with { Request = null });
     }
     public void Cancel() => service?.CancelJoining();
     public void CodeSaved() => service?.RecoveryCodeSaved();

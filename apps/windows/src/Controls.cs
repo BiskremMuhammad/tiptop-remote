@@ -75,6 +75,24 @@ static class Ui
 
     public static TextBlock Note(string words, bool isProblem = false) => Text(words, Theme.Body, isProblem ? Theme.Accent : Theme.Soft, maxWidth: 420).With(new Thickness(0, 4, 0, 0));
 
+    /// For what is mostly over before anybody has to read anything: nothing shows for a second, and then it comes in softly. Its keys work at once.
+    public static Grid Later(FrameworkElement all, TextBlock title, string spoken, Button button)
+    {
+        (all.Opacity, all.IsHitTestVisible, button.IsTabStop) = (0, false, false);
+        AutomationProperties.SetAccessibilityView(title, AccessibilityView.Raw);
+        all.Loaded += async (_, _) =>
+        {
+            await Task.Delay(1000);
+            if (!all.IsLoaded) return;
+            (all.IsHitTestVisible, button.IsTabStop) = (true, true);
+            AutomationProperties.SetAccessibilityView(title, AccessibilityView.Content);
+            Motion.To(all, "Opacity", 1, Motion.Soon, start: 0);
+            Say(title, spoken);
+        };
+        // The way content comes in belongs to what is around it.
+        return new Grid { Children = { all } };
+    }
+
     // MARK: Buttons
 
     const string Namespaces = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
@@ -228,7 +246,7 @@ static class Ui
     /// The question that is open. Until it is answered, no key presses anything behind it.
     public static UIElement? InFront;
 
-    static bool IsInside(DependencyObject? element, UIElement place)
+    public static bool IsInside(DependencyObject? element, UIElement place)
     {
         while (element != null && element != place) element = VisualTreeHelper.GetParent(element);
         return element != null;

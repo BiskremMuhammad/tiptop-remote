@@ -86,7 +86,7 @@ sealed partial class Home : Grid
         // And above the question, however long its name is.
         info.SizeChanged += (_, _) => MakeRoom();
         // The arrow keys move along the row.
-        KeyDown += (_, e) => { if (!NameField.IsOpen && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
+        KeyDown += (_, e) => { if (!NameField.IsOpen && Ui.InFront == null && e.Key is VirtualKey.Left or VirtualKey.Right) e.Handled = Step(e.Key == VirtualKey.Left ? -1 : 1); };
         // In the list they go up and down, wherever the keyboard is in the window.
         window.Content.PreviewKeyDown += (_, e) =>
         {
@@ -530,20 +530,7 @@ sealed partial class Home : Grid
     static Grid Wait(string words, Button cancel)
     {
         var title = Title(words);
-        var all = Step(Ui.Busy(), title, null, cancel);
-        (all.Opacity, all.IsHitTestVisible, cancel.IsTabStop) = (0, false, false);
-        AutomationProperties.SetAccessibilityView(title, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        all.Loaded += async (_, _) =>
-        {
-            await Task.Delay(1000);
-            if (!all.IsLoaded) return;
-            (all.IsHitTestVisible, cancel.IsTabStop) = (true, true);
-            AutomationProperties.SetAccessibilityView(title, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
-            Motion.To(all, "Opacity", 1, Motion.Soon, start: 0);
-            Ui.Say(title, words);
-        };
-        // The way content comes in belongs to what is around it.
-        return new Grid { Children = { all } };
+        return Ui.Later(Step(Ui.Busy(), title, null, cancel), title, words, cancel);
     }
 }
 

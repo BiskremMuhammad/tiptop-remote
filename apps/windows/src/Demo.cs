@@ -39,6 +39,11 @@ static partial class Demo
             "code" => outside with { Phase = new AccountPhase.Waiting("482913") },
             "request" => active with { Request = new("1", "android", null, null) },
             "approve" => active with { Request = new("1", "android", "Pixel", "482913") },
+            "adding" => active with { Request = new("1", "android", "Pixel", "482913"), IsAdding = true },
+            "agreed" => outside with { Phase = new AccountPhase.Waiting("482913"), HasAgreed = true },
+            "unsure" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, MayBeListed = true },
+            "ended" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true },
+            "wrongcode" => outside with { Phase = new AccountPhase.Waiting(null), Problem = new AccountProblem.WrongRecoveryCode() },
             "recovery" => active with { RecoveryCode = ["K7Q2M", "9XTRA", "4HWPD", "ZC81N", "VB36E"] },
             "unsaved" => active with { IsRecoveryCodeUnsaved = true },
             "lost" => outside with { Problem = new AccountProblem.NotOnAccount() },
@@ -122,6 +127,19 @@ static partial class Demo
                     // Until these words are on the screen, or are gone from it.
                     case "says": await Until(model.Viewer, () => Says(window, value), $"It never said “{value}”"); await Task.Delay(500); break;
                     case "silent": Must(!Says(window, value), $"it doesn't say “{value}”"); break;
+                    // What the account says now is another scene.
+                    case "scene": model.Account!.PretendTo(Account(value)); await Task.Delay(900); break;
+                    case "enter": Find<TextBox>(window).Single().Text = value; break;
+                    case "kept": Must(Find<TextBox>(window).Single() is { FocusState: not FocusState.Unfocused } box && box.Text == value, "what was typed is still there, and so is the keyboard"); break;
+                    case "covered": await Covered(window, model); break;
+                    // Presses it with the keyboard. It goes off, and the keyboard mustn't end on another button.
+                    case "pressonce":
+                        window.ComeForward();
+                        await Task.Delay(700);
+                        Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard);
+                        await Key(window, Windows.System.VirtualKey.Enter);
+                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage, "the keyboard stays on the page, and on none of its buttons");
+                        break;
                     case "browser": model.Account!.PretendBrowser(value); break;
                     case "turnon": await TurnOn(window, model, value); break;
                     // From now on, computers take that many milliseconds to answer.
@@ -641,6 +659,32 @@ static partial class Demo
         await Until(() => prepared && !home.IsBusy, "Never given up");
         viewer.Preparing = null;
         Must(viewer.Session == null && viewer.Question == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
+    }
+
+    /// On the page that asks for a yes to a new device: no key answers, and nothing reaches what is behind.
+    static async Task Covered(MainWindow window, AppModel model)
+    {
+        var (home, behind) = (Find<Home>(window).Single(), Find<Cover>(window).Single());
+        bool IsOnPage() => Ui.InFront is { } front && Ui.IsInside(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as DependencyObject, front);
+        int Read() => FrameworkElementAutomationPeer.CreatePeerForElement(behind).GetChildren()?.Count ?? 0;
+        window.ComeForward();
+        await Task.Delay(700);
+        var before = (model.Account!.State, window.Page, home.Device?.Id, Theme.IsDark);
+        Must(IsOnPage(), "the keyboard is on the page");
+        foreach (var key in (Windows.System.VirtualKey[])[Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Escape, Windows.System.VirtualKey.Left, Windows.System.VirtualKey.Right, Windows.System.VirtualKey.Up, Windows.System.VirtualKey.Down])
+        {
+            await Key(window, key);
+            Must(IsOnPage() && before == (model.Account.State, window.Page, home.Device?.Id, Theme.IsDark) && model.Viewer.Opening == null, $"{key} changes nothing");
+        }
+        for (var i = 0; i < 8; i++)
+        {
+            await Key(window, Windows.System.VirtualKey.Tab);
+            Must(IsOnPage(), "Tab stays on the page");
+        }
+        Must(behind.IsCovered && Read() == 0, "a screen reader finds nothing behind it");
+        Press(window, "No");
+        await Task.Delay(900);
+        Must(!behind.IsCovered && Read() > 0 && Ui.InFront == null, "and everything again after the answer");
     }
 
     /// "Turn on" of the first start: while Windows Hello asks, and after a no, nothing is on and nothing is kept.
