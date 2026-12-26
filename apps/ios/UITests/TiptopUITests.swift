@@ -9,9 +9,13 @@ final class TiptopUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
+    /// TEST_RUNNER_TIPTOP_SIZE=AccessibilityXXXL runs any of these tests with the system's largest text.
+    private var size = ProcessInfo.processInfo.environment["TIPTOP_SIZE"]
+
     private func start(_ environment: [String: String]) {
         // The app remembers the list from one test to the next.
         app.launchEnvironment = ["TIPTOP_LIST": "0"].merging(environment) { $1 }
+        if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size] }
         app.launch()
     }
     private func press(_ button: String) {
@@ -522,6 +526,59 @@ final class TiptopUITests: XCTestCase {
         press("No")
     }
 
+    /// Three of the system's text sizes. Whatever is needed to decide is there and can be pressed, also at the largest one.
+    func testTextSize() {
+        let sizes = [("normal", "L"), ("large", "XXXL"), ("largest", "AccessibilityXXXL")], only = size
+        defer { size = only; XCUIDevice.shared.orientation = .portrait }
+        for (name, one) in sizes where only == nil || only == one {
+            size = one
+            func open(_ environment: [String: String]) {
+                app.terminate()
+                start(environment.merging(["TIPTOP_WALLPAPERS": "1"]) { $1 })
+            }
+            func canPress(_ buttons: String...) { for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(button), \(name)") } }
+            open(["TIPTOP_DEMO": "pin", "TIPTOP_ACCOUNT": "devices"])
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+            sleep(3)
+            picture("size-\(name)-home")
+            canPress("Open", "Settings", "Change look")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(2)
+            picture("size-\(name)-side")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(2)
+            press("Open")
+            XCTAssert(pinTitle.waitForExistence(timeout: 30))
+            for digit in "111111" { app.buttons[String(digit)].tap() }
+            XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+            sleep(1)
+            picture("size-\(name)-pin")
+            canPress("1", "0", "Cancel")
+            press("Cancel")
+            press("Change look")
+            sleep(1)
+            picture("size-\(name)-look")
+            canPress("Done")
+            press("Settings")
+            sleep(1)
+            picture("size-\(name)-settings-1")
+            for page in 2...4 { app.swipeUp(); sleep(1); picture("size-\(name)-settings-\(page)") }
+            canPress("Done")
+            open(["TIPTOP_DEMO": "1", "TIPTOP_LIST": "1"])
+            XCTAssert(app.buttons["Tower Mac"].waitForExistence(timeout: 30))
+            sleep(3)
+            picture("size-\(name)-list")
+            // Below the edge with large text.
+            for _ in 0..<8 where !app.buttons["Tower Mac"].isHittable { app.swipeUp(velocity: .slow); sleep(1) }
+            app.buttons["Tower Mac"].tap()
+            XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
+            sleep(1)
+            picture("size-\(name)-card")
+            canPress("Yes, pair", "No")
+            press("No")
+        }
+    }
+
     /// On an upright phone it stands below the name, and the bar stays as high as it was.
     func testSlowConnection() {
         start(["TIPTOP_DEMO": "1", "TIPTOP_LATE": "400"])
@@ -538,7 +595,7 @@ final class TiptopUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for (side, turned) in [("upright", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
             XCUIDevice.shared.orientation = turned
-            let picked = "The computer in the attic of the house, \u{645}\u{643}\u{62A}\u{628}"
+            let picked = "Grandmother workshop, downstairs computer, \u{645}\u{643}\u{62A}\u{628}"
             start(["TIPTOP_DEMO": "pin", "TIPTOP_LIST": "1", "TIPTOP_ANNOUNCED": picked])
             XCTAssert(app.buttons[picked].waitForExistence(timeout: 30))
             sleep(2)
@@ -546,7 +603,23 @@ final class TiptopUITests: XCTestCase {
             XCTAssert(app.staticTexts["You picked \u{2068}\(picked)\u{2069}. It will be saved as \u{2068}Tower Mac\u{2069}."].waitForExistence(timeout: 30))
             sleep(1)
             picture("names-card-\(side)")
-            XCTAssert(app.buttons["Yes, pair"].isHittable && app.buttons["No"].isHittable)
+            let yes = app.buttons["Yes, pair"], window = app.windows.firstMatch.frame, names = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You picked'")).firstMatch
+            if size != nil {
+                XCTAssertFalse(yes.isHittable, "Not before both names, \(side)")
+                var pulls = 0
+                while !yes.isHittable, pulls < 20 {
+                    XCTAssertFalse(app.buttons["No"].isHittable, "Below the yes")
+                    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                    pulls += 1
+                }
+                XCTAssert(names.frame.maxY < yes.frame.minY && names.frame.maxY < window.maxY, "Both names are passed, \(side)")
+                picture("names-card-\(side)-yes")
+                for _ in 0..<6 where !app.buttons["No"].isHittable { app.swipeUp(velocity: .slow) }
+                sleep(1)
+                picture("names-card-\(side)-end")
+            }
+            XCTAssert(yes.isHittable && app.buttons["No"].isHittable)
             press("No")
             XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 20))
             sleep(1)

@@ -26,7 +26,8 @@ struct HomeView: View {
     @State private var asked: String?        // the last one that somebody tried to open
     /// What the status bar takes. It is away while a computer is open, but the list has to stay where it was, or it would come back scrolled less far.
     @State private var listTop: CGFloat = 0
-    @State private var extra: CGFloat = 0    // how much higher a row is because of a message
+    @State private var extras = RowExtras()  // how much higher rows are because of a message or large text
+    @State private var question: CGFloat = 0 // how high the words and buttons are while one opens, with large text
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { HomeRow.front(of: viewer.devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
@@ -42,26 +43,27 @@ struct HomeView: View {
         GeometryReader { space in
             let (size, safe) = room(space)
             let hasHomeBar = (home ?? safe.bottom) > 0
-            let plan = Plan(size, safe, home: home, info: infoHeight, title: asksPIN ? PINTitle.more(viewer.openingName, in: size.width) : 0, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
-            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extra)
+            let plan = Plan(size, safe, home: home, info: infoHeight, question: question, title: asksPIN ? PINTitle.more(viewer.openingName, in: size.width) : 0, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
+            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extras.above(viewer.devices.count, viewer.devices),
+                                                                    text: (Theme.body, Theme.small), hasPictures: Theme.body < 40 || plan.size.width >= 600)
             ZStack {
                 ZStack {
-                    stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
+                    stage(plan, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest || !plan.hasPicture && !inside && !showsRows ? 0 : 1) }
                         // On its side its foot would look out from under the card with the code.
                         .animation(still ? nil : Theme.settle) { $0.opacity(plan.onSide && viewer.codeCheck != nil ? 0 : 1) }
                     if isList || listStays {
                         HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
-                                     extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
+                                     extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {
                         if busy {
                             // Not again on the way out of the computer.
-                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: viewer.openingName).transition(.opacity.combined(with: .offset(y: 10))) }
+                            if viewer.opening != nil || viewer.session != nil { OpeningPanel(viewer: viewer, name: viewer.openingName, isWide: plan.onSide, high: $question).transition(.opacity.combined(with: .offset(y: 10))) }
                         }
                         else if page == .home { ZStack { if !isList { info(plan).transition(.ofOneView) } }.transition(.opacity.combined(with: .offset(y: -8))) }
                         else if page == .look, let device { LookPicker(device: device, pictures: viewer.pictures, isNarrow: plan.isNarrow, hasHomeBar: hasHomeBar) { viewer.setLook($0, for: device) } done: { page = .home }.id(device.id).transition(.move(edge: .bottom).combined(with: .opacity)) }
                     }
-                    .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
+                    .frame(width: plan.panel.width, height: plan.panel.height, alignment: plan.isUpright && page != .look && plan.hasPicture ? .top : .center).position(x: plan.panel.midX, y: plan.panel.midY)
                     .opacity(inside ? 0 : 1)
 
                     if plan.isUpright, !busy, page == .home { ZStack { if !isList { dots.transition(.ofOneView) } }.position(x: plan.size.width / 2, y: plan.dots) }
@@ -76,7 +78,7 @@ struct HomeView: View {
                         ThemeSwitch()
                         Button("Settings") { page = .settings }
                     }
-                    .buttonStyle(QuietButton()).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
+                    .buttonStyle(QuietButton(inBar: true)).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
             }
@@ -184,12 +186,15 @@ struct HomeView: View {
         let dots: CGFloat
         /// Between the name and the state, and from there to the button.
         let underName: CGFloat, underState: CGFloat
+        /// False when large words need the room of the computer.
+        let hasPicture: Bool
+        private static let leastPicture: CGFloat = 90
         /// For all other screens: one place for every computer.
         private let box: CGSize, center: CGPoint
         /// On an upright phone every computer stands on this line, as large as this allows. Its picture has air around it, which doesn't count.
         private let ground: CGFloat, largest: CGSize
 
-        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, title: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
+        init(_ space: CGSize, _ safe: EdgeInsets, home: CGFloat?, info: CGFloat, question: CGFloat, title: CGFloat, look: (_ isNarrow: Bool, _ room: CGFloat) -> CGFloat, shows: Shows) {
             size = CGSize(width: space.width + safe.leading + safe.trailing, height: space.height + safe.top + safe.bottom)
             onSide = size.height < 500 && size.width > size.height
             isUpright = !onSide && size.width < 500
@@ -204,6 +209,8 @@ struct HomeView: View {
             // It leaves 152 for the computer above, and then its shapes scroll. Only on the smallest phones a little less, for one whole row and the top of the next.
             let looks = isUpright ? look(true, max(323, bottom - 8 - 30 - 152 - top)) : look(isNarrow, .infinity)
 
+            // Only large words are measured. The others have the designer's room.
+            let isLarge = Theme.isLarge, asked = isLarge && question > 0 && (shows == .pin || shows == .opening) ? question : nil
             if isUpright {
                 let isSmall = size.height < 700, typing = safe.bottom > home   // the keyboard, for a new name
                 underName = isSmall ? 7 : 8; underState = isSmall ? 28 : 31
@@ -218,26 +225,32 @@ struct HomeView: View {
                 let middle = top + max(0, free) * 0.48 + size.width * 0.6
                 // Only what wouldn't fit below moves the computer up, and only as far as it needs.
                 let needs: CGFloat = switch shows {
-                case .pin: gap + 376 + title
+                case .pin: gap + (asked ?? 376 + title)
                 case .look: gap + looks + 8
-                case .name, .opening: typing ? gap + 73 + underName : 0
+                case .name, .opening: typing ? gap + 73 * max(1, Theme.text(30) / 30) + underName : asked.map { gap + $0 } ?? 0
                 }
                 // The same for a link or a long message below the button, which would run into the dots.
-                ground = min(middle, bottom - needs, shows == .name && !typing ? dots - 16 - info - gap : .infinity)
+                let wanted = min(middle, bottom - needs, shows == .name && !typing ? dots - 16 - info - gap : .infinity)
+                hasPicture = !isLarge || wanted - top - 6 >= Self.leastPicture
+                // Without the computer the words begin where it would.
+                ground = hasPicture ? wanted : (shows == .pin || shows == .opening ? safe.top : top) + 8 - gap
                 // On a small phone it then also gets smaller, or it would reach the top row, or the status bar when that row is gone.
                 // Turned to the front, a laptop is up to 25% taller.
                 let room = shows == .pin ? (ground - safe.top - 12) / 1.25 : ground - top - 6
                 // In a very low window there may be no room at all.
                 largest = CGSize(width: size.width * 0.76, height: max(1, min(size.width * 0.66, room)))
-                panel = shows == .look ? CGRect(x: 0, y: bottom - 8 - looks, width: size.width, height: looks) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, bottom - ground - gap))
+                panel = shows == .look ? CGRect(x: 0, y: bottom - 8 - looks, width: size.width, height: looks) : CGRect(x: 0, y: ground + gap, width: size.width, height: max(0, (isLarge && shows == .name && !typing ? dots - 16 : bottom) - ground - gap))
                 step = size.width * 0.56
                 box = .zero; center = .zero
             } else {
-                let below: CGFloat = switch shows { case .pin: 390 + title; case .look: min(looks + 20, max(280, size.height * 0.62)); case .name, .opening: 214 }
-                panel = onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
+                let below: CGFloat = switch shows { case .pin: asked.map { $0 + 24 } ?? 390 + title; case .look: min(looks + 20, max(280, size.height * 0.62)); case .name: isLarge ? max(214, info + 24) : 214; case .opening: max(214, (asked ?? 0) + 24) }
+                // Beside a phone's keys the words need the whole width, and above them on an iPad sometimes the whole height.
+                hasPicture = !isLarge || (onSide ? shows != .pin : bottom - below - top >= Self.leastPicture * 2)
+                panel = !hasPicture ? CGRect(x: safe.leading, y: shows == .name ? top : safe.top, width: size.width - safe.leading - safe.trailing, height: max(0, bottom - (shows == .name ? top : safe.top)))
+                    : onSide ? CGRect(x: size.width * 0.54, y: safe.top, width: size.width * 0.46 - safe.trailing - 12, height: size.height - safe.top - safe.bottom)
                     : CGRect(x: 0, y: bottom - below, width: size.width, height: below)
-                let room = onSide ? CGRect(x: safe.leading, y: top, width: panel.minX - safe.leading, height: size.height - top - safe.bottom)
-                    : CGRect(x: 0, y: top, width: size.width, height: panel.minY - top)
+                let room = onSide ? CGRect(x: safe.leading, y: top, width: hasPicture ? panel.minX - safe.leading : size.width * 0.5, height: size.height - top - safe.bottom)
+                    : CGRect(x: 0, y: top, width: size.width, height: max(1, panel.minY - top))
                 let width = min(room.width * (onSide ? 1.05 : size.width > size.height ? 0.62 : 0.86), room.height * 1.28)
                 box = CGSize(width: width, height: width * 0.8)
                 center = CGPoint(x: room.midX, y: room.midY + box.height * 0.04)
@@ -282,8 +295,8 @@ struct HomeView: View {
                     .frame(width: box.width, height: box.height)
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
-                    .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0)) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
+                    .opacity(isRow ? (showsRows && rows.slot > 0 ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: extras.above(i, viewer.devices))) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)
@@ -331,8 +344,8 @@ struct HomeView: View {
             if !plan.isUpright { problem.padding(.bottom, 10) }
             if let device {
                 VStack(spacing: plan.underName) {
-                    EditableName(device.name, "Rename \(device.name)", size: 30, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                    Text(device.state(account)).foregroundStyle(Theme.soft)
+                    EditableName(device.name, "Rename \(device.name)", size: Theme.text(30), isTitle: true, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
+                    Text(device.state(account)).foregroundStyle(Theme.soft).multilineTextAlignment(Theme.isLarge ? .center : .leading)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
@@ -348,7 +361,7 @@ struct HomeView: View {
                 .disabled(renaming).accessibilityHidden(renaming)
                 if !plan.isUpright { dots.padding(.top, 24) }
             } else {
-                Text("No computers yet").font(.system(size: 28, weight: .semibold))
+                Text("No computers yet").font(.system(size: Theme.text(28), weight: .semibold)).multilineTextAlignment(Theme.isLarge ? .center : .leading)
                 Text(emptyHelp).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 6).padding(.bottom, 20)
                 if viewer.isBlocked { Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(MainButton()) }
                 else if let account, account.phase != .active { Button("Sign in", action: signIn).buttonStyle(MainButton()) }
@@ -362,6 +375,7 @@ struct HomeView: View {
             withAnimation(infoHeight == 0 || still ? nil : Theme.settle) { infoHeight = new }
         }
         .animation(nil, value: device?.id)
+        .scrollsWhenLarge()
     }
 
     @ViewBuilder private var problem: some View {
@@ -390,7 +404,7 @@ struct HomeView: View {
 // MARK: Face ID and PIN
 
 /// How much room the words above the dots take.
-enum PINTitle {
+@MainActor enum PINTitle {
     static let widest: CGFloat = 420, message: CGFloat = 17
     /// More than one short line without a message had: the message, and the second line of a long name.
     static func more(_ name: String, in width: CGFloat) -> CGFloat {
@@ -403,8 +417,50 @@ enum PINTitle {
 private struct OpeningPanel: View {
     let viewer: ViewerService
     let name: String
+    /// On a phone that lies on its side.
+    let isWide: Bool
+    /// How high all of it is, for the computer above it. Only measured with large text.
+    @Binding var high: CGFloat
+    @State private var words: CGFloat = 0
+    @State private var keys: CGFloat = 0
 
     var body: some View {
+        Group {
+            if Theme.isLarge { large } else { asDrawn }
+        }
+        .buttonStyle(LinkButton())
+        .padding(.horizontal, 24)
+        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
+    }
+
+    /// A long name scrolls when there isn't room for all of it. The tries that are left, the keys and the ways out are always there.
+    @ViewBuilder private var large: some View {
+        if case .pin(let question) = viewer.stage {
+            let words = Text(NameWords.pin(name)).fontWeight(.semibold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { self.words = $0 }.scrollsWhenLarge()
+            let wrong = WrongPIN(question: question).fixedSize(horizontal: false, vertical: true)
+            let ways = ViewThatFits(in: .horizontal) { HStack(spacing: 12) { pinWays }; VStack(spacing: 0) { pinWays } }
+            let field = PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }
+            Group {
+                if isWide { HStack(spacing: 32) { VStack(spacing: 6) { words; wrong; ways }.frame(maxWidth: .infinity); field.fixedSize() } }
+                else {
+                    VStack(spacing: 10) {
+                        words.frame(maxWidth: PINTitle.widest)
+                        VStack(spacing: 10) { wrong; field; ways }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keys = $0 }
+                    }
+                }
+            }
+            .onChange(of: self.words + 10 + keys, initial: true) { high = $1 }
+        } else {
+            asDrawn.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { high = $0 }.scrollsWhenLarge()
+        }
+    }
+    @ViewBuilder private var pinWays: some View {
+        Button("Use \(Biometric.name)") { viewer.answerPIN(.biometric) }
+        Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
+    }
+
+    private var asDrawn: some View {
         VStack(spacing: 6) {
             switch viewer.stage {
             case .pin(let question):
@@ -415,11 +471,7 @@ private struct OpeningPanel: View {
                 }
                 .padding(.bottom, -3)
                 PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }
-                HStack(spacing: 12) {
-                    Button("Use \(Biometric.name)") { viewer.answerPIN(.biometric) }
-                    Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
-                }
-                .padding(.top, 4)
+                HStack(spacing: 12) { pinWays }.padding(.top, 4)
             case .biometric where viewer.codeCheck == nil:
                 Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
                 Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).padding(.top, 8)
@@ -429,8 +481,5 @@ private struct OpeningPanel: View {
                 Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction).padding(.top, 6)
             }
         }
-        .buttonStyle(LinkButton())
-        .padding(.horizontal, 24)
-        .opacity(viewer.session == nil ? 1 : 0).disabled(viewer.session != nil)
     }
 }

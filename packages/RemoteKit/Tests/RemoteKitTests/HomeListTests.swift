@@ -48,6 +48,14 @@ struct HomeListTests {
         #expect(phone(7, extra: 32).scrolls && phone(7, extra: 32).first == 111)
     }
 
+    /// Larger words make rows higher and never smaller. When they need the picture's room, they begin where it did.
+    @Test func largeTextMovesTheOthersToo() {
+        func list(_ extra: CGFloat, hasPictures: Bool) -> HomeList { HomeList(.phone, in: CGSize(width: 393, height: 852), top: 111, safe: 34, count: 3, extra: extra, text: (53, 49), hasPictures: hasPictures) }
+        #expect(list(0, hasPictures: true).name == 53 && list(0, hasPictures: true).state == 49 && phone(3).name == 17 && phone(3).state == 15)
+        #expect(list(30, hasPictures: true).row == phone(3).row && list(30, hasPictures: true).slot == phone(3).slot)
+        #expect(list(0, hasPictures: false).slot == 0 && list(400, hasPictures: false).scrolls)
+    }
+
     @Test func aWideScreenAndATinyWindow() {
         let pad = HomeList(.phone, in: CGSize(width: 1032, height: 1376), top: 76, safe: 20, count: 4), tiny = HomeList(.mac, in: CGSize(width: 40, height: 30), top: 48, safe: 0, count: 3)
         #expect(pad.wide == 640 && pad.left == 196)

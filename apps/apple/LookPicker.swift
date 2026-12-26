@@ -19,22 +19,26 @@ struct LookPicker: View {
     static func height(_ device: ViewerService.Device?, _ pictures: RealWallpapers, isNarrow: Bool, hasHomeBar: Bool = true, room: CGFloat) -> CGFloat {
         guard let device else { return 0 }
         let size = Size(shapes: DeviceLook.shapes(device.look.kind).count, isNarrow: isNarrow, hasHomeBar: hasHomeBar, hasSwitch: hasSwitch(device, pictures))
-        return size.all - size.shapes + Size.list(size.shapes, room: room - (size.all - size.shapes))
+        return size.all - size.shapes + size.list(room: room - (size.all - size.shapes))
     }
 
     /// The designer's measures, from top to bottom.
     private struct Size {
-        static let shape: CGFloat = 85.5, between: CGFloat = 4, colours: CGFloat = 30
+        static let between: CGFloat = 4, colours: CGFloat = 30
+        /// The words here get no larger than in a bar, and a row grows a little with its name.
+        static let largerName: CGFloat = 3
+        let shape: CGFloat
         let columns: Int, shapes: CGFloat, hasSwitch: Bool
         let top: CGFloat, kinds: CGFloat, underKinds: CGFloat, underShapes: CGFloat, bottom: CGFloat
         /// Of the row with the switch: above its line, and the row itself.
         let overLine: CGFloat = 14, row: CGFloat
 
-        init(shapes count: Int, isNarrow: Bool, hasHomeBar: Bool, hasSwitch: Bool) {
+        @MainActor init(shapes count: Int, isNarrow: Bool, hasHomeBar: Bool, hasSwitch: Bool) {
+            shape = 85.5 + (Theme.isLarge ? Self.largerName * 1.2 : 0)
             // One row while they fit, as large as in several.
             columns = count <= 5 ? max(1, count) : isNarrow ? 3 : 6
             let rows = CGFloat((max(1, count) + columns - 1) / columns)
-            shapes = rows * Self.shape + (rows - 1) * Self.between
+            shapes = rows * shape + (rows - 1) * Self.between
             self.hasSwitch = hasSwitch
             #if os(macOS)
             kinds = 30
@@ -46,7 +50,8 @@ struct LookPicker: View {
             row = bottom + 53 - 2 * overLine - 1
         }
         /// Where not all of them fit, the top of the next row shows that there are more. The list never ends between a picture and its name.
-        static func list(_ all: CGFloat, room: CGFloat) -> CGFloat {
+        func list(room: CGFloat) -> CGFloat {
+            let all = shapes, between = Self.between
             guard room < all else { return all }
             let peek: CGFloat = 34, rows = ((room - peek) / (shape + between)).rounded(.down)
             return rows >= 1 ? rows * (shape + between) + peek : room >= shape ? shape : max(0, min(room, 45))
@@ -55,9 +60,9 @@ struct LookPicker: View {
     }
 
     private struct WholeRows: Layout {
-        let all: CGFloat
+        let size: Size
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            CGSize(width: proposal.width ?? 0, height: Size.list(all, room: proposal.height ?? all))
+            CGSize(width: proposal.width ?? 0, height: size.list(room: proposal.height ?? size.shapes))
         }
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
             for one in subviews { one.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
@@ -70,7 +75,7 @@ struct LookPicker: View {
             HStack(spacing: 2) {
                 kinds(size.kinds)
                 Spacer(minLength: 0)
-                Button("Done", action: done).buttonStyle(LinkButton()).keyboardShortcut(.defaultAction)
+                Button("Done", action: done).buttonStyle(LinkButton(inBar: true)).keyboardShortcut(.defaultAction)
             }
             .frame(height: size.kinds)
             grid(size).padding(.top, size.underKinds)
@@ -80,6 +85,7 @@ struct LookPicker: View {
                 wallpaper.frame(height: size.row).padding(.bottom, size.overLine)
             } else { Color.clear.frame(height: size.bottom) }
         }
+        .font(.system(size: Theme.isHuge ? Theme.bar + 2 : Theme.body))
         .padding(.horizontal, isNarrow ? 14 : 22).padding(.top, size.top).frame(maxWidth: 720)
         .background(Theme.panel, in: .rect(cornerRadius: isNarrow ? 26 : 22)).shadow(color: Theme.shadow, radius: 45, y: 20)
         .padding(.horizontal, isNarrow ? 12 : 24)
@@ -88,7 +94,7 @@ struct LookPicker: View {
 
     private func grid(_ size: Size) -> some View {
         ScrollViewReader { scroll in
-            WholeRows(all: size.shapes) { ScrollView {
+            WholeRows(size: size) { ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Size.between), count: size.columns), spacing: Size.between) {
                     ForEach(shapes, id: \.id) { shape in
                         let look = DeviceLook(kind: device.look.kind, shape: shape.id, finish: device.look.finish), on = look == device.look
@@ -98,9 +104,9 @@ struct LookPicker: View {
                                     if let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: pictures.on(device.id, device.system), size: .small) }
                                 }
                                 .frame(height: 46.5)
-                                Text(shape.name).font(.system(size: isNarrow ? 12 : 13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Theme.text : Theme.soft)
+                                Text(shape.name).font(.system(size: (isNarrow ? 12 : 13) + (Theme.isLarge ? Size.largerName : 0))).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Theme.text : Theme.soft)
                             }
-                            .padding(.horizontal, 4).frame(maxWidth: .infinity).frame(height: Size.shape).background(on ? Theme.fill : .clear, in: .rect(cornerRadius: 16)).contentShape(.rect)
+                            .padding(.horizontal, 4).frame(maxWidth: .infinity).frame(height: size.shape).background(on ? Theme.fill : .clear, in: .rect(cornerRadius: 16)).contentShape(.rect)
                         }
                         .buttonStyle(.plain).accessibilityLabel(shape.name).accessibilityAddTraits(on ? .isSelected : []).id(shape.id)
                     }
@@ -132,7 +138,7 @@ struct LookPicker: View {
         if pictures.isOn {
             HStack { Text(title); Spacer(); Switch(title, on) }.padding(.horizontal, 4).accessibilityRepresentation { Toggle(title, isOn: on) }
         } else {
-            HStack { Text(title); Spacer(); Text("Off in Settings").font(.system(size: Theme.small)) }.foregroundStyle(Theme.soft).padding(.horizontal, 4).accessibilityElement(children: .combine)
+            HStack { Text(title); Spacer(); Text("Off in Settings").font(.system(size: Theme.bar)) }.foregroundStyle(Theme.soft).padding(.horizontal, 4).accessibilityElement(children: .combine)
         }
     }
 

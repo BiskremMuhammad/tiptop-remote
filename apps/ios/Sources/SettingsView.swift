@@ -14,7 +14,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                Text("Settings").font(.system(size: 30, weight: .semibold))
+                Text("Settings").font(.system(size: Theme.text(30), weight: .semibold))
                 if let account = model.account { AccountPage(account: account, viewer: model.viewer, signingIn: signingIn, signIn: signIn) }
                 Panel("Security") {
                     PINRow(pin: model.pin)
@@ -36,14 +36,14 @@ struct SettingsView: View {
                     Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }
                 }
                 Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.system(size: 13)).foregroundStyle(Theme.soft)
+                    .font(.system(size: Theme.text(13))).foregroundStyle(Theme.soft)
             }
             .frame(maxWidth: 560).padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 32).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Backdrop())
         .overlay(alignment: .topTrailing) {
-            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 6)
+            Button("Done", action: done).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
         }
     }
 
