@@ -9,6 +9,7 @@ final class AppModel {
     let pin: PINStore
     /// Nil when this copy was built without a server.
     let account: AccountService?
+    let firstStart: FirstStartMemory
     /// Something was removed or turned off, and a restart now could undo it. It is tried again until it holds.
     private(set) var isUnsaved = false
     @ObservationIgnored var showWindow: (() -> Void)?
@@ -29,7 +30,7 @@ final class AppModel {
         let macName = Host.current().localizedName ?? "Mac"
         #if DEBUG
         if let demo = try Demo.ifAsked() {
-            (host, viewer, pin, account) = (demo.host, demo.viewer, demo.pin, demo.account)
+            (host, viewer, pin, account, firstStart) = (demo.host, demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
             askForWallpapersInFront()
             return
         }
@@ -74,6 +75,7 @@ final class AppModel {
         // Before the account, which can bring a removal at once.
         lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }
         #endif
+        firstStart = FirstStartMemory()
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()

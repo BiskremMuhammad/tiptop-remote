@@ -143,21 +143,9 @@ private struct SignInCard: View {
     var body: some View {
         Card("Sign in", "Use the same account on all your devices. They find each other by themselves.") {
             Problem(text: account.problem)
-            VStack(spacing: 10) {
-                if account.phase == .working { ProgressView().controlSize(.small).frame(height: 44) }
-                else {
-                    if AccountSetup.apple { way(.apple) { SignIn.apple() } }
-                    if let client = AccountSetup.google { way(.google) { SignIn.google(client: client) } }
-                    if AccountSetup.test { way(.test) { SignIn.test(name: "test@example.com") } }
-                }
-            }
-            .padding(.top, 6)
+            SignInWays(account: account).padding(.top, 6)
             Button("Not now", action: close).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
         }
-    }
-
-    private func way(_ way: SignInButton.Way, _ provider: @escaping @MainActor () -> AccountService.Provider) -> some View {
-        SignInButton(way: way) { Task { await account.signIn(provider()) } }
     }
 }
 

@@ -47,7 +47,7 @@ struct LooseMessage: View {
                 Text(problem.words).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: size)).multilineTextAlignment(.center)
-            .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+            .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: Theme.corner.group)).contentShape(.rect(cornerRadius: Theme.corner.group))
         }
         .buttonStyle(.plain).shadow(color: Theme.shadow, radius: 18, y: 8)
         .frame(maxWidth: 420).transition(.opacity)

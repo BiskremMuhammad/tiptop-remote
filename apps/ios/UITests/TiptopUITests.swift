@@ -49,6 +49,25 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
+    /// Signing in on the first page, and what to do when there is no computer yet.
+    func testFirstStart() {
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
+        XCTAssert(app.staticTexts["Your computers, anywhere"].waitForExistence(timeout: 30))
+        XCTAssert(app.buttons["Continue with Apple"].isHittable && app.buttons["Continue with Google"].isHittable)
+        XCTAssertFalse(app.buttons["Settings"].exists)
+        sleep(1)
+        picture("welcome")
+        press("Not now")
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5) && app.buttons["Settings"].exists)
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "devices", "TIPTOP_FIRST": "welcome"])
+        XCTAssert(app.staticTexts["Now your computer"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("no-computer")
+        press("Send link")
+        XCTAssert(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
+        picture("send-link")
+    }
+
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
     func testNoAnswer() {
         start(["TIPTOP_DEMO": "silent"])

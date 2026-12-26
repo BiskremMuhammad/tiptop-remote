@@ -42,7 +42,7 @@ struct MainView: View {
 
     private var app: some View {
         ZStack {
-            HomeView(viewer: model.viewer, account: model.account, page: $page) { signingIn = true }
+            HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings || model.viewer.codeCheck != nil)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))

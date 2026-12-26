@@ -6,6 +6,7 @@ import RemoteKit
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
 /// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer.
+/// TIPTOP_FIRST shows the pages of the first start, see `FirstStartMemory`, with TIPTOP_ACCOUNT=signin or =devices and TIPTOP_COMPUTERS=0.
 @MainActor
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
@@ -29,6 +30,8 @@ struct Demo {
         host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
+
+        if let scene = FirstStartMemory.scene, ["permissions", "last", "ready"].contains(scene) { host.pretend(canCapture: scene != "permissions", canControl: scene == "ready") }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))

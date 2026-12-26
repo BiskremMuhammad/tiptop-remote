@@ -6,7 +6,8 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 fills the app with pretend computers, so every screen can be seen in the simulator, which has no Face ID for keys.
 /// TIPTOP_DEMO=pin acts as if the Face ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this device any more,
-/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer. TIPTOP_ACCOUNT shows an account screen.
+/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer. TIPTOP_ACCOUNT shows an account screen, and with
+/// TIPTOP_FIRST=welcome the first start is still to come.
 /// TIPTOP_LIST=0 begins in the carousel and =1 in the list. Without it the choice from before stays.
 /// TIPTOP_ASKS=1 asks for Face ID with the system's own question before a computer opens.
 /// TIPTOP_HOST=<port> shows only a computer that listens on this Mac, to try a real connection from the simulator.
