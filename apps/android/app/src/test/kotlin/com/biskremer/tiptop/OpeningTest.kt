@@ -12,6 +12,7 @@ import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
 import com.biskremer.tiptop.screen.Picked
+import com.biskremer.tiptop.screen.RemoteSession
 import com.biskremer.tiptop.screen.whyItEnded
 import com.biskremer.tiptop.ui.DeviceLook
 import java.lang.reflect.Proxy
@@ -19,15 +20,20 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +102,24 @@ class OpeningTest {
         coroutineContext.cancelChildren()
     }
     private suspend fun settle() = delay(20)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `the screen hears that it closes while it is still there, whatever ends it`() = test { viewer, asking, a, _ ->
+        // A lost connection says so there.
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        asking.yes.complete(Unit)
+        val ways = listOf<(RemoteSession) -> Unit>({ it.leave() }, { it.ended("The connection was lost.") }, { viewer.closeAll() })
+        for ((i, end) in ways.withIndex()) {
+            viewer.open(a); settle()
+            val session = viewer.session!!
+            var heard = 0
+            session.closing = { heard++; assertSame(session, viewer.session) }
+            end(session); session.leave(); settle()
+            assertEquals("way $i", 1, heard); assertNull(viewer.session)
+        }
+        Dispatchers.resetMain()
+        assertEquals("Each time it asked", ways.size, asking.questions)
+    }
 
     @Test fun `many taps are one question`() = test { viewer, asking, a, b ->
         repeat(5) { viewer.open(a) }
