@@ -38,6 +38,7 @@ struct Demo {
         } else { found = mode == "empty" ? [] : mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts) }
         viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
         viewer.account = account
+        DemoComputers.account = account
         let viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); if mode == "leaves" { await DemoComputers.leave(viewer) } }
     }

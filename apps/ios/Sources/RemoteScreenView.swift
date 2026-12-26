@@ -10,6 +10,16 @@ final class RemoteScreenView: UIView {
     private let channel: SecureChannel
     private let video = AVSampleBufferDisplayLayer()
     private let typing = TypingView()
+    private var wantsTyping = false
+    /// By a question of this device. Then the keys are for that, and nothing stays down on the other computer.
+    var isCovered = false {
+        didSet {
+            guard isCovered != oldValue else { return }
+            guard isCovered else { return takeKeys() }
+            letGoOfAll()
+            gesture = .finished
+        }
+    }
     private var clipboard: ClipboardSync?
     private var viewport = Viewport()
     /// Where the person last did something, from 0 to 1.
@@ -40,6 +50,10 @@ final class RemoteScreenView: UIView {
 
     func stop() {
         NotificationCenter.default.removeObserver(self)
+        letGoOfAll()
+    }
+
+    private func letGoOfAll() {
         stopGliding()
         holding?.invalidate()
         keys.releaseAll()
@@ -243,6 +257,7 @@ final class RemoteScreenView: UIView {
     // MARK: Messages
 
     private func point(at place: CGPoint) {
+        guard !isCovered else { return }
         let to = viewport.fraction(place)
         try? channel.send(.pointer, json: Pointer(x: to.x, y: to.y))
     }
@@ -287,17 +302,22 @@ final class RemoteScreenView: UIView {
 
     // MARK: Keys
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var canBecomeFirstResponder: Bool { !isCovered }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { becomeFirstResponder() }
+        if window != nil { takeKeys() }
+    }
+    private func takeKeys() {
+        guard !isCovered else { return }
+        if wantsTyping { typing.becomeFirstResponder() } else { becomeFirstResponder() }
     }
 
     /// Shows or hides the on-screen keyboard.
-    func setTyping(_ on: Bool) { if on { typing.becomeFirstResponder() } else { becomeFirstResponder() } }
+    func setTyping(_ on: Bool) { wantsTyping = on; takeKeys() }
 
     // What a connected keyboard calls its keys is what the protocol calls them.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard !isCovered else { return super.pressesBegan(presses, with: event) }
         for key in presses.compactMap(\.key) {
             let usage = UInt16(key.keyCode.rawValue)
             pasteFirst(usage)
@@ -384,7 +404,7 @@ private final class TypingView: UIView, UIKeyInput, ClosesKeyboard {
 }
 
 struct RemoteScreen: UIViewRepresentable {
-    let session: RemoteSession
+    let session: RemoteSession, isCovered: Bool
     func makeUIView(context: Context) -> RemoteScreenView { session.screen }
-    func updateUIView(_ view: RemoteScreenView, context: Context) {}
+    func updateUIView(_ view: RemoteScreenView, context: Context) { view.isCovered = isCovered }
 }

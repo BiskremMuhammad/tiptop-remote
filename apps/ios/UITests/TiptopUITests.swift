@@ -91,6 +91,34 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.staticTexts["Not added"].waitForExistence(timeout: 10))
     }
 
+    /// While a computer is open, what is pressed for a question of this device doesn't reach it, nothing stays down there, and afterwards the keys are its own again.
+    func testKeysBehindAPage() throws {
+        let heard = URL(filePath: "/tmp/tiptop-heard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: heard) }
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices", "TIPTOP_HEARD": heard.path])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        press("Keyboard")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        XCTAssert(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: [])
+        app.typeKey("p", modifierFlags: [])
+        XCTAssert(app.staticTexts["Is this new iPhone yours?"].waitForExistence(timeout: 10))
+        sleep(1)
+        picture("page-while-open")
+        for key in ["a", "\r", XCUIKeyboardKey.escape.rawValue] { app.typeKey(key, modifierFlags: []) }
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Nothing can be typed")
+        press("No")
+        XCTAssert(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("after-the-page")
+        app.typeKey("a", modifierFlags: [])
+        sleep(1)
+        let all = try String(contentsOf: heard, encoding: .utf8).split(separator: "\n").map(String.init)
+        // 4 is A and 19 is P, which may be let go just before the page is there.
+        XCTAssertEqual(all.filter { $0 != "19 up" }, ["4 down", "4 up", "19 down", "all up", "4 down", "4 up"])
+    }
+
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
     func testNoAnswer() {
         start(["TIPTOP_DEMO": "silent"])

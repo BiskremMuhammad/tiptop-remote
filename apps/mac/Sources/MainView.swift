@@ -7,6 +7,7 @@ struct MainView: View {
     @State private var page = Page.home
     @State private var signingIn = false
     @State private var asksAccount = false
+    private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
 
     var body: some View {
         ZStack {
@@ -14,9 +15,9 @@ struct MainView: View {
             HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, page: $page) { signingIn = true }
                 .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings)
             if page == .settings {
-                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
+                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
-            PairingCards(viewer: model.viewer, host: model.host)
+            PairingCards(viewer: model.viewer, host: model.host).disabled(asksAccount)
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
@@ -106,8 +107,8 @@ private struct HomeView: View {
                         .padding(.bottom, 20).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let session = viewer.session {
-                    SessionView(session: session).opacity(uncovered ? 1 : 0)
-                    if !uncovered { WayOut(session: session).padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
+                    SessionView(session: session, isCovered: isCovered).opacity(uncovered ? 1 : 0)
+                    if !uncovered { WayOut(session: session).disabled(isCovered).padding(.bottom, 40).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
                 }
             }
             .animation(still ? nil : Theme.settle, value: page)
@@ -353,14 +354,14 @@ private struct PairingCards: View {
 // MARK: Inside a device
 
 private struct SessionView: View {
-    let session: RemoteSession
+    let session: RemoteSession, isCovered: Bool
     @State private var isFull = false
     @State private var showsBar = false
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black
-            RemoteScreen(session: session).padding(.top, isFull ? 0 : 40)
+            RemoteScreen(session: session, isCovered: isCovered).padding(.top, isFull ? 0 : 40)
             if session.files.isDropping { dropHint.transition(.opacity) }
             // In full screen there is no bar to say it in.
             if isFull, !showsBar, !session.files.isQuiet {
