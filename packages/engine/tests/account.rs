@@ -40,6 +40,8 @@ struct Network {
     is_misdirected: AtomicBool,
     /// The same with this status, such as `403 Forbidden`.
     says: Mutex<Option<&'static str>>,
+    /// Something in between refuses new entries, and lets everything else through.
+    refuses_entries: AtomicBool,
     /// This many replies to new entries get lost after the server acted on them.
     lose_replies: AtomicU32,
     /// For the next new entry.
@@ -170,6 +172,11 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
             count = app.read(&mut from_app) => {
                 let Ok(count @ 1..) = count else { return };
                 if from_app[..count].starts_with(b"POST /v1/entries") {
+                    if network.refuses_entries.load(Ordering::SeqCst) {
+                        let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
                     let lose = network.lose_replies.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
                     is_lost = lose.is_ok();
                     held = network.hold_reply.lock().unwrap().take();
@@ -1765,6 +1772,33 @@ async fn only_the_server_itself_can_say_that_a_device_is_out() {
     assert_eq!(mac.phase(), AccountPhase::Active);
     server.network.is_misdirected.store(false, Ordering::SeqCst);
     until("it connects again", || mac.state().is_connected).await;
+}
+
+/// The same for a change that this device makes. Only one that is really off the list forgets the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_to_a_change_from_something_in_between_leaves_the_account_alone() {
+    let server = Server::start().await;
+    let refuses = |now| (server.network.refuses_entries).store(now, Ordering::SeqCst);
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    refuses(true);
+    mac.account.remove(laptop.id()).await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert!(matches!(state.problem, Some(AccountProblem::Server { .. })));
+    laptop.account.sign_out().await;
+    assert_eq!(laptop.phase(), AccountPhase::Active);
+    assert_eq!((mac.names(), laptop.names()), (laptop.names(), mac.names()));
+    assert!(!mac.trusted.all().is_empty() && !laptop.trusted.all().is_empty());
+    assert_eq!(server.count_entries(), 2);
+    refuses(false);
+    mac.account.remove(laptop.id()).await;
+    assert_eq!(
+        (mac.names(), mac.state().problem),
+        (vec!["Studio".into()], None)
+    );
+    until("the laptop is out", || laptop.is_out()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1037,7 +1037,11 @@ impl Inner {
                         Ok(())
                     })?;
                 }
-                Err(fault) if fault.is_refusal(403) => return Err(Fault::NOT_ON_ACCOUNT),
+                // Not on the list, says someone. Make sure, because that ends the account here.
+                Err(fault) if fault.is_refusal(403) => {
+                    self.check_standing(era).await?;
+                    return Err(fault);
+                }
                 result => return result.map(|()| log),
             }
         }
