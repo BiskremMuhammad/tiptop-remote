@@ -2094,7 +2094,8 @@ async fn the_only_device_with_a_new_viewer_key_needs_the_recovery_code() {
     let stays = |problem| {
         let state = pc.state();
         assert_eq!((state.phase, state.problem), (WAITING, problem));
-        assert!(state.request_ended && state.end_reason.is_none() && !state.may_be_listed);
+        assert!(state.request_ended && !state.may_be_listed);
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
         assert_eq!(server.count_entries(), 1);
     };
     stays(None);
@@ -2106,6 +2107,7 @@ async fn the_only_device_with_a_new_viewer_key_needs_the_recovery_code() {
     let state = pc.state();
     assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
     assert!(state.recovery_code.is_some());
+    assert!(!state.request_ended && state.end_reason.is_none());
     let listed = pc.list().devices()[0].record.viewer_key;
     assert!(listed == public(&pc.viewer_key) && listed != public(&old));
 }
