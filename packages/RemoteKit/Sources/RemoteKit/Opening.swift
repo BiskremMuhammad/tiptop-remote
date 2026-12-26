@@ -5,7 +5,8 @@ import Observation
 /// Its name is the one it was pressed under. Only a new one changes it, to the one it is saved under, once the person has said yes to that.
 @MainActor @Observable
 public final class Opening {
-    public enum Stage: Equatable, Sendable { case reaching, biometric, checkingPIN, pin(PINQuestion) }
+    /// `biometric`: only while the system really asks. `theirYes`: the person here has said yes to a new computer, and somebody there has to.
+    public enum Stage: Equatable, Sendable { case reaching, biometric, theirYes, checkingPIN, pin(PINQuestion) }
     /// `picked`: the name it was pressed under. `host`: the one it gives itself, which it is saved under.
     public struct CodeCheck: Equatable, Sendable { public let picked: String, host: String, code: String }
 
@@ -18,6 +19,8 @@ public final class Opening {
     public private(set) var codeCheck: CodeCheck?
 
     @ObservationIgnored private var isCancelled = false
+    /// The person here has said yes to a new computer.
+    @ObservationIgnored public private(set) var saidYes = false
     @ObservationIgnored private var pin: CheckedContinuation<PINAnswer, Never>?
     @ObservationIgnored private var code: CheckedContinuation<Bool, Never>?
 
@@ -26,10 +29,14 @@ public final class Opening {
     /// False while another one is opening or open.
     public func begin(_ id: String, name: String) -> Bool {
         guard pressed == nil else { return false }
-        (opening, pressed, self.name, stage, isCancelled) = (id, id, name, .reaching, false)
+        (opening, pressed, self.name, stage, isCancelled, saidYes) = (id, id, name, .reaching, false, false)
         return true
     }
-    public func reached() { stage = .biometric }
+    /// The system begins to ask for the person, or has stopped.
+    public func asks(_ isAsking: Bool) {
+        guard opening != nil, !isCancelled else { return }
+        stage = isAsking ? .biometric : saidYes ? .theirYes : .reaching
+    }
     public func end(isOpen: Bool) {
         // Nobody is left who would hear an answer.
         answerPIN(.cancel); answerCode(false)
@@ -63,7 +70,7 @@ public final class Opening {
     public func answerPIN(_ answer: PINAnswer) {
         guard let pin else { return }
         self.pin = nil
-        stage = if case .pin = answer { .checkingPIN } else { .biometric }
+        stage = if case .pin = answer { .checkingPIN } else { .reaching }
         pin.resume(returning: answer)
     }
 
@@ -80,7 +87,7 @@ public final class Opening {
     }
     public func answerCode(_ matches: Bool) {
         guard let code else { return }
-        if matches, let codeCheck { name = codeCheck.host }
+        if matches, let codeCheck { name = codeCheck.host; saidYes = true }
         self.code = nil
         codeCheck = nil
         code.resume(returning: matches)

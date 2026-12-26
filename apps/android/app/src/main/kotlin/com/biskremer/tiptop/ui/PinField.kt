@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,12 +27,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -40,9 +43,15 @@ import androidx.compose.ui.unit.sp
  *
  * Six dots and our own number keys. Deliberately not a text field: the system, password managers and other keyboards have nothing to
  * fill in, save, suggest or read. The digits are never kept: not in saved state, and not after the sixth.
+ *
+ * From left to right everywhere, also on an Arabic phone, as the system's own number keys.
  */
 @Composable
-fun PinField(label: String, air: Dp = 20.dp, gap: Dp = 8.dp, key: Dp = 54.dp, done: (String) -> Unit) {
+fun PinField(label: String, air: Dp = 20.dp, gap: Dp = 8.dp, key: Dp = 54.dp, done: (String) -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { DotsAndKeys(label, air, gap, key, done) }
+
+@Composable
+private fun DotsAndKeys(label: String, air: Dp, gap: Dp, key: Dp, done: (String) -> Unit) {
     var digits by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     fun type(digit: Char) {

@@ -8,6 +8,7 @@ final class AppModel {
     let pin: PINStore
     /// Nil when this copy was built without a server.
     let account: AccountService?
+    let firstStart: FirstStartMemory
     @ObservationIgnored private var isAway = false
 
     init() throws {
@@ -16,7 +17,7 @@ final class AppModel {
         PhotoCopy.removeLeftovers()
         #if DEBUG
         if let demo = try Demo.ifAsked() {
-            (viewer, pin, account) = (demo.viewer, demo.pin, demo.account)
+            (viewer, pin, account, firstStart) = (demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
             return
         }
         #endif
@@ -53,6 +54,7 @@ final class AppModel {
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
         }
+        firstStart = FirstStartMemory()
         if let account { join(account) }
         search()
     }

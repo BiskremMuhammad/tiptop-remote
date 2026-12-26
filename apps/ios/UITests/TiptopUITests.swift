@@ -49,6 +49,69 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
     }
 
+    /// Signing in on the first page, and what to do when there is no computer yet.
+    func testFirstStart() {
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
+        XCTAssert(app.staticTexts["Your computers, anywhere"].waitForExistence(timeout: 30))
+        XCTAssert(app.buttons["Continue with Apple"].isHittable && app.buttons["Continue with Google"].isHittable)
+        XCTAssertFalse(app.buttons["Settings"].exists)
+        sleep(1)
+        picture("welcome")
+        press("Not now")
+        XCTAssert(app.buttons["Sign in"].waitForExistence(timeout: 5) && app.buttons["Settings"].exists)
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "devices", "TIPTOP_FIRST": "welcome"])
+        XCTAssert(app.staticTexts["Now your computer"].waitForExistence(timeout: 30))
+        sleep(1)
+        picture("no-computer")
+        press("Send link")
+        XCTAssert(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
+        picture("send-link")
+    }
+
+    /// Every step of adding a device, on both sides.
+    func testAddingADevice() {
+        for (scene, title, buttons) in [("waiting", "Open Tiptop on your other device", ["I don’t have my other devices", "Cancel"]), ("code", "Same code there?", ["Yes, same code", "No", "Cancel"]), ("agreed", "Now say yes there", ["No", "Cancel"]),
+                                        ("ended", "Not added", ["Ask again", "I don’t have my other devices", "Cancel"]), ("unsure", "Not finished yet", ["Ask again", "Cancel"]), ("request", "Is this new iPhone yours?", ["Yes, it’s mine", "No"]), ("approve", "Does New iPhone show this code?", ["Yes, add it", "No"])] {
+            start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": scene])
+            let words = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", title, title.replacingOccurrences(of: "New iPhone", with: "\u{2068}New iPhone\u{2069}"))).firstMatch
+            XCTAssert(words.waitForExistence(timeout: 30), scene)
+            // The page has to be all there.
+            sleep(1)
+            for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(scene): \(button)") }
+            XCTAssertFalse(app.buttons["MacBook Air"].isHittable, "\(scene): the computers behind it can't be reached")
+            picture("adding-\(scene)")
+        }
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "ended"])
+        press("I don’t have my other devices")
+        XCTAssert(app.staticTexts["Enter your recovery code"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Continue"].isEnabled)
+        sleep(1)
+        picture("adding-recovery")
+        press("Back")
+        XCTAssert(app.staticTexts["Not added"].waitForExistence(timeout: 10))
+    }
+
+    /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
+    func testNoAnswer() {
+        start(["TIPTOP_DEMO": "silent"])
+        press("Open")
+        XCTAssert(app.staticTexts["Connecting…"].waitForExistence(timeout: 5))
+        picture("connecting")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' to open '")).firstMatch.exists, "Nothing asks yet")
+        XCTAssert(app.staticTexts["Didn’t answer. Is it awake?"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["Ready"].exists)
+        sleep(1)
+        picture("no-answer")
+        // It belongs to this computer only.
+        app.swipeLeft()
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 5) && app.staticTexts["Ready"].exists)
+        app.swipeRight()
+        press("Try again")
+        XCTAssert(app.staticTexts["Connecting…"].waitForExistence(timeout: 5))
+        press("Cancel")
+        XCTAssert(app.staticTexts["Ready"].waitForExistence(timeout: 5) && app.buttons["Open"].exists, "Called off, there is nothing to say")
+    }
+
     /// A tap on the computer itself opens it, and asks as the button does. The air around it, a swipe and a name being typed don't.
     func testOpeningOnThePicture() {
         start(["TIPTOP_DEMO": "pin"])
@@ -356,7 +419,7 @@ final class TiptopUITests: XCTestCase {
     /// A message that doesn't say itself which computer it is about has the name above it, and goes by itself after 10 seconds.
     func testListMessageGoesByItself() {
         start(["TIPTOP_DEMO": "leaves", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
-        let attic = app.buttons["Attic Mac"], message = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Attic Mac' AND label CONTAINS 'declined'")).firstMatch
+        let attic = app.buttons["Attic Mac"], message = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Attic Mac' AND label CONTAINS 'said no'")).firstMatch
         XCTAssert(attic.waitForExistence(timeout: 30))
         app.swipeUp(velocity: .fast)
         sleep(2)
@@ -1028,12 +1091,12 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["I saved it"].waitForExistence(timeout: 30))
         picture("saved")
         press("I saved it")
-        XCTAssert(app.buttons["Yes, it’s me"].waitForExistence(timeout: 120))
+        XCTAssert(app.buttons["Yes, it’s mine"].waitForExistence(timeout: 120))
         picture("request")
-        press("Yes, it’s me")
-        XCTAssert(app.buttons["Approve"].waitForExistence(timeout: 30))
+        press("Yes, it’s mine")
+        XCTAssert(app.buttons["Yes, add it"].waitForExistence(timeout: 30))
         picture("codes")
-        press("Approve")
+        press("Yes, add it")
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 60))
         XCTAssert(app.buttons["Studio"].exists)
         picture("found")

@@ -14,7 +14,7 @@ final class RemoteSession {
     let clipboard: ClipboardSync
     let files: SharedFiles
 
-    @ObservationIgnored var onEnd: ((String?) -> Void)?
+    @ObservationIgnored var onEnd: ((OpeningProblem?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
     @ObservationIgnored private let meter = Meter()
     @ObservationIgnored private var reader: Task<Void, Never>?
@@ -49,7 +49,7 @@ final class RemoteSession {
 
     func leave() { end(nil) }
 
-    private func end(_ reason: String?) {
+    private func end(_ reason: OpeningProblem?) {
         guard !ended else { return }
         ended = true
         ticker?.invalidate()
@@ -93,7 +93,7 @@ final class RemoteSession {
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
                     case .noPicture:
                         let why = try JSONDecoder().decode(NoPicture.self, from: payload)
-                        await self?.end(why.isAllowed ? "That computer couldn’t show its screen. Try again." : "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings.")
+                        await self?.end(why.isAllowed ? .noPicture : .pictureNotAllowed)
                         return
                     case .pong: meter.countPong(payload)
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
@@ -101,7 +101,7 @@ final class RemoteSession {
                     }
                 }
             } catch {
-                await self?.end("The connection to that computer ended.")
+                await self?.end(.ended)
             }
         }
     }
@@ -113,14 +113,14 @@ final class RemoteSession {
         // On a still screen no other picture comes by itself.
         switch whole.look(at: channel, isStuck: isStuck) {
         case .ask: try? channel.send(.keyframeRequest)
-        case .giveUp: return end("That computer couldn’t show its screen. Try again.")
+        case .giveUp: return end(.noPicture)
         case .wait: break
         }
         // Asking forgets it, so always ask.
         let hasFailed = meter.hasFailed()
         switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
-        case .noPicture?: return end("That computer couldn’t show its screen. Try again.")
-        case .noAnswer?: return end("That computer stopped answering. Try again.")
+        case .noPicture?: return end(.noPicture)
+        case .noAnswer?: return end(.stoppedAnswering)
         case nil: break
         }
         try? channel.send(.ping, Meter.stamp())

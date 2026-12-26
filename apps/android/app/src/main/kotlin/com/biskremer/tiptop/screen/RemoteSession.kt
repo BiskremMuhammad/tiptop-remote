@@ -23,6 +23,8 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     val files = SharedFiles(this, scope)
     /** Set while the clipboard is shared. */
     var received: ((String) -> Unit)? = null
+    /** Just before the screen goes, whoever or whatever ends it. */
+    var closing: (() -> Unit)? = null
 
     private val slowness = Slowness()
     /** Of the newest answer, and when that came. */
@@ -63,6 +65,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
         clock?.cancel()
         if (::keys.isInitialized) { keys.releaseAll(); computer.leave() }
         reason = why
+        closing?.invoke()
         onEnd(this, why)
     }
 

@@ -12,7 +12,7 @@ enum AccountSetup {
         return text("TiptopServer").isEmpty ? nil : URL(string: text("TiptopServer"))
     }
     #if DEBUG
-    /// TIPTOP_ACCOUNT=signin, waiting, code, request, approve, recovery or devices shows that screen in the demo.
+    /// TIPTOP_ACCOUNT=signin, waiting, code, agreed, ended, unsure, request, approve, recovery or devices shows that screen in the demo.
     static let scene = ProcessInfo.processInfo.environment["TIPTOP_ACCOUNT"].flatMap(AccountService.Scene.init)
     #else
     private static let scene: Never? = nil
