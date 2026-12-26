@@ -268,7 +268,8 @@ class OpeningTest {
         assertEquals(emptyList<String>(), asking.asked)
         assertNull(viewer.opening)
         assertEquals("\u2068a\u2069 is no longer paired. Pair it again.", viewer.problem)
-        viewer.problem = null
+        assertNull("It says the name itself", viewer.problemName)
+        viewer.say(null)
         viewer.send(files)
         assertNull("They are gone", viewer.problem)
     }
@@ -327,6 +328,9 @@ class OpeningTest {
             delay(500)
             assertNull(viewer.opening)
             assertEquals(words, viewer.problem)
+            assertEquals("Which one", "gone", viewer.problemName)
+            viewer.say(null)
+            assertNull(viewer.problemName)
             far.comes(true); delay(300)
             assertEquals("Later is too late", emptyList<String>(), asking.asked)
         }

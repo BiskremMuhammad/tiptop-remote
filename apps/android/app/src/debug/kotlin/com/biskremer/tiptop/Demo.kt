@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
  *
  * | Extra | |
  * |---|---|
- * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `empty`: none. `five`: five computers, four with a wallpaper of their own |
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `files` | `1`: a file was copied on the pretend computer |
@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
  * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
+ * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
+ * | `slow` | `1`: the connection to an open computer is slow |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
 object Demo {
@@ -73,21 +75,22 @@ object Demo {
         val mode = intent.getStringExtra("demo") ?: return null
         val settings = Settings(context, "demo")
         lateinit var viewer: ViewerService
-        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC") { viewer.prompting() }
+        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }) { viewer.prompting() }
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
         viewer.account = account
         if (mode != "empty") viewer.found(opener.found.filter { it.id != "a" || !intent.hasExtra("far") })
         intent.getStringExtra("forgets")?.toLong()?.let { scope.launch { delay(it * 1000); opener.forget(opener.hosts.first()); viewer.refresh() } }
         if (intent.hasExtra("time")) scope.launch { LightTiming.run() }
-        val art = DeviceArt(context)
-        val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five") FIVE else emptyMap()) }
+        val art = DeviceArt(context, hasRoom = intent.getStringExtra("room")?.let { it == "much" })
+        val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five" || mode == "eight") FIVE else emptyMap()) }
         wallpapers.whenKept = art::keep
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
     }
 
     fun show(model: AppModel, intent: Intent) {
         DemoComputer.copiesFiles = intent.hasExtra("files")
+        DemoComputer.isSlow = intent.hasExtra("slow")
         RemoteScreenView.showsInPictures = intent.getStringExtra("pictures") != null
         val computer = intent.getStringExtra("computer") ?: return
         // First, so that a mistake in the address never leads to a real computer nearby.
@@ -132,7 +135,7 @@ private class PretendWallpapers(private val events: WallpaperEvents, colors: Map
     override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; events.changed() }
 }
 
-private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val calls: String?, new: String, private val prompting: () -> Unit) : Opener {
+private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val calls: String?, new: String, private val leave: () -> Unit, private val prompting: () -> Unit) : Opener {
     private fun host(id: String, name: String, look: String, system: HostSystem = HostSystem.MAC) = Opener.Host(id, name, id.toByteArray(), look, isFromAccount = isFar && id == "a", system = system)
     override var hosts = when (mode) {
         "empty" -> emptyList()
@@ -140,9 +143,14 @@ private class DemoOpener(private val mode: String, name: String, private val isF
             host("a", name, "laptop-slim"), host("b", "Curved PC", "desktop-curved", HostSystem.WINDOWS), host("c", "Linux tent", "laptop-tent", HostSystem.LINUX),
             host("d", "Studio Mac", "desktop-upright"), host("e", "Gaming PC", "tower-showcase", HostSystem.WINDOWS),
         )
+        "eight" -> listOf(
+            host("a", name, "laptop-slim"), host("b", "Office PC", "desktop-curved", HostSystem.WINDOWS), host("c", "Linux tent", "laptop-tent", HostSystem.LINUX), host("d", "Studio Mac", "desktop-studio"),
+            host("e", "Workshop PC", "tower-showcase", HostSystem.WINDOWS), host("f", "Travel laptop", "laptop-pro"), host("g", "Home server", "tower-mini"),
+        )
         else -> listOf(host("a", name, "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame"))
     }; private set
-    val found = if (mode == "five") hosts.map { Nearby(it.id, it.name, "", 1, it.look) } else listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", new, "", 3, "tower-classic"))
+    val found = if (mode == "five") hosts.map { Nearby(it.id, it.name, "", 1, it.look) }
+        else if (mode == "eight") hosts.filter { it.id !in setOf("d", "f") }.map { Nearby(it.id, it.name, "", 1, it.look) } + Nearby("h", new, "", 1, "desktop-frame") else listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", new, "", 3, "tower-classic"))
 
     override var hasPin = true; private set
     override suspend fun setPin(pin: String) { delay(700); hasPin = true }
@@ -161,13 +169,15 @@ private class DemoOpener(private val mode: String, name: String, private val isF
 
     override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
-        if (mode == "forgotten") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
+        if (mode == "gone") leave()
+        if (mode == "forgotten" || mode == "gone") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
         if (mode == "pin") askPin(prompts, host.name) else { prompting(); delay(2000) }
         return DemoComputer(host.key, host.name, listener)
     }
 
     override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
+        if (mode == "leaves") { leave(); throw EngineException.Denied(DenialReason.DECLINED) }
         val name = calls ?: nearby.name
         if (!prompts.confirmCode(name, "482913")) throw EngineException.CodeRejected()
         prompting(); delay(1200)

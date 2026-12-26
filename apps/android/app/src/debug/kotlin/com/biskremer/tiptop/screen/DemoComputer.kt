@@ -33,7 +33,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
                 on.unlockCanvasAndPost(canvas)
                 time += 0.02f
                 listener.shown()
-                listener.roundTrip(3.2)
+                listener.roundTrip(if (isSlow) 250.0 else 3.2)
                 Thread.sleep(16)
             }
         }
@@ -83,6 +83,8 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     companion object {
         /** As if a file was copied over there. */
         var copiesFiles = false
+        /** As if the connection was. */
+        var isSlow = false
         private const val WIDTH = 1600
         private const val HEIGHT = 1000
         private const val COPIED = "Summer trip.mov"

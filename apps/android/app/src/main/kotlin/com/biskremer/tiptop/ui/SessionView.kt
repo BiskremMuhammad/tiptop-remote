@@ -1,5 +1,9 @@
 package com.biskremer.tiptop.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,12 +82,11 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
-        val isWide = maxWidth > 600.dp
         AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { view = it } }, Modifier.fillMaxSize())
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide) Bar(session, isWide, isTyping, send) { type(!isTyping) }
+            if (!onSide) Bar(session, isTyping, send) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() })
         }
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
@@ -101,14 +107,20 @@ private val NOWHERE = Area(0f, 0f, 0f, 0f)
 private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
 
 @Composable
-private fun Bar(session: RemoteSession, wide: Boolean, isTyping: Boolean, send: () -> Unit, type: () -> Unit) = Box(
+private fun Bar(session: RemoteSession, isTyping: Boolean, send: () -> Unit, type: () -> Unit) = Box(
     Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
 ) {
-    Text(session.computer.name, Modifier.padding(horizontal = 108.dp), size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
+    // Below the name. With large letters there isn't room for both.
+    val hasRoom = LocalDensity.current.fontScale <= 1.3f
+    Column(Modifier.padding(horizontal = 108.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (hasRoom || !session.isSlow) Text(session.computer.name, size = Theme.small, weight = FontWeight.SemiBold, lines = 1)
+        AnimatedVisibility(session.isSlow, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
+            Text("Slow connection", size = Theme.small, color = Theme.colors.soft, lines = 1)
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
-        if (wide) Text(session.status, size = Theme.small * 0.93f, color = Theme.colors.soft, lines = 1)
         val canSend = session.files.isFree
         Box(Modifier.size(48.dp).alpha(if (canSend) 1f else 0.35f).tap(enabled = canSend, label = "Send files", action = send), Alignment.Center) { Icon(Icon.Send, 22.dp, Theme.colors.soft) }
         Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }

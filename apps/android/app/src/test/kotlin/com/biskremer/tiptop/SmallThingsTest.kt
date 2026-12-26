@@ -1,13 +1,21 @@
 package com.biskremer.tiptop
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import com.biskremer.tiptop.engine.FileProgress
+import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.ui.DeviceLook
 import com.biskremer.tiptop.ui.DeviceLook.Finish
 import com.biskremer.tiptop.ui.DeviceLook.Kind
 import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Page
+import com.biskremer.tiptop.ui.Theme
 import com.biskremer.tiptop.ui.back
+import com.biskremer.tiptop.ui.letters
 import com.biskremer.tiptop.ui.lettersOf
+import com.biskremer.tiptop.ui.name
+import com.biskremer.tiptop.ui.pinTitle
 import com.biskremer.tiptop.ui.with
 import java.io.File
 import java.net.InetAddress
@@ -59,5 +67,14 @@ class SmallThingsTest {
         assertEquals("S", lettersOf(" sam "))
         assertEquals("😀B", lettersOf("😀x Bo"))
         for (none in listOf(null, "", "  ")) assertNull(lettersOf(none))
+    }
+
+    @Test fun `a text runs as its words do, and a code from left to right`() {
+        assertEquals(TextDirection.ContentOrLtr, letters(Theme.body, FontWeight.Normal).textDirection)
+        // What isn't isolated would decide for the whole sentence when it stands first.
+        for (sentence in listOf(codeTitle("حاسوب"), pinTitle("حاسوب"), pickedNote("حاسوب", "Mac"))) assertEquals(2 * sentence.count { it == '\u2068' }, sentence.count { it in "\u2068\u2069" })
+        val file = FileProgress(1u, false, "ملف.pdf", 1u, 1uL, 1uL, 0u, FileState.Moving)
+        assertEquals("“\u2068ملف.pdf\u2069”", name(file))
+        assertEquals("\u2068One Two Three\u2069", isolated("One\u2028Two\u2029Three"))
     }
 }
