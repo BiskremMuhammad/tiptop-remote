@@ -26,7 +26,7 @@ Windows Hello can't make the kind of key the protocol needs (P-256; it answers "
 
 So it is Windows and the chip that ask, not the app. What this doesn't stop: a program that already runs as you and reads Tiptop's memory in the moment of signing could keep the secret and use the key on this PC without asking. The key itself still can't leave the PC. If the protocol accepted RSA keys from Windows, the key of Windows Hello could sign by itself, and this gap would close.
 
-The first key is made when somebody first signs in or opens a computer, not when the app starts. `FirstStart.cs` says which page the first start shows.
+The first key is made when somebody first signs in or opens a computer, not when the app starts. Is the key gone, such as after Windows Hello was set up again, then the app doesn't know the account until somebody signs in, and until then this PC doesn't listen if any device of the account is saved. `FirstStart.cs` says which page the first start shows.
 
 Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
 

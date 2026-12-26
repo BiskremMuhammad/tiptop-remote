@@ -61,6 +61,8 @@ foreach ($look in 'light', 'dark') {
     See "first-question-$look" @('--look', $look, '--first', '--alone', '--account', 'devices') "says:Open_this_PC_from_your_devices? shot:first-question-$look turnon:$look shot:first-ready-$look press:Settings wait:900"
     See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look press:Open open press:Leave wait:1500"
 }
+# The key is gone, and the account with it. No device of the account can open this PC until somebody signs in.
+foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--account', 'held') "press:Settings wait:700 press:This_PC wait:700 shot:held-$look held shot:held-over-$look" }
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'

@@ -37,18 +37,17 @@ sealed class AppModel
     public AppModel(DispatcherQueue queue, nint window)
     {
         Window = window;
-        string? folder = null;
 #if DEMO
         if (Demo.IsOn)
         {
             // Past the first start, unless that is what one wants to see.
-            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
+            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", HostEnabled = Demo.IsHeld, SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
             Pc = WindowsPc.Demo(Demo.Has("--pin"));
         }
         else
 #endif
         {
-            folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
             Directory.CreateDirectory(folder);
             Settings = Settings.Read(Path.Combine(folder, "settings.json"));
             Pc = new(Environment.MachineName, folder);
@@ -61,16 +60,13 @@ sealed class AppModel
         Host = new(queue, this);
         // Whoever turned it on somewhere else was asked already, and turning it off is an answer too.
         Host.Changed += () => { if (Host.IsChosen && !Settings.WasAsked) { Settings.WasAsked = true; Settings.Save(); } };
-        Account = AccountModel.Make(queue, Core, Pc, HasKey(folder));
+        Account = AccountModel.Make(queue, Core, Pc);
         if (Account != null)
         {
             Viewer.Account = Account;
             Account.Changed += () => { Viewer.Refresh(); Host.Refresh(); };
         }
     }
-
-    /// The engine's own file with the key that opens computers. Until there is one, making the account would already ask for Windows Hello.
-    static bool HasKey(string? folder) => folder != null && File.Exists(Path.Combine(folder, "viewer.sealed"));
 
     /// The page of the first start that is due. Null: none, so the home screen.
     public FirstPage? First => new FirstStart(HasServer: Account != null, IsSignedOut: Account?.State.Phase is AccountPhase.SignedOut or AccountPhase.Working, IsOnAccount: Account?.IsActive == true,

@@ -15,7 +15,7 @@ sealed class HostModel : Observable, HostEvents
     /// While the owner turned the clipboard off, but that isn't saved.
     public string? ClipboardNote { get; private set; }
     /// Why devices may not reach this PC, although its owner wants that.
-    public string? Trouble => HostWords.Short(State.Problem);
+    public string? Trouble => isHeld ? HostWords.SignIn : HostWords.Short(State.Problem);
     /// Windows Hello asks whether the owner is here, before this PC can be opened.
     public bool IsAsking { get; private set; }
     /// Whether devices can really open this PC now.
@@ -30,6 +30,10 @@ sealed class HostModel : Observable, HostEvents
     readonly DispatcherQueueTimer power, saving;
     ClipboardSync? clipboard;
     KeepAwake? awake;
+    /// The owner wants it on, and it waits for the account.
+    bool isHeld;
+    /// Without the account, nobody would hear that one of its devices was removed.
+    bool NeedsAccount => app.Account is null or { IsMissing: true } && (host?.State() ?? State).Devices.Any(device => device.FromAccount);
     /// How often the owner used the switch. Only the last time counts.
     int clicks;
 
@@ -45,7 +49,11 @@ sealed class HostModel : Observable, HostEvents
         saving.Tick += (_, _) => SaveAgain();
 #if DEMO
         // Its keys are pretend, so nothing may ever open this PC with them.
-        if (Demo.IsOn) return;
+        if (Demo.IsOn)
+        {
+            if (Demo.IsHeld) State = State with { Devices = [new([1, 2, 3], "iPhone", 0, null, null, null, true)] };
+            return;
+        }
 #endif
         host = new(app.Core, DeviceLook.ThisPc, this);
     }
@@ -55,7 +63,14 @@ sealed class HostModel : Observable, HostEvents
 
     public void Refresh()
     {
+        if ((isHeld || Note == HostWords.SignIn) && !NeedsAccount)
+        {
+            var wasHeld = isHeld;
+            (isHeld, Note) = (false, null);
+            if (wasHeld && IsChosen) { TurnOn(); return; }
+        }
         if (host != null) Show(host.State());
+        else Notify();
     }
 
     void Show(HostState now)
@@ -84,6 +99,12 @@ sealed class HostModel : Observable, HostEvents
 
     void TurnOn()
     {
+        if (NeedsAccount)
+        {
+            isHeld = true;
+            Refresh();
+            return;
+        }
 #if DEMO
         if (Demo.HostProblem is { } why) { Show(State with { Problem = why }); return; }
 #endif
@@ -97,6 +118,7 @@ sealed class HostModel : Observable, HostEvents
         (Note, SharingNote) = (null, null);
         if (on)
         {
+            if (NeedsAccount) { Note = HostWords.SignIn; Notify(); return; }
             IsAsking = true;
             Notify();
             // Windows Hello takes a while, and the owner may have turned it off meanwhile.
@@ -112,7 +134,7 @@ sealed class HostModel : Observable, HostEvents
         }
         else
         {
-            IsAsking = false;
+            (IsAsking, isHeld) = (false, false);
             if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false, Problem = null });
             if (!app.Settings.TurnHostingOff()) Note = Settings.CouldOpen;
             StayAwake();

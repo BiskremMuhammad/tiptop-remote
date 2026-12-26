@@ -18,6 +18,8 @@ static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
     public static bool IsOn => Has("--demo");
+    /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.
+    public static bool IsHeld => Option("--account") == "held";
     public static bool Has(string name) => arguments.Contains(name);
     public static string? Option(string name) => Array.IndexOf(arguments, name) is >= 0 and var i && i + 1 < arguments.Length ? arguments[i + 1] : null;
     static string Folder => Option("--shots") ?? Path.GetTempPath();
@@ -131,6 +133,7 @@ static partial class Demo
                     case "scene": model.Account!.PretendTo(Account(value)); await Task.Delay(900); break;
                     case "enter": Find<TextBox>(window).Single().Text = value; break;
                     case "kept": Must(Find<TextBox>(window).Single() is { FocusState: not FocusState.Unfocused } box && box.Text == value, "what was typed is still there, and so is the keyboard"); break;
+                    case "held": await Held(window, model); break;
                     case "covered": await Covered(window, model); break;
                     // Presses it with the keyboard. It goes off, and the keyboard mustn't end on another button.
                     case "pressonce":
@@ -685,6 +688,28 @@ static partial class Demo
         Press(window, "No");
         await Task.Delay(900);
         Must(!behind.IsCovered && Read() > 0 && Ui.InFront == null, "and everything again after the answer");
+    }
+
+    static async Task Held(MainWindow window, AppModel model)
+    {
+        var host = model.Host;
+        Must(host.IsChosen && !host.IsOn && host.Trouble == HostWords.SignIn, "without the account this PC can't be opened, and says why");
+        // Windows Hello would wait for an answer now.
+        Owner = new TaskCompletionSource<string?>().Task;
+        await host.SetOn(false);
+        Must(!host.IsChosen && host.Trouble == null, "it can be turned off");
+        await host.SetOn(true);
+        Must(!host.IsAsking && !host.IsChosen && !host.IsOn && host.Note == HostWords.SignIn, "but not on: it says the same, and Windows Hello doesn't ask");
+        await Task.Delay(500);
+        Must(Says(window, HostWords.SignIn), "that is on the screen");
+        // As it was, and then the account is there.
+        model.Settings.HostEnabled = true;
+        host.StartIfEnabled();
+        Must(!host.IsOn && host.Trouble == HostWords.SignIn, "a start changes nothing");
+        model.Account!.PretendTo(Account("devices"));
+        await Task.Delay(700);
+        Must(host.IsChosen && host.IsOn && host.Trouble == null && host.Note == null, "signed in, it can be opened again");
+        Owner = null;
     }
 
     /// "Turn on" of the first start: while Windows Hello asks, and after a no, nothing is on and nothing is kept.

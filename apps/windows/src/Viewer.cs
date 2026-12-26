@@ -149,7 +149,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 
     public async void Open(Device device)
     {
-        if (Opening != null || Session != null || !device.IsReachable) return;
+        if (Opening != null || Session != null || !device.IsReachable || Account?.IsPreparing == true) return;
         // Settled now. Without its key, a paired computer isn't opened at all.
         var key = device.IsPaired ? Peer(device)?.Key : null;
         if (device.IsPaired && key == null)

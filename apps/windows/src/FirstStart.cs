@@ -23,6 +23,9 @@ readonly record struct FirstStart(bool HasServer, bool IsSignedOut, bool IsOnAcc
 
 static class HostWords
 {
+    /// The devices of the account may open this PC only while the account is there to say which ones they are.
+    public const string SignIn = "Sign in, so your devices can open this PC again.";
+
     /// Why this PC can't be opened. The engine adds what Windows said, which is no text for people.
     public static string? Short(string? problem) => problem == null ? null : problem.Split(": ")[0].TrimEnd('.').Replace('\'', '’') + ".";
 }

@@ -107,6 +107,8 @@ sealed partial class Home : Grid
     Device[] Shown => First == null ? Viewer.Devices : [];
     /// Signed in, can be opened, and nothing else to open yet.
     bool IsReady => model.Account?.IsActive == true && model.Host.IsOn;
+    /// Windows Hello asks for this PC's key, for the sign-in that was started before.
+    bool IsHelloBusy => model.Account?.IsPreparing == true;
     int Index => Row.InFront(Shown, Viewer.Pressed?.Id, chosen, device => device.Id, device => device is { IsPaired: true, IsReachable: true });
     public Device? Device => Shown.Length == 0 ? null : Shown[Index];
     public bool IsBusy => Viewer.Opening != null || Viewer.Session != null || inside;
@@ -131,6 +133,7 @@ sealed partial class Home : Grid
     void Choose(string id) { if (!IsBusy) chosen = id; }
     void Open(Device device)
     {
+        if (IsHelloBusy) return;
         Choose(device.Id);
         Viewer.Open(device);
     }
@@ -409,7 +412,7 @@ sealed partial class Home : Grid
         else if (inside || page == Page.Settings || rows) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
-        else if (device != null) info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive), () => Label(device), from: -8);
+        else if (device != null) info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive, IsHelloBusy), () => Label(device), from: -8);
         else if (First is { } first)
         {
             info.Show(first, () => first == FirstPage.Welcome ? new WelcomeWords(model.Account!, window.ComeForward) : new OpenThisPcWords(model.Host, () => { model.SkipQuestion(); Update(); }), from: -8);
@@ -436,14 +439,17 @@ sealed partial class Home : Grid
         // Once, however often the page is made again.
         if (problem != null) state.Loaded += (_, _) => { if (!ReferenceEquals(said, problem)) Ui.Say(state, (said = problem).Spoken); };
         var open = Ui.Primary(problem?.CanTryAgain == true ? "Try again" : device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
-        open.IsEnabled = device.IsReachable;
+        open.IsEnabled = device.IsReachable && !IsHelloBusy;
         named = device.Id;
         FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => Rename(device, typed), Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         if (WantsSignIn(device))
-            return Ui.Column(0, name, state,
-                Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
+        {
+            var pair = Ui.Link("Pair without an account", () => Open(device));
+            pair.IsEnabled = !IsHelloBusy;
+            return Ui.Column(0, name, state, Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), pair);
+        }
         var remove = CanRemove(device) ? Ui.Link("Remove", () => Remove(device)) : null;
         return Ui.Column(0, name, state, open, remove);
     }

@@ -35,10 +35,18 @@ sealed class AccountModel : Observable, AccountEvents
     AccountService? service;
     readonly Func<AccountService>? make;
     readonly WindowsPc? pc;
+    /// Nobody looks after the list of the owner's devices, because this PC's key is gone or was never made.
+    public bool IsMissing => make != null && service == null
+#if DEMO
+        || isPretendMissing
+#endif
+        ;
     /// How often somebody left the sign-in. What was asked before that doesn't count any more.
     int left;
     /// This PC's key is being made, which asks for Windows Hello.
     bool isPreparing;
+    /// While Windows Hello asks for it, nothing else that needs the key can be started. Its question can't be taken back.
+    public bool IsPreparing => isPreparing;
     public bool IsWorking => isPreparing || State.Phase is AccountPhase.Working;
     /// What to say where one signs in.
     public string? SignInProblem => IsLate ? Words.For(new AccountProblem.Expired()) : Trouble ?? Words.For(State.Problem);
@@ -47,24 +55,25 @@ sealed class AccountModel : Observable, AccountEvents
     static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
 
     /// The server's address is part of the build: `-p:TiptopServer=…`. Without one there are no accounts, and pairing still works.
-    public static AccountModel? Make(DispatcherQueue queue, Core core, WindowsPc pc, bool hasKey)
+    public static AccountModel? Make(DispatcherQueue queue, Core core, WindowsPc pc)
     {
         var server = Built("TiptopServer");
 #if DEMO
         if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, Demo.Account(scene)) : null;
         server = Environment.GetEnvironmentVariable("TIPTOP_SERVER") ?? server;
 #endif
-        return string.IsNullOrEmpty(server) ? null : new(queue, core, server, pc, hasKey);
+        return string.IsNullOrEmpty(server) ? null : new(queue, core, server, pc);
     }
 
-    AccountModel(DispatcherQueue queue, Core core, string server, WindowsPc pc, bool hasKey) : base(queue)
+    AccountModel(DispatcherQueue queue, Core core, string server, WindowsPc pc) : base(queue)
     {
         HasGoogle = Built("TiptopGoogleClient") != null;
         HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
         this.pc = pc;
         make = () => core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
-        if (!hasKey) return;
+        // Making the account would make the key too, and Windows Hello would ask before anybody pressed anything.
+        if (!pc.HasKey()) return;
         try
         {
             service = make();
@@ -107,11 +116,12 @@ sealed class AccountModel : Observable, AccountEvents
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State) = (false, true, true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing) = (false, true, true, scene, Demo.IsHeld);
 
+    bool isPretendMissing;
     /// For the pictures: as if the browser had the question.
     public void PretendBrowser(string who) { InBrowserWith = who; Notify(); }
-    public void PretendTo(AccountState scene) => Pretend(_ => scene);
+    public void PretendTo(AccountState scene) { isPretendMissing = false; Pretend(_ => scene); }
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
