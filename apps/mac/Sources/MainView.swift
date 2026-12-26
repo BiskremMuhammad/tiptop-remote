@@ -46,7 +46,7 @@ private struct HomeView: View {
     @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
     @State private var asked: String?        // the last one that somebody tried to open
-    @State private var extra: CGFloat = 0    // how much higher a row is because of a message
+    @State private var extras = RowExtras()  // how much higher rows are because of a message
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var index: Int { HomeRow.front(of: viewer.devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
@@ -59,13 +59,13 @@ private struct HomeView: View {
 
     var body: some View {
         GeometryReader { space in
-            let size = space.size, rows = HomeList(.mac, in: size, top: 48, safe: 0, count: viewer.devices.count, extra: extra)
+            let size = space.size, rows = HomeList(.mac, in: size, top: 48, safe: 0, count: viewer.devices.count, extra: extras.above(viewer.devices.count, viewer.devices))
             ZStack {
                 ZStack {
                     stage(size, rows).modifier(Arrival(showsRows: showsRows, isThere: $isThere)).animation(nil) { $0.opacity(atRest ? 0 : 1) }
                     if isList || listStays {
                         HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: 48, asked: asked ?? device?.id, shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
-                                     extra: $extra, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
+                                     extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     VStack(spacing: 0) {
                         Spacer()
@@ -189,7 +189,7 @@ private struct HomeView: View {
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(isRow ? inRow : front ? (page == .look ? choosing : 1) : 0.36)
                     .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
-                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: i > (viewer.devices.firstIndex { $0.id == asked } ?? index) ? extra : 0))
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: extras.above(i, viewer.devices)))
                         : CGPoint(x: center.x + (front ? 0 : CGFloat(place) * box.width * 0.6), y: center.y + (front ? (page == .look ? aside : shift) : box.height * 0.1)))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(front ? 1 : 0)

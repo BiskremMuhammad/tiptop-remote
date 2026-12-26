@@ -24,10 +24,10 @@ struct Choice<Value: Hashable>: View {
     @Binding var chosen: Value
     init(_ options: [(Value, String)], _ chosen: Binding<Value>) { self.options = options; _chosen = chosen }
     var body: some View {
-        HStack(spacing: 0) {
+        Beside(spacing: 0, below: 0) {
             ForEach(options, id: \.0) { value, name in
                 Button { chosen = value } label: {
-                    Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(height: Theme.choiceHeight)
+                    Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(minHeight: Theme.choiceHeight).frame(maxWidth: Theme.isHuge ? .infinity : nil)
                         .background(value == chosen ? Theme.raised : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : [])
@@ -42,15 +42,15 @@ struct Row<Control: View>: View {
     let control: Control
     init(_ title: String, _ note: String = "", @ViewBuilder control: () -> Control) { self.title = title; self.note = note; self.control = control() }
     var body: some View {
-        HStack(spacing: 24) {
+        Beside(spacing: 24, alignment: .leading) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
                 if !note.isEmpty { Text(note).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
-            Spacer(minLength: 0)
+            if !Theme.isHuge { Spacer(minLength: 0) }
             control
         }
-        .padding(.vertical, 10).frame(minHeight: note.isEmpty ? 54 : 66)
+        .padding(.vertical, 10).frame(maxWidth: Theme.isHuge ? .infinity : nil, minHeight: note.isEmpty ? 54 : 66, alignment: .leading)
     }
 }
 

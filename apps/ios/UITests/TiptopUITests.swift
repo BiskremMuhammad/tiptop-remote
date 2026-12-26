@@ -9,9 +9,13 @@ final class TiptopUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
+    /// TEST_RUNNER_TIPTOP_SIZE=AccessibilityXXXL runs any of these tests with the system's largest text.
+    private var size = ProcessInfo.processInfo.environment["TIPTOP_SIZE"]
+
     private func start(_ environment: [String: String]) {
         // The app remembers the list from one test to the next.
         app.launchEnvironment = ["TIPTOP_LIST": "0"].merging(environment) { $1 }
+        if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size] }
         app.launch()
     }
     private func press(_ button: String) {
@@ -520,6 +524,59 @@ final class TiptopUITests: XCTestCase {
         sleep(1)
         picture("shape-card-side")
         press("No")
+    }
+
+    /// Three of the system's text sizes. Whatever is needed to decide is there and can be pressed, also at the largest one.
+    func testTextSize() {
+        let sizes = [("normal", "L"), ("large", "XXXL"), ("largest", "AccessibilityXXXL")], only = size
+        defer { size = only; XCUIDevice.shared.orientation = .portrait }
+        for (name, one) in sizes where only == nil || only == one {
+            size = one
+            func open(_ environment: [String: String]) {
+                app.terminate()
+                start(environment.merging(["TIPTOP_WALLPAPERS": "1"]) { $1 })
+            }
+            func canPress(_ buttons: String...) { for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(button), \(name)") } }
+            open(["TIPTOP_DEMO": "pin", "TIPTOP_ACCOUNT": "devices"])
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 30))
+            sleep(3)
+            picture("size-\(name)-home")
+            canPress("Open", "Settings", "Change look")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(2)
+            picture("size-\(name)-side")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(2)
+            press("Open")
+            XCTAssert(pinTitle.waitForExistence(timeout: 30))
+            for digit in "111111" { app.buttons[String(digit)].tap() }
+            XCTAssert(app.staticTexts["Wrong PIN. 4 tries left."].waitForExistence(timeout: 20))
+            sleep(1)
+            picture("size-\(name)-pin")
+            canPress("1", "0", "Cancel")
+            press("Cancel")
+            press("Change look")
+            sleep(1)
+            picture("size-\(name)-look")
+            canPress("Done")
+            press("Settings")
+            sleep(1)
+            picture("size-\(name)-settings-1")
+            for page in 2...4 { app.swipeUp(); sleep(1); picture("size-\(name)-settings-\(page)") }
+            canPress("Done")
+            open(["TIPTOP_DEMO": "1", "TIPTOP_LIST": "1"])
+            XCTAssert(app.buttons["Tower Mac"].waitForExistence(timeout: 30))
+            sleep(3)
+            picture("size-\(name)-list")
+            // Below the edge with large text.
+            for _ in 0..<8 where !app.buttons["Tower Mac"].isHittable { app.swipeUp(velocity: .slow); sleep(1) }
+            app.buttons["Tower Mac"].tap()
+            XCTAssert(app.buttons["Yes, pair"].waitForExistence(timeout: 30))
+            sleep(1)
+            picture("size-\(name)-card")
+            canPress("Yes, pair", "No")
+            press("No")
+        }
     }
 
     /// On an upright phone it stands below the name, and the bar stays as high as it was.
