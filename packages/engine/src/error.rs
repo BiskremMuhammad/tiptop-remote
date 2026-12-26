@@ -18,6 +18,9 @@ pub enum EngineError {
     Closed,
     #[error("can't reach that device: {why}")]
     Unreachable { why: String },
+    /// The computer is there, but nothing listens at that address.
+    #[error("Tiptop isn't running there")]
+    NotRunning,
     /// On the account, but remote access is off there, or it isn't connected.
     #[error("that device isn't online")]
     Away,

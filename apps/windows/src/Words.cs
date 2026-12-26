@@ -13,6 +13,7 @@ static class Words
         EngineException.Broken => "The connection was tampered with or broken, so it was closed.",
         EngineException.Closed => "The connection closed.",
         EngineException.Unreachable => "Can't reach that device.",
+        EngineException.NotRunning => "Tiptop isn’t running there. Open it.",
         EngineException.Away => "That device isn't online.",
         EngineException.HostNotGenuine => "That computer couldn’t prove who it is, so it was not opened.",
         EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",

@@ -658,7 +658,7 @@ async fn the_nearest_way_with_the_stored_key_is_taken() {
     // Without a relay.
     assert_eq!(reach(&key, None, relay()).await.err(), Some(Error::Away));
     let refused = reach(&key, to(closed), relay()).await.err();
-    assert!(matches!(refused, Some(Error::Unreachable { .. })));
+    assert_eq!(refused, Some(Error::NotRunning));
     for port in [another, nonsense] {
         let error = reach(&key, to(port), relay()).await.err();
         assert_eq!(error, Some(Error::HostNotGenuine));
