@@ -2,7 +2,6 @@ package com.biskremer.tiptop
 
 import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.Told
-import com.biskremer.tiptop.engine.PlatformException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,8 +23,8 @@ class FirstStartTest {
 
     @Test fun `only our own sentences are shown when signing in fails`() {
         val ours = "This phone has no browser. Try another way."
-        assertEquals(ours, Told.words((Told(ours).thrown() as PlatformException.Failed).why))
+        assertEquals(ours, Told.words(Told(ours).thrown().why))
         assertEquals("Something went wrong.", Told.words("android.credentials.GetCredentialException: 28444"))
-        assertEquals("Couldn’t save this. Try again.", Told.words((OpeningProblem.NotSaved.thrown("list can’t be saved: ENOSPC") as PlatformException.Failed).why))
+        assertEquals("Couldn’t save this. Try again.", Told.words(OpeningProblem.NotSaved.thrown("list can’t be saved: ENOSPC").why))
     }
 }

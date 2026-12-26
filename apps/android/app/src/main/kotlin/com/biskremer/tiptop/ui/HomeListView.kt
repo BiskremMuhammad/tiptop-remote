@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -202,6 +203,7 @@ private fun PressableRow(device: ViewerService.Device, state: String, problem: S
     var choosing by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
     val opens = canPress && main.isOn
+    val isReachable = LocalReachable.current
     // One element, with everything the menu has.
     Box(Modifier.clearAndSetSemantics {
         contentDescription = device.name
@@ -215,7 +217,7 @@ private fun PressableRow(device: ViewerService.Device, state: String, problem: S
     }) {
         Row(
             Modifier.fillMaxWidth().border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).background(if (opens && (pressed || hovered)) Theme.colors.fill else Color.Transparent, shape)
-                .combinedClickable(taps, null, enabled = canPress, onLongClick = { choosing = true }) { if (main.isOn) main.run() }
+                .focusProperties { canFocus = isReachable }.combinedClickable(taps, null, enabled = canPress, onLongClick = { choosing = true }) { if (main.isOn) main.run() }
                 .heightIn(min = plan.row.dp).padding(start = HomeList.INSET.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

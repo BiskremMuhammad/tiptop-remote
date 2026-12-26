@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -72,12 +74,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+/** False behind a card or a page that asks something: no key of a connected keyboard gets there. */
+internal val LocalReachable = compositionLocalOf { true }
+
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
 fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {
     val taps = source ?: remember { MutableInteractionSource() }
     val focused by taps.collectIsFocusedAsState()
     val name = if (label == null) Modifier else Modifier.semantics { contentDescription = label }
-    then(name).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).clickable(taps, null, enabled, role = Role.Button, onClick = action)
+    val isReachable = LocalReachable.current
+    then(name).focusProperties { canFocus = isReachable }.border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).clickable(taps, null, enabled, role = Role.Button, onClick = action)
 }
 
 @Composable
@@ -186,12 +192,11 @@ internal fun wordsHeight(all: Int, free: Int, least: Int) = if (all <= free || f
 
 /** Scrolls, and fades out where there is more below. That covers a third at most. */
 @Composable
-private fun Modifier.scrolls(state: ScrollState): Modifier {
-    val panel = Theme.colors.panel
+internal fun Modifier.scrolls(state: ScrollState, ground: Color = Theme.colors.panel): Modifier {
     return drawWithContent {
         drawContent()
         val high = minOf(36.dp.toPx(), size.height / 3)
-        if (state.canScrollForward) drawRect(Brush.verticalGradient(listOf(panel.copy(alpha = 0f), panel), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
+        if (state.canScrollForward) drawRect(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
     }.verticalScroll(state)
 }
 
@@ -199,7 +204,7 @@ private fun Modifier.scrolls(state: ScrollState): Modifier {
 @Composable
 fun CodeText(code: String) = Text(
     code.take(3) + " " + code.drop(3), Modifier.padding(vertical = 6.dp).semantics { contentDescription = code.toList().joinToString(" ") },
-    size = Theme.title * 1.5f, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true,
+    size = Theme.code, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true,
 )
 
 @Composable

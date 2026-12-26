@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One open computer. Leaving ends it; opening again asks again. */
-class RemoteSession(private val settings: Settings, private val scope: CoroutineScope, private val onEnd: (RemoteSession, String?) -> Unit) : Computer.Listener {
+class RemoteSession(private val settings: Settings, private val scope: CoroutineScope, private val onEnd: (RemoteSession, OpeningProblem?) -> Unit) : Computer.Listener {
     lateinit var computer: Computer; private set
     lateinit var keys: KeySender; private set
 

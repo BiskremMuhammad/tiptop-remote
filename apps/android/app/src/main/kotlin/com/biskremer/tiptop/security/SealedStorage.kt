@@ -4,7 +4,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.biskremer.tiptop.OpeningProblem
-import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.Storage
 import java.io.File
 import java.io.FileNotFoundException

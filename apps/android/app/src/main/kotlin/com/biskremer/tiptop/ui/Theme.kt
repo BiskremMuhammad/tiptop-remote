@@ -51,6 +51,8 @@ private val LocalPalette = staticCompositionLocalOf { light }
 object Theme {
     val colors: Palette @Composable get() = LocalPalette.current
     val title = 30.sp
+    /** Six digits that two people compare. */
+    val code = 44.sp
     val body = 16.sp
     val small = 14.sp
 

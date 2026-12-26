@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +78,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
         if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn))
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(asks) { if (asks) focus.clearFocus() }
 
     BackHandler(page != Page.Home) { page = page.back; if (page == Page.Home) typesPin = false }
     BackHandler(viewer.opening != null) { viewer.cancel() }
@@ -89,7 +93,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || page == Page.Licences || asks) hidden else Modifier)) {
-            HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
+            CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && page != Page.Settings && page != Page.Licences)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }
@@ -102,14 +106,14 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
             ) {
                 Busy()
                 Text("Waiting for ${waiting.computer.name}’s screen", align = TextAlign.Center)
-                LinkButton("Leave") { waiting.leave() }
+                CompositionLocalProvider(LocalReachable provides !asks) { LinkButton("Leave") { waiting.leave() } }
             }
         }
         // Settings stay behind the licences, at the same place.
         AnimatedVisibility(page == Page.Settings || page == Page.Licences, Modifier.zIndex(2f).then(if (asks || page == Page.Licences) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Licences }) { page = Page.Home; typesPin = false }
+            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Licences }) { page = Page.Home; typesPin = false } }
         }
-        AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { LicencesView { page = page.back } }
+        AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility

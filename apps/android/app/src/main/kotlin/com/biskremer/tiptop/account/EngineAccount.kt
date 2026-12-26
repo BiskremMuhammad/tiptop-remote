@@ -44,7 +44,9 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.ownName, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
     override val request get() = state.request?.let { Account.Request(it.id, it.platform, it.name, it.code) }
     override val requestEnded get() = state.requestEnded
-    override val endReason get() = state.endReason?.let(::explain)
+    override val hasAgreed get() = state.hasAgreed
+    override val mayBeListed get() = state.mayBeListed
+    override val isAdding get() = state.isAdding
     override val isOwnerAsked get() = state.isOwnerAsked
     override val recoveryCode get() = state.recoveryCode
     override val needsNewRecoveryCode get() = state.isRecoveryCodeUnsaved && state.recoveryCode == null
@@ -87,6 +89,8 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         try { ask() } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (told: Told) { throw told.thrown() } catch (_: Exception) { throw Told(explain(AccountProblem.SignInFailed)).thrown() }
     }
     override suspend fun codesMatch() = service.codesMatch()
+    override fun refuse() = service.refuse()
+    override suspend fun askAgain() = service.askAgain()
     override fun cancelJoining() = service.cancelJoining()
     override fun isRecoveryCode(typed: String) = com.biskremer.tiptop.engine.isRecoveryCode(typed)
     override suspend fun recover(code: String) = service.recover(code)

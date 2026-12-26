@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
  * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account.
  */
 class PretendAccount(scene: Scene, private val back: Long? = null, private val scope: CoroutineScope? = null, private val changed: () -> Unit = {}) : Account {
-    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, request, approve, recovery, unsaved, devices, lost }
+    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, agreed, ended, unsure, request, approve, recovery, unsaved, devices, lost }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
     override var devices by mutableStateOf(listOf(
@@ -26,8 +26,10 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
         Device("phone", "iPhone", "iPhone", "ios", null, isThis = false, isOnline = false, isHosting = false, lastSeen = System.currentTimeMillis() - 7_200_000),
     )); private set
     override var request by mutableStateOf<Request?>(null); private set
-    override val requestEnded = false
-    override val endReason: String? = null
+    override var hasAgreed by mutableStateOf(false); private set
+    override var requestEnded by mutableStateOf(false); private set
+    override var mayBeListed by mutableStateOf(false); private set
+    override var isAdding by mutableStateOf(false); private set
     override val isOwnerAsked = false
     override var recoveryCode by mutableStateOf<List<String>?>(null); private set
     override var needsNewRecoveryCode by mutableStateOf(false); private set
@@ -46,6 +48,9 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
             Scene.signin -> phase = Phase.SignedOut
             Scene.waiting -> phase = Phase.Waiting(null)
             Scene.code -> phase = Phase.Waiting(CODE)
+            Scene.agreed -> { phase = Phase.Waiting(CODE); hasAgreed = true }
+            Scene.ended -> { phase = Phase.Waiting(null); requestEnded = true }
+            Scene.unsure -> { phase = Phase.Waiting(null); requestEnded = true; mayBeListed = true }
             Scene.request -> request = Request("demo", "ios", null, null)
             Scene.approve -> request = Request("demo", "ios", "New iPhone", CODE)
             Scene.recovery -> recoveryCode = RECOVERY
@@ -57,13 +62,21 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
 
     override suspend fun signIn(provider: Account.Provider) = signIn()
     override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) = signIn()
-    private suspend fun signIn() { phase = Phase.Working; delay(1200); phase = Phase.Waiting(null); delay(3000); if (phase is Phase.Waiting) phase = Phase.Waiting(CODE) }
-    override suspend fun codesMatch() = true
+    private suspend fun signIn() { phase = Phase.Working; delay(1200); wait() }
+    private suspend fun wait() {
+        phase = Phase.Waiting(null); requestEnded = false; mayBeListed = false; hasAgreed = false
+        delay(3000)
+        if (phase is Phase.Waiting && !requestEnded) phase = Phase.Waiting(CODE)
+    }
+    override suspend fun codesMatch(): Boolean { delay(1000); hasAgreed = true; return true }
+    /** It takes two seconds until it is known. */
+    override fun refuse() { phase = Phase.Waiting(null); requestEnded = true; mayBeListed = true; hasAgreed = false; scope?.launch { delay(2000); mayBeListed = false } }
+    override suspend fun askAgain() { delay(500); scope?.launch { wait() } }
     override fun cancelJoining() { phase = Phase.SignedOut }
     override fun isRecoveryCode(typed: String) = typed.count(Char::isLetterOrDigit) == 25
     override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; devices = devices.take(1); recoveryCode = RECOVERY }
     override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
-    override suspend fun approve() { delay(1000); request = null }
+    override suspend fun approve() { isAdding = true; delay(1000); request = null; isAdding = false }
     override fun decline() { request = null }
     override suspend fun rename(name: String) { this.name = name.trim().ifEmpty { null } }
     override suspend fun setPhoto(photo: ByteArray?) { this.photo = photo }

@@ -262,7 +262,7 @@ internal class MainAction(val name: String, val isOn: Boolean, val isSignIn: Boo
 
 /** One computer centre stage, its name and one button. Swipe for the next one. `welcome`: the first page of all, instead of the computers. */
 @Composable
-fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, welcome: SigningIn?, askForNetwork: () -> Unit, sendLink: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
+internal fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, welcome: SigningIn?, askForNetwork: () -> Unit, sendLink: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
