@@ -38,6 +38,8 @@ struct Network {
     is_down: watch::Sender<bool>,
     /// Something else answers in the server's place.
     is_misdirected: AtomicBool,
+    /// The same with this status, such as `403 Forbidden`.
+    says: Mutex<Option<&'static str>>,
     /// This many replies to new entries get lost after the server acted on them.
     lose_replies: AtomicU32,
     /// For the next new entry.
@@ -87,6 +89,31 @@ impl Server {
         database.execute_batch(sql).unwrap();
     }
 
+    /// From now on something in between answers everything with this, also on the connections there are. `None`: the server again.
+    fn says(&self, status: Option<&'static str>) {
+        *self.network.says.lock().unwrap() = status;
+        self.network.is_down.send_replace(true);
+        self.network.is_down.send_replace(false);
+    }
+
+    /// The request of this device, as the server has it: its id, its commitment, and the nonce and record it revealed.
+    fn join_of(&self, device: &Machine) -> [Option<Vec<u8>>; 4] {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let sql = format!(
+            "SELECT id, commitment, reveal_nonce, reveal_device FROM joins WHERE device = X'{}'",
+            device.id()
+        );
+        let read = |row: &rusqlite::Row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]);
+        database.query_row(&sql, [], read).unwrap()
+    }
+
+    /// How many changes the lists have in all.
+    fn count_entries(&self) -> i64 {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let count = database.query_row("SELECT count(*) FROM entries", [], |row| row.get(0));
+        count.unwrap()
+    }
+
     /// From now on this is the account's list.
     fn shows(&self, log: &AccountLog) {
         let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
@@ -121,6 +148,17 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
     if network.is_misdirected.load(Ordering::SeqCst) {
         let _ = app.read(&mut [0; 4096]).await;
         let page = "HTTP/1.1 404 Not Found\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
+        let _ = app.write_all(page.as_bytes()).await;
+        return;
+    }
+    let says = *network.says.lock().unwrap();
+    if let Some(status) = says {
+        let _ = app.read(&mut [0; 4096]).await;
+        let body = r#"{"error":"blocked"}"#;
+        let length = body.len();
+        let page = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
         let _ = app.write_all(page.as_bytes()).await;
         return;
     }
@@ -356,6 +394,10 @@ fn append(log: &mut AccountLog, change: &Change, by: &SoftwareKey) {
 /// Everything the person does on both sides, up to the two codes.
 async fn compare(new: &Machine, old: &Machine) {
     new.sign_in("me").await;
+    both_see_the_code(new, old).await;
+}
+
+async fn both_see_the_code(new: &Machine, old: &Machine) {
     assert_eq!((new.phase(), new.state().problem), (WAITING, None));
     until("the request arrives", || old.state().request.is_some()).await;
     let request = old.state().request.unwrap();
@@ -850,6 +892,7 @@ async fn a_no_does_not_hide_that_the_code_was_wrong() {
         Some(Box::pin(async move { other.account.decline() }));
     new.account.recover(WRONG.into()).await;
     until("the new Mac hears it", || new.state().request_ended).await;
+    until("it knows that it is off", || !new.state().may_be_listed).await;
     let state = new.state();
     assert_eq!(state.problem, Some(AccountProblem::WrongRecoveryCode));
     assert_eq!(state.end_reason, Some(AccountProblem::Declined));
@@ -1029,6 +1072,244 @@ async fn saying_no_stops_the_new_device() {
         (AccountPhase::SignedOut, None)
     );
     until("the request goes away", || mac.state().request.is_none()).await;
+}
+
+// MARK: A request that ends
+
+/// An account with two devices, and a third that shows its code there. Who was there first, comes first.
+async fn a_third(server: &Server) -> (Arc<Machine>, Machine, Arc<Machine>) {
+    let (mac, _) = first(server, "Studio").await;
+    let other = Machine::new(server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    let new = Machine::new(server, "Phone", DevicePlatform::Android);
+    compare(&new, &mac).await;
+    (Arc::new(mac), other, Arc::new(new))
+}
+
+/// The server has only the first two on the list, and they are untouched. The new one knows that, trusts nobody and still waits.
+async fn only_the_new_one_is_off(mac: &Machine, other: &Machine, new: &Machine) {
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    until("it is off the list there", || {
+        [mac, other]
+            .iter()
+            .all(|one| one.names() == ["Studio", "Air"])
+    })
+    .await;
+    for one in [mac, other] {
+        assert_eq!(
+            (one.phase(), one.state().problem),
+            (AccountPhase::Active, None)
+        );
+    }
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.request_ended && !state.has_agreed && state.devices.is_empty());
+    assert!(new.hosts.all().is_empty() && new.trusted.all().is_empty());
+}
+
+/// It is still signed in, and asking again needs no second sign-in. Nothing of the first request is used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_on_the_new_device_ends_only_the_request() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    new.account.refuse();
+    new.account.ask_again().await;
+    assert_eq!(new.state(), AccountState::default(), "nothing to say no to");
+    new.sign_in("me").await;
+    new.account.ask_again().await;
+    both_see_the_code(&new, &mac).await;
+    let (before, code) = (server.join_of(&new), new.phase());
+    let id = mac.state().request.unwrap().id;
+    assert!(!new.state().has_agreed);
+    assert!(new.account.codes_match().await && new.state().has_agreed);
+
+    new.account.refuse();
+    let state = new.state();
+    assert_eq!((state.phase, state.end_reason), (WAITING, None));
+    assert!(state.request_ended && !state.has_agreed);
+    until("the question goes away there", || {
+        mac.state().request.is_none()
+    })
+    .await;
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    assert!(!new.account.codes_match().await && new.hosts.all().is_empty());
+    assert_eq!(server.count_entries(), 1);
+
+    // Twice at once is one request.
+    let asked = new.viewer_key.used();
+    tokio::join!(new.account.ask_again(), new.account.ask_again());
+    assert!(!new.state().request_ended);
+    both_see_the_code(&new, &mac).await;
+    assert_ne!(mac.state().request.unwrap().id, id);
+    assert_ne!(new.phase(), code);
+    let after = server.join_of(&new);
+    for part in 0..3 {
+        assert!(
+            before[part].is_some() && before[part] != after[part],
+            "{part}"
+        );
+    }
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        new.phase() != AccountPhase::Active,
+        "the yes to the first code counts for nothing"
+    );
+    assert_eq!(new.viewer_key.used(), asked);
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
+    let state = new.state();
+    assert!(!state.has_agreed && !state.request_ended && !state.may_be_listed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_after_the_yes_there_leaves_the_list() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    let asked = new.viewer_key.used();
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    new.account.refuse();
+    assert!(new.state().may_be_listed, "not known yet");
+    only_the_new_one_is_off(&mac, &other, &new).await;
+    assert_eq!(new.viewer_key.used(), asked, "only its own key signs that");
+    new.account.ask_again().await;
+    both_see_the_code(&new, &mac).await;
+    mac.account.approve().await;
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
+}
+
+/// They said yes there, nobody said anything here, and then it ended: by a no from there, or after its 10 minutes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_ends_after_the_yes_leaves_the_list() {
+    for reason in [AccountProblem::Declined, AccountProblem::Expired] {
+        let server = Server::start().await;
+        let (mac, other, new) = a_third(&server).await;
+        mac.account.approve().await;
+        assert_eq!(mac.names().len(), 3);
+        assert!(!new.state().request_ended);
+        if reason == AccountProblem::Declined {
+            let id = new.id();
+            server.sql(&format!(
+                "UPDATE joins SET declined = 1 WHERE device = X'{id}'"
+            ));
+        } else {
+            new.account.set_join_life(Duration::ZERO);
+        }
+        until("the request ends", || new.state().request_ended).await;
+        only_the_new_one_is_off(&mac, &other, &new).await;
+        assert_eq!(new.state().end_reason, Some(reason));
+        assert_eq!(server.count_entries(), 4, "it left once");
+        new.account.set_join_life(Duration::from_secs(600));
+        new.account.ask_again().await;
+        both_see_the_code(&new, &mac).await;
+        assert!(!new.state().request_ended && new.state().end_reason.is_none());
+    }
+}
+
+/// It never says that it is off before it is, whoever answers in the server's place, and goes on by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_without_a_network_goes_on_trying() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    let unsure = |what: &str| {
+        let state = new.state();
+        assert!(state.may_be_listed && state.request_ended, "{what}");
+        assert_eq!(state.phase, WAITING, "{what}");
+        assert_eq!(server.count_entries(), 3, "{what}");
+    };
+    server.network.is_down.send_replace(true);
+    new.account.refuse();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    unsure("no network");
+    for status in ["403 Forbidden", "401 Unauthorized", "404 Not Found"] {
+        server.says(Some(status));
+        // Asking again doesn't get through, starts the tries anew, and changes nothing about that.
+        new.account.ask_again().await;
+        assert!(new.state().problem.is_some(), "{status}");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        unsure(status);
+    }
+    server.says(None);
+    only_the_new_one_is_off(&mac, &other, &new).await;
+}
+
+/// The device there hasn't heard of the no, and says yes when this one already knows that it isn't on the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_lands_after_the_no_is_taken_back() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    until("it hears the server", || new.state().is_connected).await;
+    mac.account.pause();
+    new.account.refuse();
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    until("it has left", || server.count_entries() == 4).await;
+    mac.account.resume();
+    only_the_new_one_is_off(&mac, &other, &new).await;
+}
+
+/// The owner is being asked on the other device when the no comes, from either side. Their yes then adds nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_during_the_question_there_adds_nobody() {
+    for is_from_there in [true, false] {
+        let server = Server::start().await;
+        let (mac, _) = first(&server, "Studio").await;
+        let mac = Arc::new(mac);
+        let new = Arc::new(Machine::new(&server, "Phone", DevicePlatform::Android));
+        compare(&new, &mac).await;
+        let (old, own) = (mac.clone(), new.clone());
+        let was_adding = Arc::new(AtomicBool::new(false));
+        let seen = was_adding.clone();
+        *mac.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+            seen.store(old.state().is_adding, Ordering::SeqCst);
+            if is_from_there {
+                old.account.decline();
+            } else {
+                own.account.refuse();
+            }
+            until("the question goes away", || old.state().request.is_none()).await;
+        }));
+        mac.account.approve().await;
+        assert!(was_adding.load(Ordering::SeqCst), "the app can see it");
+        let state = mac.state();
+        assert_eq!((state.request, state.problem), (None, None));
+        assert!(!state.is_adding);
+        assert_eq!((mac.names().len(), server.count_entries()), (1, 1));
+        until("the new one hears it", || new.state().request_ended).await;
+        assert_eq!(new.phase(), WAITING);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_there_comes_too_late_once_the_yes_is_on_its_way() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let mac = Arc::new(mac);
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    compare(&new, &mac).await;
+    let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+    *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+    let own = mac.clone();
+    let adding = tokio::spawn(async move { own.account.approve().await });
+    arrives.await.unwrap();
+    let before = mac.state();
+    assert!(before.is_adding && before.request.is_some());
+    mac.account.decline();
+    assert_eq!(mac.state().request, before.request);
+    go.send(()).unwrap();
+    adding.await.unwrap();
+    let state = mac.state();
+    assert_eq!((state.request, state.problem), (None, None));
+    assert!(!state.is_adding);
+    assert_eq!(mac.names(), ["Studio", "Phone"]);
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
