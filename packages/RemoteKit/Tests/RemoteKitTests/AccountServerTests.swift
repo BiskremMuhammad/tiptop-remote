@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Network
+import Observation
 import os
 import SQLite3
 import Testing
@@ -350,6 +351,8 @@ struct AccountServerTests {
         try await until("the request arrives") { lost.account.request != nil }
         await new.account.recover(with: RecoveryCode())
         try await until("the new Mac hears it") { new.account.requestEnded }
+        // Taking it off the list ends a moment later, and that doesn't make the code right.
+        try await until("it is known to be off the list") { !new.account.mayBeListed }
         #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && new.account.endReason == AccountError.declined.localizedDescription)
         #expect(asked.was == true && !new.account.isOwnerAsked, "So the app doesn't offer to leave while it asks")
     }
@@ -540,9 +543,12 @@ struct AccountServerTests {
         try await bothSeeTheCode(new, mac)
         await mac.account.approve()
         try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        // Looked at in the moment it ends: a server on the same Mac answers before anybody could ask again.
+        let end = End()
+        withObservationTracking { _ = new.account.requestEnded } onChange: { Task { @MainActor in end.saidUnsure = new.account.mayBeListed } }
         if isDeclined { try change("UPDATE joins SET declined = 1 WHERE device = X'\(new.id)';") } else { new.account.requestLasts = 0 }
-        try await until("the request ends") { new.account.requestEnded }
-        #expect(new.account.mayBeListed, "Not known yet")
+        try await until("the request ends") { new.account.requestEnded && end.saidUnsure != nil }
+        #expect(end.saidUnsure == true, "Not known yet")
         try await until("it knows that it is off") { !new.account.mayBeListed }
         #expect(new.account.phase == .waiting(code: nil) && new.account.endReason == (isDeclined ? AccountError.declined : .expired).localizedDescription && new.hosts.all.isEmpty)
         try await until("it is off the list there") { (try? mac.list.devices.count) == 2 }
@@ -552,6 +558,8 @@ struct AccountServerTests {
         try await bothSeeTheCode(new, mac)
         #expect(!new.account.requestEnded && !new.account.mayBeListed)
     }
+
+    @MainActor private final class End { var saidUnsure: Bool? }
 
     /// No network when the no comes after their yes. It never says that it is off before it is, and goes on by itself.
     @Test func sayingNoWithoutANetworkGoesOnTrying() async throws {
@@ -575,6 +583,7 @@ struct AccountServerTests {
         network.answer(nil)
         try await until("it is off the list") { (try? mac.list.devices.count) == 2 }
         try await until("it knows that") { !new.account.mayBeListed }
+        #expect(new.account.problem == nil, "What asking again left behind is over")
         #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && new.hosts.all.isEmpty && new.account.phase == .waiting(code: nil))
     }
 

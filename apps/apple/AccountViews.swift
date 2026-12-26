@@ -226,7 +226,7 @@ private struct Unsure: View {
         VStack(spacing: 0) {
             ProgressView().controlSize(.small).padding(.bottom, 12)
             PageTitle("Not finished yet")
-            PageNote("This \(ThisDevice.name) may still be on your account. Trying to take it off.")
+            PageNote("This \(ThisDevice.name) may still be on your account. Taking it off.")
             Trouble(account: account)
             Button("Ask again") { busy = true; Task { await account.askAgain(); busy = false } }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 16)
         }

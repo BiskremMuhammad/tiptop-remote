@@ -71,11 +71,11 @@ final class AppModel {
         account = try AccountSetup.server.flatMap {
             try AccountService(server: $0, lists: lists, viewerKey: viewerKey, deviceKey: hostKey, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
+        firstStart = FirstStartMemory()
         #if !DEBUG
         // Before the account, which can bring a removal at once.
         lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }
         #endif
-        firstStart = FirstStartMemory()
         if let account { join(account) }
         host.startIfEnabled()
         viewer.browse()

@@ -64,7 +64,7 @@ struct HomeView: View {
                         // On its side its foot would look out from under the card with the code.
                         .animation(still ? nil : Theme.settle) { $0.opacity(plan.onSide && viewer.codeCheck != nil ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && !isCovered && page == .home,
                                      extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {

@@ -100,6 +100,8 @@ public final class AccountService {
     @ObservationIgnored private var refused: String?
     @ObservationIgnored private var takingBack: Task<Void, Never>?
     @ObservationIgnored private var isAskingAgain = false
+    /// What `askAgain` left in `problem` the last time.
+    @ObservationIgnored private var askingFailed: String?
     /// From then on it no longer matters what others say to the request to join.
     @ObservationIgnored private var isRecovering = false
     /// The newest recovery code made here, until the list says that it counts.
@@ -412,8 +414,8 @@ public final class AccountService {
                     // Only in the server's own words: it shows the list to nobody who isn't on it.
                     } catch let refusal as AccountServer.Refusal where refusal == Self.notListed {}
                     guard era == self.era else { return }
-                    // Such as "no internet", from asking again in between.
-                    if mayBeListed { problem = nil }
+                    // Such as "no internet", from asking again in between. Anything else, such as a wrong recovery code, is still true.
+                    if mayBeListed, problem == askingFailed { problem = nil }
                     mayBeListed = false
                     return
                 } catch let refusal as AccountServer.Refusal where refusal.status == 401 {
@@ -440,7 +442,7 @@ public final class AccountService {
         guard case .waiting = phase, requestEnded, !isRecovering, !isAskingAgain, let account else { return }
         let era = era
         isAskingAgain = true
-        problem = nil
+        problem = nil; askingFailed = nil
         defer {
             isAskingAgain = false
             // It didn't come to a new request, so the old one still has to be taken back.
@@ -457,7 +459,7 @@ public final class AccountService {
             }
             try await askToJoin()
         } catch let refusal as AccountServer.Refusal where refusal == .init(status: 401, code: "signIn") { if era == self.era { fail(AccountError.notOnAccount) }
-        } catch { if era == self.era, !Self.isCancel(error) { problem = Self.text(error) } }
+        } catch { if era == self.era, !Self.isCancel(error) { askingFailed = Self.text(error); problem = askingFailed } }
     }
 
     private func checkJoin() async throws {
