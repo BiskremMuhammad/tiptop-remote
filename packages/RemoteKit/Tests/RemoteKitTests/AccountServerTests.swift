@@ -477,6 +477,105 @@ struct AccountServerTests {
         #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
     }
 
+    /// Both sides show the code.
+    private func bothSeeTheCode(_ new: Machine, _ old: Machine) async throws {
+        try await until("the request arrives") { old.account.request != nil }
+        await old.account.look(at: old.account.request!.id)
+        try await until("both show the code") { if case .waiting(.some) = new.account.phase { old.account.request?.code != nil } else { false } }
+    }
+
+    /// "No" on the new device ends the request there and here. It is still signed in, and asking again needs no second sign-in.
+    @Test func sayingNoOnTheNewDeviceEndsOnlyTheRequest() async throws {
+        let (mac, _) = try await first("Studio"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        let before = new.account.phase
+        #expect(await new.account.codesMatch() && new.account.hasAgreed)
+        new.account.refuse()
+        #expect(new.account.phase == .waiting(code: nil) && new.account.requestEnded && new.account.endReason == nil && !new.account.hasAgreed)
+        try await until("the question goes away there") { mac.account.request == nil }
+        #expect(try mac.list.devices.count == 1 && new.hosts.all.isEmpty)
+        // Twice at once is one request.
+        async let one: Void = new.account.askAgain()
+        async let two: Void = new.account.askAgain()
+        _ = await (one, two)
+        #expect(!new.account.requestEnded && new.account.problem == nil)
+        try await bothSeeTheCode(new, mac)
+        #expect(new.account.phase != before, "Another request has another code")
+        await mac.account.approve()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase != .active, "The yes to the first code counts for nothing")
+        #expect(await new.account.codesMatch())
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    /// The other device had already said yes. Then this one takes itself off the list again, and only itself.
+    @Test func sayingNoAfterTheYesThereLeavesTheList() async throws {
+        let (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac")
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        new.account.refuse()
+        #expect(new.account.mayBeListed, "Not known yet")
+        try await until("it is off the list") { (try? mac.list.devices.count) == 2 }
+        try await until("it knows that") { !new.account.mayBeListed }
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && other.account.phase == .active && mac.account.phase == .active)
+        #expect(new.account.phase == .waiting(code: nil) && new.account.requestEnded && new.hosts.all.isEmpty)
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        #expect(await new.account.codesMatch())
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    /// No network when the no comes after their yes. It never says that it is off before it is, and goes on by itself.
+    @Test func sayingNoWithoutANetworkGoesOnTrying() async throws {
+        let network = try await LossyNetwork(to: testServer!), (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac", through: network.url)
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        // Whoever stands in between isn't believed either.
+        for status in ["503 Service Unavailable", "403 Forbidden"] {
+            network.answer(status)
+            if !new.account.requestEnded { new.account.refuse() }
+            try await Task.sleep(for: .seconds(1.5))
+            #expect(new.account.mayBeListed && new.account.requestEnded && new.account.phase == .waiting(code: nil), "\(status)")
+            #expect(try mac.list.devices.count == 3)
+        }
+        // Asking again doesn't get through, and changes nothing about that.
+        await new.account.askAgain()
+        #expect(new.account.mayBeListed && new.account.requestEnded && new.account.problem != nil)
+        network.answer(nil)
+        try await until("it is off the list") { (try? mac.list.devices.count) == 2 }
+        try await until("it knows that") { !new.account.mayBeListed }
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && new.hosts.all.isEmpty && new.account.phase == .waiting(code: nil))
+    }
+
+    /// The owner is being asked on the other device when the no comes. Their yes then adds nobody.
+    @Test func sayingNoDuringTheQuestionThereAddsNobody() async throws {
+        let holder = Leaving(), new = try Machine("New Mac")
+        var key = SoftwareKey()
+        key.meanwhile = {
+            guard let old = await holder.account, await old.request?.code != nil else { return }
+            await new.account.refuse()
+            for _ in 0..<500 where await old.request != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        let mac = try Machine("Studio", viewerKey: key)
+        holder.account = mac.account
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        #expect(mac.account.request == nil && mac.account.problem == nil)
+        #expect(try mac.list.devices.count == 1 && new.account.phase == .waiting(code: nil))
+    }
+
     @Test func aRestartKeepsTheAccountAndDeletingForgetsIt() async throws {
         let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
         try await add(laptop, by: mac)

@@ -68,6 +68,27 @@ final class TiptopUITests: XCTestCase {
         picture("send-link")
     }
 
+    /// Every step of adding a device, on both sides.
+    func testAddingADevice() {
+        for (scene, title, buttons) in [("waiting", "Open Tiptop on your other device", ["I don’t have my other devices", "Cancel"]), ("code", "Same code there?", ["Yes, same code", "No", "Cancel"]), ("agreed", "Now say yes there", ["No", "Cancel"]),
+                                        ("ended", "Not added", ["Ask again", "I don’t have my other devices", "Cancel"]), ("unsure", "Not finished yet", ["Ask again", "Cancel"]), ("request", "Is this new iPhone yours?", ["Yes, it’s mine", "No"]), ("approve", "Does New iPhone show this code?", ["Yes, add it", "No"])] {
+            start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": scene])
+            let words = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", title, title.replacingOccurrences(of: "New iPhone", with: "\u{2068}New iPhone\u{2069}"))).firstMatch
+            XCTAssert(words.waitForExistence(timeout: 30), scene)
+            for button in buttons { XCTAssert(app.buttons[button].isHittable, "\(scene): \(button)") }
+            sleep(1)
+            picture("adding-\(scene)")
+        }
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "ended"])
+        press("I don’t have my other devices")
+        XCTAssert(app.staticTexts["Enter your recovery code"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Continue"].isEnabled)
+        sleep(1)
+        picture("adding-recovery")
+        press("Back")
+        XCTAssert(app.staticTexts["Not added"].waitForExistence(timeout: 10))
+    }
+
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
     func testNoAnswer() {
         start(["TIPTOP_DEMO": "silent"])
@@ -1068,12 +1089,12 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.buttons["I saved it"].waitForExistence(timeout: 30))
         picture("saved")
         press("I saved it")
-        XCTAssert(app.buttons["Yes, it’s me"].waitForExistence(timeout: 120))
+        XCTAssert(app.buttons["Yes, it’s mine"].waitForExistence(timeout: 120))
         picture("request")
-        press("Yes, it’s me")
-        XCTAssert(app.buttons["Approve"].waitForExistence(timeout: 30))
+        press("Yes, it’s mine")
+        XCTAssert(app.buttons["Yes, add it"].waitForExistence(timeout: 30))
         picture("codes")
-        press("Approve")
+        press("Yes, add it")
         XCTAssert(app.buttons["Open"].waitForExistence(timeout: 60))
         XCTAssert(app.buttons["Studio"].exists)
         picture("found")

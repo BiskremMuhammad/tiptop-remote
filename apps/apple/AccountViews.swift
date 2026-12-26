@@ -6,16 +6,14 @@ struct AccountCards: View {
     @Bindable var account: AccountService
     @Binding var signingIn: Bool
     @State private var recovering = false
-    /// The code that the person said is the same on both. A new request has another one.
-    @State private var matched: String?
     @State private var codeCanWait = false
 
     var body: some View {
         ZStack {
             if let code = account.recoveryCode { RecoveryCodeCard(code: code) { account.recoveryCodeSaved() } }
-            else if let request = account.request { RequestCard(account: account, request: request).id(request.id) }
+            else if let request = account.request { RequestPage(account: account, request: request).id(request.id) }
             else if case .waiting(let code) = account.phase {
-                if recovering { RecoverCard(account: account) { recover(false) } } else { WaitingCard(account: account, code: code, matched: $matched) { recover(true) } }
+                if recovering { RecoverPage(account: account) { recover(false) } } else { WaitingPage(account: account, code: code) { recover(true) } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
@@ -25,12 +23,35 @@ struct AccountCards: View {
         .onChange(of: account.phase) { _, now in
             if now == .active { signingIn = false }
             // However a sign-in ends, the next one starts from its first card.
-            if case .waiting = now {} else { recovering = false; matched = nil }
+            if case .waiting = now {} else { recovering = false }
         }
     }
 
-    /// What went wrong on one of these cards has nothing to say on the other.
+    /// What went wrong on one of these pages has nothing to say on the other.
     private func recover(_ now: Bool) { account.problem = nil; recovering = now }
+}
+
+/// One step of adding a device, in place of everything else.
+private struct StepPage<Content: View>: View {
+    /// Leaves all of it, and signs out.
+    var cancel: (() -> Void)?
+    @ViewBuilder let content: Content
+    var body: some View {
+        ZStack {
+            Backdrop().contentShape(.rect).onTapGesture {}
+            QuestionPage { content }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let cancel {
+                #if os(macOS)
+                Button("Cancel", action: cancel).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+                #else
+                Button("Cancel", action: cancel).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
+                #endif
+            }
+        }
+        .accessibilityAddTraits(.isModal).transition(.opacity)
+    }
 }
 
 /// A question in the middle of the window. The rest waits.
@@ -86,7 +107,7 @@ struct WrongPIN: View {
 struct CodeText: View {
     let code: String
     var body: some View {
-        Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: Theme.text(44), weight: .semibold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5).padding(.vertical, 8)
+        Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: Theme.code, weight: .semibold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5).padding(.vertical, 8)
             .accessibilityLabel(code.map(String.init).joined(separator: " "))
     }
 }
@@ -149,51 +170,70 @@ private struct SignInCard: View {
     }
 }
 
-/// This Mac is new on the account.
-private struct WaitingCard: View {
+/// This device is new on the account. The code stays until somebody has said yes or no. Return says neither.
+private struct WaitingPage: View {
     let account: AccountService
     let code: String?
-    @Binding var matched: String?
     let recover: () -> Void
-    /// For the owner's biometric.
-    @State private var asking = false
-
-    private var isMatched: Bool { code != nil && matched == code }
+    /// For the owner's biometric, or a new request.
+    @State private var busy = false
 
     var body: some View {
-        Group {
-            if let code, !isMatched {
-                Card("Does your other device show this code?") {
-                    Problem(text: account.problem)
-                    CodeText(code: code)
-                    Button("Yes, they match") {
-                        asking = true
-                        Task { if await account.codesMatch() { matched = code }; asking = false }
-                    }
-                    .buttonStyle(MainButton()).disabled(asking)
-                    // Whoever has a lost device can say yes there as often as they like.
-                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()).disabled(asking)
-                    Button("No, cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        StepPage(cancel: { account.cancelJoining() }) {
+            if let code {
+                PageTitle(account.hasAgreed ? "Now say yes there" : "Same code there?")
+                Trouble(account: account)
+                CodeText(code: code).padding(.top, 12)
+                if account.hasAgreed { ProgressView().controlSize(.small).frame(height: Theme.wayHeight).padding(.top, 8) }
+                else {
+                    Button("Yes, same code") { busy = true; Task { _ = await account.codesMatch(); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 8)
                 }
+                Button("No") { account.refuse() }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 8)
+            } else if account.mayBeListed { Unsure(account: account, busy: $busy)
             } else if account.requestEnded {
-                Card("Not added", [account.endReason, "Your recovery code still works."].compactMap(\.self).joined(separator: " ")) {
-                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
-                    Button("Ask again") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
-                }
+                PageTitle("Not added")
+                PageNote("You’re still signed in.")
+                Trouble(account: account)
+                Button("Ask again") { busy = true; Task { await account.askAgain(); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 16)
+                lost
             } else {
-                Card(isMatched ? "Now approve it there" : "One more step", isMatched ? "This screen goes on by itself." : "Open Tiptop on a device you already use. It will ask if this \(ThisDevice.name) is yours.") {
-                    Problem(text: account.problem)
-                    ProgressView().controlSize(.small).padding(.vertical, 10)
-                    Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton())
-                    Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
-                }
+                ProgressView().controlSize(.small).padding(.bottom, 12)
+                PageTitle("Open Tiptop on your other device")
+                PageNote("It asks if this is you.")
+                Trouble(account: account)
+                lost
             }
         }
     }
+
+    private var lost: some View { Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()).disabled(busy).padding(.top, 8) }
+}
+
+/// After a no from here, until it is known that this device is off the list. Mostly that takes no time, so for a second it says nothing.
+private struct Unsure: View {
+    let account: AccountService
+    @Binding var busy: Bool
+    @State private var shows = false
+    var body: some View {
+        VStack(spacing: 0) {
+            ProgressView().controlSize(.small).padding(.bottom, 12)
+            PageTitle("Not finished yet")
+            PageNote("This \(ThisDevice.name) may still be on your account. Trying to take it off.")
+            Trouble(account: account)
+            Button("Ask again") { busy = true; Task { await account.askAgain(); busy = false } }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 16)
+        }
+        .opacity(shows ? 1 : 0).allowsHitTesting(shows).accessibilityHidden(!shows)
+        .task { if (try? await Task.sleep(for: .seconds(1))) != nil { withAnimation(.easeOut(duration: 0.25)) { shows = true } } }
+    }
+}
+
+private struct Trouble: View {
+    let account: AccountService
+    var body: some View { if let problem = account.problem { PageNote(problem, isProblem: true) } }
 }
 
 /// Every other device is lost.
-private struct RecoverCard: View {
+private struct RecoverPage: View {
     let account: AccountService
     let back: () -> Void
     @State private var typed = ""
@@ -202,26 +242,28 @@ private struct RecoverCard: View {
     private var code: RecoveryCode? { RecoveryCode(typed: typed) }
 
     var body: some View {
-        Card("Enter your recovery code", "This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.") {
-            Problem(text: account.problem)
+        StepPage {
+            PageTitle("Enter your recovery code")
+            PageNote("This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.")
+            Trouble(account: account)
             TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: Theme.text(14), design: .monospaced)).multilineTextAlignment(.center)
                 #if os(iOS)
                 .textInputAutocapitalization(.characters).keyboardType(.asciiCapable).submitLabel(.done)
                 #endif
-                .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(minHeight: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
-                .accessibilityLabel("Recovery code").disabled(busy)
+                .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(maxWidth: 360, minHeight: Theme.wayHeight).background(Theme.fill, in: .rect(cornerRadius: Theme.corner.field))
+                .accessibilityLabel("Recovery code").disabled(busy).padding(.top, 24)
             if busy {
-                ProgressView().controlSize(.small).frame(height: 44)
+                ProgressView().controlSize(.small).frame(height: Theme.wayHeight).padding(.top, 16)
                 // Their own question has its own way out.
-                Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).disabled(account.isOwnerAsked).keyboardShortcut(.cancelAction)
+                Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).disabled(account.isOwnerAsked).keyboardShortcut(.cancelAction).padding(.top, 8)
             } else {
                 Button("Continue") {
                     guard let code else { return }
                     busy = true
                     Task { await account.recover(with: code); busy = false; focused = true }
                 }
-                .buttonStyle(MainButton()).disabled(code == nil).keyboardShortcut(.defaultAction)
-                Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+                .buttonStyle(MainButton()).disabled(code == nil).keyboardShortcut(.defaultAction).padding(.top, 16)
+                Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8)
             }
         }
         .onAppear { focused = true }
@@ -281,30 +323,31 @@ private struct UnsavedCodeCard: View {
     #endif
 }
 
-/// Another device is new, and this one can let it in.
-private struct RequestCard: View {
+/// Another device is new, and this one can let it in. Its name stands only in the second question: before that, nothing has proved it.
+/// Return never says yes, and the owner's biometric comes after "Yes, add it".
+private struct RequestPage: View {
     let account: AccountService
     let request: AccountService.Request
     @State private var busy = false
 
     private var kind: String {
-        switch request.platform { case "ios": "an iPhone"; case "android": "an Android device"; case "windows": "a Windows PC"; case "linux": "a Linux PC"; case "mac": "a Mac"; default: "a device" }
+        switch request.platform { case "ios": "iPhone"; case "android": "Android device"; case "windows": "Windows PC"; case "linux": "Linux PC"; case "mac": "Mac"; default: "device" }
     }
 
     var body: some View {
-        if let code = request.code {
-            Card("Does \(request.name ?? "it") show this code?", "Approve only if both codes are the same.") {
-                Problem(text: account.problem)
-                CodeText(code: code)
-                Button("Approve") { busy = true; Task { await account.approve(); busy = false } }.buttonStyle(MainButton()).disabled(busy)
-                Button("No, they’re different") { account.decline() }.buttonStyle(LinkButton())
+        StepPage {
+            if let code = request.code {
+                PageTitle(NameWords.code(request.name ?? "it"))
+                Trouble(account: account)
+                CodeText(code: code).padding(.top, 12)
+                Button("Yes, add it") { busy = true; Task { await account.approve(); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 8)
+            } else {
+                PageTitle("Is this new \(kind) yours?")
+                PageNote("Someone signed in to your account there.")
+                Trouble(account: account)
+                Button("Yes, it’s mine") { busy = true; Task { await account.look(at: request.id); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 16)
             }
-        } else {
-            Card("Are you adding \(kind)?", "Someone signed in to your account there. If it isn’t you, say no.") {
-                Problem(text: account.problem)
-                Button("Yes, it’s me") { busy = true; Task { await account.look(at: request.id); busy = false } }.buttonStyle(MainButton()).disabled(busy)
-                Button("No, it’s not me") { account.decline() }.buttonStyle(LinkButton())
-            }
+            Button("No") { account.decline() }.buttonStyle(LinkButton()).padding(.top, 8)
         }
     }
 }
