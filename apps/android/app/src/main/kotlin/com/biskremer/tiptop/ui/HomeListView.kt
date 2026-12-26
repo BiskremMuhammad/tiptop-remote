@@ -101,7 +101,7 @@ internal class ListActions(
 @Composable
 internal fun HomeListView(
     devices: List<ViewerService.Device>, plan: HomeList, scroll: ScrollState, art: DeviceArt, stills: Map<String, Still<ImageBitmap>>, state: (ViewerService.Device) -> String,
-    seen: () -> Float, atRest: Boolean, canPress: Boolean, asked: String?, problem: String?, renaming: String?, keyboard: Float, higher: MutableMap<String, Float>, actions: ListActions,
+    seen: () -> Float, atRest: Boolean, canPress: Boolean, asked: String?, problem: String?, problemName: String?, renaming: String?, keyboard: Float, higher: MutableMap<String, Float>, actions: ListActions,
 ) = Box(Modifier.fillMaxSize().padding(top = (plan.top - HomeList.ABOVE).dp, bottom = keyboard.dp).graphicsLayer { alpha = seen() }) {
     val isLost = problem != null && devices.none { it.id == asked }
     var lostHigh by remember { mutableFloatStateOf(0f) }
@@ -126,7 +126,7 @@ internal fun HomeListView(
         }
     }
     if (plan.scrolls) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plan.fade.dp).background(Theme.colors.base.let { Brush.verticalGradient(listOf(it.copy(alpha = 0f), it.copy(alpha = 0.9f))) }))
-    if (isLost) Lost(problem, plan, { lostHigh = it }, actions.dismiss)
+    if (isLost) Lost(problem, problemName, plan, { lostHigh = it }, actions.dismiss)
 }
 
 /** There is no fade at rest. It comes with the first scrolling, and slowly at its beginning, or a dark computer would show a straight edge there. */
@@ -139,9 +139,9 @@ private fun Modifier.fadesAtTop(scroll: ScrollState) = graphicsLayer { compositi
     drawRect(Brush.verticalGradient(*curve.toTypedArray(), startY = 0f, endY = high), size = Size(size.width, high), blendMode = BlendMode.DstIn)
 }
 
-/** A message stands in the row of its computer. When that one is gone from the list it stands at the bottom, and every row can still be scrolled clear of it. */
+/** A message stands in the row of its computer. When that one is gone from the list it stands at the bottom, below its name, and every row can still be scrolled clear of it. */
 @Composable
-private fun BoxScope.Lost(problem: String, plan: HomeList, high: (Float) -> Unit, dismiss: () -> Unit) {
+private fun BoxScope.Lost(problem: String, name: String?, plan: HomeList, high: (Float) -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
     val unit = LocalDensity.current.density
     // Whoever has it read aloud decides when it goes.
@@ -149,10 +149,15 @@ private fun BoxScope.Lost(problem: String, plan: HomeList, high: (Float) -> Unit
     val shape = RoundedCornerShape(20.dp)
     Box(
         Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = plan.least.dp).widthIn(max = 420.dp).onSizeChanged { high(it.height / unit) }.heightIn(min = 48.dp)
-            .dropShadow(shape, Shadow(radius = 36.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 8.dp))).semantics { liveRegion = LiveRegionMode.Polite }.tap(shape, action = dismiss)
+            .dropShadow(shape, Shadow(radius = 36.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 8.dp))).semantics { liveRegion = LiveRegionMode.Polite }.tap(shape, label = listOfNotNull(name, problem).joinToString(". "), action = dismiss)
             .background(Theme.colors.panel, shape).padding(horizontal = 20.dp, vertical = 12.dp),
         Alignment.Center,
-    ) { Text(problem, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (name != null) Text(name, size = Theme.small, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1)
+            Text(problem, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center)
+        }
+    }
 }
 
 @Composable

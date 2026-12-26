@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
  *
  * | Extra | |
  * |---|---|
- * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `files` | `1`: a file was copied on the pretend computer |
@@ -177,6 +177,7 @@ private class DemoOpener(private val mode: String, name: String, private val isF
 
     override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
+        if (mode == "leaves") { leave(); throw EngineException.Denied(DenialReason.DECLINED) }
         val name = calls ?: nearby.name
         if (!prompts.confirmCode(name, "482913")) throw EngineException.CodeRejected()
         prompting(); delay(1200)

@@ -53,7 +53,7 @@ class TiptopApp : Application() {
             start = try {
                 val model = Demo.model(this@TiptopApp, intent, scope)
                     ?: withContext(Dispatchers.IO) { AppModel.real(this@TiptopApp, asker, scope) { scope.launch { start = Start.Waiting; begin(intent, ViewerKey.LOST, ready) } } }
-                model.viewer.problem = problem
+                model.viewer.say(problem)
                 Demo.show(model, intent)
                 lock.used = model.wallpapers::inUse
                 ready(model)

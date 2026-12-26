@@ -65,7 +65,9 @@ class ViewerService(
     /** The one being opened, as it was when it was pressed. Whatever changes meanwhile, the question names this one. */
     var opening by mutableStateOf<Device?>(null); private set
     var stage by mutableStateOf<Stage>(Stage.Reaching); private set
-    var problem by mutableStateOf<String?>(null)
+    var problem by mutableStateOf<String?>(null); private set
+    /** The computer that `problem` is about, for a place where that isn't clear. Null when it is about none, or says the name itself. */
+    var problemName by mutableStateOf<String?>(null); private set
     var session by mutableStateOf<RemoteSession?>(null); private set
     var codeCheck by mutableStateOf<CodeCheck?>(null); private set
     var hasPin by mutableStateOf(opener.hasPin); private set
@@ -131,10 +133,13 @@ class ViewerService(
     fun rename(device: Device, name: String) {
         val host = opener.hosts.find { it.id == device.id } ?: return
         val account = account
-        problem = null
-        if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { problem = it } }
-        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { problem = explain(error, device.name) }
+        say(null)
+        if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { say(it, device.name) } }
+        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { say(explain(error, device.name), device.name) }
     }
+
+    /** `about`: the name of a computer. */
+    fun say(words: String?, about: String? = null) { problem = words; problemName = about?.takeIf { words != null && isolated(it) !in words } }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
 
@@ -166,7 +171,7 @@ class ViewerService(
     }
 
     /** It was removed since it was pressed, or since the person went to pick files. */
-    private fun removed(name: String) { problem = noLongerPaired(name); refresh() }
+    private fun removed(name: String) { say(noLongerPaired(name)); refresh() }
 
     /**
      * While the person picks files the app is away from the network and from the account. Coming back takes a moment, and until then nobody seems to be there.
@@ -200,18 +205,18 @@ class ViewerService(
         last = device
         held = if (devices.any { it.id == device.id }) devices.map { if (it.id == device.id) device else it } else devices + device
         stage = Stage.Reaching
-        problem = null
+        say(null)
         refusal = null
         // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val prompts = Questions(coroutineContext.job).also { questions = it }
-            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; problem = why } }
+            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; say(why, last?.name) } }
             try {
                 session.start(
                     if (device.isPaired) opener.open(host!!, if (isThere) near else comesBack(host), prompts, session)
                     else opener.pair(near!!, prompts, session),
                 )
-                if (session.isOver) problem = session.reason else {
+                if (session.isOver) say(session.reason, last?.name) else {
                     this@ViewerService.session = session
                     if (device.isPaired && files.isNotEmpty()) session.files.send(files)
                 }
@@ -220,12 +225,12 @@ class ViewerService(
                 val name = opening?.name ?: device.name
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
-                problem = when {
+                say(when {
                     isUnknown && host != null && !device.isOwnPair -> "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
                     // Removed after it was pressed.
                     error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(name)
                     else -> explain(error, name)
-                }
+                }, name)
             } finally {
                 opening = null; codeCheck = null; attempt = null; questions = null
                 refresh()

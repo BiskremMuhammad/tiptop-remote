@@ -135,7 +135,7 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
     private val toName = lerp(48f, 64f, air) - LETTERS
     val toState = if (isPhone) lerp(2f, 5f, air) else 2f
     val toButton = if (isPhone) lerp(29f, 36f, air) else 20f
-    private val state = max(48f, 38.3f * fonts) + toState + 21.1f * fonts
+    private val state = max(48f, 39.6f * fonts) + toState + 21.1f * fonts
     /** From the computer to the end of the button. Only larger letters change it. */
     private val words = toName + state + toButton + max(50f, 24 + 21.1f * fonts)
     /** Where the name begins at the lowest: its state stays above the keyboard. */
@@ -212,7 +212,7 @@ internal const val FACING = 0.88f
 /** From the lower edge of the screen, or the system's bar there, to the dots. */
 private const val DOTS = 27f
 /** From the top of the box around a name to its capital letters. Measured on a phone. */
-internal const val LETTERS = 12.4f
+internal const val LETTERS = 12f
 /** Under a computer that asks for the PIN, or for a new look. */
 internal const val PIN = 376f
 internal const val LOOKS = 352f
@@ -518,9 +518,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
 
         // Before the page below it, whose buttons would otherwise be covered while the words fade away.
         if (showsRows || rowWords > 0) HomeListView(
-            devices, list, listScroll, art, stills, { stateOf(it, account) }, { rowWords }, atRest, canPress = atRest && renamingRow == null && page == Page.Home, asked, viewer.problem, renamingRow,
+            devices, list, listScroll, art, stills, { stateOf(it, account) }, { rowWords }, atRest, canPress = atRest && renamingRow == null && page == Page.Home, asked, viewer.problem, viewer.problemName, renamingRow,
             keyboard = if (renamingRow != null) WindowInsets.ime.getBottom(LocalDensity.current) / unit else 0f, higher,
-            ListActions(::mainFor, ::open, { chosen = it.id; go(Page.Look) }, remove, { renamingRow = it }, ::rename) { viewer.problem = null },
+            ListActions(::mainFor, ::open, { chosen = it.id; go(Page.Look) }, remove, { renamingRow = it }, ::rename) { viewer.say(null) },
         )
 
         // MARK: Below it
