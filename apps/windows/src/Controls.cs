@@ -265,10 +265,12 @@ static class Ui
         shortcut.Invoked += (_, e) =>
         {
             // Always, or Windows itself presses the button that it asked, whether that is behind something or not. It asks only one of them,
-            // so this finds the right one. A button that has the keyboard took Enter before.
+            // so this finds the right one.
             e.Handled = true;
             if (NameField.IsOpen) return;
-            var right = Takes(button) ? button : keyed.LastOrDefault(one => one.Key == key && Takes(one.Button)).Button;
+            // Enter belongs to the button that has the keyboard. Windows may ask here before that one hears of it, and then it no longer does.
+            var focused = key == VirtualKey.Enter ? FocusManager.GetFocusedElement(button.XamlRoot) as ButtonBase : null;
+            var right = focused != null ? focused is Button own && Takes(own) ? own : null : Takes(button) ? button : keyed.LastOrDefault(one => one.Key == key && Takes(one.Button)).Button;
             if (right != null) new ButtonAutomationPeer(right).Invoke();
         };
         button.KeyboardAccelerators.Add(shortcut);

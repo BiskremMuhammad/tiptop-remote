@@ -142,7 +142,7 @@ static partial class Demo
                         await Task.Delay(700);
                         Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Key(window, Windows.System.VirtualKey.Enter);
-                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage, "the keyboard stays on the page, and on none of its buttons");
+                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage && model.Viewer.Opening == null, "the keyboard stays on the page, on none of its buttons, and nothing behind it was pressed");
                         break;
                     case "browser": model.Account!.PretendBrowser(value); break;
                     case "turnon": await TurnOn(window, model, value); break;
