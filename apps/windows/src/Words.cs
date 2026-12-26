@@ -14,7 +14,7 @@ static class Words
         EngineException.Closed => "The connection closed.",
         EngineException.Unreachable => "Can't reach that device.",
         EngineException.Away => "That device isn't online.",
-        EngineException.HostNotGenuine => "That device couldn't prove who it is, so it was not opened.",
+        EngineException.HostNotGenuine => "That computer couldn’t prove who it is, so it was not opened.",
         EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",
         EngineException.AlreadyKnown => "This computer is already on your list. Open it there.",
         EngineException.OtherHost => "A different computer answered, so nothing was paired.",

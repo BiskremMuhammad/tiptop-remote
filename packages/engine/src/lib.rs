@@ -59,7 +59,7 @@ pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
-pub use reach::{Stream, reach};
+pub use reach::{Met, Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
 pub use video::{EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
 pub use viewer::{Picked, PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};

@@ -4,13 +4,14 @@ use crate::{
     Opened, PATIENCE,
     channel::{Channel, decode},
     error::{Error, PlatformError},
-    keys::{SignReason, SigningKey, is_valid, proof},
+    keys::{SignReason, SigningKey, proof},
     message::{
         Accepted, Denied, HostAuth, MessageType, PairConfirm, PairRequest, PinChallenge, PinProof,
         PinRequest, PinWrong, Unlock,
     },
     peers::{Peer, PeerStore, device_name, id},
     pin::{PinRecord, PinStore},
+    reach::Met,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -80,29 +81,21 @@ impl ViewerAuthenticator {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        tokio::time::timeout(self.timeout, self.open(stream, picked))
+        let all = async { self.go_on(Met::over(stream).await?, picked).await };
+        tokio::time::timeout(self.timeout, all)
             .await
             .unwrap_or(Err(Error::TimedOut))
     }
 
-    async fn open<S>(&self, stream: S, picked: &Picked) -> Result<Opened, Error>
-    where
-        S: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        let (mut channel, (kind, payload)) = soon(async {
-            let mut channel = Channel::connect(stream).await?;
-            let hello = channel.receiver.receive().await?;
-            Ok((channel, hello))
-        })
-        .await?;
-        if kind != MessageType::HostAuth {
-            return Err(Error::unexpected(kind));
-        }
-        let host: HostAuth = decode(&payload)?;
-        // Settle who the host is before asking for a fingerprint.
-        if !is_valid(&host.signature, &proof::host(&channel), &host.key) {
-            return Err(Error::HostNotGenuine);
-        }
+    /// The same over a connection from [`crate::reach`].
+    pub async fn open(&self, met: Met, picked: &Picked) -> Result<Opened, Error> {
+        tokio::time::timeout(self.timeout, self.go_on(met, picked))
+            .await
+            .unwrap_or(Err(Error::TimedOut))
+    }
+
+    async fn go_on(&self, met: Met, picked: &Picked) -> Result<Opened, Error> {
+        let Met { mut channel, host } = met;
         if matches!(picked, Picked::Known(key) if *key == host.key) {
             self.hosts.note_system(&host.key, host.system);
         }
