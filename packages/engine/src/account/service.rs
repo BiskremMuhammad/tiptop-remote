@@ -267,15 +267,21 @@ impl AccountService {
         let saved = load::<Option<Saved>>(&*setup.storage, FILE)?.flatten();
         if let Some(saved) = saved.filter(|saved| saved.server == server.url)
             && let Ok(log) = AccountLog::read(saved.account, saved.entries)
-            && log.device(id).is_some()
+            && let Some(listed) = log.device(id)
         {
-            state.account = Some(saved.account);
-            state.person = saved.person;
-            state.unsaved = saved.unsaved;
-            state.profile = saved.profile;
-            state.profile_version = saved.profile_version;
-            state.log = Some(log);
-            state.phase = AccountPhase::Active;
+            if listed.record.viewer_key == viewer_public {
+                state.account = Some(saved.account);
+                state.person = saved.person;
+                state.unsaved = saved.unsaved;
+                state.profile = saved.profile;
+                state.profile_version = saved.profile_version;
+                state.log = Some(log);
+                state.phase = AccountPhase::Active;
+            } else {
+                // Its viewer key was made anew, such as after Windows Hello was set up again. With that one it can neither open the
+                // others nor sign for them, so it has to be added again. The file stays, in case the old key comes back.
+                state.problem = Some(AccountProblem::NotOnAccount);
+            }
         }
 
         let changed = Arc::new(Notify::new());
