@@ -339,6 +339,12 @@ impl WindowsPc {
         *self.told.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
     }
 
+    /// Whether this PC has the key that opens other computers, so `prepare` has nothing to make. Asks nobody, and is quick.
+    pub fn has_key(&self) -> bool {
+        // The demo has its own.
+        self.key.as_ref().is_none_or(|key| key.is_there())
+    }
+
     /// Makes the key that opens other computers if there is none yet, which asks for Windows Hello.
     /// Call it before the first `open`, `pair` or sign-in.
     pub async fn prepare(&self) -> Result<(), Error> {
