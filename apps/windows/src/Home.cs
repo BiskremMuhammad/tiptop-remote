@@ -43,7 +43,10 @@ sealed partial class Home : Grid
     readonly Slot live = new();
     readonly HomeListView list;
     readonly Dictionary<string, Prop> props = [];
+    /// Where there is no computer to show. On the pages about this PC it is this PC.
     readonly Prop empty;
+    readonly DeviceLook own = DeviceLook.Read(DeviceLook.ThisPc) ?? DeviceLook.Fallback;
+    bool isOwn;
     /// Over the stage. The list has its own.
     readonly LooseMessage loose;
     string? chosen, opening, named;
@@ -72,9 +75,8 @@ sealed partial class Home : Grid
     {
         (this.model, this.window) = (model, window);
         stage.RenderTransform = camera;
-        empty = new(() => { }) { Opacity = 0.45 };
+        empty = new(() => { }) { Opacity = 0.45, IsTabStop = false, IsHitTestVisible = false };
         AutomationProperties.SetAccessibilityView(empty, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        empty.Show(DeviceLook.Fallback with { Finish = "ceramic" }, null);
         loose = new LooseMessage(Theme.Small, Viewer.ProblemSeen).With(new Thickness(24, 48, 24, 0), down: VerticalAlignment.Top);
         list = new(Press, Actions, Viewer.ProblemSeen) { Visibility = Visibility.Collapsed, IsHitTestVisible = false, Opacity = 0 };
         foreach (var part in (UIElement[])[stage, list, info, picker, loose, live]) Children.Add(part);
@@ -100,13 +102,18 @@ sealed partial class Home : Grid
     }
 
     Viewer Viewer => model.Viewer;
-    int Index => Row.InFront(Viewer.Devices, Viewer.Pressed?.Id, chosen, device => device.Id, device => device is { IsPaired: true, IsReachable: true });
-    public Device? Device => Viewer.Devices.Length == 0 ? null : Viewer.Devices[Index];
+    /// A page of the first start, instead of the computers. What is open stays there, whatever else there is to ask.
+    FirstPage? First => Viewer.Pressed == null ? model.First : null;
+    Device[] Shown => First == null ? Viewer.Devices : [];
+    /// Signed in, can be opened, and nothing else to open yet.
+    bool IsReady => model.Account?.IsActive == true && model.Host.IsOn;
+    int Index => Row.InFront(Shown, Viewer.Pressed?.Id, chosen, device => device.Id, device => device is { IsPaired: true, IsReachable: true });
+    public Device? Device => Shown.Length == 0 ? null : Shown[Index];
     public bool IsBusy => Viewer.Opening != null || Viewer.Session != null || inside;
     public bool IsInside => session != null;
 
     /// With fewer than two computers there is nothing to list.
-    public bool HasChoice => Viewer.Devices.Length > 1;
+    public bool HasChoice => Shown.Length > 1;
     public bool IsList => model.Settings.HomeIsList && HasChoice;
     bool CanPress => rows && list.IsHitTestVisible && window.Page == Page.Home && !NameField.IsOpen;
 
@@ -164,7 +171,7 @@ sealed partial class Home : Grid
         var now = IsList && !IsBusy && window.Page != Page.Look;
         var isHome = !IsBusy && window.Page == Page.Home;
         // Also while it doesn't show, so that its pictures are there when it does.
-        if (HasChoice) list.Show(Viewer.Devices, device => new(State(device), Viewer.ProblemOf(device)?.Words, !device.IsReachable ? null : WantsSignIn(device) ? "Sign in" : device.IsPaired ? "Open" : "Pair"),
+        if (HasChoice) list.Show(Shown, device => new(State(device), Viewer.ProblemOf(device)?.Words, !device.IsReachable ? null : WantsSignIn(device) ? "Sign in" : device.IsPaired ? "Open" : "Pair"),
             device => model.Wallpapers.On(device.Id, device.Runs), isHome && IsList ? Viewer.LooseProblem : null);
         loose.Show(isHome && !IsList ? Viewer.LooseProblem : null);
         var changes = now != rows;
@@ -231,8 +238,8 @@ sealed partial class Home : Grid
     bool Step(int by)
     {
         var next = Index + by;
-        if (IsBusy || IsList || window.Page != Page.Home || next < 0 || next >= Viewer.Devices.Length) return false;
-        chosen = Viewer.Devices[next].Id;
+        if (IsBusy || IsList || window.Page != Page.Home || next < 0 || next >= Shown.Length) return false;
+        chosen = Shown[next].Id;
         Update();
         return true;
     }
@@ -240,12 +247,16 @@ sealed partial class Home : Grid
     public void Update()
     {
         var device = Device;
-        foreach (var gone in props.Keys.Except(Viewer.Devices.Select(one => one.Id)).ToArray())
+        isOwn = First != null || IsReady;
+        empty.Show(isOwn ? own : DeviceLook.Fallback with { Finish = "ceramic" }, null);
+        // There is nothing left to give a look to.
+        if (window.Page == Page.Look && device == null) window.Page = Page.Home;
+        foreach (var gone in props.Keys.Except(Shown.Select(one => one.Id)).ToArray())
         {
             stage.Children.Remove(props[gone]);
             props.Remove(gone);
         }
-        foreach (var one in Viewer.Devices)
+        foreach (var one in Shown)
         {
             if (!props.TryGetValue(one.Id, out var prop))
             {
@@ -355,10 +366,10 @@ sealed partial class Home : Grid
         var up = picking ? top + above / 2 - center.Y : 0;
 
         foreach (var prop in props.Values.Append(empty)) prop.Fit(box, center);
-        empty.Move((0, 0, 1, 0.45), true);
-        for (var i = 0; i < Viewer.Devices.Length; i++)
+        empty.Move((0, 0, 1, isOwn ? 1 : 0.45), true);
+        for (var i = 0; i < Shown.Length; i++)
         {
-            var device = Viewer.Devices[i];
+            var device = Shown[i];
             var (prop, place) = (props[device.Id], i - Index);
             var (front, next) = (place == 0, Math.Abs(place) == 1 && !IsBusy && !IsList && window.Page == Page.Home);
             var faint = device.IsReachable ? 1 : 0.45;
@@ -399,6 +410,13 @@ sealed partial class Home : Grid
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
         else if (device != null) info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive), () => Label(device), from: -8);
+        else if (First is { } first)
+        {
+            info.Show(first, () => first == FirstPage.Welcome ? new WelcomeWords(model.Account!, window.ComeForward) : new OpenThisPcWords(model.Host, () => { model.SkipQuestion(); Update(); }), from: -8);
+            (info.Children.FirstOrDefault() as WelcomeWords)?.Refresh();
+            (info.Children.FirstOrDefault() as OpenThisPcWords)?.Refresh();
+        }
+        else if (IsReady) info.Show("ready", Ready, from: -8);
         else info.Show((model.Host.IsChosen, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
         if (page == Page.Look && device != null && !IsBusy)
@@ -430,6 +448,16 @@ sealed partial class Home : Grid
         return Ui.Column(0, name, state, open, remove);
     }
 
+    static UIElement Ready()
+    {
+        const string title = "This PC is ready", next = "Now sign in on your phone or another computer.";
+        var (page, note) = (Ui.Column(0, Ui.Title(title)), Ui.Note(next));
+        page.Children.Add(note);
+        page.MinHeight = Ui.PageHeight;
+        note.Loaded += (_, _) => Ui.Say(note, $"{title}. {next}");
+        return page;
+    }
+
     UIElement Nothing()
     {
         var (isOn, account) = (model.Host.IsOn, model.Account);
@@ -438,8 +466,7 @@ sealed partial class Home : Grid
             ? isOn ? "This PC is ready to be opened. Go to your other computer and click Pair there."
                 : "Want to open this PC from another computer? Turn it on in Settings.\nWant to open another computer? Do the same on that one."
             : !account.IsActive ? "Sign in on each of your devices. They find each other by themselves."
-            : isOn ? "This PC is ready. Sign in on your other devices to open it from there."
-                : "On the computer you want to open, sign in and turn on\n“Let my devices open this computer” in Settings.";
+            : "On the computer you want to open, sign in and turn on\n“Let my devices open this computer” in Settings.";
         var button = account is { IsActive: false } ? Ui.Primary("Sign in", window.SignIn) : !isOn ? Ui.Primary("Settings", () => window.Go(Page.Settings)) : null;
         return Ui.Column(0, Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
     }

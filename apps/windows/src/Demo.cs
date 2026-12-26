@@ -13,7 +13,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
@@ -44,6 +44,8 @@ static partial class Demo
             "lost" => outside with { Problem = new AccountProblem.NotOnAccount() },
             "offline" => active with { IsConnected = false, LastChecked = ago(26) },
             "devices" => active,
+            "working" => outside with { Phase = new AccountPhase.Working() },
+            "failed" => outside with { Problem = new AccountProblem.SignInFailed() },
             _ => outside,
         };
     }
@@ -120,6 +122,8 @@ static partial class Demo
                     // Until these words are on the screen, or are gone from it.
                     case "says": await Until(model.Viewer, () => Says(window, value), $"It never said “{value}”"); await Task.Delay(500); break;
                     case "silent": Must(!Says(window, value), $"it doesn't say “{value}”"); break;
+                    case "browser": model.Account!.PretendBrowser(value); break;
+                    case "turnon": await TurnOn(window, model, value); break;
                     // From now on, computers take that many milliseconds to answer.
                     case "slow": model.Viewer.Slow = int.Parse(value); break;
                     case "check": await Check(model); break;
@@ -637,6 +641,34 @@ static partial class Demo
         await Until(() => prepared && !home.IsBusy, "Never given up");
         viewer.Preparing = null;
         Must(viewer.Session == null && viewer.Question == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
+    }
+
+    /// "Turn on" of the first start: while Windows Hello asks, and after a no, nothing is on and nothing is kept.
+    static async Task TurnOn(MainWindow window, AppModel model, string look)
+    {
+        var (host, settings) = (model.Host, model.Settings);
+        bool IsOff() => !host.IsChosen && !host.IsOn && !settings.HostEnabled && !settings.WasAsked && model.First == FirstPage.Question;
+        bool CanPress(string name) => Find<ButtonBase>(window).Any(button => button.IsEnabled && NameOf(button) == name);
+        Must(IsOff() && CanPress("Turn on") && CanPress("Not now"), "it asks, and this PC can't be opened");
+        var answer = new TaskCompletionSource<string?>();
+        Owner = answer.Task;
+        Press(window, "Turn on");
+        await Task.Delay(700);
+        Must(host.IsAsking && IsOff(), "while Windows Hello asks, nothing is on and nothing is saved");
+        Must(!CanPress("Turn on") && !CanPress("Not now"), "and neither button can be pressed");
+        await Picture(window, $"first-asking-{look}");
+        answer.SetResult("");
+        await Task.Delay(700);
+        Must(!host.IsAsking && IsOff() && CanPress("Turn on") && CanPress("Not now"), "after a no everything is as before");
+        Owner = Task.FromResult<string?>(AppModel.SetUpHello);
+        Press(window, "Turn on");
+        await Task.Delay(700);
+        Must(IsOff() && Says(window, AppModel.SetUpHello) && CanPress("Not now"), "without Windows Hello it says what to do, and one can still go on");
+        await Picture(window, $"first-no-hello-{look}");
+        Owner = null;
+        Press(window, "Turn on");
+        await Task.Delay(1000);
+        Must(host.IsChosen && host.IsOn && settings.WasAsked && model.First == null && Says(window, "This PC is ready"), "after the yes this PC is ready, and it never asks again");
     }
 
     /// The parts without a screen of their own.

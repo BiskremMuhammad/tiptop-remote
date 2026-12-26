@@ -52,6 +52,14 @@ foreach ($look in 'light', 'dark') {
     See "opening-list-$look" @('--look', $look) "over around:1 wait:700 press:Show_as_list wait:1500 press:$quiet says:$notRunning wait:1500 shot:list-failed-$look away:$quiet wait:700 says:$notRunning shot:list-failed-gone-$look"
 }
 See 'list-asks' @('--look', 'light', '--pin') 'over listed'
+# The first start, on a PC that knows no other computer yet. The last one knows some.
+foreach ($look in 'light', 'dark') {
+    See "first-welcome-$look" @('--look', $look, '--first', '--alone', '--account', 'signin') "says:Your_computers,_anywhere shot:first-welcome-$look press:Not_now says:No_computers_yet shot:first-skipped-$look press:Settings wait:900"
+    See "first-working-$look" @('--look', $look, '--first', '--alone', '--account', 'working') "says:Your_computers,_anywhere shot:first-working-$look browser:Google says:Finish_in_your_browser shot:first-browser-$look"
+    See "first-failed-$look" @('--look', $look, '--first', '--alone', '--account', 'failed') "says:Your_computers,_anywhere shot:first-failed-$look"
+    See "first-question-$look" @('--look', $look, '--first', '--alone', '--account', 'devices') "says:Open_this_PC_from_your_devices? shot:first-question-$look turnon:$look shot:first-ready-$look press:Settings wait:900"
+    See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look press:Open open press:Leave wait:1500"
+}
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'

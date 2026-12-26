@@ -138,8 +138,10 @@ sealed partial class MainWindow : Window
         captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
         // While somebody picks a look, there is only the "Done" of that.
-        buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
+        buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
             ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Settings : Page.Home)).On(VirtualKey.Escape)
+            // The first pages have one way on, and one that leaves them for later.
+            : model.First is { } first ? Ui.Across(4, ThemeSwitch(model), first == FirstPage.Welcome ? Ui.Quiet("Not now", () => { model.SkipWelcome(); home.Update(); }).On(VirtualKey.Escape) : null)
             : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, ThemeSwitch(model), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
         // Not made again for this, or the button would lose the keyboard. In the list, each computer has its own "Change look".
         if (changeLook != null) changeLook.Visibility = home.IsList ? Visibility.Collapsed : Visibility.Visible;

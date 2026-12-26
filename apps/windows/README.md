@@ -26,6 +26,8 @@ Windows Hello can't make the kind of key the protocol needs (P-256; it answers "
 
 So it is Windows and the chip that ask, not the app. What this doesn't stop: a program that already runs as you and reads Tiptop's memory in the moment of signing could keep the secret and use the key on this PC without asking. The key itself still can't leave the PC. If the protocol accepted RSA keys from Windows, the key of Windows Hello could sign by itself, and this gap would close.
 
+The first key is made when somebody first signs in or opens a computer, not when the app starts. `FirstStart.cs` says which page the first start shows.
+
 Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
 ## Known limits

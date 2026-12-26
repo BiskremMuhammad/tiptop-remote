@@ -367,6 +367,34 @@ await Test("the words about Windows Hello are there exactly as long as it asks",
     Same("Connecting…", OpeningSteps.Waiting(OpeningStep.Reaching));
     return Task.CompletedTask;
 });
+await Test("the first start asks one thing after the other, and each only once", () =>
+{
+    var pc = new FirstStart(HasServer: true, IsSignedOut: true, IsOnAccount: false, HasComputers: false, IsOn: false, SkippedWelcome: false, WasAsked: false);
+    Same<FirstPage?>(FirstPage.Welcome, pc.Page);
+    // The other device still has to say yes.
+    pc = pc with { IsSignedOut = false };
+    Same<FirstPage?>(null, pc.Page);
+    pc = pc with { IsOnAccount = true };
+    Same<FirstPage?>(FirstPage.Question, pc.Page);
+    Same<FirstPage?>(FirstPage.Question, (pc with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (pc with { IsOn = true }).Page);
+    // Every no counts, also after it was on and is off again.
+    Same<FirstPage?>(null, (pc with { WasAsked = true }).Page);
+    var outside = new FirstStart(true, true, false, false, false, false, false);
+    Same<FirstPage?>(null, (outside with { SkippedWelcome = true }).Page);
+    // Whoever uses it without an account sees nothing new.
+    Same<FirstPage?>(null, (outside with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (outside with { IsOn = true }).Page);
+    Same<FirstPage?>(null, (outside with { HasServer = false }).Page);
+    return Task.CompletedTask;
+});
+await Test("why this PC can't be opened is said without the words of Windows", () =>
+{
+    Same<string?>("Couldn’t start.", HostWords.Short("Couldn't start: Only one usage of each socket address: 10048"));
+    Same<string?>("Only over the internet right now.", HostWords.Short("Only over the internet right now: address in use"));
+    Same<string?>(null, HostWords.Short(null));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;

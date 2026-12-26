@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/AppleSignIn.cs" />
+    <Compile Include="../src/FirstStart.cs" />
     <Compile Include="../src/Floor.cs" />
     <Compile Include="../src/Front.cs" />
     <Compile Include="../src/GoogleSignIn.cs" />

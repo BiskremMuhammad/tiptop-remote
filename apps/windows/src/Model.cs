@@ -37,16 +37,18 @@ sealed class AppModel
     public AppModel(DispatcherQueue queue, nint window)
     {
         Window = window;
+        string? folder = null;
 #if DEMO
         if (Demo.IsOn)
         {
-            Settings = new() { Appearance = Demo.Option("--look") ?? "auto" };
+            // Past the first start, unless that is what one wants to see.
+            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
             Pc = WindowsPc.Demo(Demo.Has("--pin"));
         }
         else
 #endif
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
+            folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
             Directory.CreateDirectory(folder);
             Settings = Settings.Read(Path.Combine(folder, "settings.json"));
             Pc = new(Environment.MachineName, folder);
@@ -57,13 +59,33 @@ sealed class AppModel
         Viewer = new(queue, Pc, Core, Settings);
         Wallpapers = new(queue, Core, Viewer);
         Host = new(queue, this);
-        Account = AccountModel.Make(queue, Core);
+        // Whoever turned it on somewhere else was asked already, and turning it off is an answer too.
+        Host.Changed += () => { if (Host.IsChosen && !Settings.WasAsked) { Settings.WasAsked = true; Settings.Save(); } };
+        Account = AccountModel.Make(queue, Core, Pc, HasKey(folder));
         if (Account != null)
         {
             Viewer.Account = Account;
             Account.Changed += () => { Viewer.Refresh(); Host.Refresh(); };
         }
     }
+
+    /// The engine's own file with the key that opens computers. Until there is one, making the account would already ask for Windows Hello.
+    static bool HasKey(string? folder) => folder != null && File.Exists(Path.Combine(folder, "viewer.sealed"));
+
+    /// The page of the first start that is due. Null: none, so the home screen.
+    public FirstPage? First => new FirstStart(HasServer: Account != null, IsSignedOut: Account?.State.Phase is AccountPhase.SignedOut or AccountPhase.Working, IsOnAccount: Account?.IsActive == true,
+        HasComputers: Viewer.Devices.Any(device => device.IsPaired), IsOn: Host.IsChosen, Settings.SkippedWelcome, Settings.WasAsked).Page;
+
+    /// "Not now" on the first page, also while the browser is open.
+    public void SkipWelcome()
+    {
+        Account?.LeaveSignIn();
+        Account?.ProblemSeen();
+        Settings.SkippedWelcome = true;
+        Settings.Save();
+    }
+
+    public void SkipQuestion() { Settings.WasAsked = true; Settings.Save(); }
 
     public void Start()
     {

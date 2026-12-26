@@ -14,9 +14,13 @@ sealed class HostModel : Observable, HostEvents
     public string? SharingNote { get; private set; }
     /// While the owner turned the clipboard off, but that isn't saved.
     public string? ClipboardNote { get; private set; }
+    /// Why devices may not reach this PC, although its owner wants that.
+    public string? Trouble => HostWords.Short(State.Problem);
+    /// Windows Hello asks whether the owner is here, before this PC can be opened.
+    public bool IsAsking { get; private set; }
     /// Whether devices can really open this PC now.
     public bool IsOn => State.IsOn;
-    /// What the owner chose, for the switch. It can be on while this PC can't be opened, and then `State.Problem` says why.
+    /// What the owner chose, for the switch. It can be on while this PC can't be opened, and then `Trouble` says why.
     public bool IsChosen => app.Settings.HostEnabled;
     /// Somebody has to answer, so the window should come up.
     public event Action? Asked;
@@ -93,8 +97,13 @@ sealed class HostModel : Observable, HostEvents
         (Note, SharingNote) = (null, null);
         if (on)
         {
+            IsAsking = true;
+            Notify();
             // Windows Hello takes a while, and the owner may have turned it off meanwhile.
-            if (!await Owner("Let your devices open this PC", () => click == clicks)) return;
+            var isOwner = await Owner("Let your devices open this PC", () => click == clicks);
+            if (click == clicks) IsAsking = false;
+            Notify();
+            if (!isOwner) return;
             // First of all, so that nothing is open that would be closed after a restart.
             if (!app.Settings.TryTurnHostingOn()) { Note = Settings.NotSaved; Notify(); return; }
             // Being reachable after a restart is the point. It can be turned off right below.
@@ -103,6 +112,7 @@ sealed class HostModel : Observable, HostEvents
         }
         else
         {
+            IsAsking = false;
             if (host != null) { host.Stop(); Refresh(); } else Show(State with { IsOn = false, IsPairing = false, Problem = null });
             if (!app.Settings.TurnHostingOff()) Note = Settings.CouldOpen;
             StayAwake();

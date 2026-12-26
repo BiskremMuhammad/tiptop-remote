@@ -55,7 +55,7 @@ sealed partial class SettingsView : UserControl
             case Tab.Account: content.Show((tab, mine!.State, mine.Trouble, window.IsSigningIn), account!.Make, isStill: isStill); break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsChosen, host.IsOn, host.State.Problem ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
@@ -160,7 +160,7 @@ sealed partial class SettingsView : UserControl
             toggle!.IsChecked = host.IsChosen;
             Fill();
         });
-        var main = Ui.Row(title, host.State.Problem ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
+        var main = Ui.Row(title, host.Trouble ?? host.Note ?? "Each time, they first ask for your fingerprint, your face or your PIN", toggle);
         if (!host.IsOn) return Ui.Panel("", main);
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? share = null;
         share = Ui.Switch(wallpaper, model.Settings.ShareWallpaper, on =>

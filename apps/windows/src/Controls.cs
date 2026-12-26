@@ -61,6 +61,20 @@ static class Ui
     public static FontIcon Glyph(string glyph, double size, Brush? color = null) => new() { Glyph = glyph, FontSize = size, Foreground = color ?? Theme.Soft };
     public static ProgressRing Busy() => new() { Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Foreground = Theme.Soft, IsActive = true };
 
+    // MARK: Pages with one question
+
+    /// So high at least, and from the top: then the title is at the same place on all of them.
+    public const double PageHeight = 152;
+
+    public static TextBlock Title(string words)
+    {
+        var title = Text(words, Theme.Title, null, FontWeights.SemiBold);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        return title;
+    }
+
+    public static TextBlock Note(string words, bool isProblem = false) => Text(words, Theme.Body, isProblem ? Theme.Accent : Theme.Soft, maxWidth: 420).With(new Thickness(0, 4, 0, 0));
+
     // MARK: Buttons
 
     const string Namespaces = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
@@ -192,8 +206,12 @@ static class Ui
         var button = Bare(text, pressed, 6);
         (button.Foreground, button.FontSize, button.Padding, button.HorizontalAlignment) = (Theme.Accent, 13, new Thickness(10, 5, 10, 5), HorizontalAlignment.Center);
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => button.Opacity = 0.6), true);
-        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => button.Opacity = 1), true);
-        button.PointerCaptureLost += (_, _) => button.Opacity = 1;
+        // Pressing it may have turned it off.
+        void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Dim()), true);
+        button.PointerCaptureLost += (_, _) => Dim();
+        button.IsEnabledChanged += (_, _) => Dim();
+        button.Loaded += (_, _) => Dim();
         return button;
     }
 

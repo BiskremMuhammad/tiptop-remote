@@ -23,8 +23,7 @@ static class AccountCards
             return isRecovering ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, null) : state.RequestEnded ? new Shown(Kind.Ended, Words.For(state.EndReason) ?? "", null, null)
                 : waiting.Code == null ? new Shown(Kind.Waiting, "", problem, null) : waiting.Code == account.MatchedCode ? new Shown(Kind.Approve, "", problem, null)
                 : new Shown(Kind.Code, "", null, waiting.Code);
-        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "",
-            account.IsLate ? Words.For(new AccountProblem.Expired()) : problem, null);
+        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : account.IsWorking ? "working" : "", account.SignInProblem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
         return null;
     }
@@ -53,7 +52,7 @@ static class AccountCards
         };
     }
 
-    static StackPanel Ways(AccountModel account, Action comeForward)
+    public static StackPanel Ways(AccountModel account, Action comeForward)
     {
         var ways = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
         if (account.HasApple) ways.Children.Add(Ui.Apple(async () => await account.SignInWithApple(comeForward)));
