@@ -9,11 +9,15 @@ use tokio::{
     runtime::Handle,
     sync::Notify,
     task::{AbortHandle, JoinHandle, spawn_blocking},
-    time::sleep,
+    time::{sleep, timeout},
 };
 
 use super::{WallpaperStore, WallpaperVisitor};
-use crate::{Stream, error::Error, peers::PeerStore};
+use crate::{
+    Met,
+    error::Error,
+    peers::{Peer, PeerStore},
+};
 
 /// Between two looks at whose turn it is.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -23,8 +27,8 @@ const PAUSE: Duration = Duration::from_secs(60);
 pub trait WallpaperWays: Send + Sync {
     /// Ids of the computers that can be reached now.
     fn reachable(&self) -> Vec<String>;
-    /// Whoever answers still has to prove who it is.
-    async fn reach(&self, id: &str) -> Result<Box<dyn Stream>, Error>;
+    /// Connects to it. Only the one with its stored key counts.
+    async fn reach(&self, host: &Peer) -> Result<Met, Error>;
     /// A picture came or went. Return quickly.
     fn changed(&self);
 }
@@ -204,8 +208,12 @@ impl Inner {
         let hosts = self.hosts.all();
         let host = hosts.iter().find(|host| host.id() == id);
         let host = host.ok_or(Error::HostChanged)?;
-        let stream = self.ways.reach(id).await?;
-        let news = self.visitor.visit(stream, &host.key, have).await;
+        // The time counts from the start of the connection.
+        let news = timeout(self.visitor.timeout, async {
+            let met = self.ways.reach(host).await?;
+            self.visitor.ask(met, &host.key, have).await
+        });
+        let news = news.await.unwrap_or(Err(Error::TimedOut));
         // It may have said which system it runs, even if there is no news about the wallpaper.
         let now = self.hosts.peer(&host.key);
         if now.is_some_and(|now| now.system != host.system) {

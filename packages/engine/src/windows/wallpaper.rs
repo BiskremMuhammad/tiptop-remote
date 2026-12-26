@@ -1,7 +1,8 @@
 //! This PC's own wallpaper, for its picture on the owner's other devices.
 //!
 //! It comes from the copy that Windows keeps, never from the original, which may be on another computer, and never from the
-//! screen. There is no Start sign with it: Windows offers its own one in no documented way.
+//! screen. There is no Start sign with it: Windows offers its own one in no documented way. Whether the taskbar is light goes
+//! along.
 
 use std::{
     fs,
@@ -22,7 +23,7 @@ use windows::{
                 CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance,
                 CoInitializeEx, CoTaskMemFree, CoUninitialize,
             },
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW},
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW},
             StationsAndDesktops::{CloseDesktop, DESKTOP_READOBJECTS, OpenInputDesktop},
         },
         UI::Shell::*,
@@ -63,10 +64,11 @@ impl Sharing {
         let (wake, over) = mpsc::channel::<()>();
         let ended = is_over.clone();
         // Under the lock, so that nothing is shown after it was turned off.
+        let shown = visits.clone();
         let show = move |file: Option<WallpaperFile>| {
             let is_over = ended.lock().unwrap_or_else(PoisonError::into_inner);
             if !*is_over {
-                visits.show(file);
+                shown.show(file);
             }
         };
         thread::Builder::new()
@@ -75,6 +77,8 @@ impl Sharing {
                 let _com = Com::start();
                 let mut keeper = Keeper::default();
                 loop {
+                    // First, so that it is there when the picture is.
+                    visits.show_bar(has_light_bar());
                     // While it is locked, the last one stays.
                     if !is_locked()
                         && let Some(file) = keeper.look(look(), Instant::now(), Look::make)
@@ -273,6 +277,24 @@ fn registry(value: &str) -> Option<Vec<u8>> {
     (result == ERROR_SUCCESS).then_some(bytes)
 }
 
+/// The person's own choice for the taskbar under Settings, Personalisation, Colours. Only read. `None` when it isn't there.
+fn has_light_bar() -> Option<bool> {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut size),
+        )
+    };
+    (result == ERROR_SUCCESS).then_some(value != 0)
+}
+
 /// Its size and date come first, then the path up to a zero.
 fn original_in(value: &[u8]) -> Option<String> {
     let units = value.get(24..)?.as_chunks().0.iter();
@@ -420,7 +442,11 @@ mod tests {
     fn this_machines_own_wallpaper() {
         let _com = Com::start();
         let look = look();
-        println!("locked: {}, {look:?}", is_locked());
+        println!(
+            "locked: {}, light bar: {:?}, {look:?}",
+            is_locked(),
+            has_light_bar()
+        );
         if let Some(look) = look {
             println!("ready: {}", look.make().is_some());
         }

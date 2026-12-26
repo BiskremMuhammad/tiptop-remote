@@ -34,6 +34,7 @@ pub struct KeptWallpaper {
     pub picture: Vec<u8>,
     #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
     pub sign: Option<Vec<u8>>,
+    /// Of a Windows PC. Also when that PC didn't say. Means nothing for other systems.
     pub has_light_bar: bool,
 }
 
@@ -280,11 +281,12 @@ impl WallpaperStore {
             *pause = SOON;
         }
         let arrived = match news {
-            WallpaperNews::Same => {
-                self.change(&mut self.lock(), id, |note| {
+            WallpaperNews::Same { has_light_bar } => {
+                let mut state = self.lock();
+                self.change(&mut state, id, |note| {
                     note.answer(now, false);
                 });
-                return false;
+                return self.change_bar(&state, id, has_light_bar);
             }
             WallpaperNews::NotOffered => {
                 self.change(&mut self.lock(), id, |note| {
@@ -337,7 +339,7 @@ impl WallpaperStore {
 
     /// One bad picture takes the other one along.
     fn remade(&self, arrived: Arrived) -> Option<KeptWallpaper> {
-        let has_light_bar = arrived.light_bar;
+        let has_light_bar = arrived.has_light_bar;
         // However it fails, the picture is refused.
         guarded(|| {
             let (picture, sign) = arrived.opened()?;
@@ -367,6 +369,26 @@ impl WallpaperStore {
             self.delete_files(id);
         }
         is_saved
+    }
+
+    /// The picture stays as it is. Writes it again only when the bar is another one. Returns whether it did.
+    fn change_bar(&self, state: &State, id: &str, has_light_bar: bool) -> bool {
+        // Next to a picture that was refused there is no bar either.
+        let kept = self.kept(state, id);
+        let Some(mut ours) = kept.filter(|kept| kept.has_light_bar != has_light_bar) else {
+            return false;
+        };
+        let Some(fingerprint) = self.note(state, id).and_then(|note| note.fingerprint) else {
+            return false;
+        };
+        ours.has_light_bar = has_light_bar;
+        // If it can't be saved, the old one stays until the next visit.
+        save(
+            &*self.storage,
+            &pictures_of(id),
+            &Pictures { fingerprint, ours },
+        )
+        .is_ok()
     }
 
     // MARK: Deleting
@@ -563,10 +585,18 @@ mod tests {
             fingerprint,
             size,
             sign,
-            light_bar: sign.is_some(),
+            has_light_bar: sign.is_none(),
             bytes,
         })
     }
+
+    /// The same picture, with a light bar and with a dark one.
+    const SAME: WallpaperNews = WallpaperNews::Same {
+        has_light_bar: true,
+    };
+    const DARK: WallpaperNews = WallpaperNews::Same {
+        has_light_bar: false,
+    };
 
     fn good() -> WallpaperNews {
         arrived(picture(60).data().to_vec(), None)
@@ -619,14 +649,14 @@ mod tests {
             assert_eq!(Some(file.fingerprint.clone()), example.fingerprint());
             assert!(store.take(news, id, START), "{}", example.name);
             let kept = store.wallpaper(id).unwrap();
-            assert!(kept.has_light_bar);
+            assert!(!kept.has_light_bar);
             let size = |data: Vec<u8>| PlainJpeg::new(data).map(|file| file.size());
             assert_eq!(size(kept.picture), example.width.zip(example.height));
             assert_eq!(size(kept.sign.unwrap()), Some((96, 96)));
         }
         store.take(good(), id, START);
         let kept = store.wallpaper(id).unwrap();
-        assert!(kept.sign.is_none() && !kept.has_light_bar);
+        assert!(kept.sign.is_none() && kept.has_light_bar);
 
         // Step 1: something hidden in the filling, or another fingerprint.
         let WallpaperNews::Picture(right) = good() else {
@@ -664,8 +694,49 @@ mod tests {
         // So the other computer says that it is the same, and sends nothing.
         assert_eq!(next.fingerprint(&phone.studio), fingerprint(&bad));
         assert!(next.wallpaper(&phone.studio).is_none());
-        next.take(WallpaperNews::Same, &phone.studio, START);
+        assert!(!next.take(DARK, &phone.studio, START));
         assert!(next.wallpaper(&phone.studio).is_none());
+    }
+
+    #[test]
+    fn the_bar_changes_without_a_new_picture() {
+        let phone = Phone::new();
+        let id = &phone.studio;
+        let made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = made.clone();
+        let store = phone.store_with(move |theirs| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Some(theirs.clone())
+        });
+        // Nothing to paint a bar under yet.
+        assert!(!store.take(DARK, id, START) && store.wallpaper(id).is_none());
+        store.take(good(), id, START);
+        let first = store.wallpaper(id).unwrap();
+        assert!(first.has_light_bar);
+        let on_disk = || phone.disk.files.lock().unwrap()[&pictures_of(id)].clone();
+        let before = on_disk();
+        assert!(!store.take(SAME, id, START), "nothing changed");
+        // An old file would have been written over with the same bytes, so look whether it was touched at all.
+        phone.disk.files.lock().unwrap().insert(pictures_of(id), {
+            let mut marked = before.clone();
+            marked.push(b' ');
+            marked
+        });
+        assert!(!store.take(SAME, id, START));
+        assert!(on_disk().ends_with(b" "), "written for nothing");
+
+        assert!(store.take(DARK, id, START));
+        for store in [&store, &phone.store()] {
+            let kept = store.wallpaper(id).unwrap();
+            assert!(!kept.has_light_bar && kept.picture == first.picture);
+        }
+        assert!(!store.take(DARK, id, START));
+        assert!(store.take(SAME, id, START) && store.wallpaper(id).unwrap() == first);
+        // A full disk: the old one stays, and nothing is lost.
+        phone.disk.is_full.store(true, Ordering::SeqCst);
+        assert!(!store.take(DARK, id, START));
+        assert_eq!(store.wallpaper(id).as_ref(), Some(&first));
+        assert_eq!(made.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -684,7 +755,7 @@ mod tests {
             assert!(store.wallpaper(air).is_some());
         }
         fill();
-        for news in [WallpaperNews::NotOffered, WallpaperNews::Same] {
+        for news in [WallpaperNews::NotOffered, SAME] {
             assert!(!store.take(news, studio, START) && store.wallpaper(studio).is_some());
         }
         phone.hosts.remove(&[1; 65]).unwrap();
@@ -821,8 +892,8 @@ mod tests {
         store.take(good(), id, START);
         assert_eq!(store.next(&ids, START + DAILY - 1), None);
         assert!(store.next(&ids, START + DAILY).is_some());
-        use WallpaperNews::{NotOffered, Nothing, Same, UnknownHere};
-        for news in [Nothing, UnknownHere, Same, NotOffered] {
+        use WallpaperNews::{NotOffered, Nothing, UnknownHere};
+        for news in [Nothing, UnknownHere, DARK, NotOffered] {
             store.take(news, id, START);
             assert_eq!(store.fingerprint(id), fingerprint(&picture(60)));
             assert!(store.wallpaper(id).is_none());
@@ -866,7 +937,7 @@ mod tests {
             let next = store.next(std::slice::from_ref(id), START + after);
             next.is_some()
         };
-        for news in [WallpaperNews::Same, good(), WallpaperNews::NotOffered] {
+        for news in [SAME, good(), WallpaperNews::NotOffered] {
             let store = phone.store();
             store.is_asking(id, START);
             store.take(good(), id, START);
@@ -1022,7 +1093,7 @@ mod tests {
         let only = [air.clone()];
         let next = |after: i64| store.next(&only, START + after).is_some();
         assert!(!next(DAILY + SOON - 1) && next(DAILY + SOON));
-        store.take(WallpaperNews::Same, air, START + DAILY + SOON);
+        store.take(SAME, air, START + DAILY + SOON);
         assert!(!next(DAILY + 2 * SOON));
         assert!(next(-2 * DAILY), "the clock was wrong");
     }

@@ -317,6 +317,27 @@ await Test("Slow connection: it comes and goes after three looks, and no answer 
     Same("--S", Says((10, 3000), (10, 4000), (10, 5000)));
     return Task.CompletedTask;
 });
+await Test("Home list: the same sums as on the Mac", () =>
+{
+    static string Of(HomeList list) => FormattableString.Invariant($"{list.Q:0.##} {list.Row:0.##} {list.Slot:0.##} {list.Device.Width:0.##}x{list.Device.Height:0.##} {list.Wide} {list.First:0.##} {list.Below} {list.Scrolls}");
+    // Few computers have large rows, with 44 % of what is free above them.
+    Same("1 104 128 112x76 560 216.96 16 False", Of(new(1100, 760, 3)));
+    // In between all rows fit exactly.
+    Same("0.15 87 107.6 91.6x62.4 560 48 16 False", Of(new(1100, 760, 8)));
+    // The smallest window: only the fade says that there is an eighth.
+    Same("0 84 104 88x60 560 48 48 True", Of(new(820, 632, 8)));
+    // A long message makes room for itself, and nothing gets smaller.
+    Same("1 104 128 112x76 560 202.88 16 False", Of(new(1100, 760, 3, 32)));
+    Same("0 84 104 88x60 0 48 48 True", Of(new(40, 30, 3)));
+    // A device of 2 x 2 in the upper left of a picture of 5 x 4 stands in the middle of its place.
+    var pixels = new byte[5 * 4 * 4];
+    foreach (var i in (int[])[0, 1, 5, 6]) pixels[i * 4 + 3] = 255;
+    var device = Bounds.Of(pixels, 5, 4, null);
+    Same(new Bounds(0, 0, 0.4, 0.5), device);
+    Same(0.6, Bounds.Of(pixels, 5, 4, 0.6).Height);
+    Same("121 89 190", FormattableString.Invariant($"{new HomeList(1100, 760, 3).Picture(device).X:0.##} {new HomeList(1100, 760, 3).Picture(device).Y:0.##} {new HomeList(1100, 760, 3).Picture(device).Width:0.##}"));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;

@@ -27,6 +27,8 @@ sealed partial class MainWindow : Window
     UIElement? drag;
     AppModel? model;
     Home? home;
+    HomeStyleButton? style;
+    Button? changeLook;
     bool isSigningIn, isRecovering, codeCanWait;
     (string Title, string Note, string Yes, Action Act)? question;
 
@@ -135,9 +137,13 @@ sealed partial class MainWindow : Window
 
         captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
-        buttons.Show(home.IsBusy ? null : (Page, home.Device != null, Theme.IsDark), () => !isHome
+        // While somebody picks a look, there is only the "Done" of that.
+        buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
             ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Settings : Page.Home)).On(VirtualKey.Escape)
-            : Ui.Across(4, Page == Page.Home ? ThemeSwitch(model) : null, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+            : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, ThemeSwitch(model), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+        // Not made again for this, or the button would lose the keyboard. In the list, each computer has its own "Change look".
+        if (changeLook != null) changeLook.Visibility = home.IsList ? Visibility.Collapsed : Visibility.Visible;
+        style?.Show(home.IsList);
 
         var (viewer, host) = (model.Viewer, model.Host);
         if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);

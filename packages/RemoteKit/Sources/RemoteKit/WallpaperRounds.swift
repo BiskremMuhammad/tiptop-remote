@@ -27,7 +27,7 @@ public struct WallpaperSettings: @unchecked Sendable {
     /// Whether the pictures of the devices have black screens to put wallpapers on. Without them nobody is asked.
     public let canShow: Bool
     private let hosts: PeerStore, visitor: WallpaperVisitor
-    private let reach: @MainActor (String) async throws -> any ByteStream
+    private let ways: @MainActor (String) throws -> Ways
     private let changed: @MainActor () -> Void
     private let pause: Duration
 
@@ -37,10 +37,10 @@ public struct WallpaperSettings: @unchecked Sendable {
     private var visiting: String?
     private var clock: Task<Void, Never>?
 
-    /// `reach` connects to a computer by its id. `changed` is called when a picture came or went.
+    /// `ways`: how to reach a computer, by its id. `changed` is called when a picture came or went.
     public init(store: WallpaperStore, hosts: PeerStore, visitor: WallpaperVisitor, canShow: Bool = true, pause: Duration = .seconds(60),
-                reach: @escaping @MainActor (String) async throws -> any ByteStream, changed: @escaping @MainActor () -> Void) {
-        self.store = store; self.hosts = hosts; self.visitor = visitor; self.canShow = canShow; self.pause = pause; self.reach = reach; self.changed = changed
+                ways: @escaping @MainActor (String) throws -> Ways, changed: @escaping @MainActor () -> Void) {
+        self.store = store; self.hosts = hosts; self.visitor = visitor; self.canShow = canShow; self.pause = pause; self.ways = ways; self.changed = changed
         settings = store.settings
     }
 
@@ -126,8 +126,6 @@ public struct WallpaperSettings: @unchecked Sendable {
     }
 
     private func visit(_ host: Peer, _ have: Data?) async throws -> WallpaperNews {
-        let stream = try await reach(host.id)
-        guard !Task.isCancelled else { stream.close(); throw CancellationError() }
-        return try await visitor.visit(stream, host: host, have: have, hosts: hosts)
+        try await visitor.visit(ways(host.id), host: host, have: have, hosts: hosts)
     }
 }

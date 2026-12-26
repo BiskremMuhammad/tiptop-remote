@@ -155,8 +155,8 @@ public enum WallpaperNews: Sendable {
     case notOffered
     /// There is none to show, or its owner turned that off.
     case nothing
-    /// The one this device has already.
-    case same
+    /// The picture this device has already. The bar of a Windows PC may have changed without it.
+    case same(hasLightBar: Bool)
     /// That computer doesn't know this device. Never a reason to forget the computer.
     case unknownHere
     case picture(WallpaperNew)
@@ -177,27 +177,35 @@ public struct WallpaperVisitor: Sendable {
     }
     public static let longest = Duration.seconds(60)
 
+    /// By the same ways as an opening, and only once it has proved to be `host`. `timeout` is for everything, from connecting on.
     /// Always closes the stream. Cancelling the task ends the visit at once. `have` came from this same computer. Of what `hosts` knows
     /// about it, only its system changes.
-    public func visit(_ stream: any ByteStream, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
-        defer { stream.close() }
+    func visit(_ ways: Ways, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
+        let end = ContinuousClock.now + timeout
+        return try await visit(ways.prove(.known(host.key, name: host.name), hosts: hosts, patience: patience), have, until: end)
+    }
+
+    /// For a connection that is there already.
+    func visit(_ stream: any ByteStream, host: Peer, have: Data?, hosts: PeerStore? = nil) async throws -> WallpaperNews {
+        let end = ContinuousClock.now + timeout
+        return try await visit(ProvedHost.hear(stream, .known(host.key, name: host.name), hosts: hosts, limit: patience), have, until: end)
+    }
+
+    private func visit(_ proved: ProvedHost, _ have: Data?, until end: ContinuousClock.Instant) async throws -> WallpaperNews {
+        defer { proved.stream.close() }
+        let left = end - .now
+        guard left > .zero else { throw AuthError.timedOut }
         return try await withTaskCancellationHandler {
-            try await closing(stream, after: timeout) { try await fetch(stream, host.key, have, hosts) }
-        } onCancel: { stream.close() }
+            try await closing(proved.stream, after: left) { try await fetch(proved, have) }
+        } onCancel: { proved.stream.close() }
     }
 
     private func answer(_ channel: SecureChannel, _ stream: any ByteStream) async throws -> (type: MessageType, payload: Data) {
         try await closing(stream, after: patience) { try await channel.receive() }
     }
 
-    private func fetch(_ stream: any ByteStream, _ expected: Data, _ have: Data?, _ hosts: PeerStore?) async throws -> WallpaperNews {
-        let channel = try await closing(stream, after: patience) { try await SecureChannel.connect(over: stream) }
-        let (type, payload) = try await answer(channel, stream)
-        guard type == .hostAuth else { throw ChannelError.unexpected(type) }
-        let host: HostAuth = try payload.decoded()
-        guard isValid(host.signature, of: Proof.host(channel), by: host.key) else { throw AuthError.hostNotGenuine }
-        guard host.key == expected else { throw AuthError.hostChanged }
-        hosts?.note(system: host.system, of: host.key)
+    private func fetch(_ proved: ProvedHost, _ have: Data?) async throws -> WallpaperNews {
+        let stream = proved.stream, channel = proved.channel, host = proved.host
         guard host.wallpaper == true else { return .notOffered }
 
         let signature = try await deviceKey.sign(Proof.wallpaper(channel.transcript, host: host.key), reason: "")
@@ -212,8 +220,10 @@ public struct WallpaperVisitor: Sendable {
         case (let type, _): throw ChannelError.unexpected(type)
         }
 
-        // A sign belongs to a picture that follows, and the colour of the bar to a sign.
-        guard answer.size != nil || answer.sign == nil, answer.sign != nil || answer.lightBar == nil else { throw ChannelError.malformed }
+        // A sign belongs to a picture that follows, and the bar to a picture.
+        guard answer.size != nil || answer.sign == nil, answer.fingerprint != nil || answer.lightBar == nil else { throw ChannelError.malformed }
+        // Left out means light, as Windows itself has it.
+        let hasLightBar = answer.lightBar != false
         guard let fingerprint = answer.fingerprint else {
             guard answer.size == nil else { throw ChannelError.malformed }
             return .nothing
@@ -221,7 +231,7 @@ public struct WallpaperVisitor: Sendable {
         guard fingerprint.count == 32 else { throw ChannelError.malformed }
         if fingerprint == have {
             guard answer.size == nil else { throw ChannelError.malformed }
-            return .same
+            return .same(hasLightBar: hasLightBar)
         }
         guard let size = answer.size, (1...WallpaperFile.largest).contains(size) else { throw ChannelError.malformed }
         if let sign = answer.sign { guard (1...WallpaperSign.largest).contains(sign), sign < size else { throw ChannelError.malformed } }
@@ -234,6 +244,6 @@ public struct WallpaperVisitor: Sendable {
             bytes.append(payload)
             try channel.send(.wallpaperAck, json: WallpaperAck(pieces: piece))
         }
-        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, sign: answer.sign, lightBar: answer.lightBar, bytes: bytes)))
+        return .picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: fingerprint, size: size, sign: answer.sign, hasLightBar: hasLightBar, bytes: bytes)))
     }
 }

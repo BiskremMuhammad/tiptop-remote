@@ -37,12 +37,14 @@ sealed record DeviceLook(string Kind, string Shape, string Finish)
         return DeviceArt.Shapes(kind).OrderBy(Place).Select(id => (id, NameOf(kind, id))).ToArray();
     });
 
-    /// Not on the screen, but for screen readers and under the mouse.
+    /// The same names as in the Mac app.
     static string NameOf(string kind, string id) => (kind, id) switch
     {
         ("desktop", "frame") => "All-in-one",
         ("desktop", "duo") => "Mini",
-        ("desktop", "two") or ("laptop", "duo") => "Two screens",
+        ("laptop", "duo") => "Two",
+        ("tower", "drum") => "Round",
+        (_, "arena") or ("tower", "showcase") => "Gaming",
         ("laptop", "fold") => "Tablet",
         _ => char.ToUpperInvariant(id[0]) + id[1..],
     };
@@ -61,7 +63,11 @@ sealed record DeviceLook(string Kind, string Shape, string Finish)
 }
 
 /// What a computer's screen shows on its picture: a wallpaper, and on top the bar of its system.
-sealed record Lit(RealWallpaper Wallpaper, HostSystem Bar);
+sealed record Lit(RealWallpaper Wallpaper, HostSystem Runs)
+{
+    /// `mac`, `windows`, `windows-dark` or `linux`: as the pictures of the bars are called.
+    public string Bar => Runs.ToString().ToLowerInvariant() + (Runs == HostSystem.Windows && !Wallpaper.HasLightBar ? "-dark" : "");
+}
 
 /// Keeps only the last few that were asked for. For one thread.
 sealed class Recent<TKey, T>(int most) where TKey : notnull
@@ -86,12 +92,13 @@ static class DeviceArt
     public const int Frames = 16;
     static readonly string folder = Path.Combine(AppContext.BaseDirectory, "Devices");
     /// Almost 6 MB each. Whoever shows one keeps it, so these are only for coming back to it, as when trying shapes and colours.
-    static readonly Recent<(string, RealWallpaper?, HostSystem?), Task<WriteableBitmap?>> stills = new(4);
+    static readonly Recent<(string, Lit?), Task<WriteableBitmap?>> stills = new(4);
     static readonly ConcurrentDictionary<string, Task<WriteableBitmap?>> thumbnails = new();
     static readonly ConcurrentDictionary<string, Task<BarPicture?>> bars = new();
     static readonly Rect middle = new(0.35, 0.35, 0.3, 0.3);
     static readonly Dictionary<string, Shape> shapes = ReadShapes();
     static readonly Dictionary<string, double[]> floors = ReadFloors();
+    static readonly Dictionary<string, Bounds> bounds = [];
     static readonly Lazy<RealWallpaper?> copper = new(() =>
         HasScreens && EngineTools.OpenOwnPicture(Path.Combine(folder, "wall-mac.webp")) is { } picture ? new([], picture) : null);
 
@@ -110,7 +117,7 @@ static class DeviceArt
 
     /// With nothing on it, its screen is dark.
     public static Task<WriteableBitmap?> Still(DeviceLook look, Lit? lit) =>
-        stills.Get((look.Id, lit?.Wallpaper, lit?.Bar), () => Load($"{look.Id}-00", look, 0, lit));
+        stills.Get((look.Id, lit), () => Load($"{look.Id}-00", look, 0, lit));
     public static Task<WriteableBitmap?> Thumbnail(DeviceLook look, Lit? lit) =>
         (lit?.Wallpaper.Thumbnails ?? thumbnails).GetOrAdd($"{look.Id} {lit?.Bar}", _ => Load($"s-{look.Id}", look, 0, lit));
 
@@ -142,11 +149,18 @@ static class DeviceArt
         return bitmap;
     }
 
-    static Task<BarPicture?> Bar(HostSystem system, string? fits) => fits == null ? Task.FromResult<BarPicture?>(null)
-        : bars.GetOrAdd($"bar-{system.ToString().ToLowerInvariant()}-{fits}.webp", name => Task.Run(() => EngineTools.OpenBar(Path.Combine(folder, name))));
+    static Task<BarPicture?> Bar(string bar, string? fits) => fits == null ? Task.FromResult<BarPicture?>(null)
+        : bars.GetOrAdd($"bar-{bar}-{fits}.webp", name => Task.Run(() => EngineTools.OpenBar(Path.Combine(folder, name))));
 
     /// Where the screen is in the last frame, as fractions of the picture. Computers without a screen use their middle.
     public static Rect Screen(DeviceLook look) => shapes.TryGetValue(look.Hint, out var shape) ? shape.Screen : middle;
+
+    /// Where the device itself is in its picture at rest, measured in the small one. The same for all finishes.
+    public static Bounds Outline(DeviceLook look, WriteableBitmap small)
+    {
+        if (bounds.TryGetValue(look.Hint, out var known)) return known;
+        return bounds[look.Hint] = Bounds.Of(small.PixelBuffer.ToArray(), small.PixelWidth, small.PixelHeight, Edge(look, 0));
+    }
 
     /// Where the middle of the shadow is under this picture of the turn, as a fraction of the picture's height.
     public static double Shadow(DeviceLook look, int frame) => Floor.Shadow(Edge(look, frame));

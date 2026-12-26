@@ -245,7 +245,7 @@ struct RustInteropTests {
     func open(_ rust: RustPeer, key: (any SigningKey)? = nil, hosts: PeerStore, pin: PINStore? = nil,
               askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer = { _, _ in .cancel },
               confirmCode: (@Sendable (String, String) async -> Bool)? = nil) async throws -> (SecureChannel, Peer) {
-        let stream = NetworkStream(NWConnection(host: "127.0.0.1", port: try await rust.port(), using: NetworkStream.parameters))
+        let stream = NetworkStream(localCall(try await rust.port()))
         try await stream.start()
         let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
                                          wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
@@ -345,10 +345,7 @@ final class RustPeer: @unchecked Sendable {
 
     /// Starts it as a viewer, and returns the connection it makes.
     static func connecting(_ scenario: Scenario) async throws -> (RustPeer, NetworkStream) {
-        // Only this address: on all of them, macOS can give it the port of a Rust host that listens on 127.0.0.1, which then gets the connection.
-        let parameters = NetworkStream.parameters
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
+        let listener = try localListener(NetworkStream.parameters)
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { feed.yield($0) }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in

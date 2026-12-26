@@ -56,12 +56,12 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use crate::FileContent;
 use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
-    HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, OPEN_TIMEOUT, Outgoing,
-    Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RelayStream, SessionEvents,
-    SigningKey, Storage, Stream, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession,
+    HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, Met, OPEN_TIMEOUT,
+    Outgoing, Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RelayStream,
+    SessionEvents, SigningKey, Storage, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession,
     WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
-    reach, remove_leftovers,
+    reach, remove_leftovers, tcp,
 };
 
 /// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
@@ -427,7 +427,8 @@ impl Tiptop {
     }
 
     /// Opens one of `hosts`, and never pairs. `address`: where it was found on this network, if it was: its advertisement
-    /// carries `Peer.id`. Without an address, or when nothing answers there within 3 seconds, it goes through the account's relay.
+    /// carries `Peer.id`. Without an address, or when it hasn't proved its key there within 3 seconds, it goes through the
+    /// account's relay. All that comes before anybody is asked.
     pub async fn open_host(
         &self,
         host: Vec<u8>,
@@ -441,7 +442,8 @@ impl Tiptop {
         let way = async move {
             let id = peer.id();
             let relay = account.as_deref().map(|account| (account, id.as_str()));
-            reach(address.as_deref().map(|address| (address, port)), relay).await
+            let address = address.as_deref().map(|address| (address, port));
+            reach(&peer.key, address, relay).await
         };
         self.start(way, Picked::Known(host), prompts, events).await
     }
@@ -456,7 +458,7 @@ impl Tiptop {
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Session, Error> {
-        let way = async move { reach(Some((&address, port)), None).await };
+        let way = async move { Met::over(tcp::connect(&address, port).await?).await };
         self.start(way, Picked::New(id), prompts, events).await
     }
 }
@@ -464,7 +466,7 @@ impl Tiptop {
 impl Tiptop {
     async fn start(
         &self,
-        way: impl Future<Output = Result<Box<dyn Stream>, Error>> + Send + 'static,
+        way: impl Future<Output = Result<Met, Error>> + Send + 'static,
         picked: Picked,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
@@ -488,7 +490,7 @@ impl Tiptop {
                 Some(wallpapers) => Some(wallpapers.rounds.busy().await),
                 None => None,
             };
-            let opened = authenticator.authenticate(way.await?, &picked);
+            let opened = authenticator.open(way.await?, &picked);
             let opened = opened.await.inspect_err(|error| {
                 const REASON: DenialReason = DenialReason::UnknownDevice;
                 if let (Error::Denied { reason: REASON }, Some(wallpapers), Picked::Known(host)) =
@@ -562,12 +564,14 @@ impl WallpaperWays for Ways {
             .collect()
     }
 
-    async fn reach(&self, id: &str) -> Result<Box<dyn Stream>, Error> {
+    async fn reach(&self, host: &Peer) -> Result<Met, Error> {
+        let id = &host.id();
         let (near, account) = (self.near().get(id).cloned(), self.account());
         let address = near
             .as_ref()
             .map(|(address, port)| (address.as_str(), *port));
-        reach(address, account.as_deref().map(|account| (account, id))).await
+        let relay = account.as_deref().map(|account| (account, id.as_str()));
+        reach(&host.key, address, relay).await
     }
 
     fn changed(&self) {
