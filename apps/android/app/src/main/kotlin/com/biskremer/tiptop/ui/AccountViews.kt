@@ -193,7 +193,7 @@ private fun Unsure(account: Account, title: String, busy: Boolean, askAgain: () 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Busy(Modifier.padding(bottom = 12.dp))
             PageTitle(title)
-            PageNote("This $thisDevice may still be on your account. Trying to take it off.")
+            PageNote("This $thisDevice may still be on your account. Taking it off.")
             Trouble(account)
             LinkButton("Ask again", Modifier.padding(top = 16.dp), enabled = !busy, action = askAgain)
         }
