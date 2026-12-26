@@ -4,13 +4,8 @@ import Foundation
 public enum ChannelError: LocalizedError {
     case notTiptop, wrongVersion, commitmentMismatch, frameTooLarge, malformed, unexpected(MessageType)
 
-    public var errorDescription: String? {
-        switch self {
-        case .notTiptop: "That address isn't running Tiptop."
-        case .wrongVersion: "The two devices run different versions of Tiptop. Update both."
-        case .commitmentMismatch, .frameTooLarge, .malformed, .unexpected: "The connection was tampered with or broken, so it was closed."
-        }
-    }
+    /// The same words wherever it is shown. The log takes `forLog`.
+    public var errorDescription: String? { OpeningProblem(self).words }
 }
 
 /// Encrypted, ordered message pipe. See packages/protocol/PROTOCOL.md for the handshake and why it is shaped this way.

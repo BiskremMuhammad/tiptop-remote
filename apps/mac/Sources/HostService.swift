@@ -70,10 +70,11 @@ final class HostService {
         control.startIfChosen()
     }
 
-    func setOn(_ on: Bool) {
-        guard on else { return control.turnOff() }
+    /// The task ends when the owner has answered.
+    @discardableResult func setOn(_ on: Bool) -> Task<Void, Never>? {
+        guard on else { control.turnOff(); return nil }
         // Being reachable after a restart is the point. It can be turned off right below.
-        control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
+        return control.turnOn { await ThisDevice.ownerIsHere("let your devices open this Mac") } isSaved: { LoginItem.set(true) }
     }
 
     func setSharesWallpaper(_ on: Bool) {
@@ -87,9 +88,30 @@ final class HostService {
     func settingsChanged() { awake.update(hosting: control.isChosen) }
 
     func refreshPermissions() {
+        #if DEBUG
+        if pretends { return }
+        #endif
         canCapture = CGPreflightScreenCaptureAccess()
         canControl = AXIsProcessTrusted()
     }
+
+    /// macOS doesn't announce when they change.
+    func watchPermissions() async {
+        while !Task.isCancelled {
+            refreshPermissions()
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+    #if DEBUG
+    @ObservationIgnored private var pretends = false
+    /// For the demo: on, but nobody can really come in, and macOS isn't asked for anything.
+    func pretend(canCapture: Bool, canControl: Bool) {
+        (pretends, self.canCapture, self.canControl) = (true, canCapture, canControl)
+        control.listen = nil
+        control.isChosenChanged = nil
+        control.start()
+    }
+    #endif
 
     /// Recent macOS versions often leave Tiptop off the list in System Settings after this. The row then says how to add it.
     func askForCapture() {
@@ -172,7 +194,7 @@ final class HostService {
             strangers.remove(stream)
         } catch {
             strangers.remove(stream)
-            log.info("Connection refused: \(error.localizedDescription, privacy: .public)")
+            log.info("Connection refused: \(error.forLog, privacy: .public)")
         }
     }
 

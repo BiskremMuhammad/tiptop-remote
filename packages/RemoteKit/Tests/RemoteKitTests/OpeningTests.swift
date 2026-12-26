@@ -1,4 +1,6 @@
 import Foundation
+import LocalAuthentication
+import Network
 import Testing
 @testable import RemoteKit
 
@@ -24,7 +26,7 @@ import Testing
     struct Outcome { let error: Error?, name: String?, heard: [MessageType], reasons: [String], questions: [String] }
 
     /// Opens a computer that calls itself "Studio Mac", says yes to everything and keeps the messages it got. `answers`: what it says to an unlock.
-    func open(_ picked: Picked, dismissed: Bool = false, pin: PINStore? = nil, meanwhile: @escaping @Sendable () throws -> Void = {}, answer: PINRecord? = nil, beforeAnswer: @escaping @Sendable () throws -> Void = {}) async throws -> Outcome {
+    func open(_ picked: Picked, dismissed: Bool = false, pin: PINStore? = nil, meanwhile: @escaping @Sendable () throws -> Void = {}, answer: PINRecord? = nil, beforeAnswer: @escaping @Sendable () throws -> Void = {}, asks: @escaping @Sendable (Bool) -> Void = { _ in }) async throws -> Outcome {
         let (near, far) = try await connectedPair(), reasons = Codes(), questions = Codes(), pin = try pin ?? temporaryPINs(), record = pin.record
         let host = Task { [hostKey] in
             var heard: [MessageType] = []
@@ -42,7 +44,7 @@ import Testing
                 }
             } catch { return heard }
         }
-        let viewer = ViewerAuthenticator(key: Asked(inner: viewerKey, reasons: reasons, dismissed: dismissed, meanwhile: meanwhile), deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: pin, wallpapers: nil, timeout: .seconds(10),
+        let viewer = ViewerAuthenticator(key: Asked(inner: viewerKey, reasons: reasons, dismissed: dismissed, meanwhile: meanwhile), deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: pin, wallpapers: nil, timeout: .seconds(10), asks: { asks($0) },
                                          askPIN: { name, _ in questions.add("PIN \(name)"); return .cancel }, confirmCode: { name, _ in questions.add("code \(name)"); return true })
         var failure: Error?, name: String?
         do { let (channel, peer) = try await viewer.authenticate(near, picked: picked); name = peer.name; channel.close() } catch { failure = error }
@@ -84,6 +86,20 @@ import Testing
         #expect(outcome.reasons == ["open Studio"] && outcome.questions == ["PIN Studio"])
     }
 
+    /// Around every question of the system, and never while the other side answers.
+    @Test func itSaysWhenTheSystemAsks() async throws {
+        let log = Codes(), pins = try temporaryPINs("246810")
+        func asked(_ picked: Picked, dismissed: Bool) async throws {
+            _ = try await open(picked, dismissed: dismissed, pin: pins, meanwhile: { log.add("asked") }, beforeAnswer: { log.add("answers") }, asks: { log.add($0 ? "begins" : "ends") })
+        }
+        try await asked(.new(id: id), dismissed: false)
+        #expect(log.all == ["begins", "asked", "ends", "answers"])
+        try await asked(.known(hostKey.publicKey, name: "Studio"), dismissed: false)
+        #expect(log.all.suffix(4) == ["begins", "asked", "ends", "answers"] && log.all.count == 8)
+        try await asked(.known(hostKey.publicKey, name: "Studio"), dismissed: true)
+        #expect(log.all.suffix(3) == ["begins", "asked", "ends"] && log.all.count == 11)
+    }
+
     @Test func removedWhileTheQuestionIsThereNothingIsSent() async throws {
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
         let outcome = try await open(.known(hostKey.publicKey, name: "Studio"), meanwhile: { [hosts, hostKey] in try hosts.remove(key: hostKey.publicKey) })
@@ -96,6 +112,47 @@ import Testing
         let own = try temporaryPINs()
         let outcome = try await open(.known(hostKey.publicKey, name: "Studio"), pin: own, answer: try PINRecord(pin: "666666", rounds: 1000)) { [hosts, hostKey] in try hosts.remove(key: hostKey.publicKey) }
         #expect(outcome.heard == [.unlock] && outcome.error != nil && !own.isSet)
+    }
+}
+
+@Suite struct OpeningProblemTests {
+    @Test func theyAreShort() {
+        for problem in OpeningProblem.allCases where problem != .notProved {
+            #expect(problem.words.split(separator: " ").count <= 10 && (problem.words.hasSuffix(".") || problem.words.hasSuffix("?")), "\(problem.words)")
+            for word in ["error", "session", "host", "please", "'"] { #expect(!problem.words.lowercased().contains(word), "\(problem.words)") }
+        }
+        #expect(OpeningProblem.notProved.words == "That computer couldn't prove who it is, so it was not opened.")
+        #expect(Set(OpeningProblem.allCases.map(\.words)).count == OpeningProblem.allCases.count)
+    }
+
+    @Test func nothingFromTheSystemIsShown() {
+        let system = NSError(domain: "Some", code: 5, userInfo: [NSLocalizedDescriptionKey: "The operation couldn’t be completed."])
+        for (error, problem) in [(system, .failed), (StreamError.unreachable("No route to host"), .noAnswer), (StreamError.refused, .notRunning), (StreamError.closed, .endedTooSoon), (NWError.posix(.ECONNRESET), .endedTooSoon),
+                                 (AuthError.hostNotGenuine, .notProved), (AuthError.denied(.declined), .saidNo), (AuthError.timedOut, .tookTooLong), (ChannelError.wrongVersion, .otherVersion), (ChannelError.commitmentMismatch, .broken),
+                                 (AccountError.offline, .noInternet), (LAError(.biometryNotAvailable), .cannotAsk), (IdentityError.keychain(-34018), .ownKey), (CocoaError(.fileWriteOutOfSpace), .notSaved)] as [(any Error, OpeningProblem)] {
+            #expect(OpeningProblem(error) == problem, "\(error)")
+        }
+    }
+
+    /// These three can end up in any place that shows an error, such as a file that stopped. Nobody reads the name of a case there.
+    @Test func theirNamesAreNeverShown() {
+        let refusals: [AuthError] = [.denied(.unknownDevice), .denied(.pairingClosed), .denied(.declined), .denied(.badSignature), .denied(.pinNotSet), .denied(.pinLocked)]
+        let auth: [AuthError] = refusals + [.hostNotGenuine, .hostChanged, .alreadyKnown, .otherHost, .pinDiffers, .timedOut, .codeRejected, .wasVisit]
+        let all: [any Error] = auth + [StreamError.closed, StreamError.unreachable("No route to host"), StreamError.refused, ChannelError.wrongVersion, ChannelError.commitmentMismatch] as [any Error]
+        for error in all { #expect(error.localizedDescription == OpeningProblem(error).words && !error.localizedDescription.contains("No route"), "\(error)") }
+        #expect(AuthError.hostNotGenuine.forLog == "hostNotGenuine")
+    }
+
+    @Test func aRefusedConnectionSaysThatTiptopIsNotRunning() async throws {
+        // A port that was free a moment ago.
+        let listener = try localListener(), port = try await withCheckedThrowingContinuation { (found: CheckedContinuation<NWEndpoint.Port, any Error>) in
+            listener.newConnectionHandler = { $0.cancel() }
+            listener.stateUpdateHandler = { if case .ready = $0 { listener.stateUpdateHandler = nil; found.resume(returning: listener.port!) } else if case .failed(let error) = $0 { listener.stateUpdateHandler = nil; found.resume(throwing: error) } }
+            listener.start(queue: .global())
+        }
+        listener.cancel()
+        try await Task.sleep(for: .milliseconds(200))
+        do { try await NetworkStream(localCall(port)).start(timeout: 5); Issue.record("Somebody is there") } catch { #expect(OpeningProblem(error) == .notRunning, "\(error)") }
     }
 }
 
@@ -142,6 +199,43 @@ import Testing
         }
     }
 
+    /// "Touch ID to open…" shows only while the system really asks.
+    @Test func theStageSaysWhatHappens() async throws {
+        let opening = Opening()
+        opening.asks(true)
+        #expect(opening.stage == .reaching)
+        _ = opening.begin("a", name: "Air")
+        #expect(opening.stage == .reaching)
+        opening.asks(true)
+        #expect(opening.stage == .biometric)
+        opening.asks(false)
+        #expect(opening.stage == .reaching)
+        async let pin = opening.askPIN(.first)
+        try await wait { opening.stage == .pin(.first) }
+        opening.answerPIN(.biometric)
+        #expect(opening.stage == .reaching)
+        _ = await pin
+        opening.cancel()
+        opening.asks(true)
+        #expect(opening.stage == .reaching)
+
+        // A new one: after the yes and the question here, somebody there has to say yes too.
+        opening.end(isOpen: false)
+        _ = opening.begin("b", name: "Pro")
+        async let answer = opening.confirm(host: "Pro", code: "123456")
+        try await wait { opening.codeCheck != nil }
+        opening.answerCode(true)
+        #expect(await answer)
+        opening.asks(true)
+        #expect(opening.stage == .biometric)
+        opening.asks(false)
+        #expect(opening.stage == .theirYes)
+        opening.end(isOpen: false)
+        _ = opening.begin("a", name: "Air")
+        opening.asks(false)
+        #expect(opening.stage == .reaching)
+    }
+
     @Test func cancelAnswersBothQuestionsAtOnce() async throws {
         let opening = Opening()
         _ = opening.begin("a", name: "Office PC")
@@ -184,6 +278,11 @@ import Testing
 }
 
 @Suite struct NameWordsTests {
+    @Test func aNameStaysOnOneLine() {
+        #expect("Studio\u{2028}Mac\u{2029}Air".asDeviceName == "Studio Mac Air" && "\u{2029}\u{2028}".asDeviceName == "Unnamed device" && "Stu\ndio\u{202E}".asDeviceName == "Studio")
+        #expect(String(repeating: "\u{2028}a", count: 60).asDeviceName.unicodeScalars.count <= 48)
+    }
+
     @Test func bothNamesOnlyWhenTheyDiffer() {
         #expect(NameWords.picked("Office PC", "Studio Mac") == "You picked \u{2068}Office PC\u{2069}. It will be saved as \u{2068}Studio Mac\u{2069}.")
         for (one, other) in [("Studio", "Studio"), (" Studio ", "Studio"), ("Stu\u{200B}dio", "Studio"), ("Caf\u{E9}", "Cafe\u{301}"), ("my pc local", "my.pc.local"), ("Studio.", "Studio")] { #expect(NameWords.picked(one, other) == "") }

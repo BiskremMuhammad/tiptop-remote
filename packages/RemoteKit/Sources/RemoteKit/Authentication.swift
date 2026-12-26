@@ -5,24 +5,8 @@ public enum AuthError: LocalizedError {
     /// Not a failure: someone fetched the wallpaper, and that is all they can get from this connection.
     case wasVisit
 
-    public var errorDescription: String? {
-        switch self {
-        case .hostNotGenuine: "That computer couldn't prove who it is, so it was not opened."
-        case .hostChanged: "This isn't the computer you paired with, so it was not opened."
-        case .alreadyKnown: "This computer is already on your list. Open it there."
-        case .otherHost: "A different computer answered, so nothing was paired."
-        case .codeRejected: "Pairing cancelled."
-        case .pinDiffers: "Your PIN was changed on one of these computers. Open it once with \(Biometric.name) to match them."
-        case .denied(.unknownDevice): "No longer paired. Pair again."
-        case .denied(.pairingClosed): "On the other device, click Add a Device first, then try again."
-        case .denied(.declined): "The other device declined."
-        case .denied(.badSignature): "The other device rejected this one's key."
-        case .denied(.pinNotSet): "That computer doesn't have your PIN yet. Open it once with \(Biometric.name)."
-        case .denied(.pinLocked): "Too many wrong PINs. Open it with \(Biometric.name) to turn the PIN back on."
-        case .wasVisit: "That was only for the wallpaper."
-        case .timedOut: "Took too long, so the connection was closed."
-        }
-    }
+    /// The same words wherever it is shown. The log takes `forLog`.
+    public var errorDescription: String? { OpeningProblem(self).words }
 }
 
 /// What each signature means. Distinct labels stop a signature made for one purpose passing as another.
@@ -226,6 +210,8 @@ public struct ViewerAuthenticator: Sendable {
     let prompt: BiometricPrompt
     /// Asked only after the biometric prompt went away without a yes. Must return promptly if its task is cancelled.
     let askPIN: @Sendable (_ hostName: String, PINQuestion) async -> PINAnswer
+    /// True right before the system asks for the person, and false as soon as that is over, whatever came of it.
+    let asks: @Sendable (Bool) async -> Void
     let timeout: Duration
     /// For what the other side answers by itself. People have the whole `timeout`.
     let patience: Duration
@@ -237,10 +223,10 @@ public struct ViewerAuthenticator: Sendable {
 
     /// `key` must need a person for every signature. `deviceKey` signs without asking and only proves which device this is.
     public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore?,
-                timeout: Duration = .seconds(120), patience: Duration = .seconds(15), askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
+                timeout: Duration = .seconds(120), patience: Duration = .seconds(15), asks: @escaping @Sendable (Bool) async -> Void = { _ in }, askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
                 confirmCode: @escaping @Sendable (String, String) async -> Bool) {
         self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.pin = pin; self.prompt = prompt
-        self.askPIN = askPIN; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode; self.wallpapers = wallpapers
+        self.askPIN = askPIN; self.asks = asks; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode; self.wallpapers = wallpapers
     }
 
     /// Finds the computer that was `picked`, and asks nobody. Closes every connection that isn't used.
@@ -284,7 +270,7 @@ public struct ViewerAuthenticator: Sendable {
                     for try await step in group {
                         switch step {
                         case .answered(true?):
-                            let signature = try await key.sign(Proof.pair(channel, host: host.key), reason: "pair with \(hostName)")
+                            let signature = try await asking { try await key.sign(Proof.pair(channel, host: host.key), reason: "pair with \(hostName)") }
                             try channel.send(.pairConfirm, json: PairConfirm(signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
                             confirmed = true
                         case .answered: throw AuthError.codeRejected
@@ -308,6 +294,18 @@ public struct ViewerAuthenticator: Sendable {
 
     private func checkTrust(_ host: Peer) throws { if hosts.peer(withKey: host.key) == nil { throw AuthError.hostChanged } }
 
+    private func asking(_ question: () async throws -> Data) async throws -> Data {
+        await asks(true)
+        do {
+            let signature = try await question()
+            await asks(false)
+            return signature
+        } catch {
+            await asks(false)
+            throw error
+        }
+    }
+
     /// Biometric first, straight away. The PIN is offered only when that prompt is dismissed.
     private func unlock(_ channel: SecureChannel, _ stream: ByteStream, _ host: Peer, _ hostName: String) async throws {
         var record: PINRecord?
@@ -317,7 +315,7 @@ public struct ViewerAuthenticator: Sendable {
             if tryBiometric {
                 tryBiometric = false
                 do {
-                    let signature = try await prompt.sign(Proof.unlock(channel, host: host.key), with: key, reason: "open \(hostName)")
+                    let signature = try await asking { try await prompt.sign(Proof.unlock(channel, host: host.key), with: key, reason: "open \(hostName)") }
                     try checkTrust(host)
                     try channel.send(.unlock, json: Unlock(key: key.publicKey, signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
                     let theirs = try checkAccepted(await answer(channel, stream))
@@ -401,9 +399,9 @@ private final class Race: @unchecked Sendable {
 }
 
 extension String {
-    /// Names come from the other side: keep them short and free of control characters.
+    /// Names come from the other side: keep them short, on one line and free of control characters.
     public var asDeviceName: String {
-        let clean = String(unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !$0.properties.isBidiControl }.prefix(48))
+        let clean = String(String.UnicodeScalarView(unicodeScalars.map { $0 == "\u{2028}" || $0 == "\u{2029}" ? " " : $0 }.filter { !CharacterSet.controlCharacters.contains($0) && !$0.properties.isBidiControl }.prefix(48)))
             .trimmingCharacters(in: .whitespaces)
         return clean.isEmpty ? "Unnamed device" : clean
     }

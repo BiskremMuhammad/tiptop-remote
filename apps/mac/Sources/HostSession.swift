@@ -65,7 +65,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 }
             }
         } catch {
-            log.info("Session ended: \(error.localizedDescription, privacy: .public)")
+            log.info("Session ended: \(error.forLog, privacy: .public)")
         }
         channel.close()
         await clipboard.stop()

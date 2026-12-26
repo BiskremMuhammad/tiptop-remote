@@ -177,8 +177,6 @@ struct HomeListView: View {
     let viewer: ViewerService, account: AccountService?, plan: HomeList, scroll: ListScroll
     /// Where the list may begin, from the top of the screen.
     let top: CGFloat
-    /// The computer that somebody tried to open. A message belongs to it.
-    let asked: String?
     /// What the keyboard covers.
     var keyboard: CGFloat = 0
     /// Whether the words are there, whether the pictures have arrived, and whether a press opens something.
@@ -196,7 +194,6 @@ struct HomeListView: View {
     /// Chosen with the arrow keys. Before that, Return opens nothing.
     @State private var marked: String?
     @AccessibilityFocusState private var heard: String?
-    @Environment(\.accessibilityVoiceOverEnabled) private var speaks
     /// How much room the message of a computer that isn't in the list any more takes at the bottom.
     @State private var lostHeight: CGFloat = 0
 
@@ -239,7 +236,7 @@ struct HomeListView: View {
             VStack(spacing: 0) {
                 ForEach(viewer.devices) { device in
                     let main = main(device)
-                    ListRow(device: device, state: device.state(account), problem: device.id == asked ? viewer.problem : nil, isMarked: device.id == marked, main: main, plan: plan, image: RowArt.shared.images[device.look], hasPicture: atRest,
+                    ListRow(device: device, state: device.state(account), problem: viewer.problem(of: device)?.words, isMarked: device.id == marked, main: main, plan: plan, image: RowArt.shared.images[device.look], hasPicture: atRest,
                             screen: viewer.pictures.on(device.id, device.system), canPress: canPress && renaming == nil, extra: Binding { extras[device.id] ?? 0 } set: { if extras[device.id] ?? 0 != $0 { extras[device.id] = $0 > 0 ? $0 : nil } },
                             renaming: Binding { renaming == device.id } set: { renaming = $0 ? device.id : nil }, rename: { viewer.rename(device, to: $0) }) { actions(device, main) }
                         .accessibilityFocused($heard, equals: device.id).id(device.id)
@@ -269,30 +266,13 @@ struct HomeListView: View {
 
     /// A message stands in the row of its computer. When that one is gone from the list, it stands at the bottom until it is pressed or 10 seconds are over, and every row can still be scrolled clear of it.
     @ViewBuilder private var lost: some View {
-        if let problem = viewer.problem, !viewer.devices.contains(where: { $0.id == asked }) {
-            Button { viewer.forgetProblem() } label: {
-                VStack(spacing: 3) {
-                    // As in a row: the name, and what happened below it.
-                    if let name = viewer.problemName { Text(name).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(Theme.lines(1)) }
-                    Text(problem).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: plan.state)).multilineTextAlignment(.center)
-                .padding(.horizontal, 20).padding(.vertical, 12).background(Theme.panel, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
-            }
-                .buttonStyle(.plain).shadow(color: Theme.shadow, radius: 18, y: 8)
-                .frame(maxWidth: 420).padding(.horizontal, 16).padding(.bottom, plan.least)
-                .transition(.opacity)
-                // It goes by itself once it was there to be read. Whoever listens may need longer.
-                .task(id: Reading(words: problem, canGo: shows && !speaks)) {
-                    guard shows, !speaks, (try? await Task.sleep(for: .seconds(10))) != nil else { return }
-                    viewer.forgetProblem()
-                }
+        if let problem = viewer.looseProblem {
+            LooseMessage(viewer: viewer, problem: problem, canGo: shows, size: plan.state)
+                .padding(.horizontal, 16).padding(.bottom, plan.least)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lostHeight = $0 }
                 .onDisappear { lostHeight = 0 }
         }
     }
-
-    private struct Reading: Equatable { let words: String, canGo: Bool }
 
     /// A row that the keyboard would cover comes up, just as far as it has to.
     private func bring(_ id: String, _ reader: ScrollViewProxy) {

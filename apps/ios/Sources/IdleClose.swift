@@ -1,3 +1,4 @@
+import RemoteKit
 import UIKit
 
 /// Closes an open computer when nobody is touching this device, and keeps the screen on until then. Opening it again asks again.
@@ -9,13 +10,13 @@ final class IdleClose {
 
     private var timer: Timer?
 
-    init(close: @escaping @MainActor (String?) -> Void) {
+    init(close: @escaping @MainActor (OpeningProblem?) -> Void) {
         Self.touched()
         UIApplication.shared.isIdleTimerDisabled = true
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let minutes = UserDefaults.standard.integer(forKey: Self.setting)
-                if minutes > 0, ProcessInfo.processInfo.systemUptime - Self.lastTouch > Double(minutes) * 60 { close("Closed, because nobody was using it.") }
+                if minutes > 0, ProcessInfo.processInfo.systemUptime - Self.lastTouch > Double(minutes) * 60 { close(.unused) }
             }
         }
     }

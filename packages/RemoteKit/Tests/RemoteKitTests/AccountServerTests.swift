@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Network
+import Observation
 import os
 import SQLite3
 import Testing
@@ -350,6 +351,8 @@ struct AccountServerTests {
         try await until("the request arrives") { lost.account.request != nil }
         await new.account.recover(with: RecoveryCode())
         try await until("the new Mac hears it") { new.account.requestEnded }
+        // Taking it off the list ends a moment later, and that doesn't make the code right.
+        try await until("it is known to be off the list") { !new.account.mayBeListed }
         #expect(new.account.problem == AccountError.wrongRecoveryCode.localizedDescription && new.account.endReason == AccountError.declined.localizedDescription)
         #expect(asked.was == true && !new.account.isOwnerAsked, "So the app doesn't offer to leave while it asks")
     }
@@ -475,6 +478,133 @@ struct AccountServerTests {
         #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == nil && stranger.account.endReason == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
         stranger.account.cancelJoining()
         #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
+    }
+
+    /// Both sides show the code.
+    private func bothSeeTheCode(_ new: Machine, _ old: Machine) async throws {
+        try await until("the request arrives") { old.account.request != nil }
+        await old.account.look(at: old.account.request!.id)
+        try await until("both show the code") { if case .waiting(.some) = new.account.phase { old.account.request?.code != nil } else { false } }
+    }
+
+    /// "No" on the new device ends the request there and here. It is still signed in, and asking again needs no second sign-in.
+    @Test func sayingNoOnTheNewDeviceEndsOnlyTheRequest() async throws {
+        let (mac, _) = try await first("Studio"), new = try Machine("New Mac")
+        await new.account.signIn(SignIn.test(name: person))
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        let before = new.account.phase
+        #expect(await new.account.codesMatch() && new.account.hasAgreed)
+        new.account.refuse()
+        #expect(new.account.phase == .waiting(code: nil) && new.account.requestEnded && new.account.endReason == nil && !new.account.hasAgreed)
+        try await until("the question goes away there") { mac.account.request == nil }
+        #expect(try mac.list.devices.count == 1 && new.hosts.all.isEmpty)
+        // Twice at once is one request.
+        async let one: Void = new.account.askAgain()
+        async let two: Void = new.account.askAgain()
+        _ = await (one, two)
+        #expect(!new.account.requestEnded && new.account.problem == nil)
+        try await bothSeeTheCode(new, mac)
+        #expect(new.account.phase != before, "Another request has another code")
+        await mac.account.approve()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(new.account.phase != .active, "The yes to the first code counts for nothing")
+        #expect(await new.account.codesMatch())
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    /// The other device had already said yes. Then this one takes itself off the list again, and only itself.
+    @Test func sayingNoAfterTheYesThereLeavesTheList() async throws {
+        let (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac")
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        new.account.refuse()
+        #expect(new.account.mayBeListed, "Not known yet")
+        try await until("it is off the list") { (try? mac.list.devices.count) == 2 }
+        try await until("it knows that") { !new.account.mayBeListed }
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && other.account.phase == .active && mac.account.phase == .active)
+        #expect(new.account.phase == .waiting(code: nil) && new.account.requestEnded && new.hosts.all.isEmpty)
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        #expect(await new.account.codesMatch())
+        try await until("the new device is on the account") { new.account.phase == .active }
+    }
+
+    /// They said yes there, nobody said anything here, and then the request ended: by a no from the other side, or after its 10 minutes.
+    /// It says that it isn't added only when that is true.
+    @Test(.enabled(if: testDatabase != nil), arguments: [true, false]) func aRequestThatEndsAfterTheYesLeavesTheList(isDeclined: Bool) async throws {
+        let (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac")
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        // Looked at in the moment it ends: a server on the same Mac answers before anybody could ask again.
+        let end = End()
+        withObservationTracking { _ = new.account.requestEnded } onChange: { Task { @MainActor in end.saidUnsure = new.account.mayBeListed } }
+        if isDeclined { try change("UPDATE joins SET declined = 1 WHERE device = X'\(new.id)';") } else { new.account.requestLasts = 0 }
+        try await until("the request ends") { new.account.requestEnded && end.saidUnsure != nil }
+        #expect(end.saidUnsure == true, "Not known yet")
+        try await until("it knows that it is off") { !new.account.mayBeListed }
+        #expect(new.account.phase == .waiting(code: nil) && new.account.endReason == (isDeclined ? AccountError.declined : .expired).localizedDescription && new.hosts.all.isEmpty)
+        try await until("it is off the list there") { (try? mac.list.devices.count) == 2 }
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && other.account.phase == .active)
+        new.account.requestLasts = 600
+        await new.account.askAgain()
+        try await bothSeeTheCode(new, mac)
+        #expect(!new.account.requestEnded && !new.account.mayBeListed)
+    }
+
+    @MainActor private final class End { var saidUnsure: Bool? }
+
+    /// No network when the no comes after their yes. It never says that it is off before it is, and goes on by itself.
+    @Test func sayingNoWithoutANetworkGoesOnTrying() async throws {
+        let network = try await LossyNetwork(to: testServer!), (mac, _) = try await first("Studio"), other = try Machine("Air"), new = try Machine("New Mac", through: network.url)
+        try await add(other, by: mac)
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        try #require(try mac.list.devices.count == 3, "\(mac.account.problem ?? "")")
+        // Whoever stands in between isn't believed either.
+        for status in ["503 Service Unavailable", "403 Forbidden"] {
+            network.answer(status)
+            if !new.account.requestEnded { new.account.refuse() }
+            try await Task.sleep(for: .seconds(1.5))
+            #expect(new.account.mayBeListed && new.account.requestEnded && new.account.phase == .waiting(code: nil), "\(status)")
+            #expect(try mac.list.devices.count == 3)
+        }
+        // Asking again doesn't get through, and changes nothing about that.
+        await new.account.askAgain()
+        #expect(new.account.mayBeListed && new.account.requestEnded && new.account.problem != nil)
+        network.answer(nil)
+        try await until("it is off the list") { (try? mac.list.devices.count) == 2 }
+        try await until("it knows that") { !new.account.mayBeListed }
+        #expect(new.account.problem == nil, "What asking again left behind is over")
+        #expect(try Set(mac.list.devices.map(\.id)) == [mac.id, other.id] && new.hosts.all.isEmpty && new.account.phase == .waiting(code: nil))
+    }
+
+    /// The owner is being asked on the other device when the no comes. Their yes then adds nobody.
+    @Test func sayingNoDuringTheQuestionThereAddsNobody() async throws {
+        let holder = Leaving(), new = try Machine("New Mac")
+        var key = SoftwareKey()
+        key.meanwhile = {
+            guard let old = await holder.account, await old.request?.code != nil else { return }
+            await new.account.refuse()
+            for _ in 0..<500 where await old.request != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        let mac = try Machine("Studio", viewerKey: key)
+        holder.account = mac.account
+        await mac.account.signIn(SignIn.test(name: person))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        await new.account.signIn(SignIn.test(name: person))
+        try await bothSeeTheCode(new, mac)
+        await mac.account.approve()
+        #expect(mac.account.request == nil && mac.account.problem == nil)
+        #expect(try mac.list.devices.count == 1 && new.account.phase == .waiting(code: nil))
     }
 
     @Test func aRestartKeepsTheAccountAndDeletingForgetsIt() async throws {
@@ -640,15 +770,19 @@ struct AccountServerTests {
     /// From now on the server has this list for the account, whatever it was before.
     private func show(_ log: AccountLog) throws {
         func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
-        var sql = "BEGIN; DELETE FROM entries WHERE account = X'\(log.account)';"
+        var sql = "DELETE FROM entries WHERE account = X'\(log.account)';"
         for (number, entry) in log.entries.enumerated() {
             sql += "INSERT INTO entries VALUES (X'\(log.account)', \(number), X'\(hex(entry.body))', X'\(hex(entry.signer))', X'\(hex(entry.signature))');"
         }
+        try change(sql)
+    }
+
+    private func change(_ sql: String) throws {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         try #require(sqlite3_open(testDatabase, &database) == SQLITE_OK)
         sqlite3_busy_timeout(database, 5000)
-        try #require(sqlite3_exec(database, sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
+        try #require(sqlite3_exec(database, "BEGIN; " + sql + "COMMIT;", nil, nil, nil) == SQLITE_OK, "\(String(cString: sqlite3_errmsg(database)))")
     }
 }
 

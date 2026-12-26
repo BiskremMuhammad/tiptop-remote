@@ -6,6 +6,9 @@ import SwiftUI
 struct HomeView: View {
     let viewer: ViewerService
     let account: AccountService?
+    let memory: FirstStartMemory
+    /// By a question. Then Return on a keyboard opens nothing here.
+    let isCovered: Bool
     @Binding var page: MainView.Page
     let signIn: () -> Void
     @State private var chosen: String?
@@ -23,17 +26,26 @@ struct HomeView: View {
     @State private var wasBuilt = false      // the list, once, to have it ready
     @State private var isThere = false       // the glide to the rows is over
     @State private var arrived = false       // the pictures are in their rows, and the stage is empty
-    @State private var asked: String?        // the last one that somebody tried to open
     /// What the status bar takes. It is away while a computer is open, but the list has to stay where it was, or it would come back scrolled less far.
     @State private var listTop: CGFloat = 0
     @State private var extras = RowExtras()  // how much higher rows are because of a message or large text
     @State private var question: CGFloat = 0 // how high the words and buttons are while one opens, with large text
     @Environment(\.accessibilityReduceMotion) private var still
 
-    private var index: Int { HomeRow.front(of: viewer.devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
-    private var device: ViewerService.Device? { viewer.devices.isEmpty ? nil : viewer.devices[index] }
+    /// The page of the first start, instead of the computers.
+    private var first: FirstStart? {
+        var facts = FirstStart.Facts()
+        facts.hasServer = account != nil; facts.isSignedOut = account?.phase == .signedOut || account?.phase == .working; facts.isOnAccount = account?.phase == .active
+        facts.hasComputers = viewer.devices.contains(where: \.isPaired); facts.skippedWelcome = memory.skippedWelcome
+        return FirstStart.now(facts)
+    }
+    /// Those on the stage. What is open stays there, whatever else there is to ask.
+    private var devices: [ViewerService.Device] { first == nil || viewer.pressed != nil ? viewer.devices : [] }
+
+    private var index: Int { HomeRow.front(of: devices, pressed: viewer.pressed, chosen: chosen) { $0.isPaired && $0.isReachable } }
+    private var device: ViewerService.Device? { devices.isEmpty ? nil : devices[index] }
     private var busy: Bool { viewer.opening != nil || viewer.session != nil || inside }
-    private var isList: Bool { HomeStyle.shows(wantsList, viewer.devices.count) }
+    private var isList: Bool { HomeStyle.shows(wantsList, devices.count) }
     /// The rows are what one sees. While a computer opens or gets another look, it stands on the stage as always.
     private var showsRows: Bool { isList && !busy && page != .look }
     private var atRest: Bool { showsRows && arrived }
@@ -44,7 +56,7 @@ struct HomeView: View {
             let (size, safe) = room(space)
             let hasHomeBar = (home ?? safe.bottom) > 0
             let plan = Plan(size, safe, home: home, info: infoHeight, question: question, title: asksPIN ? PINTitle.more(viewer.openingName, in: size.width) : 0, look: { LookPicker.height(device, viewer.pictures, isNarrow: $0, hasHomeBar: hasHomeBar, room: $1) }, shows: asksPIN ? .pin : busy ? .opening : page == .look ? .look : .name)
-            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: viewer.devices.count, extra: extras.above(viewer.devices.count, viewer.devices),
+            let top = max(safe.top, listTop) + 52, rows = HomeList(.phone, in: plan.size, top: top, safe: min(safe.bottom, home ?? safe.bottom), count: devices.count, extra: extras.above(devices.count, devices),
                                                                     text: (Theme.body, Theme.small), hasPictures: Theme.body < 40 || plan.size.width >= 600)
             ZStack {
                 ZStack {
@@ -52,7 +64,7 @@ struct HomeView: View {
                         // On its side its foot would look out from under the card with the code.
                         .animation(still ? nil : Theme.settle) { $0.opacity(plan.onSide && viewer.codeCheck != nil ? 0 : 1) }
                     if isList || listStays {
-                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, asked: asked ?? device?.id, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && page == .home,
+                        HomeListView(viewer: viewer, account: account, plan: rows, scroll: scroll, top: top, keyboard: max(0, safe.bottom - (home ?? safe.bottom)), shows: showsRows && !justLeft, atRest: atRest, canPress: !busy && !justLeft && !isCovered && page == .home,
                                      extras: $extras, main: main, pair: open, changeLook: { if !busy { choose($0.id); page = .look } }, looksAt: { choose($0.id) }).transition(.ofList)
                     }
                     Group {
@@ -71,12 +83,16 @@ struct HomeView: View {
                 // With reduced motion nothing glides: the whole view changes softly.
                 .id(still && isList).transition(.opacity)
 
+                if !isList, !busy, page == .home, let problem = viewer.looseProblem {
+                    LooseMessage(viewer: viewer, problem: problem, canGo: true, size: Theme.small).padding(.horizontal, 16).padding(.top, top).frame(maxHeight: .infinity, alignment: .top)
+                }
+
                 if !busy {
                     HStack(spacing: 0) {
                         if device != nil, !isList { Button("Change look") { page = page == .look ? .home : .look }.transition(.ofOneView) }
-                        if viewer.devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
+                        if devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
                         ThemeSwitch()
-                        Button("Settings") { page = .settings }
+                        if first == .welcome { Button("Not now") { memory.skipWelcome(account) } } else { Button("Settings") { page = .settings } }
                     }
                     .buttonStyle(QuietButton(inBar: true)).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -107,9 +123,9 @@ struct HomeView: View {
             if now == device.id { page = .home; turn.face(device, still: still) }
             else if now == nil, viewer.session == nil { turn.goBack(still: still) }
         }
-        .task(id: viewer.devices.map(\.look)) {
-            guard viewer.devices.count > 1 else { return }
-            await RowArt.shared.prepare(viewer.devices.map(\.look))
+        .task(id: devices.map(\.look)) {
+            guard devices.count > 1 else { return }
+            await RowArt.shared.prepare(devices.map(\.look))
             // Built once where nobody sees it. The first time takes the system much longer, and the first change would stand still for it.
             guard !wasBuilt, !Task.isCancelled else { return }
             wasBuilt = true
@@ -286,7 +302,7 @@ struct HomeView: View {
         let zoom = inside ? max(plan.picture.width / (screen.width * box.width), plan.picture.height / (screen.height * box.height)) : 1
 
         return ZStack {
-            ForEach(Array(viewer.devices.enumerated()), id: \.element.id) { i, item in
+            ForEach(Array(devices.enumerated()), id: \.element.id) { i, item in
                 let place = CGFloat(i - index) + pull, near = max(0, 1 - abs(place)), front = i == index
                 // In a list everybody has a row, and only the one in front leaves it.
                 let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: i - index, inList: isList, atRest: atRest)
@@ -296,17 +312,17 @@ struct HomeView: View {
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && pull == 0 && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(scale)
                     .opacity(isRow ? (showsRows && rows.slot > 0 ? item.rowOpacity : 0) : front && busy ? 1 : busy || page != .home ? (front ? 1 : 0) : plan.onSide ? near : 0.62 * max(0, min(1, 2 - abs(place))) + 0.38 * near)   // on its side there is no room for the others
-                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: extras.above(i, viewer.devices))) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
+                    .position(isRow ? rows.center(item.look, at: rows.middle(i, above: extras.above(i, devices))) : plan.center(item.look, place: place, scale: scale, step: front ? turn.step(of: item.id) : 0, middle: turn.middle))
                     .modifier(FollowsScroll(scroll: scroll, isOn: isRow))
                     .zIndex(near)
                     .accessibilityHidden(true)
             }
-            if viewer.devices.isEmpty {
-                let look = DeviceLook("desktop-studio-ceramic")!, box = plan.box(look)
-                DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(0.45).accessibilityHidden(true)
+            if devices.isEmpty {
+                let look = first == .welcome ? DeviceLook("laptop-slim-sand")! : account?.phase == .active ? .fallback : DeviceLook("desktop-studio-ceramic")!, box = plan.box(look)
+                DevicePicture(image: DeviceArt.still(look), look: look, screen: viewer.pictures.on("", nil)).frame(width: box.width, height: box.height).position(plan.center(look)).opacity(first == .welcome ? 1 : 0.45).accessibilityHidden(true)
             }
         }
-        .preparing(viewer.devices, around: index, reach: isList ? (atRest ? nil : 0) : 3)
+        .preparing(devices, around: index, reach: isList ? (atRest ? nil : 0) : 3)
         .frame(width: size.width, height: size.height)
         .scaleEffect(zoom, anchor: UnitPoint(x: target.x / size.width, y: target.y / size.height))
         .offset(x: inside ? plan.picture.midX - target.x : 0, y: inside ? plan.picture.midY - target.y : 0)
@@ -315,10 +331,10 @@ struct HomeView: View {
     private func swipe(_ plan: Plan) -> some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { drag in
-                guard !busy, page == .home, !viewer.devices.isEmpty else { return }
+                guard !busy, page == .home, !devices.isEmpty else { return }
                 let moved = drag.translation.width / plan.step
                 // Nothing further that way: it gives a little and comes back.
-                pull = viewer.devices.indices.contains(index - (moved > 0 ? 1 : -1)) ? max(-1, min(1, moved)) : moved * 0.2
+                pull = devices.indices.contains(index - (moved > 0 ? 1 : -1)) ? max(-1, min(1, moved)) : moved * 0.2
             }
             .onEnded { drag in
                 let far = drag.predictedEndTranslation.width / plan.step
@@ -329,30 +345,29 @@ struct HomeView: View {
             }
     }
 
-    private func step(_ by: Int) { if viewer.devices.indices.contains(index + by) { choose(viewer.devices[index + by].id) } }
+    private func step(_ by: Int) { if devices.indices.contains(index + by) { choose(devices[index + by].id) } }
 
     /// What a press on the button or on the device in front does.
-    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, signIn: signIn) { open(device) } }
+    private func main(_ device: ViewerService.Device) -> MainAction { MainAction(device, account, viewer.problem(of: device), signIn: signIn) { open(device) } }
     /// Only what begins to open comes to the front, and nothing takes its place until that is over.
-    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id; asked = device.id } }
+    private func open(_ device: ViewerService.Device) { if viewer.open(device) { chosen = device.id } }
     private func choose(_ id: String) { if viewer.opening == nil, viewer.session == nil { chosen = id } }
 
     // MARK: Name and button
 
     @ViewBuilder private func info(_ plan: Plan) -> some View {
         VStack(spacing: 0) {
-            if !plan.isUpright { problem.padding(.bottom, 10) }
             if let device {
                 VStack(spacing: plan.underName) {
                     EditableName(device.name, "Rename \(device.name)", size: Theme.text(30), isTitle: true, isOn: device.isPaired, editing: $renaming) { viewer.rename(device, to: $0) }.id(device.id)
-                    Text(device.state(account)).foregroundStyle(Theme.soft).multilineTextAlignment(Theme.isLarge ? .center : .leading)
+                    StageState(device: device, account: account, problem: viewer.problem(of: device))
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
                 .padding(.bottom, plan.underState)
                 VStack(spacing: 0) {
                     let main = main(device)
-                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming && !justLeft) { if let device = self.device { self.main(device).run?() } }
+                    Button(main.name) { main.run?() }.buttonStyle(MainButton()).disabled(main.run == nil).onReturn(!renaming && !justLeft && !isCovered && page == .home) { if let device = self.device { self.main(device).run?() } }
                     if main.isSignIn { Button("Pair without an account") { open(device) }.buttonStyle(LinkButton()).padding(.top, 4) }
                     else { RemoveLink(viewer: viewer, device: device) }
                 }
@@ -360,14 +375,17 @@ struct HomeView: View {
                 .opacity(renaming ? 0 : 1).animation(still ? nil : .easeOut(duration: 0.2), value: renaming)
                 .disabled(renaming).accessibilityHidden(renaming)
                 if !plan.isUpright { dots.padding(.top, 24) }
+            } else if first == .welcome, let account { WelcomeWords(account: account)
+            } else if account?.phase == .active, !viewer.isBlocked {
+                PageTitle("Now your computer")
+                PageNote("Get Tiptop there and sign in.\n\(TiptopLink.shown)")
+                ShareLink(item: TiptopLink.address) { Text("Send link") }.buttonStyle(MainButton()).padding(.top, 24)
             } else {
                 Text("No computers yet").font(.system(size: Theme.text(28), weight: .semibold)).multilineTextAlignment(Theme.isLarge ? .center : .leading)
                 Text(emptyHelp).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 6).padding(.bottom, 20)
                 if viewer.isBlocked { Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(MainButton()) }
                 else if let account, account.phase != .active { Button("Sign in", action: signIn).buttonStyle(MainButton()) }
             }
-            // Below, so that it doesn't push the name and the button away from the computer.
-            if plan.isUpright { problem.padding(.top, 14) }
         }
         .padding(.horizontal, 28)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
@@ -378,24 +396,17 @@ struct HomeView: View {
         .scrollsWhenLarge()
     }
 
-    @ViewBuilder private var problem: some View {
-        if let problem = viewer.problem {
-            Text(problem).font(.system(size: Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     private var dots: some View {
         HStack(spacing: 8) {
-            ForEach(viewer.devices) { Circle().fill(Theme.text).opacity($0.id == device?.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
+            ForEach(devices) { Circle().fill(Theme.text).opacity($0.id == device?.id ? 0.55 : 0.16).frame(width: 7, height: 7) }
         }
-        .opacity(viewer.devices.count > 1 ? 1 : 0).accessibilityHidden(true)
+        .opacity(devices.count > 1 ? 1 : 0).accessibilityHidden(true)
     }
 
     private var emptyHelp: String {
         if viewer.isBlocked { return "Tiptop Remote may not look for computers on this network. Turn on Local Network for it." }
         return switch account?.phase {
         case nil: "On the computer you want to open, turn on “Let my devices open this Mac” in Settings, then add a device there."
-        case .active: "On the computer you want to open, sign in and turn on “Let my devices open this Mac” in Settings."
         default: "Sign in on each of your devices. They find each other by themselves."
         }
     }
@@ -472,13 +483,12 @@ private struct OpeningPanel: View {
                 .padding(.bottom, -3)
                 PINField(label: NameWords.pin(name)) { viewer.answerPIN(.pin($0)) }
                 HStack(spacing: 12) { pinWays }.padding(.top, 4)
-            case .biometric where viewer.codeCheck == nil:
-                Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                Text(NameWords.biometric(name)).fontWeight(.semibold).multilineTextAlignment(.center).padding(.top, 8)
-                Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction)
-            default:
-                ProgressView()
-                Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction).padding(.top, 6)
+            case .biometric:
+                OpeningStep(words: NameWords.biometric(name)) {
+                    Image(systemName: Biometric.name == "Touch ID" ? "touchid" : "faceid").font(.system(size: 44, weight: .thin)).foregroundStyle(Theme.soft).accessibilityHidden(true)
+                } ways: { Button("Cancel") { viewer.cancel() }.keyboardShortcut(.cancelAction) }
+            // The card with the code has its own way out.
+            default: if viewer.codeCheck == nil { OpeningWait(stage: viewer.stage) { viewer.cancel() } }
             }
         }
     }
