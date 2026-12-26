@@ -27,8 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A name in a sentence: in Arabic or Hebrew it doesn't turn the rest around. */
-fun isolated(name: String) = "\u2068$name\u2069"
+/** A name in a sentence: in Arabic or Hebrew it doesn't turn the rest around. A line or paragraph of its own would end that too early. */
+fun isolated(name: String) = "\u2068${name.replace('\u2028', ' ').replace('\u2029', ' ')}\u2069"
 
 private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paired. Pair it again."
 

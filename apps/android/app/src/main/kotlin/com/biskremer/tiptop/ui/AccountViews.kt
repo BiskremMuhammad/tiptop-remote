@@ -188,7 +188,7 @@ private fun RecoverCard(account: Account, back: () -> Unit) = Card("Enter your r
     BasicTextField(
         typed, { typed = it.take(60) },
         Modifier.fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
-        enabled = !busy, textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center), cursorBrush = SolidColor(Theme.colors.accent),
+        enabled = !busy, textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center, textDirection = ownDirection), cursorBrush = SolidColor(Theme.colors.accent),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         decorationBox = { field ->
             if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.biskremer.tiptop.isolated
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
@@ -49,7 +50,8 @@ fun FileLine(files: SharedFiles, modifier: Modifier, save: (SharedFiles.Copied) 
     }
 }
 
-private fun name(progress: FileProgress) = if (progress.count > 1u) "${progress.count} items" else "“${progress.name}”"
+/** Some sentences begin with it. */
+internal fun name(progress: FileProgress) = if (progress.count > 1u) "${progress.count} items" else "“${isolated(progress.name)}”"
 
 @Composable
 private fun Said(text: String, modifier: Modifier = Modifier, isProblem: Boolean = false) =

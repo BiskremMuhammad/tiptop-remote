@@ -17,11 +17,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -78,9 +81,15 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     }, content = content)
 }
 
+/** A text runs as its own words do, not as the phone: "Unlock to open" stays in front of the name on an Arabic phone. Without words, as in a code, from left to right. */
+internal val ownDirection = TextDirection.ContentOrLtr
+
+/** The side where the page begins, whichever way a text on it runs. */
+internal val beginning @Composable get() = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+
 /** Also for measuring a text before it is drawn. */
 internal fun letters(size: TextUnit, weight: FontWeight, color: Color = Color.Unspecified, align: TextAlign = TextAlign.Start, mono: Boolean = false) =
-    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em)
+    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, textDirection = ownDirection, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em)
 
 @Composable
 fun Text(
@@ -88,6 +97,6 @@ fun Text(
     align: TextAlign = TextAlign.Start, lines: Int = Int.MAX_VALUE, mono: Boolean = false, shrinks: Boolean = false,
 ) = BasicText(
     text, modifier,
-    letters(size, weight, color, align, mono),
+    letters(size, weight, color, if (align == TextAlign.Start) beginning else align, mono),
     overflow = TextOverflow.Ellipsis, maxLines = lines, autoSize = if (shrinks) TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size) else null,
 )

@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -114,12 +115,13 @@ import kotlinx.coroutines.withContext
 internal class Spot(val box: Size, val center: Offset, val floor: Float)
 
 /** Everything in dp: the computer above its name, or beside it on a phone that lies on its side. `fonts`: how large the owner has the letters. `free`: where the keyboard begins. `isLook`: while a new look is picked. `isPin`: while the PIN is asked for. `keys`: from 0 to 1, how far the words beside the computer have made room for the keys. */
-internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false, isPin: Boolean = false, keys: Float = 0f) {
+internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, right: Float, below: Float, fonts: Float, free: Float, isLook: Boolean = false, isPin: Boolean = false, keys: Float = 0f, isRtl: Boolean = false) {
     private val width = size.width.value
     private val height = size.height.value
     private val onSide = isOnSide(width, height, height - top - bottom - 48, isLook)
     /** An upright phone: the computer, its name and the button are one group in the middle between the top row and the dots. */
     val isPhone = !onSide && width < 500
+    /** Counted from where one begins to read, as Compose does it. The computer is counted from the left. */
     val panel: Rect
     private val box: Size
     private val center: Offset
@@ -159,11 +161,13 @@ internal class Plan(val size: DpSize, top: Float, bottom: Float, left: Float, ri
         val share = if (onSide) 1.05f else if (width > height) 0.62f else 0.86f
         val wide = min(room.width * share, room.height * 1.28f)
         box = Size(wide, wide * 0.8f)
-        center = Offset(room.center.x, room.center.y + box.height * 0.04f)
+        fun fromLeft(x: Float) = if (isRtl) width - x else x
+        center = Offset(fromLeft(room.center.x), room.center.y + box.height * 0.04f)
         step = if (onSide) room.width * 0.62f else if (isPhone) width * 0.56f else wide * 0.6f
         val screen = Rect(left, if (onSide) 0f else top + BAR, width - right, height)
         val fit = min(screen.width / 16, screen.height / 10)
-        picture = Rect(screen.center.x - 8 * fit, screen.center.y - 5 * fit, screen.center.x + 8 * fit, screen.center.y + 5 * fit)
+        val middle = fromLeft(screen.center.x)
+        picture = Rect(middle - 8 * fit, screen.center.y - 5 * fit, middle + 8 * fit, screen.center.y + 5 * fit)
     }
 
     /** How much higher all of it has to be for words this `high`: a link or a message under the button would run into the dots. With very large letters the computer keeps some room. */
@@ -277,6 +281,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     /** How far the camera has gone into the screen. */
     val inside = remember { Animatable(0f) }
 
+    val openingWords = remember { OpeningWords() }
+    val showsOpening = openingWords.show(isOpening = viewer.opening != null, isInside = viewer.session != null || inside.value > 0)
+
     val busy = viewer.opening != null || viewer.session != null || inside.value > 0
     val stage = viewer.onStage(chosen, busy)
     val (devices, index, device) = Triple(stage.devices, stage.index, stage.device)
@@ -369,7 +376,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         if (asksPin) isPin[0] = true else if (page == Page.Look) isPin[0] = false
         val plan = Plan(
             DpSize(maxWidth, maxHeight), insets.calculateTopPadding().value, insets.calculateBottomPadding().value,
-            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook, isPin[0], keys,
+            insets.calculateStartPadding(direction).value, insets.calculateEndPadding(direction).value, below, LocalDensity.current.fontScale, free, isLook, isPin[0], keys, direction == LayoutDirection.Rtl,
         )
 
         // MARK: Computers on stage
@@ -477,6 +484,8 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                 translationX = (plan.picture.center.x - target.x) * far * unit
                 translationY = (plan.picture.center.y - target.y) * far * unit
             },
+            // Every place in here is counted from the left, also where one reads from the right.
+            AbsoluteAlignment.TopLeft,
         ) {
             // The pictures may be wider than the window, which `size` doesn't allow. And a little taller, because a layer cuts off a shadow that reaches out of it.
             fun place(spot: Spot) = Modifier.layout { picture, _ ->
@@ -542,7 +551,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         ) { showing ->
             Box(Modifier.fillMaxSize(), if (plan.isPhone) Alignment.BottomCenter else Alignment.Center) {
                 when (showing) {
-                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { if (viewer.opening != null || inside.value == 0f) OpeningPanel(viewer, name, pinWords, pinRoom) }
+                    "opening" -> Box(if (asksPin) Modifier else words(isOpening = true)) { if (showsOpening) OpeningPanel(viewer, name, pinWords, pinRoom) }
                     "look" -> if (device != null) Box(if (plan.isPhone) Modifier.height(room.dp) else Modifier, Alignment.Center) { LookPicker(device, art, wallpapers, plan.panel.width < 500, { viewer.setLook(it, device) }) { go(Page.Home) } }
                     "list" -> {}
                     else -> if (device != null && main != null) {
@@ -613,13 +622,24 @@ private fun Problem(viewer: ViewerService, modifier: Modifier) {
     viewer.problem?.let { Text(it, modifier.widthIn(max = 420.dp), size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
 }
 
+/** In the order of the computers above them, from left to right everywhere. */
 @Composable
-private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alpha(if (count > 1) 1f else 0f), Arrangement.spacedBy(8.dp)) {
+private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alpha(if (count > 1) 1f else 0f), Arrangement.Absolute.spacedBy(8.dp)) {
     repeat(count) { Box(Modifier.size(7.dp).background(Theme.colors.text.copy(alpha = if (it == index) 0.55f else 0.16f), CircleShape)) }
 }
 
 /** How much of the button shows. It goes and comes with the keyboard, which is `high` now, whoever puts it away. */
 internal fun besideKeyboard(high: Float) = 1 - (high / 120).coerceIn(0f, 1f)
+
+/** "Unlock to open…" fades away when somebody cancels. Once the computer was open it stays gone until the next opening, also while its page still fades. */
+internal class OpeningWords {
+    private var wasInside = false
+
+    fun show(isOpening: Boolean, isInside: Boolean): Boolean {
+        if (isOpening) wasInside = false else if (isInside) wasInside = true
+        return !wasInside
+    }
+}
 
 /** Whether a tap on the computer may open it. Where the keyboard makes no room for itself, not while a name is typed. */
 internal fun canTap(isPhone: Boolean, renaming: Boolean, keyboard: Float) = keyboard == 0f && (isPhone || !renaming)

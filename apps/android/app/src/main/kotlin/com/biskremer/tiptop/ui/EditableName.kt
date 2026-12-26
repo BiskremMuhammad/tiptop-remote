@@ -78,7 +78,7 @@ private fun Field(name: String, size: TextUnit, isBig: Boolean, isInList: Boolea
     /** Not state: the same moment may end it in two ways. */
     val over = remember { booleanArrayOf(false) }
     val weight = if (isBig || isInList) FontWeight.SemiBold else FontWeight.Medium
-    val align = if (isBig) TextAlign.Center else TextAlign.Start
+    val align = if (isBig) TextAlign.Center else beginning
     fun finish() {
         if (over[0]) return
         over[0] = true
@@ -96,7 +96,7 @@ private fun Field(name: String, size: TextUnit, isBig: Boolean, isInList: Boolea
             .onFocusChanged { if (it.isFocused) hadFocus = true else if (hadFocus) finish() }
             // With the keyboard on a small phone the big one lies on the computer.
             .background(if (isBig) Theme.colors.base else Color.Transparent, shape).background(Theme.colors.fill, shape).padding(horizontal = 10.dp, vertical = if (isBig) 5.dp else 4.dp),
-        textStyle = TextStyle(Theme.colors.text, size, weight, textAlign = align), cursorBrush = SolidColor(Theme.colors.accent), singleLine = true,
+        textStyle = TextStyle(Theme.colors.text, size, weight, textAlign = align, textDirection = ownDirection), cursorBrush = SolidColor(Theme.colors.accent), singleLine = true,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { finish() },
         decorationBox = { field ->
             Box(contentAlignment = if (isBig) Alignment.Center else Alignment.CenterStart) {

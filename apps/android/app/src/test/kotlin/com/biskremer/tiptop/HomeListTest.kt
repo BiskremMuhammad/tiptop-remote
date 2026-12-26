@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.biskremer.tiptop.screen.Slowness
 import com.biskremer.tiptop.ui.HomeList
+import com.biskremer.tiptop.ui.rowState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,5 +97,10 @@ class HomeListTest {
         assertEquals(listOf(false, false, false, false, true), says(null to 1000, null to 2000, null to 3000, null to 4000, null to 5000))
         assertTrue(says(10.0 to 3000, 10.0 to 4000, 10.0 to 5000).last())
         assertTrue(says(null to 500, 10.0 to 1000, 10.0 to 1000, 10.0 to 1000).none { it })
+    }
+
+    @Test fun `a screen reader hears that a computer can't be opened`() {
+        assertEquals("Ready", rowState("Ready", opens = true))
+        for (state in listOf("Offline", "Offline.")) assertEquals("Offline. Can’t be opened now.", rowState(state, opens = false))
     }
 }

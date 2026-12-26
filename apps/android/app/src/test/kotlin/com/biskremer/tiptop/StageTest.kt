@@ -9,6 +9,7 @@ import com.biskremer.tiptop.ui.LETTERS
 import com.biskremer.tiptop.ui.LOOKS
 import com.biskremer.tiptop.ui.LookParts
 import com.biskremer.tiptop.ui.ONE_SHAPES
+import com.biskremer.tiptop.ui.OpeningWords
 import com.biskremer.tiptop.ui.PIN
 import com.biskremer.tiptop.ui.Plan
 import com.biskremer.tiptop.ui.SHADOW_FLAT
@@ -210,5 +211,24 @@ class StageTest {
     @Test fun `it stays above the PIN`() = every { what, phone, all ->
         assertEquals(what, phone.abovePin, phone.high - 24 - PIN - foot(phone.plan(below = PIN), all, turned = 1f), 0.1f)
         assertTrue(what, foot(phone.plan(below = LOOKS), all) <= phone.high - 24 - LOOKS - 9.9f)
+    }
+
+    @Test fun `from right to left the computer stands on the other side of the words`() {
+        val look = edges.getValue(looks.first())
+        for ((wide, high) in listOf(891 to 411, 411 to 914, 1280 to 800)) {
+            val (ltr, rtl) = listOf(false, true).map { Plan(DpSize(wide.dp, high.dp), 24f, 24f, 40f, 10f, 226f, 1f, high.toFloat(), isRtl = it) }
+            // An upright phone has the computer itself in the middle, and its picture isn't mirrored.
+            val center = ltr.spot(look, 0f).center.x
+            assertEquals(if (ltr.isPhone) center else wide - center, rtl.spot(look, 0f).center.x, 0.01f)
+            assertEquals(wide - ltr.picture.center.x, rtl.picture.center.x, 0.01f)
+            assertEquals(ltr.panel, rtl.panel)
+        }
+    }
+
+    @Test fun `the words of an opening don't come back after it`() = OpeningWords().run {
+        assertTrue("Cancelled, they fade away", show(isOpening = true, isInside = false) && show(isOpening = false, isInside = false))
+        assertTrue(show(isOpening = true, isInside = false))
+        assertEquals(listOf(false, false), listOf(show(isOpening = false, isInside = true), show(isOpening = false, isInside = false)))
+        assertTrue("The next one", show(isOpening = true, isInside = false))
     }
 }

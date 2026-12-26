@@ -193,6 +193,9 @@ private fun choices(device: ViewerService.Device, main: MainAction, actions: Lis
     if (device.isPaired && device.isOwnPair && !device.isReachable) add("Remove" to { actions.remove(device) })
 }
 
+/** What a screen reader says after the name. */
+internal fun rowState(state: String, opens: Boolean) = if (opens) state else "${state.trimEnd('.')}. Can’t be opened now."
+
 @Composable
 private fun PressableRow(device: ViewerService.Device, state: String, problem: String?, plan: HomeList, main: MainAction, canPress: Boolean, choices: List<Pair<String, () -> Unit>>, picture: @Composable RowScope.() -> Unit) {
     val taps = remember { MutableInteractionSource() }
@@ -205,10 +208,12 @@ private fun PressableRow(device: ViewerService.Device, state: String, problem: S
     // One element, with everything the menu has.
     Box(Modifier.clearAndSetSemantics {
         contentDescription = device.name
-        stateDescription = problem ?: state
-        role = Role.Button
+        stateDescription = rowState(problem ?: state, main.isOn)
+        if (main.isOn) role = Role.Button
         if (problem != null) liveRegion = LiveRegionMode.Polite
-        if (opens) onClick(main.name) { main.run(); true } else disabled()
+        if (opens) onClick(main.name) { main.run(); true }
+        // Not for one that is only away: with it Android leaves out the other actions too.
+        if (!canPress) disabled()
         customActions = if (canPress) choices.map { (name, action) -> CustomAccessibilityAction(name) { action(); true } } else emptyList()
     }) {
         Row(
