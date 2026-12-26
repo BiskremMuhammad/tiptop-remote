@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
 
     /** To the other computer, with whatever app the person takes. */
     private fun sendLink() {
+        if (permission != null) return
         permission = app.asker.questions.begin()
         share.launch(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, TiptopLink.ADDRESS), null))
     }

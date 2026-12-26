@@ -291,6 +291,8 @@ class OpeningTest {
         viewer.open(a); settle()
         assertEquals(OpeningProblem.OtherOne.words, viewer.problemOf(a)?.words)
         assertTrue(viewer.problem!!.canTryAgain); assertNull(viewer.looseProblem)
+        viewer.remove(a)
+        assertNull("It is gone, and so is what was said about it", viewer.problem)
         asking.yes = CompletableDeferred()
         viewer.open(a)
         asking.hosts = listOf(asking.host("b"))

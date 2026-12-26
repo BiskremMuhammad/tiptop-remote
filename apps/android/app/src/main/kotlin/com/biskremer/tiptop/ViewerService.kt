@@ -132,6 +132,7 @@ class ViewerService(
     }
 
     fun remove(device: Device) {
+        forgetProblem()
         opener.hosts.find { it.id == device.id }?.let(opener::forget)
         refresh()
     }

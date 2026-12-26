@@ -73,25 +73,26 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     // The recovery code is typed while waiting.
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
-    /** A card is in front of everything. */
-    val asks = viewer.codeCheck != null || removing != null || (account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||
-        if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn))
+    /** A page or card of the account is in front of everything, also of the other cards. */
+    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||
+        if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn)
+    val asks = accountAsks || viewer.codeCheck != null || removing != null
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
     val focus = LocalFocusManager.current
-    LaunchedEffect(asks) { if (asks) focus.clearFocus() }
+    LaunchedEffect(asks, accountAsks) { if (asks) focus.clearFocus() }
 
     BackHandler(page != Page.Home) { page = page.back; if (page == Page.Home) typesPin = false }
     BackHandler(viewer.opening != null) { viewer.cancel() }
     BackHandler(session != null) { session?.leave() }
 
     Box(Modifier.fillMaxSize()) {
-        if (session != null) SessionView(session, model.settings, sendFiles, saveFiles, screen)
+        val hidden = Modifier.semantics { hideFromAccessibility() }
+        if (session != null) Box(if (asks) hidden else Modifier) { CompositionLocalProvider(LocalReachable provides !asks) { SessionView(session, model.settings, sendFiles, saveFiles, screen) } }
 
         // In front of the picture until the camera is inside the screen, because the picture itself can't fade.
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
-        val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || page == Page.Licences || asks) hidden else Modifier)) {
             CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && page != Page.Settings && page != Page.Licences)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
         }
@@ -114,20 +115,22 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
             CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Licences }) { page = Page.Home; typesPin = false } }
         }
         AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
-        AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).then(if (accountAsks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility
-            HeldCard(codeTitle(check.host), pickedNote(check.picked, check.host)) {
-                BackHandler { viewer.answerCode(false) }
-                CodeText(check.code)
-                MainButton("Yes, pair") { viewer.answerCode(true) }
-                LinkButton("No") { viewer.answerCode(false) }
+            CompositionLocalProvider(LocalReachable provides !accountAsks) {
+                HeldCard(codeTitle(check.host), pickedNote(check.picked, check.host)) {
+                    BackHandler(!accountAsks) { viewer.answerCode(false) }
+                    CodeText(check.code)
+                    MainButton("Yes, pair") { viewer.answerCode(true) }
+                    LinkButton("No") { viewer.answerCode(false) }
+                }
             }
         }
-        AnimatedVisibility(removing != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(removing != null, Modifier.zIndex(3f).then(if (accountAsks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             val device = remember { removing } ?: return@AnimatedVisibility
-            BackHandler { removing = null }
-            Question("Remove ${device.name}?", "To open it again, pair with it again.", "Remove", { removing = null }) { viewer.remove(device) }
+            BackHandler(!accountAsks) { removing = null }
+            CompositionLocalProvider(LocalReachable provides !accountAsks) { Question("Remove ${device.name}?", "To open it again, pair with it again.", "Remove", { removing = null }) { viewer.remove(device) } }
         }
         if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signing!!, signingIn, isWelcome, codeCanWait, { codeCanWait = true }) { signingIn = false } }
     }
