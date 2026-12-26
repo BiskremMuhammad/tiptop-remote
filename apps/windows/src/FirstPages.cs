@@ -26,7 +26,14 @@ sealed partial class WelcomeWords : StackPanel
 
     public void Refresh()
     {
-        var (words, isBusy) = (account.SignInProblem ?? "", account.IsWorking || account.IsInBrowser);
+        var isBusy = account.IsWorking || account.IsInBrowser;
+        if (ways.Children.OfType<Button>().FirstOrDefault() is { } first) Ui.Hold(this, isBusy, first, () => Show(isBusy));
+        else Show(isBusy);
+    }
+
+    void Show(bool isBusy)
+    {
+        var words = account.SignInProblem ?? "";
         if (problem.Text != words)
         {
             problem.Text = words;
@@ -77,6 +84,6 @@ sealed partial class OpenThisPcWords : StackPanel
                 if (host.Note != null && IsLoaded) Ui.Say(note, words);
             }
         }
-        (yes.IsEnabled, no.IsEnabled) = (!host.IsAsking, !host.IsAsking);
+        Ui.Hold(this, host.IsAsking, yes, () => (yes.IsEnabled, no.IsEnabled) = (!host.IsAsking, !host.IsAsking));
     }
 }

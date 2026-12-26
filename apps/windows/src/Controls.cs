@@ -242,7 +242,6 @@ static class Ui
         return button;
     }
 
-    /// Presses the button when this key is pressed anywhere on the same screen.
     /// The question that is open. Until it is answered, no key presses anything behind it.
     public static UIElement? InFront;
 
@@ -252,20 +251,42 @@ static class Ui
         return element != null;
     }
 
+    /// Those on the screen that have a key.
+    static readonly List<(Button Button, VirtualKey Key)> keyed = [];
+
+    /// Presses the button when this key is pressed anywhere on the same screen.
     public static Button On(this Button button, VirtualKey key)
     {
+        // One that is off, hidden or behind a question takes nothing.
+        static bool Takes(Button one) => one.IsEnabled && one.IsLoaded && one.IsHitTestVisible && (InFront is not { } front || IsInside(one, front));
+        button.Loaded += (_, _) => { keyed.Remove((button, key)); keyed.Add((button, key)); };
+        button.Unloaded += (_, _) => { if (!button.IsLoaded) keyed.Remove((button, key)); };
         var shortcut = new KeyboardAccelerator { Key = key };
         shortcut.Invoked += (_, e) =>
         {
-            // Another button that is focused takes Enter itself, and a hidden one takes nothing.
-            if (NameField.IsOpen || !button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
-            if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
+            // Always, or Windows itself presses the button that it asked, whether that is behind something or not. It asks only one of them,
+            // so this finds the right one. A button that has the keyboard took Enter before.
             e.Handled = true;
-            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+            if (NameField.IsOpen) return;
+            var right = Takes(button) ? button : keyed.LastOrDefault(one => one.Key == key && Takes(one.Button)).Button;
+            if (right != null) new ButtonAutomationPeer(right).Invoke();
         };
         button.KeyboardAccelerators.Add(shortcut);
         button.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         return button;
+    }
+
+    /// `change` turns the buttons of this page off while something works, and on again. Meanwhile the page keeps the keyboard, which Windows would
+    /// take to any other button.
+    public static void Hold(UIElement page, bool isBusy, Button first, Action change)
+    {
+        var wasBusy = page.IsTabStop;
+        var isHere = page.XamlRoot is { } root && IsInside(FocusManager.GetFocusedElement(root) as DependencyObject, page);
+        if (isBusy) (page.IsTabStop, page.UseSystemFocusVisuals) = (true, false);
+        change();
+        if (isHere && isBusy && !wasBusy) page.Focus(FocusState.Programmatic);
+        if (isHere && wasBusy && !isBusy) first.Focus(FocusState.Programmatic);
+        if (!isBusy) page.IsTabStop = false;
     }
 
     // MARK: Choices

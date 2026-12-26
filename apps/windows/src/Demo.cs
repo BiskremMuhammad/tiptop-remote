@@ -678,7 +678,7 @@ static partial class Demo
         foreach (var key in (Windows.System.VirtualKey[])[Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Escape, Windows.System.VirtualKey.Left, Windows.System.VirtualKey.Right, Windows.System.VirtualKey.Up, Windows.System.VirtualKey.Down])
         {
             await Key(window, key);
-            Must(IsOnPage() && before == (model.Account.State, window.Page, home.Device?.Id, Theme.IsDark) && model.Viewer.Opening == null, $"{key} changes nothing");
+            Must(IsOnPage() && before == (model.Account.State, window.Page, home.Device?.Id, Theme.IsDark) && model.Viewer.Opening == null, $"{key} changes nothing (on the page: {IsOnPage()}, {window.Page}, {home.Device?.Id}, opening: {model.Viewer.Opening})");
         }
         for (var i = 0; i < 8; i++)
         {
@@ -763,6 +763,7 @@ static partial class Demo
         Press(window, "Turn on");
         await Task.Delay(700);
         Must(host.IsAsking && IsOff(), "while Windows Hello asks, nothing is on and nothing is saved");
+        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is OpenThisPcWords, "the keyboard stays on the page");
         Must(!CanPress("Turn on") && !CanPress("Not now"), "and neither button can be pressed");
         await Picture(window, $"first-asking-{look}");
         answer.SetResult("");
