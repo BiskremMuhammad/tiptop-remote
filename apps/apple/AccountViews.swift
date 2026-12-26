@@ -44,6 +44,7 @@ struct Card<Content: View>: View {
                 CardWords(title: title, note: note)
                 content
             }
+            .scrollsWhenLarge()
         }
     }
 }
@@ -52,20 +53,9 @@ private struct CardWords: View {
     let title: String, note: String
     var body: some View {
         VStack(spacing: 14) {
-            Text(title).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.system(size: Theme.text(20), weight: .semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
         }
-    }
-}
-
-/// For something that scrolls: no higher than what is in it.
-private struct AsHighAsItsContent: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -96,7 +86,7 @@ struct WrongPIN: View {
 struct CodeText: View {
     let code: String
     var body: some View {
-        Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: 44, weight: .semibold, design: .monospaced)).padding(.vertical, 8)
+        Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: Theme.text(44), weight: .semibold, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5).padding(.vertical, 8)
             .accessibilityLabel(code.map(String.init).joined(separator: " "))
     }
 }
@@ -105,32 +95,35 @@ struct CodeText: View {
 struct PairingCard: View {
     /// The numbers for a phone on its side are those of the card on Android.
     @Environment(\.verticalSizeClass) private var height
-    /// How high the words are, and how much of that there is room for.
-    @State private var all: CGFloat = 0
-    @State private var shown: CGFloat = 0
     let title: String, code: String
     var note = ""
+    /// The picked and the saved name, when they differ. In place of the note.
+    var names = ""
     let no: String, yes: String
     let answer: (Bool) -> Void
     var body: some View {
         if height == .compact {
-            CardFrame(widest: 640, edge: 18) { HStack(spacing: 26) { words.frame(maxWidth: .infinity); VStack(spacing: 6) { held }.frame(maxWidth: .infinity) } }
+            CardFrame(widest: 640, edge: 18) { bothNamesFirst { HStack(spacing: 26) { words.frame(maxWidth: .infinity); VStack(spacing: 6) { held }.frame(maxWidth: .infinity) } } }
         } else {
-            CardFrame { VStack(spacing: 14) { words; held } }
+            CardFrame { bothNamesFirst { VStack(spacing: 14) { words; held } } }
         }
     }
 
-    /// When long names need more room than there is, only this scrolls. The code and the buttons are always there.
-    private var words: some View {
-        AsHighAsItsContent {
-            ScrollView { CardWords(title: title, note: note).frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 } }
-                .contentMargins(.bottom, hasMore ? 24 : 0, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
-                // Fades out where there is more below. Sizes are rounded, so a point too little is none.
-                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 24 : 0) } }
+    /// When two names that differ don't fit, everything scrolls as one, so that nobody gets to the yes without having passed both.
+    @ViewBuilder private func bothNamesFirst(_ card: () -> some View) -> some View {
+        if names.isEmpty { card() }
+        else {
+            ViewThatFits(in: .vertical) {
+                card()
+                FadingScroll { VStack(spacing: 14) { CardWords(title: title, note: names); held } }
+            }
         }
     }
-    private var hasMore: Bool { all - shown > 1 }
+
+    /// When one long name needs more room than there is, only this scrolls. The code and the buttons are always there.
+    private var words: some View {
+        FadingScroll { CardWords(title: title, note: names.isEmpty ? note : names) }
+    }
     @ViewBuilder private var held: some View {
         CodeText(code: code)
         Button(yes) { answer(true) }.buttonStyle(MainButton())
@@ -223,11 +216,11 @@ private struct RecoverCard: View {
     var body: some View {
         Card("Enter your recovery code", "This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.") {
             Problem(text: account.problem)
-            TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: 14, design: .monospaced)).multilineTextAlignment(.center)
+            TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: Theme.text(14), design: .monospaced)).multilineTextAlignment(.center)
                 #if os(iOS)
                 .textInputAutocapitalization(.characters).keyboardType(.asciiCapable).submitLabel(.done)
                 #endif
-                .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(height: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
+                .autocorrectionDisabled().focused($focused).typingGoesOn($focused).padding(.horizontal, 12).frame(minHeight: 44).background(Theme.fill, in: .rect(cornerRadius: 14))
                 .accessibilityLabel("Recovery code").disabled(busy)
             if busy {
                 ProgressView().controlSize(.small).frame(height: 44)
@@ -255,10 +248,13 @@ private struct RecoveryCodeCard: View {
     var body: some View {
         Card("Save your recovery code", "If you ever lose all your devices, this is the only way back in. Keep it somewhere other than this \(ThisDevice.name).") {
             VStack(spacing: 4) {
-                Text(code.groups.prefix(3).joined(separator: "  "))
-                Text(code.groups.suffix(2).joined(separator: "  "))
+                if Theme.isLarge { ForEach(Array(code.groups.enumerated()), id: \.offset) { Text($1) } }
+                else {
+                    Text(code.groups.prefix(3).joined(separator: "  "))
+                    Text(code.groups.suffix(2).joined(separator: "  "))
+                }
             }
-            .font(.system(size: 21, weight: .semibold, design: .monospaced)).padding(.vertical, 10)
+            .font(.system(size: Theme.text(21), weight: .semibold, design: .monospaced)).padding(.vertical, 10)
             .accessibilityElement().accessibilityLabel("Recovery code").accessibilityValue(code.text.map(String.init).joined(separator: " "))
             Button("I saved it", action: saved).buttonStyle(MainButton())
             Button(copied ? "Copied" : "Copy") {

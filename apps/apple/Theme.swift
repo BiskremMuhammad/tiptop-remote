@@ -30,16 +30,107 @@ enum Theme {
     static let accent = Color(Color(hex: 0x9F5437), Color(hex: 0xDD9A76))
 
     #if os(macOS)
+    /// macOS has no text size that an app could follow, so here all of it is as the designer drew it.
+    static func text(_ size: CGFloat, atMost: CGFloat? = nil) -> CGFloat { size }
+    static func lines(_ most: Int) -> Int? { most }
+    static let isLarge = false, isHuge = false, bar: CGFloat = 13
     static let body: CGFloat = 15, small: CGFloat = 13, tap: CGFloat = 0, rowHeight: CGFloat = 32, choiceHeight: CGFloat = 30, cardPadding: CGFloat = 32
     #else
     /// iPhone and iPad text is larger, and everything you tap is at least 44 points high.
-    static let body: CGFloat = 17, small: CGFloat = 15, tap: CGFloat = 44, rowHeight: CGFloat = 44, choiceHeight: CGFloat = 36, cardPadding: CGFloat = 26
+    @MainActor static var body: CGFloat { text(17) }
+    @MainActor static var small: CGFloat { text(15) }
+    /// Small words beside others that can't move away: the top row and the bar above an open computer. As large as Apple's own bars get.
+    @MainActor static var bar: CGFloat { TextSize.now.scaled(15, TextSize.now.isHuge ? .extraExtraExtraLarge : nil) }
+    static let tap: CGFloat = 44, rowHeight: CGFloat = 44, choiceHeight: CGFloat = 36, cardPadding: CGFloat = 26
+    #endif
+
+    #if os(iOS)
+    /// Text of the designer's `size`, as large as the person wants it. Every size of text goes through here.
+    @MainActor static func text(_ size: CGFloat, atMost: CGFloat? = nil) -> CGFloat { min(TextSize.now.scaled(size), atMost ?? .infinity) }
+    /// How many lines words may take that usually have to be short. Larger ones are never cut off.
+    @MainActor static func lines(_ most: Int) -> Int? { isLarge ? nil : most }
+    /// Larger than normal: what doesn't fit any more scrolls.
+    @MainActor static var isLarge: Bool { TextSize.now.isLarge }
+    /// One of the accessibility sizes: what is side by side goes below each other.
+    @MainActor static var isHuge: Bool { TextSize.now.isHuge }
     #endif
 
     static let settle = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.6)
     /// From the carousel to the list and back.
     static let glide = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.5)
     static let dive = Animation.timingCurve(0.65, 0, 0.2, 1, duration: 0.8)
+}
+
+#if os(iOS)
+/// The system's text size. Whoever reads it in a view is drawn again when it changes.
+@MainActor @Observable
+private final class TextSize {
+    static let now = TextSize()
+    private var category = UIApplication.shared.preferredContentSizeCategory
+    private init() {
+        NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { TextSize.now.category = UIApplication.shared.preferredContentSizeCategory }
+        }
+    }
+    var isLarge: Bool { category > .large }
+    var isHuge: Bool { category.isAccessibilityCategory }
+
+    /// Small text grows more than large, as the system does it. At the normal size it is exactly `size`.
+    func scaled(_ size: CGFloat, _ most: UIContentSizeCategory? = nil) -> CGFloat {
+        guard category != .large else { return size }
+        let style: UIFont.TextStyle = size >= 26 ? .largeTitle : size >= 20 ? .title2 : size >= 17 ? .body : .subheadline
+        return UIFontMetrics(forTextStyle: style).scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: most ?? category))
+    }
+}
+#endif
+
+/// For something that scrolls: no higher than what is in it.
+private struct AsHighAsItsContent: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// As high as its content, and when there isn't room for that it scrolls and fades out where there is more below.
+struct FadingScroll<Content: View>: View {
+    @ViewBuilder let content: Content
+    /// How high the content is, and how much of that there is room for.
+    @State private var all: CGFloat = 0
+    @State private var shown: CGFloat = 0
+    /// Sizes are rounded, so a point too little is none.
+    private var hasMore: Bool { all - shown > 1 }
+    /// A whole line, so that the last one is always half gone, also where the edge falls between two lines. 24 at the normal size.
+    private var fade: CGFloat { hasMore ? max(Theme.text(20), Theme.body) * 1.2 : 0 }
+
+    var body: some View {
+        AsHighAsItsContent {
+            ScrollView { content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 } }
+                .contentMargins(.bottom, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
+        }
+    }
+}
+
+extension View {
+    /// With larger text it scrolls where it doesn't fit. At the normal size everything fits, and nothing is around it.
+    @ViewBuilder @MainActor func scrollsWhenLarge() -> some View {
+        if Theme.isLarge { FadingScroll { self } } else { self }
+    }
+}
+
+/// Side by side, and with large text below each other.
+struct Beside<Content: View>: View {
+    var spacing: CGFloat, below: CGFloat = 8, alignment = HorizontalAlignment.center
+    @ViewBuilder let content: Content
+    var body: some View {
+        let way = Theme.isHuge ? AnyLayout(VStackLayout(alignment: alignment, spacing: below)) : AnyLayout(HStackLayout(spacing: spacing))
+        way { content }
+    }
 }
 
 struct Backdrop: View {
@@ -55,26 +146,30 @@ struct Backdrop: View {
 struct MainButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: Theme.body, weight: .semibold)).foregroundStyle(Theme.buttonText)
-            .padding(.horizontal, 30).frame(minWidth: 132, minHeight: max(44, Theme.tap + 4)).background(Theme.button, in: .capsule)
+        configuration.label.font(.system(size: Theme.body, weight: .semibold)).foregroundStyle(Theme.buttonText).multilineTextAlignment(Theme.isLarge ? .center : .leading)
+            .padding(.horizontal, 30).padding(.vertical, Theme.isLarge ? 8 : 0).frame(minWidth: 132, minHeight: max(44, Theme.tap + 4)).background(Theme.button, in: .capsule)
             .opacity(enabled ? 1 : 0.35).scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
 struct LinkButton: ButtonStyle {
+    var inBar = false
+    /// In a row of Settings. Below the row's words, with the largest text, it starts where they do.
+    var inRow = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: Theme.small)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
+        configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.leading, inRow && Theme.isHuge ? 0 : 10).padding(.trailing, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
 struct QuietButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration) }
+    var inBar = false
+    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, inBar: inBar) }
     private struct Label: View {
-        let configuration: Configuration
+        let configuration: Configuration, inBar: Bool
         @State private var over = false
         var body: some View {
-            configuration.label.font(.system(size: Theme.small)).foregroundStyle(over ? Theme.text : Theme.soft).padding(.horizontal, 13).frame(height: max(30, Theme.tap))
+            configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(over ? Theme.text : Theme.soft).padding(.horizontal, 13).frame(minHeight: max(30, Theme.tap))
                 .background(over ? Theme.fill : .clear, in: .capsule).contentShape(.capsule).onHover { over = $0 }
         }
     }

@@ -34,16 +34,18 @@ struct EditableName: View {
     let name: String, label: String, size: CGFloat, isOn: Bool, placeholder: String
     /// In a row of the home screen, where only the field itself is needed.
     private let inRow: Bool
+    private let isTitle: Bool?
     @Binding var editing: Bool
     let save: (String) -> Void
     @State private var typed = ""
     @State private var over = false
     @FocusState private var focused: Bool
 
-    init(_ name: String, _ label: String, size: CGFloat, isOn: Bool = true, placeholder: String = "Name", inRow: Bool = false, editing: Binding<Bool>, save: @escaping (String) -> Void) {
-        self.name = name; self.label = label; self.size = size; self.isOn = isOn; self.placeholder = placeholder; self.inRow = inRow; _editing = editing; self.save = save
+    init(_ name: String, _ label: String, size: CGFloat, isTitle: Bool? = nil, isOn: Bool = true, placeholder: String = "Name", inRow: Bool = false, editing: Binding<Bool>, save: @escaping (String) -> Void) {
+        self.name = name; self.label = label; self.size = size; self.isTitle = isTitle; self.isOn = isOn; self.placeholder = placeholder; self.inRow = inRow; _editing = editing; self.save = save
     }
-    private var isBig: Bool { size > 18 }
+    /// In the middle, and not in a row. By the designer's size: large text is large in rows too.
+    private var isBig: Bool { isTitle ?? (size > 18) }
 
     var body: some View {
         Group {
@@ -61,14 +63,14 @@ struct EditableName: View {
                     .typingGoesOn($focused)
             } else if isOn {
                 Button { editing = true } label: {
-                    Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(Theme.lines(1)).minimumScaleFactor(Theme.isLarge ? 1 : 0.6).multilineTextAlignment(isBig && Theme.isLarge ? .center : .leading)
                         .overlay(alignment: .trailing) {
-                            Image(systemName: "pencil").font(.system(size: isBig ? 15 : 11)).foregroundStyle(Theme.soft).offset(x: isBig ? 24 : 18).opacity(shows ? 1 : 0).accessibilityHidden(true)
+                            Image(systemName: "pencil").font(.system(size: Theme.text(isBig ? 15 : 11, atMost: isBig ? 21 : 15))).foregroundStyle(Theme.soft).offset(x: isBig ? 24 : 18).opacity(shows ? 1 : 0).accessibilityHidden(true)
                         }
                         .padding(.trailing, isBig ? 0 : 20).contentShape(.rect)
                 }
                 .buttonStyle(.plain).onHover { over = $0 }.help("Rename").accessibilityLabel(name.isEmpty ? placeholder : name).accessibilityHint(label)
-            } else { Text(name).lineLimit(1).minimumScaleFactor(0.6) }
+            } else { Text(name).lineLimit(Theme.lines(1)).minimumScaleFactor(Theme.isLarge ? 1 : 0.6).multilineTextAlignment(isBig && Theme.isLarge ? .center : .leading) }
         }
         .font(.system(size: size, weight: isBig || inRow ? .semibold : .medium))
         .preference(key: IsTypingName.self, value: editing)

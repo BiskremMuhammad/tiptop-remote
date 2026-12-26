@@ -136,7 +136,7 @@ struct WayOut: View {
     var body: some View {
         VStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text("Waiting for \(session.name)’s screen").font(.system(size: 15))
+            Text("Waiting for \(session.name)’s screen").font(.system(size: Theme.text(15))).multilineTextAlignment(Theme.isLarge ? .center : .leading)
             Button("Leave") { session.leave() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 8).background(Theme.panel, in: .rect(cornerRadius: 18)).shadow(color: Theme.shadow, radius: 18, y: 8)
@@ -151,7 +151,7 @@ struct SlowConnection: View {
     let session: RemoteSession
     private static let words = "Slow connection"
     var body: some View {
-        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.small)).lineLimit(1).foregroundStyle(Theme.soft).transition(.opacity) } }
+        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.bar)).lineLimit(1).foregroundStyle(Theme.soft).transition(.opacity) } }
             .animation(.easeOut(duration: 0.25), value: session.isSlow)
             .onChange(of: session.isSlow) { if session.isSlow { AccessibilityNotification.Announcement(Self.words).post() } }
     }

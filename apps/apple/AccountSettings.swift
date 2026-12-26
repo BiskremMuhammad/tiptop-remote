@@ -30,7 +30,7 @@ struct AccountPage: View {
                                   rename: { name in Task { await account.rename(device: device.id, to: name) } }, remove: { asking = .remove(device) })
                     }
                 }
-                HStack(spacing: 8) {
+                Beside(spacing: 8) {
                     Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton())
                     Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton())
                 }
@@ -38,7 +38,7 @@ struct AccountPage: View {
                 Panel {
                     VStack(spacing: 6) {
                         Avatar(photo: nil, name: nil, size: 72).padding(.bottom, 8)
-                        Text("Not signed in").font(.system(size: 20, weight: .semibold))
+                        Text("Not signed in").font(.system(size: Theme.text(20), weight: .semibold))
                         Text((signingIn ? nil : account.problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.").foregroundStyle(Theme.soft).multilineTextAlignment(.center).padding(.bottom, 12)
                         Button("Sign in", action: signIn).buttonStyle(MainButton())
                     }
@@ -77,7 +77,7 @@ struct RecoveryRow: View {
     @State private var busy = false
     var body: some View {
         Row("Recovery code", account.needsRecoveryCode ? "You haven’t saved one yet" : "For when you lose all your devices") {
-            Button(account.needsRecoveryCode ? "Get one" : "New code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(LinkButton()).disabled(busy)
+            Button(account.needsRecoveryCode ? "Get one" : "New code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(LinkButton(inRow: true)).disabled(busy)
         }
     }
 }
@@ -124,7 +124,7 @@ private struct PersonHeader: View {
                     }
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Your photo")
-            EditableName(account.name ?? "", "Change your name", size: 24, placeholder: "Add your name", editing: $editing) { name in Task { await account.rename(name) } }.padding(.top, 10)
+            EditableName(account.name ?? "", "Change your name", size: Theme.text(24), isTitle: true, placeholder: "Add your name", editing: $editing) { name in Task { await account.rename(name) } }.padding(.top, 10)
             if let email = account.person { Text(email).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).textSelection(.enabled) }
         }
         #if os(macOS)
@@ -155,16 +155,17 @@ private struct DeviceRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Group {
+            // The words need all the room there is.
+            if !Theme.isHuge { Group {
                 if let look, let image = DeviceArt.thumbnail(look) { LitDevice(image: image, look: look, screen: screen, size: .small) }
                 else { Image(systemName: device.platform == .ios ? "iphone" : device.platform == .android ? "smartphone" : "desktopcomputer").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.soft) }
             }
-            .frame(width: 56, height: 45).accessibilityHidden(true)
+            .frame(width: 56, height: 45).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
-                EditableName(device.name, "Rename \(device.name)", size: Theme.body, editing: $editing, save: rename)
+                EditableName(device.name, "Rename \(device.name)", size: Theme.body, isTitle: false, editing: $editing, save: rename)
                 HStack(spacing: 6) {
                     if device.isOnline, !device.isThis { Circle().fill(Color(hex: 0x6FA36B)).frame(width: 7, height: 7) }
-                    Text(status).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).lineLimit(1)
+                    Text(status).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).lineLimit(Theme.lines(1))
                 }
             }
             Spacer(minLength: 0)
@@ -176,7 +177,7 @@ private struct DeviceRow: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(device.name)")
         }
-        .frame(minHeight: 70)
+        .padding(.vertical, Theme.isLarge ? 10 : 0).frame(minHeight: 70)
     }
 
     private var status: String {

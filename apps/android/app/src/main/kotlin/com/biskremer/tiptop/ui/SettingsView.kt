@@ -33,16 +33,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.AppModel
-import com.biskremer.tiptop.BuildConfig
 import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, licences: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
     Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 32.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
             Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
             model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
             Panel("Security") {
@@ -63,17 +62,22 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                 Line()
                 SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
             }
-            Text("Tiptop Remote ${BuildConfig.VERSION_NAME}", size = Theme.small * 0.93f, color = Theme.colors.soft)
+            AboutLine(licences)
         }
     }
-    // What scrolls fades away under the clock and the button.
+    DoneBar(done)
+    val account = model.account
+    val question = asking
+    if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }
+}
+
+/** The way out of a page that scrolls. What scrolls fades away under the clock and the button. */
+@Composable
+internal fun DoneBar(done: () -> Unit) {
     val base = Theme.colors.base
     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
         Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
     }
-    val account = model.account
-    val question = asking
-    if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }
 }
 
 /** The choice stands beside its name where there is room, else below. */

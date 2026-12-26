@@ -42,7 +42,10 @@ import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
 import kotlinx.coroutines.delay
 
-enum class Page { Home, Look, Settings }
+enum class Page { Home, Look, Settings, Licences }
+
+/** Where "Done" and the back gesture lead. */
+internal val Page.back get() = if (this == Page.Licences) Page.Settings else Page.Home
 
 /** Without a computer there is no look to pick, and no "Done" to leave that page. */
 internal fun Page.with(hasComputer: Boolean) = if (this == Page.Look && !hasComputer) Page.Home else this
@@ -71,7 +74,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
 
-    BackHandler(page != Page.Home) { page = Page.Home; typesPin = false }
+    BackHandler(page != Page.Home) { page = page.back; if (page == Page.Home) typesPin = false }
     BackHandler(viewer.opening != null) { viewer.cancel() }
     BackHandler(session != null) { session?.leave() }
 
@@ -82,7 +85,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         val hidden = Modifier.semantics { hideFromAccessibility() }
-        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || asks) hidden else Modifier)) {
+        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || page == Page.Licences || asks) hidden else Modifier)) {
             HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
@@ -99,9 +102,11 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
                 LinkButton("Leave") { waiting.leave() }
             }
         }
-        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false }
+        // Settings stay behind the licences, at the same place.
+        AnimatedVisibility(page == Page.Settings || page == Page.Licences, Modifier.zIndex(2f).then(if (asks || page == Page.Licences) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+            SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Licences }) { page = Page.Home; typesPin = false }
         }
+        AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { LicencesView { page = page.back } }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility
