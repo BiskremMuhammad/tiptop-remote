@@ -29,10 +29,21 @@ pub enum Pressed {
 }
 
 const CAPS_LOCK: u16 = 0x39;
+/// The Control that Windows presses along with AltGr. It has no usage, so this stands for it.
+const ALT_GR_CONTROL: (u32, u16) = (0x21D, u16::MAX);
 
 struct Target {
     window: isize,
+    /// Off while the app itself asks something: then every key is Windows' own.
+    is_on: bool,
+    /// Whoever got a key's press also gets its repeats and its release, whatever is switched meanwhile. These are down for the other
+    /// computer,
     held: BTreeSet<u16>,
+    /// these for Windows, pressed while it was off,
+    windows: BTreeSet<u16>,
+    /// and these for nobody any more: they were held when it was turned off. An Enter meant for the other computer must not answer
+    /// the app's question by repeating.
+    dropped: BTreeSet<u16>,
     last: Instant,
     alt_is_command: bool,
     send: Box<dyn Fn(Pressed) + Send>,
@@ -56,7 +67,10 @@ impl KeyboardHook {
     ) -> Option<Self> {
         *target() = Some(Target {
             window,
+            is_on: true,
             held: BTreeSet::new(),
+            windows: BTreeSet::new(),
+            dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command,
             send: Box::new(send),
@@ -112,6 +126,13 @@ impl KeyboardHook {
             .map_or(Duration::MAX, |target| target.last.elapsed())
     }
 
+    /// Whether keys go to the other computer. Turning it off also releases everything there, and no key gets in between.
+    pub fn take_keys(on: bool) {
+        if let Some(target) = &mut *target() {
+            target.switch(on);
+        }
+    }
+
     /// The window lost the keyboard: nothing is held any more.
     pub fn forget_held() {
         if let Some(target) = &mut *target() {
@@ -143,16 +164,14 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
     if code == HC_ACTION as i32 {
         let event = unsafe { *(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let front = unsafe { GetForegroundWindow() };
-        if let Some(target) = &mut *target()
-            && front == HWND(target.window as *mut _)
-            && target.take(
-                event.scanCode,
-                event.flags.contains(LLKHF_EXTENDED),
-                !event.flags.contains(LLKHF_UP),
-                is_caps_lock_on(),
-            )
-        {
-            return LRESULT(1);
+        let (code, extended) = (event.scanCode, event.flags.contains(LLKHF_EXTENDED));
+        let down = !event.flags.contains(LLKHF_UP);
+        if let Some(target) = &mut *target() {
+            if front != HWND(target.window as *mut _) {
+                target.pass_by(code, extended, down);
+            } else if target.take(code, extended, down, is_caps_lock_on()) {
+                return LRESULT(1);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -169,6 +188,8 @@ unsafe extern "system" fn on_switch(
 ) {
     if let Some(target) = &mut *target() {
         target.held.clear();
+        target.windows.clear();
+        target.dropped.clear();
         (target.send)(Pressed::LostTrack);
     }
 }
@@ -177,9 +198,18 @@ impl Target {
     /// `false`: the key is Windows' own.
     fn take(&mut self, code: u32, extended: bool, down: bool, caps_lock: bool) -> bool {
         let Some(usage) = usage(code, extended) else {
-            // The Control that AltGr presses along must not reach anyone.
-            return code == 0x21D;
+            // It must not reach the other computer, and Windows only together with its AltGr.
+            return code == ALT_GR_CONTROL.0 && !self.is_windows_own(ALT_GR_CONTROL.1, down);
         };
+        if self.dropped.contains(&usage) {
+            if !down {
+                self.dropped.remove(&usage);
+            }
+            return usage != CAPS_LOCK;
+        }
+        if self.is_windows_own(usage, down) {
+            return false;
+        }
         // Pressed before this window was in front, such as the Enter that opened it: its release belongs there too.
         if !down && !self.held.contains(&usage) {
             return false;
@@ -197,6 +227,37 @@ impl Target {
         }));
         // Windows sees this one too, so its light is right and `caps_lock` stays true to it.
         usage != CAPS_LOCK
+    }
+
+    /// Everything pressed while it is off, until it is released.
+    fn is_windows_own(&mut self, usage: u16, down: bool) -> bool {
+        if !down {
+            return self.windows.remove(&usage) || !self.is_on;
+        }
+        if !self.is_on {
+            self.windows.insert(usage);
+        }
+        self.windows.contains(&usage)
+    }
+
+    /// Another window is in front. A key that is released there is no longer down here either.
+    fn pass_by(&mut self, code: u32, extended: bool, down: bool) {
+        let altgr = (code == ALT_GR_CONTROL.0).then_some(ALT_GR_CONTROL.1);
+        if !down && let Some(usage) = usage(code, extended).or(altgr) {
+            self.windows.remove(&usage);
+            self.dropped.remove(&usage);
+        }
+    }
+
+    fn switch(&mut self, on: bool) {
+        if self.is_on == on {
+            return;
+        }
+        self.is_on = on;
+        if !on {
+            self.dropped.append(&mut self.held);
+            (self.send)(Pressed::LostTrack);
+        }
     }
 
     fn change(&self, usage: u16) -> u16 {
@@ -227,12 +288,92 @@ impl Target {
 mod tests {
     use super::*;
 
+    const ENTER: u32 = 0x1C;
+    const A: u32 = 0x1E;
+
+    /// What the other computer gets: usage, and whether it is down. `None`: everything is released.
+    fn listening() -> (Target, mpsc::Receiver<Option<(u16, bool)>>) {
+        let (send, sent) = mpsc::channel();
+        let target = Target {
+            window: 0,
+            is_on: true,
+            held: BTreeSet::new(),
+            windows: BTreeSet::new(),
+            dropped: BTreeSet::new(),
+            last: Instant::now(),
+            alt_is_command: false,
+            send: Box::new(move |pressed| {
+                let _ = send.send(match pressed {
+                    Pressed::Key(key) => Some((key.usage, key.down)),
+                    Pressed::LostTrack => None,
+                });
+            }),
+        };
+        (target, sent)
+    }
+
+    #[test]
+    fn while_the_app_asks_every_new_key_is_windows_own() {
+        let (mut target, sent) = listening();
+        let key = |target: &mut Target, code, down| target.take(code, false, down, false);
+        target.switch(true);
+        assert!(sent.try_iter().next().is_none(), "it was on already");
+        assert!(key(&mut target, ENTER, true));
+        target.switch(false);
+        target.switch(false);
+        assert_eq!(target.modifiers(false), 0);
+        assert_eq!(
+            sent.try_iter().collect::<Vec<_>>(),
+            [Some((0x28, true)), None]
+        );
+
+        // The Enter that is still down answers nothing here. Pressed anew, it does.
+        assert!(key(&mut target, ENTER, true));
+        assert!(key(&mut target, ENTER, false));
+        for down in [true, true, false, true] {
+            assert!(!key(&mut target, ENTER, down));
+        }
+        assert!(!key(&mut target, 0x21D, true), "AltGr works in the app");
+
+        // What is still down from there stays Windows', and everything else goes to the other computer again.
+        target.switch(true);
+        assert!(!key(&mut target, ENTER, true));
+        assert!(!key(&mut target, ENTER, false));
+        assert!(!key(&mut target, 0x21D, false), "or Control stays pressed");
+        assert!(sent.try_iter().next().is_none());
+        assert!(key(&mut target, 0x21D, true));
+        for (code, down) in [(ENTER, true), (ENTER, false), (A, true)] {
+            assert!(key(&mut target, code, down));
+        }
+        let all = [Some((0x28, true)), Some((0x28, false)), Some((0x04, true))];
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), all);
+    }
+
+    #[test]
+    fn a_key_released_over_another_window_is_not_down_any_more() {
+        let (mut target, sent) = listening();
+        assert!(target.take(ENTER, false, true, false));
+        target.switch(false);
+        assert!(!target.take(A, false, true, false));
+        target.pass_by(ENTER, false, false);
+        target.pass_by(A, false, false);
+        assert!(!target.take(ENTER, false, true, false), "a new press");
+        target.pass_by(ENTER, false, false);
+        target.switch(true);
+        sent.try_iter().for_each(drop);
+        assert!(target.take(A, false, true, false));
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [Some((0x04, true))]);
+    }
+
     #[test]
     fn alt_tab_reaches_the_other_computer_and_the_first_release_does_not() {
         let (send, sent) = mpsc::channel();
         let mut target = Target {
             window: 0,
+            is_on: true,
             held: BTreeSet::new(),
+            windows: BTreeSet::new(),
+            dropped: BTreeSet::new(),
             last: Instant::now(),
             alt_is_command: true,
             send: Box::new(move |pressed| {

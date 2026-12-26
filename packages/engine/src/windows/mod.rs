@@ -520,6 +520,16 @@ impl RemoteScreen {
         self.session.release_all();
     }
 
+    /// Off while the app asks something over the screen, so that it can be answered with the keyboard. Keys are Windows' own then, and
+    /// nothing stays pressed there. A key that is down while this changes does nothing on the other side of the change. On at first.
+    pub fn take_keys(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        // After `close` there may be another screen, and this one has no say about its keys.
+        if hook.is_some() {
+            KeyboardHook::take_keys(on);
+        }
+    }
+
     /// What is held for the other computer, for clicks. Windows doesn't know, because those keys never reach it.
     pub fn modifiers(&self) -> u8 {
         KeyboardHook::modifiers()
