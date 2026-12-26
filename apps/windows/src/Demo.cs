@@ -134,6 +134,7 @@ static partial class Demo
                     case "enter": Find<TextBox>(window).Single().Text = value; break;
                     case "kept": Must(Find<TextBox>(window).Single() is { FocusState: not FocusState.Unfocused } box && box.Text == value, "what was typed is still there, and so is the keyboard"); break;
                     case "held": await Held(window, model); break;
+                    case "overopen": await OverOpen(window, model); break;
                     case "covered": await Covered(window, model); break;
                     // Presses it with the keyboard. It goes off, and the keyboard mustn't end on another button.
                     case "pressonce":
@@ -688,6 +689,44 @@ static partial class Demo
         Press(window, "No");
         await Task.Delay(900);
         Must(!behind.IsCovered && Read() > 0 && Ui.InFront == null, "and everything again after the answer");
+    }
+
+    /// A page comes while a computer is open and a key is held there.
+    static async Task OverOpen(MainWindow window, AppModel model)
+    {
+        // With their scan codes, or they mean nothing to the other computer.
+        void Send(byte key, byte code, bool down)
+        {
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            keybd_event(key, code, down ? 0u : 2u, 0);
+        }
+        async Task Tap(byte key, byte code) { Send(key, code, true); Send(key, code, false); await Task.Delay(300); }
+        string Heard() => string.Join(", ", EngineTools.DemoHeard());
+        window.ComeForward();
+        await Task.Delay(700);
+        Heard();
+        Send(0x11, 0x1D, true);
+        await Task.Delay(500);
+        var heard = Heard();
+        Must(heard.Contains("key E0 down"), $"Control goes to the open computer: {heard}");
+        model.Account!.PretendTo(Account("approve"));
+        await Task.Delay(1000);
+        heard = Heard();
+        Must(heard.Contains("release all"), $"when a page asks, nothing stays pressed there: {heard}");
+        Send(0x11, 0x1D, false);
+        await Tap(0x41, 0x1E);
+        await Tap(0x0D, 0x1C);
+        heard = Heard();
+        Must(heard == "" && model.Account.State.Request != null && model.Viewer.Session != null, $"no key goes there, and none answers by itself: {heard}");
+        bool IsOnNo() => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is Button button && NameOf(button) == "No";
+        for (var i = 0; i < 4 && !IsOnNo(); i++) await Tap(0x09, 0x0F);
+        Must(IsOnNo(), "Tab reaches the answers");
+        await Tap(0x20, 0x39);
+        await Task.Delay(900);
+        Must(model.Account.State.Request == null && Ui.InFront == null && Heard() == "", "and the space bar gives one");
+        await Tap(0x41, 0x1E);
+        heard = Heard();
+        Must(heard.Contains("key 04 down") && heard.Contains("key 04 up"), $"after that the keys go to the open computer again: {heard}");
     }
 
     static async Task Held(MainWindow window, AppModel model)

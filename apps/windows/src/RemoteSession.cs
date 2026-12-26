@@ -20,6 +20,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     readonly ClipboardSync clipboard;
     readonly DispatcherQueueTimer ticker;
     RemoteScreen? screen;
+    bool takesKeys = true;
     readonly Slowness slowness = new();
     /// Of the newest answer, and when that came.
     TimeSpan? roundTrip;
@@ -48,7 +49,7 @@ sealed class RemoteSession : Observable, ScreenEvents
     {
         if (isOver) return;
         if (screen != null) { screen.Resize(width, height, scale); return; }
-        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); }
+        try { screen = new(session, panel, window, width, height, scale, settings.AltIsCommand, this); screen.TakeKeys(takesKeys); }
         catch (EngineException) { End(OpeningProblem.Failed); }
     }
 
@@ -90,10 +91,18 @@ sealed class RemoteSession : Observable, ScreenEvents
         Ended?.Invoke(reason);
     }
 
-    public void Pointer(double x, double y) => session.Pointer(x, y);
-    public void Button(double x, double y, byte button, bool down, uint clicks) => session.Button(x, y, button, down, clicks, Modifiers);
-    public void Scroll(double dx, double dy, bool precise) => session.Scroll(dx, dy, precise, Modifiers);
+    public void Pointer(double x, double y) { if (takesKeys) session.Pointer(x, y); }
+    public void Button(double x, double y, byte button, bool down, uint clicks) { if (takesKeys) session.Button(x, y, button, down, clicks, Modifiers); }
+    public void Scroll(double dx, double dy, bool precise) { if (takesKeys) session.Scroll(dx, dy, precise, Modifiers); }
     public void ReleaseAll() => screen?.ReleaseAll();
+
+    /// Off while this PC asks something in front of the picture: its keys stay here, and nothing stays pressed there.
+    public void TakeKeys(bool on)
+    {
+        if (takesKeys == on) return;
+        takesKeys = on;
+        screen?.TakeKeys(on);
+    }
 
     byte Modifiers => screen?.Modifiers() ?? 0;
 }

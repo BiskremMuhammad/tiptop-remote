@@ -168,6 +168,8 @@ sealed partial class MainWindow : Window
             cards.Show(null, () => null);
         }
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
+        // Otherwise the open computer would get the answer.
+        viewer.Session?.TakeKeys(Ui.InFront == null);
         // A menu belongs to what is behind.
         if (Ui.InFront != null && behind is { IsCovered: false } && root.XamlRoot is { } shown)
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown)) popup.IsOpen = false;

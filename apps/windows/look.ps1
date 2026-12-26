@@ -129,6 +129,7 @@ foreach ($look in 'light', 'dark') {
     See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
 }
 See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
+See 'adding-open' @('--look', 'light', '--account', 'devices') 'press:Open open overopen press:Leave wait:1500'
 See 'adding-once' @('--look', 'light', '--account', 'code') 'wait:900 pressonce:Yes,_same_code says:Now_say_yes_there'
 See 'adding-small' @('--look', 'light', '--account', 'approve') 'small wait:900 shot:adding-approve-small scene:code wait:500 shot:adding-code-small'
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
