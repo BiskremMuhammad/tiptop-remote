@@ -5,7 +5,8 @@ import RemoteKit
 
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
-/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list.
+/// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer.
+/// TIPTOP_FIRST shows the pages of the first start, see `FirstStartMemory`, with TIPTOP_ACCOUNT=signin or =devices and TIPTOP_COMPUTERS=0.
 @MainActor
 struct Demo {
     let host: HostService, viewer: ViewerService, pin: PINStore, account: AccountService?
@@ -29,6 +30,8 @@ struct Demo {
         host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
+
+        if let scene = FirstStartMemory.scene, ["permissions", "last", "ready"].contains(scene) { host.pretend(canCapture: scene != "permissions", canControl: scene == "ready") }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
@@ -91,6 +94,8 @@ struct Demo {
                     guard let frame = all.first(where: { $0.text == name })?.frame else { print("no \(name)"); continue }
                     await click(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: window, pause: false)
                 }
+            // What is open or opens, also behind a page.
+            case "open": print("open", viewer.flatMap { viewer in viewer.devices.first { $0.id == viewer.pressed }?.name } ?? "nothing"); fflush(stdout)
             case "return": key("\r", 36, in: window)
             case "says":
                 let wanted = part.count > 1 ? part[1].replacingOccurrences(of: "_", with: " ") : "", end = Date.now + 20

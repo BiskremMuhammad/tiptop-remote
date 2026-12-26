@@ -33,4 +33,12 @@ try "Return after going back" 0 "arrow:right,2 wait:800 arrow:left,1 wait:800 re
 out=$folder/left
 open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_COMPUTERS=8 --env "TIPTOP_STEPS=wait:2500 return wait:2500 says:Leave press:Leave return wait:1500 says" "$app" --args -homeIsList 0
 case "$(tail -1 "$out")" in *Leave*|*"to open"*) echo "FAILED Return right after leaving: $(tail -1 "$out")"; result=1;; "says "*) echo "ok     Return right after leaving";; *) echo "FAILED Return right after leaving: nothing was said"; result=1;; esac
+
+# Behind a question about the account, Return opens nothing and answers nothing.
+for list in 0 1; do for page in request approve code agreed ended recovery; do
+    out=$folder/$page$list
+    open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_ACCOUNT=$page --env "TIPTOP_STEPS=wait:2500 says arrow:down,1 arrow:right,1 return wait:300 open wait:1500 open says" "$app" --args -homeIsList $list
+    if [ "$(grep -c '^open nothing' "$out")" = 2 ] && [ "$(grep '^says' "$out" | sort -u | wc -l)" -eq 1 ]; then echo "ok     Return behind $page, list $list"
+    else echo "FAILED Return behind $page, list $list:"; cat "$out"; result=1; fi
+done; done
 exit $result
