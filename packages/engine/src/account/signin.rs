@@ -1,6 +1,9 @@
 //! Signing in, and getting this device onto the list.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use hyper::Method;
 use serde_json::json;
@@ -8,11 +11,11 @@ use tiptop_account::{
     AccountLog, AppleSignIn, Change, Entry, Id, Nonce, RecoveryCode, entry_message, join_code,
     join_commit, signin_message, write_recover,
 };
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 
 use super::{
     AccountPhase, AccountProblem, AppleBrowser, AppleWay, Asking, Claims, Fault, Held, Inner,
-    Introduction, JOIN_LIFE, Joining, State, new_code, now, random, sign, text,
+    Introduction, Joining, SLOWEST_LEAVING, State, new_code, now, random, sign, text,
     wire::{Asked, Collected, Head, Nothing, SignedIn, Standing},
 };
 use crate::{error::PlatformError, keys::SignReason};
@@ -217,10 +220,133 @@ impl Inner {
                 started: Instant::now(),
             });
             (state.request_ended, state.end_reason) = (false, None);
+            state.nothing_to_take_back();
             state.phase = AccountPhase::Waiting { code: None };
             self.connect(state);
             Ok(())
         })
+    }
+
+    /// A no from the person here ends the request, and nothing else.
+    pub(super) fn refuse(self: &Arc<Self>, state: &mut State) {
+        let is_waiting = matches!(state.phase, AccountPhase::Waiting { .. });
+        let Some(id) = state.joining.as_ref().map(|mine| mine.id) else {
+            return;
+        };
+        if is_waiting && !state.is_recovering {
+            state.problem = None;
+            self.let_go_of_request(state, None);
+            self.not_wanted(state, id);
+        }
+    }
+
+    /// This request is over, but that doesn't say that this device isn't on the list.
+    pub(super) fn not_wanted(self: &Arc<Self>, state: &mut State, join: Id) {
+        (state.refused, state.may_be_listed) = (Some(join), true);
+        self.take_back(state);
+    }
+
+    /// The other device may have said yes already, or says it at this very moment. Then this one is on the list, and takes itself off
+    /// again, and nobody else. Without a network it goes on trying, and until it knows, `may_be_listed` says so.
+    pub(super) fn take_back(self: &Arc<Self>, state: &mut State) {
+        let (Some(join), Some(account)) = (state.refused, state.account) else {
+            return;
+        };
+        if state.can_ask_again() && !state.is_asking_again && state.taking_back.is_none() {
+            let work = self.clone().go_on_taking_back(state.era, account, join);
+            state.taking_back = Some(self.runtime.spawn(work));
+        }
+    }
+
+    async fn go_on_taking_back(self: Arc<Self>, era: u64, account: Id, join: Id) {
+        let mut pause = Duration::from_secs(1);
+        loop {
+            let result = self.take_back_once(era, account, join).await;
+            if result == Err(Fault::NOT_ON_ACCOUNT) {
+                return self.fail(era, Fault::NOT_ON_ACCOUNT);
+            }
+            let goes_on = self.change(era, |state| {
+                if result.is_ok() && state.may_be_listed {
+                    state.may_be_listed = false;
+                    // From asking again in between. That a recovery code was wrong stays true.
+                    state.problem.take_if(|problem| {
+                        matches!(
+                            problem,
+                            AccountProblem::Offline
+                                | AccountProblem::Busy
+                                | AccountProblem::SignInFailed
+                                | AccountProblem::Server { .. }
+                        )
+                    });
+                }
+                if !state.may_be_listed {
+                    // In the same step, so that the next news starts it again.
+                    state.taking_back = None;
+                }
+                Ok(state.may_be_listed)
+            });
+            if goes_on != Ok(true) {
+                return;
+            }
+            sleep(pause).await;
+            pause = (pause * 2).min(SLOWEST_LEAVING);
+        }
+    }
+
+    /// Ok only when the server has said that this device isn't on the list, or took its removal.
+    async fn take_back_once(&self, era: u64, account: Id, join: Id) -> Result<(), Fault> {
+        let path = format!("joins/{join}/decline");
+        // Heard there before anything else is asked.
+        match self.ask::<Nothing>(era, Method::POST, &path, None).await {
+            // It has ended there too.
+            Err(fault) if fault.is_refusal(404) || fault.is_refusal(409) => {}
+            reply => {
+                reply?;
+            }
+        }
+        let leave = async {
+            let list = self.read_list(era, account).await?;
+            self.change(era, |state| {
+                state.may_be_listed = true;
+                Ok(())
+            })?;
+            let is_other = |list: &AccountLog| list.devices().iter().any(|one| one.id != self.id);
+            if !list.as_ref().is_none_or(is_other) {
+                // All the others have left meanwhile. An empty list helps nobody, and `ask_again` takes this one.
+                return Err(Fault::Problem(AccountProblem::OnlyDevice));
+            }
+            self.leave_unverified(era, account, list).await
+        };
+        match leave.await {
+            // Only in the server's own words: it shows the list to nobody who isn't on it. Others in between also say 403.
+            Err(Fault::Refused { status: 403, code }) if code == "notOnList" => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Before something that looks after the list by itself. What it was doing is over when this returns.
+    pub(super) async fn stop_taking_back(&self) {
+        let going_on = self.lock().taking_back.take();
+        if let Some(going_on) = going_on {
+            going_on.abort();
+            let _ = going_on.await;
+        }
+    }
+
+    pub(super) async fn ask_again(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        // A recovery may have come first.
+        let account = self.change(era, |state| {
+            Ok(state.account.filter(|_| state.can_ask_again()))
+        })?;
+        let Some(account) = account else {
+            return Ok(());
+        };
+        self.stop_taking_back().await;
+        // As when signing in: a yes that came too late counts for nothing.
+        match self.renew(era).await? {
+            Standing::Active => self.take_up(era, account).await,
+            Standing::New | Standing::Pending => self.ask_to_join(era).await,
+        }
     }
 
     /// The person here says that the other device shows the same code. Every device on that account will be able to open this
@@ -296,7 +422,9 @@ impl Inner {
                 let Some(account) = state.account else {
                     return Ok(());
                 };
+                // It may have been refused meanwhile, and a new one made.
                 if let Some(joining) = &mut state.joining
+                    && joining.id == id
                     && joining.head.is_none()
                     && !state.is_recovering
                 {
@@ -310,12 +438,13 @@ impl Inner {
             })?;
         }
 
+        let life = Duration::from_millis(self.join_life.load(Ordering::Relaxed));
         let (agreed, is_late, account) = self.change(era, |state| {
-            let joining = state.joining.as_ref();
+            let joining = state.joining.as_ref().filter(|mine| mine.id == id);
             let agreed = joining
                 .filter(|mine| mine.agreed)
                 .and_then(|mine| mine.head);
-            let is_late = joining.is_some_and(|mine| mine.started.elapsed() > JOIN_LIFE);
+            let is_late = joining.is_some_and(|mine| mine.started.elapsed() > life);
             Ok((agreed, is_late, state.account))
         })?;
         let not_yet = || match is_late {
@@ -466,5 +595,14 @@ impl Inner {
             }
             self.adopt(state, log).map(|()| true)
         })
+    }
+}
+
+impl State {
+    /// The last request ended, and this device still waits.
+    pub(super) fn can_ask_again(&self) -> bool {
+        matches!(self.phase, AccountPhase::Waiting { .. })
+            && self.request_ended
+            && !self.is_recovering
     }
 }

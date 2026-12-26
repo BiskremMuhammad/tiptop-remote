@@ -29,6 +29,7 @@ class OpeningProblemTest {
         assertEquals(OpeningProblem.Failed, OpeningProblem.of(IllegalStateException(system)))
         assertEquals(OpeningProblem.Failed, OpeningProblem.of(EngineException.Platform(system)))
         assertEquals(OpeningProblem.NoAnswer, OpeningProblem.of(EngineException.Unreachable("No route to host")))
+        assertEquals(OpeningProblem.NotRunning, OpeningProblem.of(EngineException.NotRunning()))
         // What failed here comes back from the engine as the same case, whatever the system said about it.
         for (problem in OpeningProblem.entries) assertEquals(problem, OpeningProblem.of(EngineException.Platform((problem.thrown(system)).why)))
     }

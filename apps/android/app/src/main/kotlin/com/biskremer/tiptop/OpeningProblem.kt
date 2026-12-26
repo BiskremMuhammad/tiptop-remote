@@ -54,6 +54,7 @@ enum class OpeningProblem(val words: String, /** Whether the button says "Try ag
         /** What ended an attempt to open. Not for an attempt that the person called off: there is nothing to say about that. */
         fun of(error: Exception): OpeningProblem = when (error) {
             is EngineException.Unreachable, is EngineException.Away -> NoAnswer
+            is EngineException.NotRunning -> NotRunning
             is EngineException.Closed -> EndedTooSoon
             is EngineException.NeedsUpdate, is EngineException.WrongVersion -> OtherVersion
             is EngineException.TimedOut -> TookTooLong
