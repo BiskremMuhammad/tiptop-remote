@@ -105,7 +105,7 @@ static partial class Demo
                     case "open":
                         for (var i = 0; model.Viewer.Session is not { HasPicture: true }; i++)
                         {
-                            if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem}");
+                            if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem?.Spoken}");
                             await Task.Delay(100);
                         }
                         await Task.Delay(2500);
@@ -117,6 +117,11 @@ static partial class Demo
                         await Task.Delay(5000);
                         Must(model.Viewer.Session is { IsSlow: true }, "a slow connection is noticed");
                         break;
+                    // Until these words are on the screen, or are gone from it.
+                    case "says": await Until(model.Viewer, () => Says(window, value), $"It never said “{value}”"); await Task.Delay(500); break;
+                    case "silent": Must(!Says(window, value), $"it doesn't say “{value}”"); break;
+                    // From now on, computers take that many milliseconds to answer.
+                    case "slow": model.Viewer.Slow = int.Parse(value); break;
                     case "check": await Check(model); break;
                     case "send": await Send(model); break;
                     case "copy": EngineTools.DemoCopy([Sample("Notes from there.txt", 3)]); await Task.Delay(700); break;
@@ -186,6 +191,9 @@ static partial class Demo
         else if (peer.GetPattern(PatternInterface.SelectionItem) is Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider choice) choice.Select();
         else ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
     }
+
+    /// Where one can read it, and not where it is still see-through.
+    static bool Says(MainWindow window, string words) => Find<TextBlock>(window).Any(text => text.Text == words);
 
     static async Task Write(MainWindow window, string text)
     {
@@ -312,7 +320,7 @@ static partial class Demo
     {
         for (var i = 0; !isSo(); i++)
         {
-            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
+            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem?.Spoken}");
             await Task.Delay(50);
         }
     }
@@ -546,7 +554,7 @@ static partial class Demo
             await Asked(one, "removed and still nearby, it is still the one in front");
             await Type();
             await Ready(one, one.Name, "Pair");
-            Must(viewer.Session == null && viewer.Problem == NameWords.Gone(one.Name), "it doesn't open, and is back as a new one");
+            Must(viewer.Session == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "it doesn't open, and is back as a new one");
             Press(window, "Pair");
             await Until(() => viewer.CodeCheck != null, "No code");
             Must(viewer.Opening == one.Id && viewer.Session == null, "from there it is only paired by comparing the code");
@@ -616,10 +624,10 @@ static partial class Demo
         await Asked(other, "gone from the list, it is still the one in front");
         await Type();
         await Until(() => !home.IsBusy && home.Device?.Id == one.Id, "Never given up");
-        Must(viewer.Session == null && viewer.Problem == NameWords.Gone(paired.Name), "and as it was removed, it doesn't open");
+        Must(viewer.Session == null && viewer.Problem?.Words == NameWords.Gone(paired.Name), "and as it was removed, it doesn't open");
         Must(viewer.Devices.All(device => device.Id != other.Id) && home.Device?.Id == one.Id, "then it is gone");
         viewer.Open(paired);
-        Must(viewer.Opening == null && viewer.Problem == NameWords.Gone(paired.Name), "a computer that isn't paired any more doesn't open");
+        Must(viewer.Opening == null && viewer.Problem?.Words == NameWords.Gone(paired.Name), "a computer that isn't paired any more doesn't open");
 
         ((NearbyEvents)viewer).Found([.. around.Where(computer => computer.Id == one.Id)]);
         await Until(() => home.Device is { IsReachable: true }, "Never there again");
@@ -628,7 +636,7 @@ static partial class Demo
         viewer.Open(home.Device!);
         await Until(() => prepared && !home.IsBusy, "Never given up");
         viewer.Preparing = null;
-        Must(viewer.Session == null && viewer.Question == null && viewer.Problem == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
+        Must(viewer.Session == null && viewer.Question == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
     }
 
     /// The parts without a screen of their own.

@@ -143,7 +143,7 @@ sealed partial class SettingsView : UserControl
             await model.Core.SetPin(typed);
             Go(PinStep.Idle, "Saved. Each computer gets it the next time you open it with Windows Hello.");
         }
-        catch (EngineException error) { Go(PinStep.Idle, Words.For(error)); }
+        catch (EngineException) { Go(PinStep.Idle, OpeningProblem.NotSaved.Words()); }
     }
 
     // MARK: This PC

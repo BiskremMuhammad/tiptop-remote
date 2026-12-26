@@ -44,6 +44,13 @@ foreach ($look in 'light', 'dark') {
     See "list-small-$look" @('--look', $look) "over small wait:700 around:5 wait:700 press:Show_as_list wait:1500 shot:list-small-$look press:More_for_Studio_Mac wait:700 press:Rename wait:700 shot:list-rename-$look write:Studio wait:700 press:More_for_Studio"
 }
 See 'list-message' @('--look', 'light') 'over press:Show_as_list wait:1500 forget press:MacBook_Air wait:4000 shot:list-message'
+# Nobody answers at the pretend computers. For the first second it says nothing. The message stays with its computer, and floats when that one is gone.
+$quiet = 'The_quiet_Windows_PC_on_the_desk_in_the_big_hall'
+$notRunning = 'Tiptop_isn’t_running_there._Open_it.'
+foreach ($look in 'light', 'dark') {
+    See "opening-$look" @('--look', $look) "slow:4000 around:1 wait:700 press:Studio_Mac wait:900 press:$quiet wait:900 press:Pair wait:500 silent:Connecting… says:Connecting… shot:connecting-$look says:$notRunning shot:failed-$look press:Try_again wait:500 silent:$notRunning says:$notRunning away:$quiet wait:700 shot:failed-gone-$look wait:10500 silent:$notRunning"
+    See "opening-list-$look" @('--look', $look) "over around:1 wait:700 press:Show_as_list wait:1500 press:$quiet says:$notRunning wait:1500 shot:list-failed-$look away:$quiet wait:700 says:$notRunning shot:list-failed-gone-$look"
+}
 See 'list-asks' @('--look', 'light', '--pin') 'over listed'
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'

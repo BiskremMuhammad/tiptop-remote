@@ -209,7 +209,7 @@ sealed class AccountModel : Observable, AccountEvents
         try { return await ask(); }
         catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
         catch (TimeoutException) { asking.Late(); throw new PlatformException.Cancelled(); }
-        catch (Exception error) { throw new PlatformException.Failed(error.Message); }
+        catch (Exception) { throw new PlatformException.Failed(Words.SignInFailed); }
         finally { asking.Show(false); }
     }
 

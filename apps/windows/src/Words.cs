@@ -5,39 +5,48 @@ namespace Tiptop;
 /// What the person reads when something didn't work. The same words as on the Mac.
 static class Words
 {
-    /// `computer`: its name, where it is known.
-    public static string For(Exception error, string computer = "That computer") => error switch
+    /// What ended an attempt to open. Not for an attempt that the person called off: there is nothing to say about that.
+    public static OpeningProblem Why(Exception error) => error switch
     {
-        EngineException.NotTiptop => "That address isn't running Tiptop.",
-        EngineException.WrongVersion => "The two devices run different versions of Tiptop. Update both.",
-        EngineException.Broken => "The connection was tampered with or broken, so it was closed.",
-        EngineException.Closed => "The connection closed.",
-        EngineException.Unreachable => "Can't reach that device.",
-        EngineException.NotRunning => "Tiptop isn’t running there. Open it.",
-        EngineException.Away => "That device isn't online.",
-        EngineException.HostNotGenuine => "That computer couldn’t prove who it is, so it was not opened.",
-        EngineException.HostChanged => "This isn't the computer you paired with, so it was not opened.",
-        EngineException.AlreadyKnown => "This computer is already on your list. Open it there.",
-        EngineException.OtherHost => "A different computer answered, so nothing was paired.",
-        EngineException.CodeRejected => "Pairing cancelled.",
-        EngineException.PinDiffers => "Your PIN was changed on one of these computers. Open it once with Windows Hello to match them.",
+        EngineException.Unreachable or EngineException.Away => OpeningProblem.NoAnswer,
+        EngineException.NotRunning => OpeningProblem.NotRunning,
+        EngineException.Closed => OpeningProblem.EndedTooSoon,
+        EngineException.WrongVersion or EngineException.NeedsUpdate => OpeningProblem.OtherVersion,
+        EngineException.TimedOut => OpeningProblem.TookTooLong,
+        EngineException.NotTiptop or EngineException.Broken => OpeningProblem.Broken,
+        EngineException.HostNotGenuine => OpeningProblem.NotProved,
+        EngineException.HostChanged => OpeningProblem.OtherOne,
+        EngineException.AlreadyKnown => OpeningProblem.AlreadyKnown,
+        EngineException.OtherHost => OpeningProblem.OtherAnswered,
+        EngineException.PinDiffers => OpeningProblem.PinChanged,
         EngineException.Denied denied => denied.reason switch
         {
-            DenialReason.UnknownDevice => NameWords.Gone(computer),
-            DenialReason.PairingClosed => "On the other device, click Add a Device first, then try again.",
-            DenialReason.Declined => "The other device declined.",
-            DenialReason.PinNotSet => "That computer doesn't have your PIN yet. Open it once with Windows Hello.",
-            DenialReason.PinLocked => "Too many wrong PINs. Open it with Windows Hello to turn the PIN back on.",
-            _ => "The other device rejected this one's key.",
+            DenialReason.UnknownDevice => OpeningProblem.NotSignedInThere,
+            DenialReason.PairingClosed => OpeningProblem.NotAdding,
+            DenialReason.Declined => OpeningProblem.SaidNo,
+            DenialReason.PinNotSet => OpeningProblem.NoPinThere,
+            DenialReason.PinLocked => OpeningProblem.PinLocked,
+            _ => OpeningProblem.KeyRefused,
         },
-        EngineException.NeedsUpdate => "Tiptop on that computer needs an update before this PC can show it.",
-        EngineException.NoPicture { allowed: false } => "Tiptop isn't allowed to show that computer's screen. Allow it there, in Tiptop's settings.",
-        EngineException.NoPicture => "That computer couldn't show its screen. Try again.",
-        EngineException.TimedOut => "Took too long, so the connection was closed.",
-        EngineException.Cancelled => "Not unlocked, so nothing was opened.",
-        EngineException.Platform platform => platform.why,
-        _ => "Something went wrong. Try again.",
+        EngineException.NoPicture { allowed: false } => OpeningProblem.PictureNotAllowed,
+        EngineException.NoPicture => OpeningProblem.NoPicture,
+        // What it carries comes from Windows, mostly a number.
+        EngineException.Platform => OpeningProblem.OwnKey,
+        _ => OpeningProblem.Failed,
     };
+
+    /// What closed one that was open.
+    public static OpeningProblem WhyEnded(Exception? error) => error switch
+    {
+        EngineException.NeedsUpdate or EngineException.NoPicture => Why(error),
+        EngineException.TimedOut => OpeningProblem.StoppedAnswering,
+        _ => OpeningProblem.Ended,
+    };
+
+    /// Before there is a window. The engine knows one case in which a restart doesn't help.
+    public static string CannotStart(Exception error) => error is EngineException.Platform platform && platform.why.Contains("chip was cleared")
+        ? "This PC’s security chip was cleared, so Tiptop can’t read its files. Remove Tiptop’s folder to start again."
+        : Why(error).Words();
 
     public static string For(FileProblem problem) => problem switch
     {
@@ -51,6 +60,9 @@ static class Words
         FileProblem.Disconnected => "The connection ended first. Nothing was saved.",
         _ => "Something went wrong. Nothing was saved.",
     };
+
+    /// What this app tells the engine when the browser brought nothing. The engine gives it back as it was.
+    public const string SignInFailed = "sign-in failed";
 
     public static string? For(AccountProblem? problem) => problem switch
     {
@@ -67,7 +79,9 @@ static class Words
         AccountProblem.Offline => "Can't reach the Tiptop server. Check your internet connection.",
         AccountProblem.NoAppleHere => "Signing in with Apple doesn't work here yet. Try another way.",
         AccountProblem.NoAccountHere => "New accounts aren't open yet. Have one? Sign in as you did before.",
-        AccountProblem.Device device => device.Why,
+        // Anything else it carries comes from Windows.
+        AccountProblem.Device { Why: SignInFailed } => For(new AccountProblem.SignInFailed()),
+        AccountProblem.Device => OpeningProblem.Failed.Words(),
         _ => "The Tiptop server had a problem. Try again in a moment.",
     };
 

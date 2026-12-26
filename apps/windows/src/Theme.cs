@@ -18,6 +18,9 @@ static class Theme
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
     /// What scrolls out of a list fades away, at its top and at its bottom.
     public static readonly LinearGradientBrush FadeAbove = Down(), FadeBelow = Down();
+    /// The sizes of text and the corners, by the names in `design/DESIGN.md`.
+    public const double Title = 28, Heading = 20, Body = 15, Small = 13;
+    public static class Corner { public const double Inner = 10, Field = 14, Group = 20, Card = 26; }
     /// Of every shadow.
     public static (Color Color, float Strength) Shade { get; private set; }
     static readonly UISettings system = new();
@@ -101,7 +104,7 @@ static class Theme
 /// Movement with the same curves as on the Mac.
 static class Motion
 {
-    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Glide = (0.3, 0.9, 0.3, 1, 500), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Light = (0, 0, 0.58, 1, 600);
+    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Glide = (0.3, 0.9, 0.3, 1, 500), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Soon = (0, 0, 0.58, 1, 250), Light = (0, 0, 0.58, 1, 600);
 
     public static CompositeTransform Transform(UIElement element)
     {

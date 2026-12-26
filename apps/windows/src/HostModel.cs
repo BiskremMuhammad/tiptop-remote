@@ -163,7 +163,7 @@ sealed class HostModel : Observable, HostEvents
     public void Remove(Peer device)
     {
         try { host?.Remove(device.Key); }
-        catch (EngineException error) { Note = Words.For(error); Notify(); }
+        catch (EngineException) { Note = OpeningProblem.NotSaved.Words(); Notify(); }
     }
 
     public void Disconnect() => host?.Disconnect();

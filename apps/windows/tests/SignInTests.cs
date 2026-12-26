@@ -338,6 +338,35 @@ await Test("Home list: the same sums as on the Mac", () =>
     Same("121 89 190", FormattableString.Invariant($"{new HomeList(1100, 760, 3).Picture(device).X:0.##} {new HomeList(1100, 760, 3).Picture(device).Y:0.##} {new HomeList(1100, 760, 3).Picture(device).Width:0.##}"));
     return Task.CompletedTask;
 });
+await Test("what went wrong is said in a few words, at the right computer", () =>
+{
+    foreach (var problem in Enum.GetValues<OpeningProblem>())
+    {
+        var words = problem.Words();
+        if (problem != OpeningProblem.NotProved && words.Split(' ').Length > 10) throw new Exception($"too long: {words}");
+        Same(problem == OpeningProblem.Failed, words == "Something went wrong.");
+        Same(problem is not (OpeningProblem.AlreadyKnown or OpeningProblem.NotSaved or OpeningProblem.Unused), problem.CanTryAgain());
+    }
+    Same("That computer couldn't prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
+    var trouble = new Trouble(OpeningProblem.NotRunning, "a", "Studio PC");
+    Same(new Trouble("Tiptop isn’t running there. Open it.", "a", "Studio PC", true), trouble);
+    Same("Studio PC. Tiptop isn’t running there. Open it.", trouble.Spoken);
+    Same(false, trouble.IsLoose(["b", "a"]));
+    Same(true, trouble.IsLoose(["b"]));
+    Same(true, new Trouble("Couldn’t save this. Try again.").IsLoose(["a"]));
+    return Task.CompletedTask;
+});
+await Test("the words about Windows Hello are there exactly as long as it asks", () =>
+{
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: false));
+    Same(OpeningStep.Reaching, OpeningSteps.After(isAsking: false, saidYes: false));
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: true));
+    // A new computer: now somebody there has to say yes.
+    Same(OpeningStep.TheirYes, OpeningSteps.After(isAsking: false, saidYes: true));
+    Same("Now say yes there", OpeningSteps.Waiting(OpeningStep.TheirYes));
+    Same("Connecting…", OpeningSteps.Waiting(OpeningStep.Reaching));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;

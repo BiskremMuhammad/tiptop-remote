@@ -44,9 +44,11 @@ sealed partial class Home : Grid
     readonly HomeListView list;
     readonly Dictionary<string, Prop> props = [];
     readonly Prop empty;
-    string? chosen, opening, named, said;
-    /// The last computer that somebody did something with. A message belongs to it.
-    string? asked;
+    /// Over the stage. The list has its own.
+    readonly LooseMessage loose;
+    string? chosen, opening, named;
+    /// The message that a screen reader has heard.
+    Trouble? said;
     /// The rows are what one sees, or where the pictures are going. While a computer opens or gets another look, it stands on the stage as always.
     bool rows;
     /// The pictures are in their rows, and the stage is empty.
@@ -73,8 +75,9 @@ sealed partial class Home : Grid
         empty = new(() => { }) { Opacity = 0.45 };
         AutomationProperties.SetAccessibilityView(empty, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         empty.Show(DeviceLook.Fallback with { Finish = "ceramic" }, null);
-        list = new(Press, Actions) { Visibility = Visibility.Collapsed, IsHitTestVisible = false, Opacity = 0 };
-        foreach (var part in (UIElement[])[stage, list, info, picker, live]) Children.Add(part);
+        loose = new LooseMessage(Theme.Small, Viewer.ProblemSeen).With(new Thickness(24, 48, 24, 0), down: VerticalAlignment.Top);
+        list = new(Press, Actions, Viewer.ProblemSeen) { Visibility = Visibility.Collapsed, IsHitTestVisible = false, Opacity = 0 };
+        foreach (var part in (UIElement[])[stage, list, info, picker, loose, live]) Children.Add(part);
         SizeChanged += (_, _) => { list.Fit(ActualWidth, ActualHeight); Arrange(still: true); };
         // The computer stands in the room above the list of looks.
         picker.SizeChanged += (_, _) => Arrange(still: false);
@@ -122,13 +125,11 @@ sealed partial class Home : Grid
     void Open(Device device)
     {
         Choose(device.Id);
-        if (!IsBusy) asked = device.Id;
         Viewer.Open(device);
     }
     void Rename(Device device, string typed)
     {
         Choose(device.Id);
-        asked = device.Id;
         Viewer.Rename(device, typed);
     }
     void Remove(Device device) => window.Confirm($"Remove {device.Name}?", "To open it again, pair with it again.", "Remove", () => Viewer.Remove(device));
@@ -160,10 +161,12 @@ sealed partial class Home : Grid
     /// Says where the pictures begin to move, when they leave their rows.
     Dictionary<string, (Point Middle, double Width)>? ShowRows()
     {
-        // Also while it doesn't show, so that its pictures are there when it does.
-        if (HasChoice) list.Show(Viewer.Devices, device => new(State(device), device.Id == (asked ?? Device?.Id) ? Viewer.Problem : null, !device.IsReachable ? null : WantsSignIn(device) ? "Sign in" : device.IsPaired ? "Open" : "Pair"),
-            device => model.Wallpapers.On(device.Id, device.Runs), Viewer.Problem, asked ?? Device?.Id);
         var now = IsList && !IsBusy && window.Page != Page.Look;
+        var isHome = !IsBusy && window.Page == Page.Home;
+        // Also while it doesn't show, so that its pictures are there when it does.
+        if (HasChoice) list.Show(Viewer.Devices, device => new(State(device), Viewer.ProblemOf(device)?.Words, !device.IsReachable ? null : WantsSignIn(device) ? "Sign in" : device.IsPaired ? "Open" : "Pair"),
+            device => model.Wallpapers.On(device.Id, device.Runs), isHome && IsList ? Viewer.LooseProblem : null);
+        loose.Show(isHome && !IsList ? Viewer.LooseProblem : null);
         var changes = now != rows;
         rows = now;
         Dictionary<string, (Point, double)>? from = null;
@@ -186,7 +189,7 @@ sealed partial class Home : Grid
             places = list.Places(this);
         }
         if (changes && now) Arrive();
-        if (rows && Viewer.Problem is { } problem && said != problem) Ui.Say(list.Voice, said = problem);
+        if (rows && Viewer.Problem is { } problem && !ReferenceEquals(said, problem)) Ui.Say(list.Voice, (said = problem).Spoken);
         return from;
     }
 
@@ -256,7 +259,6 @@ sealed partial class Home : Grid
         if (device == null && !stage.Children.Contains(empty)) stage.Children.Add(empty);
         else if (device != null) stage.Children.Remove(empty);
 
-        if (Viewer.Pressed is { } pressed) asked = pressed.Id;
         Follow(device);
         if (Viewer.Problem == null) said = null;
         var from = ShowRows();
@@ -327,7 +329,7 @@ sealed partial class Home : Grid
     void MakeRoom()
     {
         if (Viewer.Opening == null) return;
-        var line = Viewer.Stage == Viewer.Step.Pin && Viewer.Question is not PinQuestion.Wrong ? 6 + 18 * Theme.TextScale : 0;
+        var line = Viewer.Stage == OpeningStep.Pin && Viewer.Question is not PinQuestion.Wrong ? 6 + 18 * Theme.TextScale : 0;
         var now = info.ActualHeight + info.Margin.Bottom + line;
         if (now <= taken) return;
         taken = now;
@@ -396,8 +398,8 @@ sealed partial class Home : Grid
         else if (inside || page == Page.Settings || rows) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
-        else if (device != null) info.Show((device, Viewer.Problem, model.Account?.IsActive), () => Label(device), from: -8);
-        else info.Show((Viewer.Problem, model.Host.IsChosen, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
+        else if (device != null) info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive), () => Label(device), from: -8);
+        else info.Show((model.Host.IsChosen, model.Host.IsOn, model.Account?.IsActive), Nothing, from: -8);
 
         if (page == Page.Look && device != null && !IsBusy)
         {
@@ -410,18 +412,22 @@ sealed partial class Home : Grid
 
     UIElement Label(Device device)
     {
-        var state = State(device);
-        var open = Ui.Primary(device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
+        var problem = Viewer.ProblemOf(device);
+        // "Ready", or in its place what went wrong.
+        var state = Ui.Text(problem?.Words ?? State(device), Theme.Body, problem == null ? Theme.Soft : Theme.Accent, maxWidth: 420).With(new Thickness(0, 3, 0, 18));
+        // Once, however often the page is made again.
+        if (problem != null) state.Loaded += (_, _) => { if (!ReferenceEquals(said, problem)) Ui.Say(state, (said = problem).Spoken); };
+        var open = Ui.Primary(problem?.CanTryAgain == true ? "Try again" : device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable;
         named = device.Id;
         FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => Rename(device, typed), Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         AutomationProperties.SetHeadingLevel(name, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         if (WantsSignIn(device))
-            return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)),
+            return Ui.Column(0, name, state,
                 Ui.Primary("Sign in", window.SignIn).On(VirtualKey.Enter), Ui.Link("Pair without an account", () => Open(device)));
         var remove = CanRemove(device) ? Ui.Link("Remove", () => Remove(device)) : null;
-        return Ui.Column(0, Explain(), name, Ui.Text(state, 15, Theme.Soft).With(new Thickness(0, 3, 0, 18)), open, remove);
+        return Ui.Column(0, name, state, open, remove);
     }
 
     UIElement Nothing()
@@ -435,16 +441,7 @@ sealed partial class Home : Grid
             : isOn ? "This PC is ready. Sign in on your other devices to open it from there."
                 : "On the computer you want to open, sign in and turn on\n“Let my devices open this computer” in Settings.";
         var button = account is { IsActive: false } ? Ui.Primary("Sign in", window.SignIn) : !isOn ? Ui.Primary("Settings", () => window.Go(Page.Settings)) : null;
-        return Ui.Column(0, Explain(), Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
-    }
-
-    TextBlock? Explain()
-    {
-        if (Ui.Problem(Viewer.Problem) is not { } text) return null;
-        (text.MaxWidth, text.Margin) = (420, new Thickness(0, 0, 0, 10));
-        // Once, however often the page is made again.
-        text.Loaded += (_, _) => { if (said != text.Text) Ui.Say(text, said = text.Text); };
-        return text;
+        return Ui.Column(0, Ui.Text("No computers yet", 28, null, FontWeights.SemiBold), Ui.Text(help, 15, Theme.Soft, maxWidth: 460).With(new Thickness(0, 3, 0, 18)), button);
     }
 
     /// The way out until there is a picture, which has one of its own.
@@ -479,21 +476,47 @@ sealed partial class Home : Grid
     {
         var cancel = Ui.Link("Cancel", Viewer.Cancel).On(VirtualKey.Escape);
         if (Viewer.Session != null) return new Grid();
-        if (Viewer.Stage == Viewer.Step.Pin)
+        if (Viewer.Stage == OpeningStep.Pin)
         {
             var wrong = Viewer.Question is PinQuestion.Wrong { Left: var left } ? NameWords.Wrong(left) : null;
             return Ui.Column(6, Title(NameWords.Pin(name)), Ui.Problem(wrong), new PinField(NameWords.Pin(name), pin => Viewer.AnswerPin(new PinAnswer.Pin(pin)), wrong).With(new Thickness(0, 6, 0, 6)),
                 Ui.Across(0, Ui.Link("Use Windows Hello", () => Viewer.AnswerPin(new PinAnswer.Biometric())), cancel).With(across: HorizontalAlignment.Center));
         }
-        if (Viewer.Stage == Viewer.Step.Hello && Viewer.CodeCheck == null)
+        // The card with the code has its own way out.
+        if (Viewer.CodeCheck != null) return new Grid();
+        if (Viewer.Stage == OpeningStep.Hello)
         {
-            var icon = new FontIcon { Glyph = "\uE928", FontSize = 42, Foreground = Theme.Soft };
+            var icon = new FontIcon { Glyph = "\uE928", FontSize = 42, Foreground = Theme.Soft, IsTextScaleFactorEnabled = false };
             AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            return Ui.Column(6, icon, Title(NameWords.Hello(name)).With(new Thickness(0, 4, 0, 0)),
-                // Windows doesn't let an app take its question away.
-                Viewer.HasPin ? Ui.Text("To use your Tiptop PIN instead, close the Windows Hello window.", 13, Theme.Soft) : null, cancel);
+            // Windows doesn't let an app take its question away. A new computer has no PIN yet.
+            var note = Viewer.HasPin && Viewer.Pressed?.IsPaired == true ? Ui.Text("To use your Tiptop PIN instead, close the Windows Hello window.", Theme.Small, Theme.Soft, maxWidth: 420).With(new Thickness(0, 4, 0, 0)) : null;
+            return Step(icon, Title(NameWords.Hello(name)), note, cancel);
         }
-        return Ui.Column(6, Ui.Busy(), cancel.With(new Thickness(0, 4, 0, 0)));
+        return Wait(OpeningSteps.Waiting(Viewer.Stage), cancel);
+    }
+
+    /// Below the computer that opens: what happens right now, and the way out. The words are at the same place in every step.
+    static StackPanel Step(FrameworkElement sign, TextBlock words, TextBlock? note, Button cancel) => Ui.Column(0,
+        new Grid { Height = 52, Children = { sign.With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center) } }, words, note, cancel.With(new Thickness(0, 8, 0, 0)));
+
+    /// Most computers answer before anybody has to read anything, so for a second it shows nothing. Esc works at once.
+    static Grid Wait(string words, Button cancel)
+    {
+        var title = Title(words);
+        var all = Step(Ui.Busy(), title, null, cancel);
+        (all.Opacity, all.IsHitTestVisible, cancel.IsTabStop) = (0, false, false);
+        AutomationProperties.SetAccessibilityView(title, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        all.Loaded += async (_, _) =>
+        {
+            await Task.Delay(1000);
+            if (!all.IsLoaded) return;
+            (all.IsHitTestVisible, cancel.IsTabStop) = (true, true);
+            AutomationProperties.SetAccessibilityView(title, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
+            Motion.To(all, "Opacity", 1, Motion.Soon, start: 0);
+            Ui.Say(title, words);
+        };
+        // The way content comes in belongs to what is around it.
+        return new Grid { Children = { all } };
     }
 }
 
