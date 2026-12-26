@@ -316,6 +316,14 @@ impl Machine {
         Self::with(server, &name, platform, keys, storage)
     }
 
+    /// The same, but with another viewer key, as after Windows Hello was set up again.
+    fn restarted_with(self, server: &Server, viewer_key: Arc<SoftwareKey>) -> Self {
+        let keys = (viewer_key, self.device_key.clone());
+        let (name, platform, storage) = (self.name.clone(), self.platform, self.storage.clone());
+        drop(self);
+        Self::with(server, &name, platform, keys, storage)
+    }
+
     fn id(&self) -> String {
         self.peer().id()
     }
@@ -2029,6 +2037,77 @@ async fn lost_files_dont_lock_the_owner_out() {
     assert_eq!((laptop.phase(), laptop.state().problem), (WAITING, None));
     assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
     until("it is off the list", || mac.names() == ["Studio"]).await;
+}
+
+/// The list still has the old key, which opens nothing any more. A new one gets there only with another device's yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_viewer_key_has_to_be_added_again() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let pc = Machine::new(&server, "Office", DevicePlatform::Windows);
+    add(&pc, &mac).await;
+    let (old, entries) = (pc.viewer_key.clone(), server.count_entries());
+
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    let state = pc.state();
+    assert_eq!(state.phase, AccountPhase::SignedOut);
+    assert_eq!(state.problem, Some(AccountProblem::NotOnAccount));
+    assert!(state.devices.is_empty());
+    assert!(pc.hosts.all().is_empty() && pc.trusted.all().is_empty());
+    pc.account.start();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(pc.is_out() && server.count_entries() == entries);
+
+    // Nothing was thrown away, so with the old key everything is as before.
+    let pc = pc.restarted_with(&server, old.clone());
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(!pc.hosts.all().is_empty());
+
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    pc.sign_in("me").await;
+    assert_eq!((pc.phase(), pc.state().problem), (WAITING, None));
+    until("the old key is off the list", || mac.names() == ["Studio"]).await;
+    assert!(mac.trusted.all().is_empty() && pc.hosts.all().is_empty());
+    both_see_the_code(&pc, &mac).await;
+    mac.account.approve().await;
+    assert!(pc.account.codes_match().await);
+    until("it is added", || pc.phase() == AccountPhase::Active).await;
+    assert!(mac.trusted.peer(&pc.viewer_key.public()).is_some());
+    assert!(mac.trusted.peer(&old.public()).is_none());
+    // And now its yes counts again.
+    until("the PC connects", || pc.state().is_connected).await;
+    mac.account.sign_out().await;
+    until("the PC is alone", || pc.names() == ["Office"]).await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &pc).await;
+}
+
+/// Nobody is left who could add it, and an empty list would help nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_only_device_with_a_new_viewer_key_needs_the_recovery_code() {
+    let server = Server::start().await;
+    let (pc, code) = first(&server, "Office").await;
+    let old = pc.viewer_key.clone();
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    pc.sign_in("me").await;
+    let stays = |problem| {
+        let state = pc.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert!(state.request_ended && state.end_reason.is_none() && !state.may_be_listed);
+        assert_eq!(server.count_entries(), 1);
+    };
+    stays(None);
+    pc.account.ask_again().await;
+    stays(None);
+    pc.account.recover(WRONG.into()).await;
+    stays(Some(AccountProblem::WrongRecoveryCode));
+    pc.account.recover(code).await;
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some());
+    let listed = pc.list().devices()[0].record.viewer_key;
+    assert!(listed == public(&pc.viewer_key) && listed != public(&old));
 }
 
 #[tokio::test(flavor = "multi_thread")]

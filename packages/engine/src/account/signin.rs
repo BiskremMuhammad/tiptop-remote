@@ -131,6 +131,19 @@ impl Inner {
         if self.take_own_list(era, list.as_ref()).await? {
             return Ok(());
         }
+        if let Some(log) = &list
+            && matches!(log.devices(), [only] if only.id == self.id)
+        {
+            // Listed with a viewer key that it no longer has, and nobody is left who could add it. Only the recovery code helps, so
+            // the list stays as it is until that code was typed.
+            return self.change(era, |state| {
+                state.nothing_to_take_back();
+                (state.request_ended, state.end_reason) = (true, None);
+                state.phase = AccountPhase::Waiting { code: None };
+                self.connect(state);
+                Ok(())
+            });
+        }
         // The server's word isn't enough: leave, and ask to be added like any new device.
         self.leave_unverified(era, account, list).await?;
         self.ask_to_join(era).await
