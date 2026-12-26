@@ -37,6 +37,7 @@ import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.codeTitle
 import com.biskremer.tiptop.pickedNote
+import com.biskremer.tiptop.showsWelcome
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -52,7 +53,7 @@ internal fun Page.with(hasComputer: Boolean) = if (this == Page.Look && !hasComp
 
 /** `secret`: something on screen that no picture of the screen may show. `full`: hide the system's bars. */
 @Composable
-fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, saveFiles: (SharedFiles.Copied) -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
+fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, sendFiles: () -> Unit, saveFiles: (SharedFiles.Copied) -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
     val viewer = model.viewer
     val account = model.account
     var page by rememberSaveable { mutableStateOf(Page.Home) }
@@ -64,6 +65,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
     /** The live picture is showing, and the page with the computers is gone from in front of it. */
     var uncovered by remember { mutableStateOf(false) }
     val session = viewer.session
+    val isWelcome = showsWelcome(account?.phase, model.settings.skippedWelcome, viewer.devices.any { it.isPaired })
+    val signing = account?.let { rememberSigningIn(it) }
 
     // The recovery code is typed while waiting.
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
@@ -86,7 +89,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
         val hidden = Modifier.semantics { hideFromAccessibility() }
         Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || page == Page.Licences || asks) hidden else Modifier)) {
-            HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, askForNetwork, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
+            HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }
@@ -122,7 +125,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendFiles: () -> Unit, 
             BackHandler { removing = null }
             Question("Remove ${device.name}?", "To open it again, pair with it again.", "Remove", { removing = null }) { viewer.remove(device) }
         }
-        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signingIn, codeCanWait, { codeCanWait = true }) { signingIn = false } }
+        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signing!!, signingIn, isWelcome, codeCanWait, { codeCanWait = true }) { signingIn = false } }
     }
 }
 

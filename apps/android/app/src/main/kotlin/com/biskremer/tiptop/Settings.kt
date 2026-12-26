@@ -19,6 +19,8 @@ class Settings(context: Context, name: String = "settings") {
     var altIsCommand by flag("altIsCommand", false)
     /** The home screen shows the computers as a list. */
     var homeIsList by flag("homeIsList", false)
+    /** "Not now" on the first page. */
+    var skippedWelcome by flag("skippedWelcome", false)
     /** Zero is never. */
     var idleMinutes by number("idleMinutes", 15)
 

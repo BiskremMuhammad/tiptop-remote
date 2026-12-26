@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); app.model?.cameBack(this) }
+    private val share = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { permissionAnswered() }
     /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. Who cancels the unlock doesn't send them. */
     private val pickFiles = registerForActivityResult(OpenFiles()) { files ->
         val model = app.model ?: return@registerForActivityResult
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity() {
                     TiptopApp.Start.NoFingerprint -> CannotStart("Add a fingerprint first", "Tiptop opens your computers with it. Add one in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
                     TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", OpeningProblem.Failed.words, "Try again") { app.begin(intent, ready = ::ready) }
                     is TiptopApp.Start.Ready -> {
-                        MainView(start.model, ::allowNetwork, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
+                        MainView(start.model, ::allowNetwork, ::sendLink, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
                         LaunchedEffect(start) { app.lock.untilUnlocked(); if (start.model.isBlocked) Finder.PERMISSION?.let { ask(askForNetwork, it) } }
                     }
                 }
@@ -183,6 +184,12 @@ class MainActivity : ComponentActivity() {
         val permission = Finder.PERMISSION ?: return
         if (shouldShowRequestPermissionRationale(permission)) ask(askForNetwork, permission)
         else startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    }
+
+    /** To the other computer, with whatever app the person takes. */
+    private fun sendLink() {
+        permission = app.asker.questions.begin()
+        share.launch(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, TiptopLink.ADDRESS), null))
     }
 
     private fun sendFiles() {

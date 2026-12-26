@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
  * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
  * | `account` | `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
+ * | `first` | `welcome`: the first start is still to come, with `demo empty` and `account signin`. Without it the demo is past it |
  * | `files` | `1`: a file was copied on the pretend computer |
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
@@ -75,7 +76,7 @@ object Demo {
 
     fun model(context: Context, intent: Intent, scope: CoroutineScope): AppModel? {
         val mode = intent.getStringExtra("demo") ?: return null
-        val settings = Settings(context, "demo")
+        val settings = Settings(context, "demo").apply { skippedWelcome = !intent.hasExtra("first") }
         lateinit var viewer: ViewerService
         val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }, intent.getStringExtra("problem")?.let(OpeningProblem::valueOf), intent.getStringExtra("wait")?.toLong() ?: 0) { viewer.asks(it) }
         viewer = ViewerService(opener, settings, scope)

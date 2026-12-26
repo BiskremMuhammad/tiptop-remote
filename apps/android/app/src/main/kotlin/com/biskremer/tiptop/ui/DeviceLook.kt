@@ -35,6 +35,9 @@ data class DeviceLook(val kind: Kind, val shape: String, val finish: Finish) {
         /** Stands on the empty home page. */
         val empty = DeviceLook(Kind.Desktop, "studio", Finish.Ceramic)
 
+        /** Stands on the first page of all. */
+        val welcome = DeviceLook(Kind.Laptop, "slim", Finish.Sand)
+
         /** From a device's own hint such as "laptop-pro", or a saved "laptop-pro-sand". Anything unknown is refused. */
         fun from(text: String?): DeviceLook? {
             val parts = text.orEmpty().split("-")

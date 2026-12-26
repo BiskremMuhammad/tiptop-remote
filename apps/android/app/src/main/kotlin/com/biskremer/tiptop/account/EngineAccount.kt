@@ -73,7 +73,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
         AccountProblem.NoAccountHere -> "New accounts aren’t open yet. Have one? Sign in as you did before."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
-        is AccountProblem.Device -> problem.why
+        is AccountProblem.Device -> Told.words(problem.why)
     }
 
     override suspend fun signIn(provider: Account.Provider) = service.signIn(provider.id, object : IdTokens {
@@ -84,7 +84,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     })
     /** In the words of the engine. */
     private suspend fun answer(ask: suspend () -> String): String = withContext(Dispatchers.Main) {
-        try { ask() } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "Signing in didn’t work") }
+        try { ask() } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (told: Told) { throw told.thrown() } catch (_: Exception) { throw Told(explain(AccountProblem.SignInFailed)).thrown() }
     }
     override suspend fun codesMatch() = service.codesMatch()
     override fun cancelJoining() = service.cancelJoining()

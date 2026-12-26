@@ -72,9 +72,12 @@ enum class OpeningProblem(val words: String, /** Whether the button says "Try ag
                 DenialReason.PIN_NOT_SET -> NoPinThere
                 DenialReason.PIN_LOCKED -> PinLocked
             }
-            is EngineException.Platform -> entries.find { error.why.startsWith("${it.name}: ") } ?: Failed
+            is EngineException.Platform -> named(error.why)
             else -> Failed
         }
+
+        /** The case in what [thrown] made. Anything else came from the system. */
+        fun named(why: String) = entries.find { why.startsWith("${it.name}: ") } ?: Failed
 
         /** What closed one that was open. */
         fun ofEnd(error: EngineException?): OpeningProblem = when (error) {
