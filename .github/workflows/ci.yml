@@ -69,6 +69,13 @@ jobs:
         run: cd apps/android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: Tiptop Remote for Android, path: "**/app-debug.apk", retention-days: 14 }
+      - name: Its page of licences says what is really inside
+        run: |
+          cargo fetch --locked
+          JAVA_HOME="$JAVA_HOME_17_X64" python3 licences/licences.py android "$RUNNER_TEMP/licences"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: { name: licences for Android, path: "${{ runner.temp }}/licences", if-no-files-found: ignore, retention-days: 7 }
       - name: The same with Apple's button, which that app doesn't have
         # The engine is built already. After the upload, because this app takes the other one's place.
         run: cd apps/android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:testDebugUnitTest :app:assembleDebug -Ptiptop.apple=YES -Ptiptop.server=https://example.com
