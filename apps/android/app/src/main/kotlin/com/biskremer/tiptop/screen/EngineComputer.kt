@@ -1,7 +1,7 @@
 package com.biskremer.tiptop.screen
 
 import android.view.Surface
-import com.biskremer.tiptop.engine.EngineException
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.engine.PickedFile
@@ -27,16 +27,7 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
     @Volatile var session: Session? = null
-    override fun ended() { listener?.ended(whyItEnded(session?.problem())) }
-}
-
-/** The person can open it again from where they read this. */
-internal fun whyItEnded(problem: EngineException?) = when {
-    problem is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
-    problem is EngineException.NoPicture && !problem.allowed -> "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings."
-    problem is EngineException.NoPicture -> "That computer couldn’t show its screen. Try again."
-    problem is EngineException.TimedOut -> "That computer stopped answering. Try again."
-    else -> "The connection to that computer ended."
+    override fun ended() { listener?.ended(OpeningProblem.ofEnd(session?.problem())) }
 }
 
 /** An open computer: the engine's session on one side, the decoder on the other. */
@@ -81,7 +72,7 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
                 }
             }
         } catch (_: Exception) {
-            if (!isOver) { leave(); listener.ended("This device can’t show that computer’s picture.") }
+            if (!isOver) { leave(); listener.ended(OpeningProblem.Failed) }
         }
     }
 

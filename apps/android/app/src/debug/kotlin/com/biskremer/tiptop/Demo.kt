@@ -50,6 +50,8 @@ import kotlinx.coroutines.launch
  * | `pictures` | `1`: screenshots work everywhere |
  * | `calls` | what a new computer calls itself, instead of the name on the page |
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
+ * | `problem` | how opening ends, the name of a case of [OpeningProblem], such as `NoAnswer` |
+ * | `wait` | how many seconds a computer takes to answer, and a new one until somebody there says yes |
  * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
  * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
@@ -75,7 +77,7 @@ object Demo {
         val mode = intent.getStringExtra("demo") ?: return null
         val settings = Settings(context, "demo")
         lateinit var viewer: ViewerService
-        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }) { viewer.prompting() }
+        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }, intent.getStringExtra("problem")?.let(OpeningProblem::valueOf), intent.getStringExtra("wait")?.toLong() ?: 0) { viewer.asks(it) }
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
         viewer.account = account
@@ -135,7 +137,7 @@ private class PretendWallpapers(private val events: WallpaperEvents, colors: Map
     override fun setOnFor(id: String, on: Boolean) { if (on) off -= id else off += id; events.changed() }
 }
 
-private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val calls: String?, new: String, private val leave: () -> Unit, private val prompting: () -> Unit) : Opener {
+private class DemoOpener(private val mode: String, name: String, private val isFar: Boolean, private val calls: String?, new: String, private val leave: () -> Unit, private val problem: OpeningProblem?, private val wait: Long, private val asks: (Boolean) -> Unit) : Opener {
     private fun host(id: String, name: String, look: String, system: HostSystem = HostSystem.MAC) = Opener.Host(id, name, id.toByteArray(), look, isFromAccount = isFar && id == "a", system = system)
     override var hosts = when (mode) {
         "empty" -> emptyList()
@@ -169,9 +171,11 @@ private class DemoOpener(private val mode: String, name: String, private val isF
 
     override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         delay(300)
+        delay(wait * 1000)
         if (mode == "gone") leave()
+        problem?.let { throw EngineException.Platform("${it.name}: ") }
         if (mode == "forgotten" || mode == "gone") throw EngineException.Denied(DenialReason.UNKNOWN_DEVICE)
-        if (mode == "pin") askPin(prompts, host.name) else { prompting(); delay(2000) }
+        if (mode == "pin") askPin(prompts, host.name) else ask(2000)
         return DemoComputer(host.key, host.name, listener)
     }
 
@@ -180,17 +184,20 @@ private class DemoOpener(private val mode: String, name: String, private val isF
         if (mode == "leaves") { leave(); throw EngineException.Denied(DenialReason.DECLINED) }
         val name = calls ?: nearby.name
         if (!prompts.confirmCode(name, "482913")) throw EngineException.CodeRejected()
-        prompting(); delay(1200)
+        ask(1200)
+        delay(wait * 1000)
         hosts = hosts + host(nearby.id, name, nearby.look!!)
         return DemoComputer(nearby.id.toByteArray(), name, listener)
     }
+
+    private suspend fun ask(time: Long) { asks(true); try { delay(time) } finally { asks(false) } }
 
     private suspend fun askPin(prompts: ViewerPrompts, host: String) {
         var question: PinQuestion = PinQuestion.First
         var left = 5u
         while (true) when (val answer = prompts.askPin(host, question)) {
             is PinAnswer.Pin -> { delay(500); if (answer.digits == "246810") return; left--; if (left == 0u) throw EngineException.Denied(DenialReason.PIN_LOCKED); question = PinQuestion.Wrong(left) }
-            PinAnswer.Biometric -> { delay(1500); return }
+            PinAnswer.Biometric -> return ask(1500)
             PinAnswer.Cancel -> throw EngineException.Cancelled()
         }
     }

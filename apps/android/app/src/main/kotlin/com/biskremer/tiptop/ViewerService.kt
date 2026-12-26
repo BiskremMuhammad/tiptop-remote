@@ -32,12 +32,9 @@ fun isolated(name: String) = "\u2068${name.replace('\u2028', ' ').replace('\u202
 
 private fun noLongerPaired(name: String) = "${isolated(name)} is no longer paired. Pair it again."
 
-/** The same words as on the account. */
-const val NO_SERVER = "Can’t reach the Tiptop server. Check your internet connection."
-
 /** Finds other computers and opens them. Every open asks for the fingerprint or face; nothing here remembers that you unlocked. `main`: where the questions are asked. */
 class ViewerService(
-    private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000, private val main: CoroutineContext = Dispatchers.Main,
+    private val opener: Opener, private val settings: Settings, private val scope: CoroutineScope, private val patience: Long = 10_000, private val main: CoroutineContext = Dispatchers.Main.immediate,
 ) {
     data class Device(
         val id: String, val name: String, val nearby: Nearby?, val isPaired: Boolean, val look: DeviceLook,
@@ -53,7 +50,10 @@ class ViewerService(
 
     sealed interface Stage {
         data object Reaching : Stage
+        /** Only while the system really asks. */
         data object Biometric : Stage
+        /** The person here has said yes to a new computer, and somebody there has to. */
+        data object TheirYes : Stage
         data object CheckingPin : Stage
         data class Pin(val question: PinQuestion) : Stage
     }
@@ -61,13 +61,18 @@ class ViewerService(
     /** `picked`: the name on the page, `host`: the one the computer gives itself, under which it is saved. */
     data class CodeCheck(val picked: String, val host: String, val code: String)
 
+    /** Something that has to be said until the next try. `id`: the computer that it is about, null for none. `name`: for a place where that isn't clear, null when the words say it. `canTryAgain`: the button says so. */
+    data class Problem(val words: String, val id: String? = null, val name: String? = null, val canTryAgain: Boolean = false)
+
     var devices by mutableStateOf(emptyList<Device>()); private set
     /** The one being opened, as it was when it was pressed. Whatever changes meanwhile, the question names this one. */
     var opening by mutableStateOf<Device?>(null); private set
     var stage by mutableStateOf<Stage>(Stage.Reaching); private set
-    var problem by mutableStateOf<String?>(null); private set
-    /** The computer that `problem` is about, for a place where that isn't clear. Null when it is about none, or says the name itself. */
-    var problemName by mutableStateOf<String?>(null); private set
+    var problem by mutableStateOf<Problem?>(null); private set
+    /** What stands in place of its state. */
+    fun problemOf(device: Device) = problem?.takeIf { it.id == device.id }
+    /** One that has no computer on the screen to stand with. */
+    val looseProblem get() = problem?.takeIf { problem -> devices.none { it.id == problem.id } }
     var session by mutableStateOf<RemoteSession?>(null); private set
     var codeCheck by mutableStateOf<CodeCheck?>(null); private set
     var hasPin by mutableStateOf(opener.hasPin); private set
@@ -85,7 +90,9 @@ class ViewerService(
     private var answer: CompletableDeferred<Boolean>? = null
     private var pinAnswer: CompletableDeferred<PinAnswer>? = null
     /** Why the prompt went away, when it wasn't the person. */
-    private var refusal: String? = null
+    private var refusal: OpeningProblem? = null
+    /** To a new computer. */
+    private var saidYes = false
 
     init { refresh() }
 
@@ -133,13 +140,16 @@ class ViewerService(
     fun rename(device: Device, name: String) {
         val host = opener.hosts.find { it.id == device.id } ?: return
         val account = account
-        say(null)
-        if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let { say(it, device.name) } }
-        else try { opener.rename(host, name); refresh() } catch (error: EngineException) { say(explain(error, device.name), device.name) }
+        forgetProblem()
+        if (host.isFromAccount && account != null) scope.launch { account.rename(device.id, name); account.problem?.let(::say) }
+        else try { opener.rename(host, name); refresh() } catch (_: EngineException) { say(OpeningProblem.NotSaved.words) }
     }
 
-    /** `about`: the name of a computer. */
-    fun say(words: String?, about: String? = null) { problem = words; problemName = about?.takeIf { words != null && isolated(it) !in words } }
+    /** About no computer in particular. */
+    fun say(words: String) { problem = Problem(words) }
+    private fun say(what: OpeningProblem, about: Device) { problem = Problem(what.words, about.id, about.name, what.canTryAgain) }
+    private fun sayGone(id: String, name: String) { problem = Problem(noLongerPaired(name), id) }
+    fun forgetProblem() { problem = null }
 
     suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
 
@@ -156,7 +166,7 @@ class ViewerService(
         session?.let { if (it.computer.key.contentEquals(key)) it.files.send(files); return }
         refresh()
         // By its key alone: what was pressed may have been new then, and paired only after that.
-        val host = opener.hosts.find { it.key.contentEquals(key) } ?: return removed(pressed.name)
+        val host = opener.hosts.find { it.key.contentEquals(key) } ?: return removed(pressed)
         val now = devices.find { it.id == host.id } ?: pressed
         start(now.copy(id = host.id, name = host.name, isPaired = true, nearby = now.nearby ?: pressed.nearby), host, files)
     }
@@ -166,12 +176,13 @@ class ViewerService(
         // The stored one, so that nothing else can answer in its place. One pressed as new has none, also if it came onto the list since.
         val host = if (device.isPaired) opener.hosts.find { it.id == device.id } else null
         // Pairing would be another question than the one that was pressed.
-        if (device.isPaired && host == null) return removed(device.name)
+        if (device.isPaired && host == null) return removed(device)
         start(device, host)
     }
 
     /** It was removed since it was pressed, or since the person went to pick files. */
-    private fun removed(name: String) { say(noLongerPaired(name)); refresh() }
+    private fun removed(device: Device) { sayGone(device.id, device.name); refresh() }
+    private class Removed : Exception()
 
     /**
      * While the person picks files the app is away from the network and from the account. Coming back takes a moment, and until then nobody seems to be there.
@@ -181,18 +192,15 @@ class ViewerService(
         var found: Device? = null
         withTimeoutOrNull(patience) {
             while (found == null) {
-                if (opener.hosts.none { it.key.contentEquals(host.key) }) throw IllegalStateException(noLongerPaired(host.name))
+                if (opener.hosts.none { it.key.contentEquals(host.key) }) throw Removed()
                 found = devices.find { it.id == host.id && it.isReachable }
                 if (found == null) delay(100)
             }
         }
-        val there = found ?: throw when {
-            !host.isFromAccount -> EngineException.Unreachable("it is not on this network")
-            account?.isConnected == false -> IllegalStateException(NO_SERVER)
-            else -> EngineException.Away()
-        }
-        return there.nearby
+        return (found ?: throw if (host.isFromAccount && account?.isConnected == false) NoInternet() else EngineException.Away()).nearby
     }
+
+    private class NoInternet : Exception()
 
     /** Without a `host` it pairs, and then no files go along. With files it waits for a computer that isn't there yet. */
     private fun start(device: Device, host: Opener.Host?, files: List<Picked> = emptyList()) {
@@ -205,65 +213,40 @@ class ViewerService(
         last = device
         held = if (devices.any { it.id == device.id }) devices.map { if (it.id == device.id) device else it } else devices + device
         stage = Stage.Reaching
-        say(null)
+        forgetProblem()
         refusal = null
+        saidYes = false
         // Begins at once. A job cancelled before it began would skip its `finally`, and nothing could be opened any more.
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val prompts = Questions(coroutineContext.job).also { questions = it }
-            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; say(why, last?.name) } }
+            val session = RemoteSession(settings, scope) { ended, why -> if (this@ViewerService.session === ended) { this@ViewerService.session = null; why?.let { say(it, last ?: device) } } }
             try {
                 session.start(
                     if (device.isPaired) opener.open(host!!, if (isThere) near else comesBack(host), prompts, session)
                     else opener.pair(near!!, prompts, session),
                 )
-                if (session.isOver) say(session.reason, last?.name) else {
+                if (session.isOver) session.reason?.let { say(it, last ?: device) } else {
                     this@ViewerService.session = session
                     if (device.isPaired && files.isNotEmpty()) session.files.send(files)
                 }
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 // The computer proved who it is and said it doesn't know this device. Then pairing again is the only way in.
-                val name = opening?.name ?: device.name
+                val named = opening ?: device
                 val isUnknown = error is EngineException.Denied && error.reason == DenialReason.UNKNOWN_DEVICE
                 if (isUnknown && host != null && device.isOwnPair) opener.forget(host)
-                say(when {
-                    isUnknown && host != null && !device.isOwnPair -> "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
+                when {
+                    error is Removed || (isUnknown && (host == null || device.isOwnPair)) -> sayGone(named.id, named.name)
                     // Removed after it was pressed.
-                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> noLongerPaired(name)
-                    else -> explain(error, name)
-                }, name)
+                    error is EngineException.HostChanged && host != null && opener.hosts.none { it.key.contentEquals(host.key) } -> sayGone(named.id, named.name)
+                    // When the person changed their mind there is nothing to explain.
+                    error is EngineException.Cancelled || error is EngineException.CodeRejected -> refusal?.let { say(it, named) }
+                    else -> say(if (error is NoInternet) OpeningProblem.NoInternet else OpeningProblem.of(error), named)
+                }
             } finally {
                 opening = null; codeCheck = null; attempt = null; questions = null
                 refresh()
             }
         }
-    }
-
-    /** Null when the person changed their mind: there is nothing to explain. The same words as on the Mac. */
-    private fun explain(error: Exception, name: String): String? = when (error) {
-        is EngineException.Cancelled, is EngineException.CodeRejected -> refusal
-        is EngineException.Unreachable -> "Can’t reach that computer. Is it on, and on this network?"
-        is EngineException.Closed -> "That computer closed the connection."
-        is EngineException.Away -> "That computer isn’t online. Is it on, and is remote access on there?"
-        is EngineException.NeedsUpdate -> "Tiptop on that computer needs an update."
-        is EngineException.TimedOut -> "Took too long, so the connection was closed."
-        is EngineException.NotTiptop -> "That address isn’t running Tiptop."
-        is EngineException.WrongVersion -> "The two devices run different versions of Tiptop. Update both."
-        is EngineException.Broken -> "The connection was tampered with or broken, so it was closed."
-        is EngineException.HostNotGenuine -> "That computer couldn’t prove who it is, so it was not opened."
-        is EngineException.HostChanged -> "This isn’t the computer you paired with, so it was not opened."
-        is EngineException.AlreadyKnown -> "This computer is already on your list. Open it there."
-        is EngineException.OtherHost -> "A different computer answered, so nothing was paired."
-        is EngineException.PinDiffers -> "Your PIN was changed on one of these devices. Open it once with your fingerprint or face to match them."
-        is EngineException.Denied -> when (error.reason) {
-            DenialReason.UNKNOWN_DEVICE -> noLongerPaired(name)
-            DenialReason.PAIRING_CLOSED -> "On that computer, click “Add a device” in Settings first, then try again."
-            DenialReason.DECLINED -> "The other computer said no."
-            DenialReason.BAD_SIGNATURE -> "The other computer rejected this device’s key."
-            DenialReason.PIN_NOT_SET -> "That computer doesn’t have your PIN yet. Open it once with your fingerprint or face."
-            DenialReason.PIN_LOCKED -> "Too many wrong PINs. Open it with your fingerprint or face to turn the PIN back on."
-        }
-        is EngineException.Platform -> error.why
-        else -> error.message ?: "Something went wrong. Try again."
     }
 
     /** Takes every question away and closes the connection. */
@@ -274,13 +257,13 @@ class ViewerService(
 
     // MARK: Questions
 
-    /** The system's prompt is about to appear. From any thread, as is the next one. */
-    fun prompting() { scope.launch(Dispatchers.Main.immediate) { if (opening != null) stage = Stage.Biometric } }
-    fun refused(why: String) { scope.launch(Dispatchers.Main.immediate) { refusal = why } }
+    /** The system begins to ask for the person, or has stopped. From any thread, as is the next one. */
+    fun asks(isAsking: Boolean) { scope.launch(main) { if (opening != null) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
+    fun refused(why: OpeningProblem) { scope.launch(main) { refusal = why } }
 
     fun answerPin(reply: PinAnswer) {
         val waiting = pinAnswer ?: return
-        stage = if (reply is PinAnswer.Pin) Stage.CheckingPin else Stage.Biometric
+        stage = if (reply is PinAnswer.Pin) Stage.CheckingPin else Stage.Reaching
         waiting.complete(reply)
     }
 
@@ -290,6 +273,7 @@ class ViewerService(
         val named = codeCheck?.let { opening?.copy(name = it.host) }
         // Only the first answer counts: a yes after Cancel changes nothing.
         if (!waiting.complete(matches)) return
+        if (matches) saidYes = true
         if (matches && named != null) { opening = named; last = named; held = held.map { if (it.id == named.id) named else it } }
     }
 

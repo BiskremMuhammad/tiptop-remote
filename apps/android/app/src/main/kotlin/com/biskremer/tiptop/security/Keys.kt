@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.SigningKey
@@ -38,14 +39,14 @@ internal object Chip {
     }
 
     fun publicKey(name: String): ByteArray =
-        store.getCertificate(name)?.publicKey?.encoded?.let(::publicKeyFromSpki) ?: throw PlatformException.Failed("the key $name is missing")
+        store.getCertificate(name)?.publicKey?.encoded?.let(::publicKeyFromSpki) ?: throw OpeningProblem.OwnKey.thrown("the key $name is missing")
 
     /** Ready to sign once. */
     fun signature(name: String): Signature = Signature.getInstance("SHA256withECDSA").apply { initSign(store.getKey(name, null) as PrivateKey) }
 
     fun finish(signature: Signature, message: ByteArray): ByteArray {
         signature.update(message)
-        return signatureFromDer(signature.sign()) ?: throw PlatformException.Failed("the key made no valid signature")
+        return signatureFromDer(signature.sign()) ?: throw OpeningProblem.OwnKey.thrown("it made no valid signature")
     }
 }
 
@@ -56,7 +57,7 @@ class DeviceKey : SigningKey {
     private val public = Chip.publicKey(NAME)
     override fun publicKey() = public
     override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = withContext(Dispatchers.IO) {
-        try { Chip.finish(Chip.signature(NAME), message) } catch (error: Exception) { throw error as? PlatformException ?: PlatformException.Failed(error.message ?: "the device key failed") }
+        try { Chip.finish(Chip.signature(NAME), message) } catch (error: Exception) { throw error as? PlatformException ?: OpeningProblem.OwnKey.thrown(error.message) }
     }
 
     companion object {
@@ -71,10 +72,10 @@ class DeviceKey : SigningKey {
  */
 class ViewerKey(private val asker: Asker, private val watcher: Watcher) : SigningKey {
     interface Watcher {
-        /** The prompt is about to appear. */
-        fun asking()
+        /** The prompt is about to appear, or it is gone again. */
+        fun asks(isAsking: Boolean)
         /** It went away without a yes, and the person should know why. */
-        fun refused(why: String)
+        fun refused(why: OpeningProblem)
         /** The screen lock was removed, which destroyed the key. Computers know this device by it, so they must be paired again. */
         fun lost()
         /** What the prompt's own button says. Only before Android 11. */
@@ -107,12 +108,12 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
         asker.untilUnlocked()
         val signature = try { Chip.signature(NAME) } catch (_: KeyPermanentlyInvalidatedException) {
             watcher.lost()
-            throw PlatformException.Failed(LOST)
-        } catch (error: Exception) { throw PlatformException.Failed(error.message ?: "the key failed") }
-        watcher.asking()
-        return when (val answer = asker.ask(signature, title, watcher.other)) {
+            throw OpeningProblem.OwnKey.thrown("the screen lock was removed")
+        } catch (error: Exception) { throw OpeningProblem.OwnKey.thrown(error.message) }
+        watcher.asks(true)
+        return when (val answer = try { asker.ask(signature, title, watcher.other) } finally { watcher.asks(false) }) {
             is Asker.Answer.Yes -> withContext(Dispatchers.IO) {
-                try { Chip.finish(answer.signature, message) } catch (error: Exception) { throw error as? PlatformException ?: PlatformException.Failed(error.message ?: "the key failed") }
+                try { Chip.finish(answer.signature, message) } catch (error: Exception) { throw error as? PlatformException ?: OpeningProblem.OwnKey.thrown(error.message) }
             }
             is Asker.Answer.No -> { answer.why?.let(watcher::refused); throw PlatformException.Cancelled() }
         }

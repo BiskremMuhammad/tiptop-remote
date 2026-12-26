@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.AppModel
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
@@ -115,7 +116,7 @@ private fun PinRow(model: AppModel, typesPin: (Boolean) -> Unit) = Column {
             else {
                 go(Step.Saving)
                 scope.launch {
-                    note = try { model.viewer.setPin(second); "Saved. Each computer gets it the next time you open it with your fingerprint or face." } catch (error: Exception) { error.message ?: "The PIN couldn’t be saved." }
+                    note = try { model.viewer.setPin(second); "Saved. Each computer gets it the next time you open it with your fingerprint or face." } catch (_: Exception) { OpeningProblem.NotSaved.words }
                     go(Step.Idle)
                 }
             }

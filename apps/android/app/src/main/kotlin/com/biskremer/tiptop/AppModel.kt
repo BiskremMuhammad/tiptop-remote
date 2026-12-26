@@ -55,8 +55,8 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             var viewer: ViewerService? = null
             val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
             val key = ViewerKey(asker, object : ViewerKey.Watcher {
-                override fun asking() { viewer?.prompting() }
-                override fun refused(why: String) { viewer?.refused(why) }
+                override fun asks(isAsking: Boolean) { viewer?.asks(isAsking) }
+                override fun refused(why: OpeningProblem) { viewer?.refused(why) }
                 override fun lost() { ViewerKey.forget(); restart() }
                 override val other get() = if (viewer?.hasPin == true) "Use PIN instead" else "Cancel"
             })

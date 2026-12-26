@@ -14,7 +14,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -95,15 +94,14 @@ internal class ListActions(
 )
 
 /**
- * `seen`: how much of it shows. `atRest`: the pictures have arrived in their rows. `asked`: the computer that a message belongs to.
+ * `seen`: how much of it shows. `atRest`: the pictures have arrived in their rows. `problem`: in the row of its computer. `loose`: one that has none.
  * `higher`: how much higher than usual each row is, which it says itself. `keyboard`: what that covers.
  */
 @Composable
 internal fun HomeListView(
     devices: List<ViewerService.Device>, plan: HomeList, scroll: ScrollState, art: DeviceArt, stills: Map<String, Still<ImageBitmap>>, state: (ViewerService.Device) -> String,
-    seen: () -> Float, atRest: Boolean, canPress: Boolean, asked: String?, problem: String?, problemName: String?, renaming: String?, keyboard: Float, higher: MutableMap<String, Float>, actions: ListActions,
+    seen: () -> Float, atRest: Boolean, canPress: Boolean, problem: ViewerService.Problem?, loose: ViewerService.Problem?, renaming: String?, keyboard: Float, higher: MutableMap<String, Float>, actions: ListActions,
 ) = Box(Modifier.fillMaxSize().padding(top = (plan.top - HomeList.ABOVE).dp, bottom = keyboard.dp).graphicsLayer { alpha = seen() }) {
-    val isLost = problem != null && devices.none { it.id == asked }
     var lostHigh by remember { mutableFloatStateOf(0f) }
     val unit = LocalDensity.current.density
     // The row whose name is being typed comes up whole, and clear of the fade. Once the keyboard has stopped, because it moves the edge until then.
@@ -120,13 +118,13 @@ internal fun HomeListView(
             Spacer(Modifier.height((plan.first - plan.top + HomeList.ABOVE).dp))
             for (device in devices) key(device.id) {
                 DisposableEffect(Unit) { onDispose { higher.remove(device.id) } }
-                ListRow(device, state(device), problem.takeIf { device.id == asked }, plan, art, stills[device.id], atRest, canPress, device.id == renaming, { higher[device.id] = it }, actions)
+                ListRow(device, state(device), problem?.takeIf { it.id == device.id }?.words, plan, art, stills[device.id], atRest, canPress, device.id == renaming, { higher[device.id] = it }, actions)
             }
-            Spacer(Modifier.height((plan.below + if (isLost) lostHigh else 0f).dp))
+            Spacer(Modifier.height((plan.below + if (loose != null) lostHigh else 0f).dp))
         }
     }
     if (plan.scrolls) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plan.fade.dp).background(Theme.colors.base.let { Brush.verticalGradient(listOf(it.copy(alpha = 0f), it.copy(alpha = 0.9f))) }))
-    if (isLost) Lost(problem, problemName, plan, { lostHigh = it }, actions.dismiss)
+    if (loose != null) LooseMessage(loose, Modifier.align(Alignment.BottomCenter).padding(bottom = plan.least.dp).onSizeChanged { lostHigh = it.height / unit }, actions.dismiss)
 }
 
 /** There is no fade at rest. It comes with the first scrolling, and slowly at its beginning, or a dark computer would show a straight edge there. */
@@ -139,23 +137,22 @@ private fun Modifier.fadesAtTop(scroll: ScrollState) = graphicsLayer { compositi
     drawRect(Brush.verticalGradient(*curve.toTypedArray(), startY = 0f, endY = high), size = Size(size.width, high), blendMode = BlendMode.DstIn)
 }
 
-/** A message stands in the row of its computer. When that one is gone from the list it stands at the bottom, below its name, and every row can still be scrolled clear of it. */
+/** A message that has no computer to stand with, below the name of the one that is gone. It goes by itself once it was there to be read. In a list it stands at the bottom, and every row can still be scrolled clear of it. */
 @Composable
-private fun BoxScope.Lost(problem: String, name: String?, plan: HomeList, high: (Float) -> Unit, dismiss: () -> Unit) {
+internal fun LooseMessage(problem: ViewerService.Problem, modifier: Modifier, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val unit = LocalDensity.current.density
     // Whoever has it read aloud decides when it goes.
     LaunchedEffect(problem) { if (!context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled) { delay(10_000); dismiss() } }
     val shape = RoundedCornerShape(20.dp)
     Box(
-        Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = plan.least.dp).widthIn(max = 420.dp).onSizeChanged { high(it.height / unit) }.heightIn(min = 48.dp)
-            .dropShadow(shape, Shadow(radius = 36.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 8.dp))).semantics { liveRegion = LiveRegionMode.Polite }.tap(shape, label = listOfNotNull(name, problem).joinToString(". "), action = dismiss)
+        modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp).heightIn(min = 48.dp)
+            .dropShadow(shape, Shadow(radius = 36.dp, color = Theme.colors.shadow, offset = DpOffset(0.dp, 8.dp))).semantics { liveRegion = LiveRegionMode.Polite }.tap(shape, label = listOfNotNull(problem.name, problem.words).joinToString(". "), action = dismiss)
             .background(Theme.colors.panel, shape).padding(horizontal = 20.dp, vertical = 12.dp),
         Alignment.Center,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (name != null) Text(name, size = Theme.small, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1)
-            Text(problem, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center)
+            if (problem.name != null) Text(problem.name, size = Theme.small, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1)
+            Text(problem.words, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center)
         }
     }
 }

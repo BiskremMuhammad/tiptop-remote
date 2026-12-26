@@ -3,6 +3,7 @@ package com.biskremer.tiptop.security
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.PlatformException
 import com.biskremer.tiptop.engine.Storage
 import java.io.File
@@ -36,7 +37,7 @@ class SealedStorage(private val folder: File) : Storage {
     override fun load(name: String): ByteArray? = try {
         val sealed = file(name).readFully()
         cipher(Cipher.DECRYPT_MODE, name, sealed.copyOf(NONCE)).doFinal(sealed, NONCE, sealed.size - NONCE)
-    } catch (_: FileNotFoundException) { null } catch (error: Exception) { throw PlatformException.Failed("$name can’t be read: ${error.message}") }
+    } catch (_: FileNotFoundException) { null } catch (error: Exception) { throw OpeningProblem.Failed.thrown("$name can’t be read: ${error.message}") }
 
     /** Returns only once it is on disk. */
     override fun save(name: String, bytes: ByteArray) {
@@ -45,7 +46,7 @@ class SealedStorage(private val folder: File) : Storage {
             val cipher = cipher(Cipher.ENCRYPT_MODE, name)
             val out = file.startWrite()
             try { out.write(cipher.iv + cipher.doFinal(bytes)); file.finishWrite(out) } catch (error: Exception) { file.failWrite(out); throw error }
-        } catch (error: Exception) { throw PlatformException.Failed("$name can’t be saved: ${error.message}") }
+        } catch (error: Exception) { throw OpeningProblem.NotSaved.thrown("$name can’t be saved: ${error.message}") }
     }
 
     /** Fine if there is none. AtomicFile says nothing when it can't delete, and what is left would be read again. */
@@ -53,7 +54,7 @@ class SealedStorage(private val folder: File) : Storage {
         val file = file(name)
         file.delete()
         val left = listOf(name, "$name.new", "$name.bak").map { File(folder, it) }.filter { it.exists() }
-        if (left.isNotEmpty()) throw PlatformException.Failed("$name can’t be deleted")
+        if (left.isNotEmpty()) throw OpeningProblem.NotSaved.thrown("$name can’t be deleted")
     }
 
     private companion object { const val NAME = "storage"; const val NONCE = 12 }

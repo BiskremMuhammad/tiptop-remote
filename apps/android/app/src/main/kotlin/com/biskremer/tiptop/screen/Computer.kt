@@ -1,6 +1,7 @@
 package com.biskremer.tiptop.screen
 
 import android.view.Surface
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.PickedFile
 
@@ -20,7 +21,7 @@ interface Computer {
         /** Files were copied over there and can be fetched. 0: no longer. */
         fun filesCopied(now: SharedFiles.Copied)
         fun filesMoved(progress: FileProgress)
-        fun ended(why: String?)
+        fun ended(why: OpeningProblem)
     }
 
     /** Where to draw. Null takes it away, and returns once nothing draws there any more. */
