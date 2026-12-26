@@ -103,13 +103,15 @@ struct FadingScroll<Content: View>: View {
     @State private var shown: CGFloat = 0
     /// Sizes are rounded, so a point too little is none.
     private var hasMore: Bool { all - shown > 1 }
+    /// A whole line, so that the last one is always half gone, also where the edge falls between two lines. 24 at the normal size.
+    private var fade: CGFloat { hasMore ? max(Theme.text(20), Theme.body) * 1.2 : 0 }
 
     var body: some View {
         AsHighAsItsContent {
             ScrollView { content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 } }
-                .contentMargins(.bottom, hasMore ? 24 : 0, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+                .contentMargins(.bottom, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
-                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 24 : 0) } }
+                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
         }
     }
 }
@@ -152,8 +154,10 @@ struct MainButton: ButtonStyle {
 
 struct LinkButton: ButtonStyle {
     var inBar = false
+    /// In a row of Settings. Below the row's words, with the largest text, it starts where they do.
+    var inRow = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
+        configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.leading, inRow && Theme.isHuge ? 0 : 10).padding(.trailing, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

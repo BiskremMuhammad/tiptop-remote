@@ -77,7 +77,7 @@ struct RecoveryRow: View {
     @State private var busy = false
     var body: some View {
         Row("Recovery code", account.needsRecoveryCode ? "You haven’t saved one yet" : "For when you lose all your devices") {
-            Button(account.needsRecoveryCode ? "Get one" : "New code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(LinkButton()).disabled(busy)
+            Button(account.needsRecoveryCode ? "Get one" : "New code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(LinkButton(inRow: true)).disabled(busy)
         }
     }
 }

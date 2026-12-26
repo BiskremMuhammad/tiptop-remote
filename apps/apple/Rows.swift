@@ -82,8 +82,8 @@ struct PINRow: View {
     var body: some View {
         VStack(spacing: 0) {
             Row("Your PIN", note.isEmpty ? (pin.isSet ? "One PIN for all your devices, if \(Biometric.name) can’t be used" : "Not set. Use it when \(Biometric.name) can’t be used") : note) {
-                if step == .idle { Button(pin.isSet ? "Change" : "Set") { Task { await start() } }.buttonStyle(LinkButton()) }
-                else { Button("Cancel") { step = .idle; note = "" }.buttonStyle(LinkButton()) }
+                if step == .idle { Button(pin.isSet ? "Change" : "Set") { Task { await start() } }.buttonStyle(LinkButton(inRow: true)) }
+                else { Button("Cancel") { step = .idle; note = "" }.buttonStyle(LinkButton(inRow: true)) }
             }
             switch step {
             case .idle: EmptyView()
