@@ -307,7 +307,7 @@ private struct PairingCards: View {
     var body: some View {
         ZStack {
             if let check = viewer.codeCheck {
-                PairingCard(title: NameWords.code(check.host), code: check.code, note: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
+                PairingCard(title: NameWords.code(check.host), code: check.code, names: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { viewer.answerCode($0) }
             } else if let request = host.request {
                 PairingCard(title: "Let \(request.deviceName) open this Mac?", code: request.code, note: "Only if it shows the same code.", no: "Don’t allow", yes: "Allow") { $0 ? host.allow() : host.reply(false) }
             }

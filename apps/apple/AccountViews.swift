@@ -97,19 +97,32 @@ struct PairingCard: View {
     @Environment(\.verticalSizeClass) private var height
     let title: String, code: String
     var note = ""
+    /// The picked and the saved name, when they differ. In place of the note.
+    var names = ""
     let no: String, yes: String
     let answer: (Bool) -> Void
     var body: some View {
         if height == .compact {
-            CardFrame(widest: 640, edge: 18) { HStack(spacing: 26) { words.frame(maxWidth: .infinity); VStack(spacing: 6) { held }.frame(maxWidth: .infinity) } }
+            CardFrame(widest: 640, edge: 18) { bothNamesFirst { HStack(spacing: 26) { words.frame(maxWidth: .infinity); VStack(spacing: 6) { held }.frame(maxWidth: .infinity) } } }
         } else {
-            CardFrame { VStack(spacing: 14) { words; held } }
+            CardFrame { bothNamesFirst { VStack(spacing: 14) { words; held } } }
         }
     }
 
-    /// When long names need more room than there is, only this scrolls. The code and the buttons are always there.
+    /// When two names that differ don't fit, everything scrolls as one, so that nobody gets to the yes without having passed both.
+    @ViewBuilder private func bothNamesFirst(_ card: () -> some View) -> some View {
+        if names.isEmpty { card() }
+        else {
+            ViewThatFits(in: .vertical) {
+                card()
+                FadingScroll { VStack(spacing: 14) { CardWords(title: title, note: names); held } }
+            }
+        }
+    }
+
+    /// When one long name needs more room than there is, only this scrolls. The code and the buttons are always there.
     private var words: some View {
-        FadingScroll { CardWords(title: title, note: note) }
+        FadingScroll { CardWords(title: title, note: names.isEmpty ? note : names) }
     }
     @ViewBuilder private var held: some View {
         CodeText(code: code)

@@ -595,7 +595,7 @@ final class TiptopUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for (side, turned) in [("upright", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
             XCUIDevice.shared.orientation = turned
-            let picked = "The computer in the attic of the house, \u{645}\u{643}\u{62A}\u{628}"
+            let picked = "Grandmother workshop, downstairs computer, \u{645}\u{643}\u{62A}\u{628}"
             start(["TIPTOP_DEMO": "pin", "TIPTOP_LIST": "1", "TIPTOP_ANNOUNCED": picked])
             XCTAssert(app.buttons[picked].waitForExistence(timeout: 30))
             sleep(2)
@@ -603,7 +603,23 @@ final class TiptopUITests: XCTestCase {
             XCTAssert(app.staticTexts["You picked \u{2068}\(picked)\u{2069}. It will be saved as \u{2068}Tower Mac\u{2069}."].waitForExistence(timeout: 30))
             sleep(1)
             picture("names-card-\(side)")
-            XCTAssert(app.buttons["Yes, pair"].isHittable && app.buttons["No"].isHittable)
+            let yes = app.buttons["Yes, pair"], window = app.windows.firstMatch.frame, names = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You picked'")).firstMatch
+            if size != nil {
+                XCTAssertFalse(yes.isHittable, "Not before both names, \(side)")
+                var pulls = 0
+                while !yes.isHittable, pulls < 20 {
+                    XCTAssertFalse(app.buttons["No"].isHittable, "Below the yes")
+                    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                    pulls += 1
+                }
+                XCTAssert(names.frame.maxY < yes.frame.minY && names.frame.maxY < window.maxY, "Both names are passed, \(side)")
+                picture("names-card-\(side)-yes")
+                for _ in 0..<6 where !app.buttons["No"].isHittable { app.swipeUp(velocity: .slow) }
+                sleep(1)
+                picture("names-card-\(side)-end")
+            }
+            XCTAssert(yes.isHittable && app.buttons["No"].isHittable)
             press("No")
             XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 20))
             sleep(1)
