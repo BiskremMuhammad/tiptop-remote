@@ -1060,14 +1060,16 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgainSignedOut() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_ACCOUNT": "signin"])
         press("Open")
-        let why = noLongerPaired("MacBook Air"), pair = app.buttons["Pair without an account"]
+        let why = noLongerPaired("MacBook Air"), signIn = app.buttons["Sign in"], pair = app.buttons["Pair without an account"]
         XCTAssert(why.waitForExistence(timeout: 30))
         XCTAssert(pair.waitForExistence(timeout: 10))
         sleep(2)
         picture("signed-out")
-        XCTAssertGreaterThanOrEqual(why.frame.minY, pair.frame.maxY)
+        XCTAssertGreaterThanOrEqual(why.frame.minY, app.staticTexts["MacBook Air"].frame.maxY, "Below the name")
         XCTAssertLessThan(why.frame.height, 48, "Two lines at most")
-        XCTAssertLessThan(why.frame.maxY, app.frame.maxY - 16)
+        XCTAssertGreaterThanOrEqual(signIn.frame.minY, why.frame.maxY)
+        XCTAssertGreaterThanOrEqual(pair.frame.minY, signIn.frame.maxY)
+        XCTAssertLessThan(pair.frame.maxY, app.frame.maxY - 16)
     }
 
     /// Leaving the app closes the computer, and coming back asks again.
