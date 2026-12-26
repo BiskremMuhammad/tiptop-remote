@@ -955,18 +955,161 @@ async fn the_profile_reaches_every_device_and_nobody_else() {
     assert_eq!(put(&mac, 4, &[1; 200 * 1024]).await.0, 413);
 }
 
-/// The file of a server from before there were profiles.
+// MARK: Files of older servers
+
+/// Exactly as those servers made them, so never change these.
+const OLD_TABLES: [&str; 3] = [
+    "
+CREATE TABLE accounts (id BLOB PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE (provider, subject)) STRICT;
+CREATE TABLE entries (
+    account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE, sequence INTEGER NOT NULL,
+    body BLOB NOT NULL, signer BLOB NOT NULL, signature BLOB NOT NULL, PRIMARY KEY (account, sequence)
+) STRICT;
+CREATE TABLE members (
+    account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE, device BLOB NOT NULL, viewer_key BLOB NOT NULL,
+    PRIMARY KEY (account, device)
+) STRICT;
+CREATE TABLE devices (
+    id BLOB PRIMARY KEY, account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    key BLOB NOT NULL, platform TEXT NOT NULL, seen INTEGER NOT NULL
+) STRICT;
+CREATE INDEX devices_by_account ON devices (account);
+CREATE TABLE tokens (
+    hash BLOB PRIMARY KEY, device BLOB NOT NULL REFERENCES devices ON DELETE CASCADE, expires INTEGER NOT NULL
+) STRICT;
+CREATE INDEX tokens_by_device ON tokens (device);
+CREATE TABLE joins (
+    id BLOB PRIMARY KEY, account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    device BLOB NOT NULL REFERENCES devices ON DELETE CASCADE, commitment BLOB NOT NULL, expires INTEGER NOT NULL,
+    answer_nonce BLOB, answer_head BLOB, answer_by BLOB, reveal_nonce BLOB, reveal_device BLOB,
+    declined INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX joins_by_account ON joins (account);
+CREATE INDEX joins_by_device ON joins (device);
+PRAGMA user_version = 1;",
+    "
+CREATE TABLE profiles (
+    account BLOB PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL
+) STRICT;
+PRAGMA user_version = 2;",
+    "
+CREATE TABLE sign_ins (
+    provider TEXT NOT NULL, subject TEXT NOT NULL, account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    PRIMARY KEY (provider, subject)
+) STRICT;
+CREATE INDEX sign_ins_by_account ON sign_ins (account);
+ALTER TABLE accounts ADD COLUMN address BLOB;
+CREATE UNIQUE INDEX accounts_by_address ON accounts (address);
+ALTER TABLE devices ADD COLUMN provider TEXT;
+ALTER TABLE devices ADD COLUMN subject TEXT;
+ALTER TABLE devices ADD COLUMN address BLOB;
+CREATE TABLE address_key (one INTEGER PRIMARY KEY CHECK (one = 1), check_value BLOB NOT NULL) STRICT;
+PRAGMA user_version = 3;",
+];
+
+/// The columns that an old file has, with everything in them.
+fn contents(db: &rusqlite::Connection, columns: &[(String, String)]) -> Vec<Vec<String>> {
+    let read = |(table, columns): &(String, String)| {
+        let row = columns.replace(", ", ") || ' ' || quote(");
+        let query = format!("SELECT quote({row}) FROM {table} ORDER BY 1");
+        let mut query = db.prepare(&query).unwrap();
+        let rows = query.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    columns.iter().map(read).collect()
+}
+
+/// The same data in a file of an older server, and what is in it.
+fn older(newer: &std::path::Path, tables: &[&str]) -> (std::path::PathBuf, Vec<(String, String)>) {
+    let file = new_database();
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(&tables.concat()).unwrap();
+    db.execute("ATTACH ?1 AS newer", [newer.to_str().unwrap()])
+        .unwrap();
+    // In the order they were made, so what a row refers to is there before it.
+    let columns: Vec<(String, String)> = db
+        .prepare(
+            "SELECT name, (SELECT group_concat(name, ', ') FROM pragma_table_info(tables.name))
+             FROM main.sqlite_schema AS tables WHERE type = 'table' ORDER BY rowid",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for (table, names) in &columns {
+        let copy = format!("INSERT INTO main.{table} ({names}) SELECT {names} FROM newer.{table}");
+        db.execute(&copy, []).unwrap();
+    }
+    (file, columns)
+}
+
 #[tokio::test]
-async fn an_older_file_gets_what_is_new() {
-    let server = Server::start().await;
-    let mut mac = App::new("Mac", Platform::Mac);
-    mac.start(&server, "sam").await;
-    server.sql("DROP TABLE profiles; PRAGMA user_version = 1");
-    let database = server.stop().await;
-    let server = Server::start_with(|config| config.database = database).await;
-    let (status, reply) = mac.ask_token(&server).await;
-    assert_eq!((status, &reply["state"]), (OK, &json!("active")));
-    mac.token = reply["token"].as_str().unwrap().into();
-    let empty = mac.get(&server, "profile").await;
-    assert_eq!(empty, (OK, json!({ "version": 0 })));
+async fn an_older_file_gets_what_is_new_and_loses_nothing() {
+    for version in 1..=OLD_TABLES.len() {
+        let server = Server::start().await;
+        let [mut mac, mut phone, mut waiting, mut stranger] = [
+            ("Mac", Platform::Mac),
+            ("Phone", Platform::Ios),
+            ("Waiting", Platform::Windows),
+            ("Stranger", Platform::Linux),
+        ]
+        .map(|(name, platform)| App::new(name, platform));
+        mac.start(&server, "sam").await;
+        mac.add(&server, &mut phone, "sam").await;
+        stranger.start(&server, "kim").await;
+        waiting.sign_in(&server, "sam").await;
+        let join = waiting.ask_to_join(&server, &random()).await;
+        for app in [&mac, &stranger] {
+            let profile = json!({ "version": 1, "body": base64("Sam") });
+            let saved = server.send("PUT", "profile", &app.token, Some(profile));
+            assert_eq!(saved.await.0, OK);
+        }
+        // What only comes with Apple's and Google's sign-ins.
+        server.sql(
+            "INSERT INTO sign_ins SELECT 'apple', 'a-1', id FROM accounts WHERE subject = 'sam';
+             UPDATE accounts SET address = x'A1' WHERE subject = 'sam';
+             INSERT INTO address_key VALUES (1, x'A2')",
+        );
+        let newer = server.stop().await;
+        let (file, columns) = older(&newer, &OLD_TABLES[..version]);
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", newer.display()));
+        }
+        let open = |file: &std::path::Path| rusqlite::Connection::open(file).unwrap();
+        let before = contents(&open(&file), &columns);
+        assert!(before.iter().all(|rows| !rows.is_empty()), "{before:?}");
+
+        let server = Server::start_with(|config| config.database = file).await;
+        let db = open(&server.database);
+        assert_eq!(contents(&db, &columns), before);
+        let mut broken = db.prepare("PRAGMA foreign_key_check").unwrap();
+        assert!(!broken.exists([]).unwrap());
+        let is_whole: String = db
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(is_whole, "ok");
+
+        // The lists still add up, and everything goes on where it was.
+        for app in [&mut mac, &mut phone, &mut stranger] {
+            let known = app.log.head();
+            app.log = AccountLog::new(app.log.account());
+            app.read(&server).await;
+            assert_eq!(app.log.head(), known);
+        }
+        let profile = mac.get(&server, "profile").await.1;
+        assert_eq!(profile["version"], if version == 1 { 0 } else { 1 });
+        assert_eq!(phone.join(&server, &join).await["id"], json!(join));
+        mac.add(&server, &mut waiting, "sam").await;
+        phone.read(&server).await;
+        assert_eq!(phone.log.devices().len(), 3);
+
+        // What belongs to an account still goes with it, and only that.
+        mac.delete_account(&server).await;
+        assert_eq!(phone.ask_token(&server).await.0, 401);
+        assert_eq!(stranger.get(&server, "entries").await.0, OK);
+        let accounts = "SELECT count(*) FROM accounts";
+        let left: i64 = db.query_row(accounts, [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 1);
+    }
 }

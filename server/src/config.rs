@@ -1,3 +1,5 @@
+use crate::address::AddressKey;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use std::{env, net::IpAddr, path::PathBuf, time::Duration};
 
 const GB: u64 = 1_000_000_000;
@@ -17,6 +19,8 @@ pub struct Config {
     pub loose_limits: bool,
     /// Whether someone who has no account here yet can start one.
     pub new_accounts: bool,
+    /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
+    pub address_key: Option<AddressKey>,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
@@ -80,6 +84,7 @@ impl Config {
             test_provider: false,
             loose_limits: false,
             new_accounts: true,
+            address_key: None,
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
             call_wait: Duration::from_secs(20),
@@ -110,6 +115,10 @@ impl Config {
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
+        config.address_key = address_key(
+            &env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default(),
+            config.new_accounts,
+        );
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
         if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {
@@ -170,6 +179,28 @@ impl Config {
     }
 }
 
+/// 32 bytes as base64. A wrong one must not keep everybody from signing in, so the server runs without it.
+///
+/// Also without it while anybody can start an account. A stranger who once had somebody's mailbox could make the first account
+/// with that address, and the sign-in of the person it belongs to would then be kept there, even after they say no.
+/// See "Someone who has your Google or Apple account" in `THREATS.md`.
+fn address_key(text: &str, new_accounts: bool) -> Option<AddressKey> {
+    if new_accounts && !text.trim().is_empty() {
+        tracing::warn!(
+            "TIPTOP_ADDRESS_KEY is ignored, because it only works together with TIPTOP_NO_NEW_ACCOUNTS=1"
+        );
+        return None;
+    }
+    let bytes = BASE64_STANDARD.decode(text.trim()).ok();
+    let key = bytes
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(AddressKey);
+    if key.is_none() && !text.trim().is_empty() {
+        tracing::error!("TIPTOP_ADDRESS_KEY isn't 32 bytes in base64, so it is ignored");
+    }
+    key
+}
+
 pub fn database() -> PathBuf {
     env::var_os("TIPTOP_DATABASE").map_or_else(|| "tiptop.db".into(), PathBuf::from)
 }
@@ -209,6 +240,26 @@ pub fn is_private(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_key_needs_32_bytes_and_no_new_accounts() {
+        let right = BASE64_STANDARD.encode([7; 32]);
+        let key = |text: &str, new_accounts| address_key(text, new_accounts).map(|key| key.0);
+        assert_eq!(key(&right, false), Some([7; 32]));
+        assert_eq!(key(&format!(" {right}\n"), false), Some([7; 32]));
+        assert_eq!(key(&right, true), None);
+        for odd in [
+            "",
+            " ",
+            "odd",
+            &right[1..],
+            &BASE64_STANDARD.encode([7; 31]),
+        ] {
+            for new_accounts in [false, true] {
+                assert_eq!(key(odd, new_accounts), None, "{odd}");
+            }
+        }
+    }
 
     #[test]
     fn a_fingerprint_has_32_pairs() {
