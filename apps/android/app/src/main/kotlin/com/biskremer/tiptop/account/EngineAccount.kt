@@ -83,8 +83,8 @@ class EngineAccount(
     /** With `needsNewKeys` they may have gone back, and the page still has to be there for them. */
     override val canStartOwn get() = state.canStartOwn || state.needsNewKeys != null
     override val hasLeft get() = own.asNew?.let { if (it.hadPairs) Left.PairsGone else Left.NoPairs }
-        ?: state.needsNewKeys?.let { if (hadPairs || pairs().isNotEmpty()) Left.PairsStay else Left.NoPairs }
-    private fun pairs() = tiptop.hosts().filter { !it.fromAccount }
+        ?: state.needsNewKeys?.let { if (hadPairs || hasPairs) Left.PairsStay else Left.NoPairs }
+    private val hasPairs get() = tiptop.hosts().any { !it.fromAccount }
     /** Also when the last try to take them off the list failed halfway. */
     private var hadPairs = false
     private var isNotSaved by mutableStateOf(false)
@@ -92,10 +92,9 @@ class EngineAccount(
         val notMine = state.needsNewKeys ?: return
         val provider = signedInWith ?: return
         if (!own.isOpen || !own.canLeave) return
-        val pairs = pairs()
-        hadPairs = hadPairs || pairs.isNotEmpty()
+        hadPairs = hadPairs || hasPairs
         // They know this device by its old key. While they are still on the list the keys stay too.
-        isNotSaved = try { pairs.forEach { tiptop.forget(it.key) }; false } catch (_: Exception) { true }
+        isNotSaved = try { hadPairs = tiptop.forgetPairings() || hadPairs; false } catch (_: Exception) { true }
         if (isNotSaved) return
         own.renews()
         renew(AsNew(notMine, provider, hadPairs))
