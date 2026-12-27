@@ -103,22 +103,22 @@ class BehindTest {
         until("The settings aren't there") { read().keys.containsAll(page) }
         assertFalse("The computers behind the settings", "Change look" in read())
         choose("Take Apple off")
-        assertTrue("The question isn't there", "Cancel" in read())
+        until("The question isn't there") { "Cancel" in read() }
         assertEquals("Behind the question", emptySet<String>(), read().keys intersect page)
         choose("Cancel")
-        assertTrue("The page is back", read().keys.containsAll(page))
+        until("The page isn't back") { read().keys.containsAll(page) }
         runBlocking { model.account!!.newRecoveryCode() }
         settle()
-        assertTrue("The card isn't there", "I saved it" in read())
+        until("The card isn't there") { "I saved it" in read() }
         assertEquals("Behind the card", emptySet<String>(), read().keys intersect page)
         choose("I saved it")
         choose("Done")
         open("a")
         until("Not opened") { model.viewer.session != null && "Leave" in read() }
         val computer = setOf("Leave", "Keyboard", "Send files", model.viewer.session!!.computer.name)
-        assertTrue("Not found in front", read().keys.containsAll(computer))
+        until("Not found in front") { read().keys.containsAll(computer) }
         requestArrives()
-        assertTrue("The request isn't there", "No" in read())
+        until("The request isn't there") { "No" in read() }
         assertEquals("Behind the request", emptySet<String>(), read().keys intersect computer)
     }
 
