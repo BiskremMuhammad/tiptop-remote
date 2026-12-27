@@ -178,6 +178,10 @@ pub struct AccountState {
     /// be gone for good before the new ones are used, also when the app is closed in the middle.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub needs_new_keys: Option<String>,
+    /// On the account: when the last look at the server began that got all the way through, in milliseconds since 1970. A `request` that
+    /// waited then is here too, unless it was dismissed on this device. `last_checked` says that only of the list. See `look_again`.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub last_looked: Option<i64>,
 }
 
 /// One way to sign in to the account. Only the server's word.
@@ -435,6 +439,12 @@ impl AccountService {
             self.0.connect(&mut state);
         }
         self.0.publish(&state);
+    }
+
+    /// Looks at the server now, on the connection there is, or tries to when there is none. A look that runs already is followed by another
+    /// one. `last_looked` says when it got through, also when nothing is new. Nothing happens while paused or signed out.
+    pub fn look_again(&self) {
+        self.0.wake.notify_one();
     }
 
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.

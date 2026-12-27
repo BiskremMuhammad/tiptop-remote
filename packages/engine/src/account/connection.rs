@@ -204,6 +204,7 @@ impl Inner {
     }
 
     pub(super) async fn check_account(self: &Arc<Self>, era: u64) -> Result<(), Fault> {
+        let began = now();
         let result = async {
             self.fetch_entries(era).await?;
             // Before the devices, so a new one shows up with its name. Without it everything else still works.
@@ -212,15 +213,24 @@ impl Inner {
                 Err(fault) => return Err(fault),
             }
             let Devices { devices } = self.ask(era, Method::GET, "devices", None).await?;
-            self.change(era, |state| {
+            let had_request = self.change(era, |state| {
                 state.presence = devices;
                 state.last_checked = Some(now());
                 if let Some(warning) = state.warning.take() {
                     state.problem.take_if(|problem| *problem == warning);
                 }
-                Ok(())
+                Ok(state.request.is_some())
             })?;
-            self.check_requests(era).await
+            self.check_requests(era).await?;
+            self.change(era, |state| {
+                if had_request && state.request.is_none() {
+                    // That one is over, and nobody has looked yet whether another one waits.
+                    self.wake.notify_one();
+                } else {
+                    state.last_looked = Some(began);
+                }
+                Ok(())
+            })
         }
         .await;
         match result {
