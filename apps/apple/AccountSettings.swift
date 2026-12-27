@@ -61,7 +61,7 @@ struct AccountPage: View {
         .animation(Theme.quick, value: account.ways)
         // Each time the page opens, and when somebody signs in on it.
         .task(id: account.phase == .active) { await account.loadWays() }
-        .confirmationDialog(title, isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { question in
+        .asksIfSure(title, $asking) { question in
             switch question {
             case .signOut: Button("Sign out", role: .destructive) { Task { await account.signOut() } }
             case .delete: Button("Delete account", role: .destructive) { Task { await account.deleteAccount() } }
@@ -73,7 +73,7 @@ struct AccountPage: View {
                 }
             }
             }
-        } message: { question in
+        } note: { question in
             switch question {
             case .signOut: Text("This \(ThisDevice.name) and your other devices stop finding each other.")
             case .delete: Text(account.isOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.")

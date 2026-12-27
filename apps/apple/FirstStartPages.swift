@@ -58,7 +58,8 @@ struct PageNote: View {
     let words: String, isProblem: Bool
     init(_ words: String, isProblem: Bool = false) { self.words = words; self.isProblem = isProblem }
     var body: some View {
-        Text(words).foregroundStyle(isProblem ? Theme.accent : Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        Balanced { Text(words).foregroundStyle(isProblem ? Theme.accent : Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+            .frame(maxWidth: 420).padding(.top, 4)
     }
 }
 
@@ -74,9 +75,21 @@ struct QuestionPage<Content: View>: View {
 
     var body: some View {
         GeometryReader { space in
-            FadingScroll { VStack(spacing: 0) { content }.padding(.horizontal, 24).padding(.bottom, 16) }
-                .padding(.top, isLow ? 24 : max(48, space.size.height * 0.23)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            FromTop(wanted: isLow ? 24 : max(48, space.size.height * 0.23), least: isLow ? 24 : 48) {
+                FadingScroll { VStack(spacing: 0) { content }.padding(.horizontal, 24).padding(.bottom, 16) }
+            }
         }
+    }
+}
+
+/// What is in it begins at `wanted`, and higher when it wouldn't fit there. `least` is right below the top bar.
+private struct FromTop: Layout {
+    let wanted: CGFloat, least: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let whole = subviews[0].sizeThatFits(.init(width: bounds.width, height: nil)).height
+        let top = max(least, min(wanted, bounds.height - whole))
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY + top), anchor: .top, proposal: .init(width: bounds.width, height: max(0, bounds.height - top)))
     }
 }
 

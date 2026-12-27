@@ -309,14 +309,14 @@ final class ViewerService {
 struct RemoveLink: View {
     let viewer: ViewerService
     let device: ViewerService.Device
-    @State private var asks = false
+    @State private var removing: ViewerService.Device?
 
     var body: some View {
         if device.isPaired, device.isOwnPair, !device.isReachable {
-            Button("Remove") { asks = true }.buttonStyle(LinkButton()).padding(.top, 4)
-                .confirmationDialog("Remove \(device.name)?", isPresented: $asks, titleVisibility: .visible) {
+            Button("Remove") { removing = device }.buttonStyle(LinkButton()).padding(.top, 4)
+                .asksIfSure("Remove \(device.name)?", $removing) { device in
                     Button("Remove", role: .destructive) { viewer.remove(device) }
-                } message: { Text("To open it again, pair with it again.") }
+                } note: { _ in Text("To open it again, pair with it again.") }
         }
     }
 }

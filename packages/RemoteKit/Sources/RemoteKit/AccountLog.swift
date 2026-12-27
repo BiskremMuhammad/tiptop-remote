@@ -15,7 +15,7 @@ public enum AccountError: LocalizedError, Equatable {
         case .wrongRecoveryCode: "That recovery code isn't right. Check it and try again."
         case .onlyDevice: "This is now your only device. Signing out deletes your account."
         case .busy: "Too many tries. Wait a minute, then try again."
-        case .offline: "Can't reach the Tiptop server. Check your internet connection."
+        case .offline: "Can’t reach the Tiptop server. Check your internet connection."
         case .noAppleHere: "Signing in with Apple doesn't work here yet. Try another way."
         case .noAccountHere: "New accounts aren't open yet. Have one? Sign in as you did before."
         case .notDone: "That didn’t work. Try again."
