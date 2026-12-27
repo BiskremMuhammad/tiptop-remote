@@ -102,10 +102,17 @@ public final class WallpaperStore: @unchecked Sendable {
         lock.withLock {
             guard let record = read(id) else { return }
             let isOlder = record.isOlder == true && !offers
-            // Without a picture here it is asked soon anyway, or it was refused and has to wait a day.
-            let isDue = record.isDue == true || record.picture != nil && !isOlder
-            guard isOlder != (record.isOlder == true) || isDue != (record.isDue == true) else { return }
-            change(id) { ($0.isOlder, $0.isDue) = (isOlder, isDue) }
+            // One that was refused has to wait a day.
+            let isRefused = record.picture == nil && record.fingerprint != nil
+            let isDue = record.isDue == true || !isRefused && !isOlder
+            // A person opened it, and it may have got its picture just then. So the visit after that doesn't wait, once: the next one does again.
+            let isSoon = isDue && !isRefused
+            guard isSoon || isOlder != (record.isOlder == true) || isDue != (record.isDue == true) else { return }
+            let isNoted = change(id) {
+                ($0.isOlder, $0.isDue) = (isOlder, isDue)
+                if isSoon { $0.asked = nil }
+            }
+            if isNoted, isSoon { asked[id] = nil }
         }
     }
 
