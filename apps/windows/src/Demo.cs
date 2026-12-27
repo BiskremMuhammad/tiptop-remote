@@ -387,6 +387,18 @@ static partial class Demo
         await Task.Delay(500);
         model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "3" } });
         await Has(1, "the next request notifies too");
+        // The menu near the clock, while it waits. Not on the window's own thread, which the menu keeps busy.
+        mouse_event(0x8001, (width - 300) * 65535 / (width - 1), (height - 60) * 65535 / (height - 1), 0, 0);
+        PostMessage(window.Handle, 0x8001, 0, 0x205);
+        var menu = await Task.Run(async () =>
+        {
+            await Task.Delay(1500);
+            var pixels = Copy(width - 700, height - 400, 700, 400);
+            keybd_event(0x1B, 0, 0, 0);
+            keybd_event(0x1B, 0, 2, 0);
+            return pixels;
+        });
+        await Save(picture + "-menu", new(700, 400), menu);
         model.Account.PretendTo(Account("devices"));
         await Has(0, "and when it ends, so does the notification");
         window.ComeForward();
@@ -407,6 +419,7 @@ static partial class Demo
         Marshal.Release(made);
     }
 
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessage(nint window, uint message, nint w, nint l);
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);
 
     /// Other computers are asked for their wallpapers only while the window is in front. What the engine then does has tests of its own.
