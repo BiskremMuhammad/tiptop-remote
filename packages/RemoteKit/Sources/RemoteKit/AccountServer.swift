@@ -114,6 +114,16 @@ final class AccountServer: @unchecked Sendable {
         let request = request("POST", "joins/\(id)/decline")
         Task { [session] in if let (bytes, _) = try? await session.bytes(for: request) { bytes.task.cancel() } }
     }
+    /// Where Apple reaches this device. Both are false when this server can't notify it.
+    func setPush(address: Data, sandbox: Bool) async throws -> Bool {
+        struct Body: Encodable { var address: Data; var sandbox: Bool }
+        do { try await call("PUT", "push", Body(address: address, sandbox: sandbox)) } catch let refusal as Refusal where refusal.status == 404 { return false }
+        return true
+    }
+    func unsetPush() async throws -> Bool {
+        do { try await call("DELETE", "push") } catch let refusal as Refusal where refusal.status == 404 { return false }
+        return true
+    }
     func deleteAccount(nonce: Data, signature: Data) async throws {
         struct Body: Encodable { var nonce, signature: Data }
         try await call("DELETE", "account", Body(nonce: nonce, signature: signature))

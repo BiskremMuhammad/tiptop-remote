@@ -18,6 +18,7 @@ Debug builds take these from the environment (in `xcrun simctl launch`, put `SIM
 | `TIPTOP_DEMO=1` | three pretend computers with software keys; `pin` goes straight to the PIN (246810); `empty` has none |
 | `TIPTOP_ANNOUNCED=<name>` | with the demo: the new computer announces itself under this name, so the card with the code shows both |
 | `TIPTOP_ACCOUNT=signin` | an account screen: `signin`, `waiting`, `code`, `request`, `approve`, `recovery`, `devices` |
+| `TIPTOP_NOTICES=ask` | with an account screen: what notifications show: `ask`, `allowed`, `refused`, and after a tap `moment`, `nothing`, `offline`. `system` asks the system and takes real ones from `xcrun simctl push` |
 | `TIPTOP_LOCK=cancel` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nopasscode`, or `real` to ask the system |
 | `TIPTOP_WALLPAPERS=1` | with the demo: a Mac and a Windows PC that send their wallpapers. Nothing shows without pictures with black screens |
 | `TIPTOP_DEVICES=<folder>` | takes the pictures of the devices from there, to try new ones |
