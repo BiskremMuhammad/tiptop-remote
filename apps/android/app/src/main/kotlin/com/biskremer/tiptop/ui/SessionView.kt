@@ -70,6 +70,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     var full by remember { mutableStateOf(NOWHERE) }
     var free by remember { mutableStateOf(NOWHERE) }
     var isTyping by remember { mutableStateOf(false) }
+    val isReachable = LocalReachable.current
     fun type(on: Boolean) { isTyping = on; view?.setTyping(on) }
 
     // The person can also put the keyboard away with the phone's own button.
@@ -82,7 +83,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
-        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { view = it } }, Modifier.fillMaxSize())
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons)) {

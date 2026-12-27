@@ -96,8 +96,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.biskremer.tiptop.RealWallpapers
 import com.biskremer.tiptop.Settings
+import com.biskremer.tiptop.TiptopLink
 import com.biskremer.tiptop.ViewerService
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.biometricTitle
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.isolated
@@ -258,9 +260,9 @@ internal const val TALLER = 1.18f
 /** What the main button does now. The computer above it does the same. */
 internal class MainAction(val name: String, val isOn: Boolean, val isSignIn: Boolean = false, val run: () -> Unit)
 
-/** One computer centre stage, its name and one button. Swipe for the next one. */
+/** One computer centre stage, its name and one button. Swipe for the next one. `welcome`: the first page of all, instead of the computers. */
 @Composable
-fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, askForNetwork: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
+internal fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: DeviceArt, wallpapers: RealWallpapers, page: Page, isBlocked: Boolean, welcome: SigningIn?, askForNetwork: () -> Unit, sendLink: () -> Unit, go: (Page) -> Unit, signIn: () -> Unit, remove: (ViewerService.Device) -> Unit, uncovered: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val still = remember { Global.getFloat(context.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -285,16 +287,15 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
     val showsOpening = openingWords.show(isOpening = viewer.opening != null, isInside = viewer.session != null || inside.value > 0)
 
     val busy = viewer.opening != null || viewer.session != null || inside.value > 0
-    val stage = viewer.onStage(chosen, busy)
+    // What is open stays there, whatever else there is to ask.
+    val stage = if (welcome != null && !busy) ViewerService.OnStage(emptyList(), 0) else viewer.onStage(chosen, busy)
     val (devices, index, device) = Triple(stage.devices, stage.index, stage.device)
-    /** The one that somebody did something with last. In the list a message belongs to it. */
-    var asked by rememberSaveable { mutableStateOf<String?>(null) }
-    fun open(it: ViewerService.Device) { chosen = it.id; asked = it.id; viewer.open(it) }
-    fun rename(it: ViewerService.Device, name: String) { chosen = it.id; asked = it.id; viewer.rename(it, name) }
+    fun open(it: ViewerService.Device) { chosen = it.id; viewer.open(it) }
+    fun rename(it: ViewerService.Device, name: String) { chosen = it.id; viewer.rename(it, name) }
     fun mainFor(it: ViewerService.Device) =
         // Signing in on both is the easy way. Pairing stays for whoever wants no account.
         if (!it.isPaired && account != null && account.phase != Account.Phase.Active) MainAction("Sign in", true, isSignIn = true, signIn)
-        else MainAction(if (it.isPaired) "Open" else "Pair", it.isReachable) { open(it) }
+        else MainAction(if (viewer.problemOf(it)?.canTryAgain == true) "Try again" else if (it.isPaired) "Open" else "Pair", it.isReachable) { open(it) }
     val main = device?.let(::mainFor)
 
     // MARK: Carousel or list
@@ -393,7 +394,9 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
         /** How high the words are: what stands under the button differs. */
         var high by remember { mutableFloatStateOf(0f) }
         val lift by animateFloatAsState(if (busy || page != Page.Home) 0f else plan.lift(high), Theme.settle(), label = "lift")
-        val front = (device?.look ?: DeviceLook.empty).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift, art.floor(it, turn.step(device?.id.orEmpty(), it))) }
+        val isSignedIn = account?.phase == Account.Phase.Active
+        val nobody = if (welcome != null) DeviceLook.welcome else if (isSignedIn) DeviceLook.fallback else DeviceLook.empty
+        val front = (device?.look ?: nobody).let { plan.spot(art.edges(it), turn.turned(device?.id.orEmpty(), it), lift, art.floor(it, turn.step(device?.id.orEmpty(), it))) }
         LaunchedEffect(device?.id, device?.look, lit, busy, isList) {
             val (id, look) = device?.let { it.id to it.look } ?: return@LaunchedEffect turn.forget()
             if (busy || still) return@LaunchedEffect
@@ -522,14 +525,14 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                     if (i != index) alpha *= lerp(1f, isIn, inRow)
                 }.then(if (i == index && !isList && resting.now != null) taps else Modifier), ring.takeIf { i == index }, resting.before.takeIf { turning == null }, edges.rest, { if (i == index) toOwnRow.value else toRows.value }) { resting.far }
             }
-            if (devices.isEmpty()) DevicePicture(stillOf(art, DeviceLook.empty, null).now, art.shadow(DeviceLook.empty, 0), place(front).alpha(0.45f))
+            if (devices.isEmpty()) DevicePicture(stillOf(art, nobody, null).now, art.shadow(nobody, 0), place(front).alpha(if (welcome != null) 1f else 0.45f))
         }
 
         // Before the page below it, whose buttons would otherwise be covered while the words fade away.
         if (showsRows || rowWords > 0) HomeListView(
-            devices, list, listScroll, art, stills, { stateOf(it, account) }, { rowWords }, atRest, canPress = atRest && renamingRow == null && page == Page.Home, asked, viewer.problem, viewer.problemName, renamingRow,
+            devices, list, listScroll, art, stills, { stateOf(it, account) }, { rowWords }, atRest, canPress = atRest && renamingRow == null && page == Page.Home, viewer.problem, viewer.looseProblem, renamingRow,
             keyboard = if (renamingRow != null) WindowInsets.ime.getBottom(LocalDensity.current) / unit else 0f, higher,
-            ListActions(::mainFor, ::open, { chosen = it.id; go(Page.Look) }, remove, { renamingRow = it }, ::rename) { viewer.say(null) },
+            ListActions(::mainFor, ::open, { chosen = it.id; go(Page.Look) }, remove, { renamingRow = it }, ::rename, viewer::forgetProblem),
         )
 
         // MARK: Below it
@@ -561,9 +564,14 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
                             }
                         }
                         if (plan.isPhone) Dots(devices.size, index, Modifier.padding(bottom = DOTS.dp))
-                    } else Box(words()) { Empty(viewer, account, isBlocked, askForNetwork, signIn) }
+                    } else Box(words()) { if (welcome != null) WelcomeWords(welcome) else if (isSignedIn && !isBlocked) NoComputer(sendLink) else Empty(account, isBlocked, askForNetwork, signIn) }
                 }
             }
+        }
+
+        // Its computer isn't on the stage. In a list it stands at the bottom.
+        if (!isList && !busy && page == Page.Home) viewer.looseProblem?.let {
+            LooseMessage(it, Modifier.align(Alignment.TopCenter).padding(insets).padding(top = 48.dp), dismiss = viewer::forgetProblem)
         }
 
         // The looks have a "Done" of their own.
@@ -571,7 +579,7 @@ fun HomeView(viewer: ViewerService, settings: Settings, account: Account?, art: 
             // In a list each row has it. With large letters it takes two lines before anything else gives way.
             AnimatedVisibility(device != null && !isList, Modifier.weight(1f, fill = false), enter = fadeIn(tween(250, 200)), exit = fadeOut(tween(150))) { QuietButton("Change look") { go(Page.Look) } }
             if (page == Page.Home) { if (devices.size > 1) HomeStyleButton(settings); ThemeSwitch(settings) }
-            QuietButton("Settings") { go(Page.Settings) }
+            if (welcome != null) QuietButton("Not now") { welcome.stop(); settings.skippedWelcome = true } else QuietButton("Settings") { go(Page.Settings) }
         }
     }
 }
@@ -593,15 +601,13 @@ private fun Info(
     viewer: ViewerService, account: Account?, device: ViewerService.Device, main: MainAction, plan: Plan, keyboard: Float, step: (Int) -> Unit, renaming: (Boolean) -> Unit, rename: (String) -> Unit, remove: () -> Unit, open: () -> Unit, dots: @Composable () -> Unit,
 ) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     val isPhone = plan.isPhone
-    // On a phone it comes last, so that it moves nothing.
-    if (!isPhone) Problem(viewer, Modifier.padding(bottom = 12.dp))
     Column(
         Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Next computer") { step(1); true }, CustomAccessibilityAction("Previous computer") { step(-1); true }) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (device.isPaired) key(device.id) { EditableName(device.name, "Rename ${device.name}", Theme.title, edit = renaming, save = rename) }
         else Box(if (isPhone) Modifier.heightIn(min = 48.dp) else Modifier, Alignment.Center) { Text(device.name, size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 1, shrinks = true) }
-        Text(stateOf(device, account), Modifier.padding(top = plan.toState.dp), color = Theme.colors.soft)
+        key(device.id) { StageState(stateOf(device, account), viewer.problemOf(device)?.words, Modifier.padding(top = plan.toState.dp)) }
     }
     OnlyFor(device.id, main.name) {
         MainButton(main.name, Modifier.padding(top = plan.toButton.dp).alpha(besideKeyboard(keyboard)), enabled = main.isOn && keyboard == 0f, action = main.run)
@@ -609,7 +615,6 @@ private fun Info(
         // For one that is gone.
         if (device.isPaired && device.isOwnPair && !device.isReachable) LinkButton("Remove", action = remove)
     }
-    if (isPhone) Problem(viewer, Modifier.padding(top = 10.dp))
     dots()
 }
 
@@ -617,9 +622,12 @@ private fun Info(
 @Composable
 internal fun OnlyFor(id: String, does: String, buttons: @Composable () -> Unit) = key(id, does) { buttons() }
 
+/** Below the name on the stage: "Ready", or in its place what went wrong. That comes a moment after the page, because a screen reader only says at once what changes on a page. */
 @Composable
-private fun Problem(viewer: ViewerService, modifier: Modifier) {
-    viewer.problem?.let { Text(it, modifier.widthIn(max = 420.dp), size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center) }
+private fun StageState(state: String, problem: String?, modifier: Modifier) {
+    var said by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(problem) { said = problem }
+    Text(said ?: state, modifier.widthIn(max = 420.dp).semantics { if (said != null) liveRegion = LiveRegionMode.Polite }, color = if (said == null) Theme.colors.soft else Theme.colors.accent, align = TextAlign.Center)
 }
 
 /** In the order of the computers above them, from left to right everywhere. */
@@ -631,7 +639,7 @@ private fun Dots(count: Int, index: Int, modifier: Modifier) = Row(modifier.alph
 /** How much of the button shows. It goes and comes with the keyboard, which is `high` now, whoever puts it away. */
 internal fun besideKeyboard(high: Float) = 1 - (high / 120).coerceIn(0f, 1f)
 
-/** "Unlock to open…" fades away when somebody cancels. Once the computer was open it stays gone until the next opening, also while its page still fades. */
+/** The words of an opening fade away when somebody cancels. Once the computer was open it stays gone until the next opening, also while its page still fades. */
 internal class OpeningWords {
     private var wasInside = false
 
@@ -650,17 +658,23 @@ private fun Bitmap.has(at: Offset): Boolean {
     return x in 0 until width && y in 0 until height && this[x, y] ushr 24 > 127
 }
 
+/** Signed in, and no computer has Tiptop yet. */
 @Composable
-private fun Empty(viewer: ViewerService, account: Account?, isBlocked: Boolean, askForNetwork: () -> Unit, signIn: () -> Unit) = Column(
+private fun NoComputer(sendLink: () -> Unit) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    PageTitle("Now your computer")
+    PageNote("Get Tiptop there and sign in.\n${TiptopLink.SHOWN}")
+    MainButton("Send link", Modifier.padding(top = 24.dp), action = sendLink)
+}
+
+@Composable
+private fun Empty(account: Account?, isBlocked: Boolean, askForNetwork: () -> Unit, signIn: () -> Unit) = Column(
     Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    Problem(viewer, Modifier.padding(bottom = 12.dp))
     Text("No computers yet", size = Theme.title, weight = FontWeight.SemiBold, align = TextAlign.Center)
     Text(
         when {
             isBlocked -> "Tiptop may not look for computers on this network yet."
             account == null -> "On the computer you want to open, turn on “Let my devices open this Mac” in Settings, then add a device there."
-            account.phase == Account.Phase.Active -> "On the computer you want to open, sign in and turn on “Let my devices open this Mac” in Settings."
             else -> "Sign in on each of your devices. They find each other by themselves."
         },
         Modifier.widthIn(max = 420.dp).padding(top = 6.dp, bottom = 20.dp), color = Theme.colors.soft, align = TextAlign.Center,
@@ -698,14 +712,29 @@ private fun OpeningPanel(viewer: ViewerService, name: String, words: PinWords, r
                 else Row(Modifier.padding(top = room.toButtons.dp), Arrangement.spacedBy(12.dp)) { buttons() }
             }
         }
-        ViewerService.Stage.Biometric -> if (viewer.codeCheck == null) {
-            Icon(Icon.Fingerprint, 52.dp, Theme.colors.soft)
-            Text("Unlock to open ${isolated(name)}", Modifier.padding(top = 10.dp), weight = FontWeight.SemiBold, align = TextAlign.Center)
-            LinkButton("Cancel") { viewer.cancel() }
-        }
-        else -> if (viewer.codeCheck == null) {
-            Busy()
-            LinkButton("Cancel", Modifier.padding(top = 6.dp)) { viewer.cancel() }
-        }
+        ViewerService.Stage.Biometric -> OpeningStep({ Text(biometricTitle(name), it, weight = FontWeight.SemiBold, align = TextAlign.Center) }, { Icon(Icon.Fingerprint, 52.dp, Theme.colors.soft) }) { LinkButton("Cancel") { viewer.cancel() } }
+        // The card with the code has its own way out.
+        else -> if (viewer.codeCheck == null) OpeningWait(if (stage == ViewerService.Stage.TheirYes) "Now say yes there" else "Connecting…") { viewer.cancel() }
     }
+}
+
+/** What happens right now, and the way out. The words are at the same place in every step. */
+@Composable
+private fun OpeningStep(words: @Composable (Modifier) -> Unit, sign: @Composable () -> Unit, way: @Composable () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.height(52.dp), Alignment.Center) { sign() }
+    words(Modifier.widthIn(max = 420.dp))
+    Box(Modifier.padding(top = 8.dp)) { way() }
+}
+
+/** Most computers answer before anybody has to read anything, so for a second it shows nothing. The back gesture works at once. */
+@Composable
+private fun OpeningWait(words: String, cancel: () -> Unit) {
+    var shows by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(1000); shows = true }
+    val seen by animateFloatAsState(if (shows) 1f else 0f, tween(250), label = "wait")
+    OpeningStep(
+        // It is there from the start, and never quite invisible: a screen reader only says what changes on a page.
+        { Text(if (shows) words else "", it.alpha(max(seen, 0.01f)).semantics { liveRegion = LiveRegionMode.Polite }, weight = FontWeight.SemiBold, align = TextAlign.Center) },
+        { if (shows) Busy(Modifier.alpha(seen)) },
+    ) { if (shows) LinkButton("Cancel", Modifier.alpha(seen), action = cancel) }
 }

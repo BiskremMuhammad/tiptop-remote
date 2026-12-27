@@ -1,0 +1,102 @@
+package com.biskremer.tiptop
+
+import android.content.Intent
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.screen.RemoteScreenView
+import com.biskremer.tiptop.screen.Usages
+import com.biskremer.tiptop.ui.MainView
+import com.biskremer.tiptop.ui.TiptopTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A connected keyboard works on the page in front, and only there. With pretend computers and a pretend account. */
+@RunWith(AndroidJUnit4::class)
+class BehindTest {
+    private val test = InstrumentationRegistry.getInstrumentation()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var model: AppModel
+    private lateinit var window: ComponentActivity
+    private var screen: RemoteScreenView? = null
+
+    @Before fun show() {
+        test.setInTouchMode(false)
+        window = test.startActivitySync(Intent(test.targetContext, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        test.runOnMainSync {
+            model = Demo.model(test.targetContext, Intent().putExtra("demo", "1").putExtra("account", "devices"), scope)!!
+            window.setContent { TiptopTheme(false) { MainView(model, {}, {}, {}, {}, {}, {}) { screen = it } } }
+        }
+        settle()
+    }
+    @After fun close() { test.runOnMainSync { model.viewer.closeAll(); window.finish(); scope.cancel() }; test.setInTouchMode(true) }
+
+    private fun settle() { test.waitForIdleSync(); SystemClock.sleep(700) }
+    private fun until(what: String, isSo: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (!isSo()) { assertTrue(what, SystemClock.uptimeMillis() < end); SystemClock.sleep(100) }
+        settle()
+    }
+    private fun press(code: Int) { test.sendKeyDownUpSync(code); settle() }
+    private fun open(id: String) = test.runOnMainSync { model.viewer.open(model.viewer.devices.first { it.id == id }) }
+    private fun requestArrives() { runBlocking { model.account!!.look(Account.Request("demo", "ios", null, null)) }; settle() }
+
+    @Test fun enterPairsWhileTheCardIsInFront() {
+        open("c")
+        until("No code") { model.viewer.codeCheck != null }
+        press(KeyEvent.KEYCODE_TAB); press(KeyEvent.KEYCODE_ENTER)
+        assertNull(model.viewer.codeCheck)
+        until("Not opened") { model.viewer.session != null }
+    }
+
+    @Test fun nothingIsPairedBehindARequest() {
+        open("c")
+        until("No code") { model.viewer.codeCheck != null }
+        press(KeyEvent.KEYCODE_TAB)
+        requestArrives()
+        press(KeyEvent.KEYCODE_ENTER)
+        assertNotNull("The card behind was answered", model.viewer.codeCheck)
+        assertNotNull("The page in front wasn't asked yet", model.account!!.request)
+        // The way back belongs to the page in front too.
+        press(KeyEvent.KEYCODE_BACK)
+        assertNull(model.account!!.request)
+        assertNotNull("The card behind was answered", model.viewer.codeCheck)
+    }
+
+    @Test fun noKeyReachesTheComputerBehindARequest() {
+        open("a")
+        until("Not opened") { model.viewer.session != null && screen != null }
+        val session = model.viewer.session!!
+        val view = screen!!
+        fun key(action: Int, code: Int): Boolean { var taken = false; test.runOnMainSync { taken = view.key(KeyEvent(action, code)) }; return taken }
+        assertTrue(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
+        assertEquals(1, session.keys.modifiers)
+        val typing = view.onCreateInputConnection(EditorInfo())
+        requestArrives()
+        assertEquals("A key stayed down", 0, session.keys.modifiers)
+        assertFalse(view.hasFocus())
+        assertFalse(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
+        test.runOnMainSync { session.keys.toggle(Usages.SHIFT); typing.commitText("a ", 1) }
+        assertEquals("What was typed got there", 1, session.keys.modifiers)
+        test.runOnMainSync { session.keys.letGo(); model.account!!.decline() }
+        settle()
+        assertTrue("The keys belong to the computer again", view.hasFocus() && key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A) && key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A))
+    }
+}

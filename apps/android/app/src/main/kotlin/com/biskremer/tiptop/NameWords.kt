@@ -14,6 +14,9 @@ internal fun isSameName(one: String, other: String): Boolean {
     return plain(one) == plain(other)
 }
 
+/** Only while the system asks. */
+internal fun biometricTitle(name: String) = "${BIOMETRIC.replaceFirstChar(Char::uppercase)} to open ${isolated(name)}"
+
 internal fun codeTitle(name: String) = "Does ${isolated(name)} show this code?"
 
 /** `picked`: the name on the page. `saved`: the one the computer gives over the encrypted connection. Empty when they are the same. */

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,6 +55,7 @@ fun PinField(label: String, air: Dp = 20.dp, gap: Dp = 8.dp, key: Dp = 54.dp, do
 private fun DotsAndKeys(label: String, air: Dp, gap: Dp, key: Dp, done: (String) -> Unit) {
     var digits by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    val isReachable = LocalReachable.current
     fun type(digit: Char) {
         digits += digit
         if (digits.length == 6) { val pin = digits; digits = ""; done(pin) }
@@ -66,7 +68,7 @@ private fun DotsAndKeys(label: String, air: Dp, gap: Dp, key: Dp, done: (String)
             if (event.key == Key.Backspace) { if (event.type == KeyEventType.KeyDown) digits = digits.dropLast(1); true }
             else if (digit in '0'..'9') { if (event.type == KeyEventType.KeyDown) type(digit); true }
             else false
-        }.focusable(),
+        }.focusProperties { canFocus = isReachable }.focusable(),
         Arrangement.spacedBy(air), Alignment.CenterHorizontally,
     ) {
         Row(
@@ -82,7 +84,7 @@ private fun DotsAndKeys(label: String, air: Dp, gap: Dp, key: Dp, done: (String)
             }
         }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(isReachable) { if (isReachable) focus.requestFocus() }
 }
 
 /** Looks the same while it is pressed, so nobody nearby sees which one it was. */

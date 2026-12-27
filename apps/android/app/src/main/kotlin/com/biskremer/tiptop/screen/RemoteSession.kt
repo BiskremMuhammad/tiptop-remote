@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.Settings
 import com.biskremer.tiptop.engine.FileProgress
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One open computer. Leaving ends it; opening again asks again. */
-class RemoteSession(private val settings: Settings, private val scope: CoroutineScope, private val onEnd: (RemoteSession, String?) -> Unit) : Computer.Listener {
+class RemoteSession(private val settings: Settings, private val scope: CoroutineScope, private val onEnd: (RemoteSession, OpeningProblem?) -> Unit) : Computer.Listener {
     lateinit var computer: Computer; private set
     lateinit var keys: KeySender; private set
 
@@ -34,7 +35,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     private var clock: Job? = null
     var isOver = false; private set
     /** Why it ended, when it wasn't the person. */
-    var reason: String? = null; private set
+    var reason: OpeningProblem? = null; private set
 
     /** Not in the constructor: the engine wants to know whom to tell before there is a computer. */
     fun start(computer: Computer) {
@@ -49,7 +50,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
                 isSlow = slowness.look(roundTrip, SystemClock.elapsedRealtime() - answered)
                 val minutes = settings.idleMinutes
                 // A big file may take longer than the person stays.
-                if (minutes > 0 && !files.isBusy && SystemClock.elapsedRealtime() - touched > minutes * 60_000L) end("Closed, because nobody was using it.")
+                if (minutes > 0 && !files.isBusy && SystemClock.elapsedRealtime() - touched > minutes * 60_000L) end(OpeningProblem.Unused)
             }
         }
     }
@@ -59,7 +60,7 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
 
     fun leave() = end(null)
 
-    private fun end(why: String?) {
+    private fun end(why: OpeningProblem?) {
         if (isOver) return
         isOver = true
         clock?.cancel()
@@ -77,5 +78,5 @@ class RemoteSession(private val settings: Settings, private val scope: Coroutine
     override fun clipboard(text: String) = main { received?.invoke(text) }
     override fun filesCopied(now: SharedFiles.Copied) = main { files.copied(now) }
     override fun filesMoved(progress: FileProgress) = main { files.moved(progress) }
-    override fun ended(why: String?) = main { end(why) }
+    override fun ended(why: OpeningProblem) = main { end(why) }
 }

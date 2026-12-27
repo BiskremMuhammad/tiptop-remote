@@ -307,9 +307,20 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
 
     // MARK: Keys
 
+    /** False while a card or page is in front: keys are for that one, and nothing may stay down on the other computer. */
+    var isInFront = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) { removeCallbacks(holding); stopGliding(); keys.releaseAll(); hideKeyboard() }
+            isFocusable = value
+            isFocusableInTouchMode = value
+            if (value) requestFocus()
+        }
+
     /** From the activity, before anything on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
-        if (event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
+        if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
         session.touch()
         val usage = Usages.of(event)
         // An on-screen keyboard may send text this way too.
@@ -339,7 +350,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         // Nothing typed is learned, corrected or suggested, and passwords are often typed here. Saying that it is a password would leave only Latin letters.
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        return Typing(this) { session.touch(); it(keys) }
+        return Typing(this) { if (isInFront) { session.touch(); it(keys) } }
     }
 
     companion object {

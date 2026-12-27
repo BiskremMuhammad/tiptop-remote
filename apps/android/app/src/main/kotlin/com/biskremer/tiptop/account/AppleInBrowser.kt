@@ -17,7 +17,7 @@ import kotlinx.coroutines.withTimeout
  */
 class AppleInBrowser(private val patience: Long = TEN_MINUTES, private val isAnswer: (address: String, state: String) -> Boolean) {
     private class Waiting(val page: String, val state: String) { val answer = CompletableDeferred<String>(); var isOpened = false }
-    class NoBrowser(message: String) : Exception(message)
+    class NoBrowser(message: String) : Told(message)
     /** The browser never opens from behind the app's lock. */
     var untilUnlocked: suspend () -> Unit = {}
     private var waiting by mutableStateOf<Waiting?>(null)
