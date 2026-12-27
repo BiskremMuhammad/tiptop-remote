@@ -94,6 +94,11 @@ public struct EnclaveKey: SigningKey {
         blob = try storage.blob(name, check: { try Self.check($0, protection, chip) }) { try chip.newSigningKey(protection) }
         publicKey = try chip.publicKey(of: blob)
     }
+    /// `blob` is one that this chip has just made.
+    init(_ blob: Data, protection: Protection, chip: any Chip) throws {
+        self.protection = protection; self.chip = chip; self.blob = blob
+        publicKey = try chip.publicKey(of: blob)
+    }
 
     /// Fails when the chip can't use the key. Never prompts, and gets no signature from a key that needs a person:
     /// the chip then only says that it needs one, which it doesn't say about a key it can't use.

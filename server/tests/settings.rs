@@ -28,15 +28,21 @@ impl Drop for Temporary {
     }
 }
 
+fn program() -> Command {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
+    program
+        .env_clear()
+        .env("TIPTOP_HOST", "accounts.test")
+        .env("TIPTOP_GOOGLE_CLIENT_IDS", "our-app");
+    program
+}
+
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
-    let mut server = Command::new(env!("CARGO_BIN_EXE_tiptop-server"))
-        .env_clear()
-        .env("TIPTOP_HOST", "accounts.test")
-        .env("TIPTOP_GOOGLE_CLIENT_IDS", "our-app")
+    let mut server = program()
         .env("TIPTOP_LISTEN", address.to_string())
         .env("TIPTOP_DATABASE", database)
         .envs(settings.iter().copied())
@@ -149,4 +155,19 @@ fn notifications_need_a_whole_key_from_apple() {
         "{logged}"
     );
     assert!(!logged.contains(&right[..40]), "the key is in the log");
+}
+
+/// It lets anyone sign in as anyone, with any address.
+#[test]
+fn the_test_provider_never_runs_next_to_real_ones() {
+    let database = new_database();
+    let mut server = program();
+    server
+        .arg("--test-provider")
+        .env("TIPTOP_LISTEN", "127.0.0.1:0")
+        .env("TIPTOP_DATABASE", &database);
+    let Output { status, stderr, .. } = server.output().unwrap();
+    assert!(!status.success());
+    assert!(String::from_utf8_lossy(&stderr).contains("Never run it"));
+    assert!(!database.exists());
 }

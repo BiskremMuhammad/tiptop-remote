@@ -12,8 +12,8 @@ struct AccountPage: View {
     let signIn: () -> Void
     @State private var asking: Question?
     private enum Question: Identifiable, Equatable {
-        case signOut, delete, remove(AccountService.Device)
-        var id: String { switch self { case .signOut: "out"; case .delete: "delete"; case .remove(let device): device.id } }
+        case signOut, delete, remove(AccountService.Device), takeOff(AccountService.Way)
+        var id: String { switch self { case .signOut: "out"; case .delete: "delete"; case .remove(let device): device.id; case .takeOff(let way): way.id } }
     }
 
     var body: some View {
@@ -29,6 +29,18 @@ struct AccountPage: View {
                         DeviceRow(device: device, look: device.platform.canBeOpened ? viewer.look(of: device) : nil, screen: viewer.pictures.on(device.id, device.platform.system),
                                   rename: { name in Task { await account.rename(device: device.id, to: name) } }, remove: { asking = .remove(device) })
                     }
+                }
+                if let ways = account.ways, !ways.isEmpty {
+                    Panel("Ways to sign in") {
+                        ForEach(ways) { way in
+                            VStack(spacing: 0) {
+                                if way != ways.first { Line() }
+                                WayRow(way: way, isWorking: account.takingOff == way.id, isOff: account.takingOff != nil) { asking = .takeOff(way) }
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    .transition(.opacity)
                 }
                 Beside(spacing: 8) {
                     Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton())
@@ -46,17 +58,27 @@ struct AccountPage: View {
                 }
             }
         }
-        .confirmationDialog(title, isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { question in
+        .animation(Theme.quick, value: account.ways)
+        // Each time the page opens, and when somebody signs in on it.
+        .task(id: account.phase == .active) { await account.loadWays() }
+        .asksIfSure(title, $asking) { question in
             switch question {
             case .signOut: Button("Sign out", role: .destructive) { Task { await account.signOut() } }
             case .delete: Button("Delete account", role: .destructive) { Task { await account.deleteAccount() } }
             case .remove(let device): Button("Remove", role: .destructive) { Task { await account.remove(device) } }
+            case .takeOff(let way): Button("Take off", role: .destructive) {
+                Task {
+                    await account.takeOff(way)
+                    if account.phase == .active, account.problem == nil, account.ways?.contains(where: { $0.id == way.id && $0.role == .none }) == true { AccessibilityNotification.Announcement("\(way.name) is off your account").post() }
+                }
             }
-        } message: { question in
+            }
+        } note: { question in
             switch question {
             case .signOut: Text("This \(ThisDevice.name) and your other devices stop finding each other.")
             case .delete: Text(account.isOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.")
             case .remove: Text("It stops working with your other devices right away.")
+            case .takeOff: Text("Devices added with it stay. Remove any you don’t know. From now on, sign in with \(account.ways?.first { $0.role == .maker }?.name ?? "the other one") on every device.")
             }
         }
     }
@@ -68,7 +90,7 @@ struct AccountPage: View {
     }
     private var title: String {
         // The signed name too: a wrong one here could make someone remove the wrong device.
-        switch asking { case .signOut: "Sign out of Tiptop on this \(ThisDevice.name)?"; case .delete: "Delete your Tiptop account?"; case .remove(let device): "Remove \(device.fullName)?"; case nil: "" }
+        switch asking { case .signOut: "Sign out of Tiptop on this \(ThisDevice.name)?"; case .delete: "Delete your Tiptop account?"; case .remove(let device): "Remove \(device.fullName)?"; case .takeOff(let way): "Take \(way.name) off your account?"; case nil: "" }
     }
 }
 
@@ -155,6 +177,31 @@ private struct PersonHeader: View {
         }
         #endif
     }
+}
+
+// MARK: A way to sign in
+
+private struct WayRow: View {
+    let way: AccountService.Way, isWorking: Bool, isOff: Bool
+    let takeOff: () -> Void
+    @State private var isLong = false
+    var body: some View {
+        HStack(spacing: 14) {
+            if let logo = SignInButton.Way(rawValue: way.id) { SignInButton.Logo(way: logo, isPlain: way.role == .none).frame(width: 24).accessibilityHidden(true) }
+            Row(way.name, note) {
+                if way.role == .joined {
+                    Button("Take off", action: takeOff).buttonStyle(LinkButton(inRow: true)).disabled(isOff).opacity(isLong ? 0 : 1).accessibilityLabel("Take \(way.name) off")
+                        .overlay { if isLong { ProgressView().controlSize(.small) } }
+                }
+            }
+        }
+        .foregroundStyle(way.role == .none ? Theme.soft : Theme.text)
+        .task(id: isWorking) {
+            guard isWorking else { return isLong = false }
+            if (try? await Task.sleep(for: .seconds(1))) != nil { isLong = true }
+        }
+    }
+    private var note: String { switch way.role { case .maker: "Made this account"; case .joined: ""; case .none: "Not on this account" } }
 }
 
 // MARK: A device

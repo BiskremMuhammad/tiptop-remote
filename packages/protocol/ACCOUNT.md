@@ -67,7 +67,9 @@ A device never replaces entries it has already verified. A different history for
 
 What a device does with the list: every other device's viewer key may ask to open this one, and every other computer's device key is a known host. Removing a device ends its open sessions at once, whichever side opened them, even when the change can't be saved.
 
-A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. If the server's list is valid and has only this device on it, with the viewer key that it has now, it takes that list, because it trusts nobody, but signs a new recovery key on top of it first. Whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it removes itself with its device key and asks to be added like a new one. It signs that removal right on top of the list it read, so that the server answers `409` when anything changed: the others may have left meanwhile, and an empty list would lock the owner out. Only when it can't believe the list, it signs on top of `GET /head`. (Before there is a version 2 of the list: a list that needs an update must not count as one that can't be believed. The device then leaves nothing and tells its owner to update.)
+A device that is `active` for the server but holds no list itself lost its copy, or never heard that its entry arrived. When it is the only device on that list, it asks `GET /signins` before anything else. It takes the list over only when the sign-in it came with made the account, or when the list's recovery key belongs to a code that was made on this device and that nobody said they saved. The list has to be valid and to have the viewer key that the device has now. It trusts nobody, but the device signs a new recovery key on top of it first: whoever knows the key of a list can replace it, and the server may have made this list up. Otherwise it signs nothing and asks nobody. The list stays as it is, and the app asks for the recovery code. It offers "Start your own" too when the server answered and this sign-in didn't make the account. Without an answer it does nothing either: the sign-in fails and can be tried again, because a lost answer says nothing about whose account it is. A server that doesn't know the question (`404`) counts as a no, but then the app doesn't offer "Start your own". A list whose recovery code was made on this device, and that nobody said they saved, is taken over without that answer. "Ask again" follows the same rule.
+
+When others are on the list, or it can't be believed, the device removes itself with its device key and asks to be added like a new one. It signs that removal right on top of the list it read, so that the server answers `409` when anything changed: the others may have left meanwhile, and an empty list would lock the owner out. Only when it can't believe the list, it signs on top of `GET /head`. (Before there is a version 2 of the list: a list that needs an update must not count as one that can't be believed. The device then leaves nothing and tells its owner to update.)
 
 A device whose viewer key was made anew, for example because Windows Hello was set up again, is still listed with the old one. It counts itself as not on the account, also with a list of its own, and says so. Nothing replaces a key on the list: after a sign-in it removes itself and asks to be added, as above. When it is the only device on the list, it leaves the list as it is and asks for the recovery code, because nobody could add it.
 
@@ -99,7 +101,7 @@ The recovery key is the first valid P-256 private key from HKDF-SHA256(input = t
 
 The device signs `recover` on top of `GET /head`, then reads the list, and accepts it only if it is valid and ends with its own entry.
 
-Before that it asks for a new token. If the server then says that it is `active`, another device has added it meanwhile, and nobody on a list can recover it. It takes a list of only itself as after a sign-in. Otherwise it compares the list's recovery key with that of the typed code, stops there if they differ, and removes itself first, as after a sign-in. If the server refuses `recover` with `400`, the device asks for its standing once more before it says that the code is wrong.
+Before that it asks for a new token. If the server then says that it is `active`, another device has added it meanwhile, and nobody on a list can recover it. It takes a list of only itself when the list's recovery key is that of the typed code, or of a code made on this device that nobody said they saved. That is compared before the biometric is asked. Otherwise it compares the list's recovery key with that of the typed code, stops there if they differ, and removes itself first, as after a sign-in. If the server refuses `recover` with `400`, the device asks for its standing once more before it says that the code is wrong.
 
 A "no" or the end of its 10 minutes ends only the request to be added, never the wait: the code still works. However it ended, by a "no" on either side or by the time, the other device may have added this one already. So the new device declines the request, unless it has ended there too, and asks for `/entries`. `403 notOnList` means that it isn't on the list. If it is, it takes itself off with a `remove` signed by its own device key, and nobody else. When it is the only one left on the list, it leaves the list as it is. Without a clear answer it tries again, and until then it must not say that it isn't added. It looks once more whenever the server says that something changed. Asking again makes a new request, without a new sign-in. During a recovery no answer to that request counts, neither a "no" nor an approval. Leaving always ends both.
 
@@ -124,7 +126,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | | Who | |
 |---|---|---|
 | `POST /challenge` | anyone | returns `nonce` (32 bytes), good once, for 10 minutes |
-| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token`. `403 noNewAccounts` when the person has no account here and the server takes no new ones: trying again doesn't help. Never for someone who has one. See "One account, by Apple and by Google" |
+| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Optional: `insteadOf`, see "Not your account?". Returns `account`, `deviceId`, `state`, `token`, and `canStartOwn: true` when `insteadOf` would work. `403 noNewAccounts` when the person has no account here and the server takes no new ones: trying again doesn't help. Never for someone who has one. See "One account, by Apple and by Google" |
 | `POST /apple/return` | the browser, sent by Apple | a form of at most 16 KB with `state`, `id_token` and perhaps `user`. Leads the browser back to the app. See "Signing in with Apple in a browser" |
 | `POST /apple/collect` | anyone | `code` (from the address), `secret` (32 bytes). Returns `idToken` and, only if Apple told it, `name`. `401 signIn` when there is nothing for this code, or the secret is wrong. Once: any try with the right code uses it up |
 | `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
@@ -142,6 +144,8 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | `POST /joins/{id}/reveal` | the pending device | `nonce`, `device`. `409` before there is an answer |
 | `POST /joins/{id}/decline` | either side | |
 | `DELETE /account` | active | `nonce`, `signature` by the viewer key over `"tiptop delete v1"` `\|` host `\|` 0 `\|` nonce `\|` account id. Forgets everything |
+| `GET /signins` | active | `signIns`: `provider` and `made`, which is true for the one that made the account. At most one for each provider |
+| `DELETE /signins/{provider}` | active | `nonce`, `signature` by the viewer key over `"tiptop take off v1"` `\|` host `\|` 0 `\|` nonce `\|` account id `\|` provider. Takes a joined sign-in off the account. `403 madeAccount` for the one that made it, `404 noSignIn` when there is none by this provider |
 | `GET /live` | signed in | WebSocket, below |
 | `GET /relay` | active | WebSocket, below |
 | `GET /health` | anyone | `{"build"}`. For whoever runs the server |
@@ -158,7 +162,7 @@ Limits are counted per device, and per address for sign-ins and for devices that
 
 The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. If a device takes notifications, Apple's address for it. If the server can notify: for 7 days, when a request rang or was declined, and which device had asked. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
 
-`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. With `"email": "sam@gmail.com", "email_verified": true` in it as well, it has an address, and `test2` is a second one of the same kind, so that joining can be tried: only in a debug build. Both exist only when the server is started with them, on a private address, and never together with a proxy, Google or Apple.
 
 ### One account, by Apple and by Google
 
@@ -180,6 +184,34 @@ When a waiting device asks to be added (`POST /joins`), the server rings the dev
 - **The app reads nothing from it.** A tap opens the app, through its lock as always, and the app asks `GET /joins`. A server that lies can write any words there, so nothing may depend on them, and the app never asks for the PIN or the recovery code because of one.
 - The app sends its address at every start, after its owner allowed notifications, and takes it back with `DELETE` when they were turned off. An address belongs to the device that sent it last. The server deletes it when the device leaves the list or the account, and when Apple says that it is gone.
 - **How often:** the same device not again within 10 minutes, and not for 24 hours after a no. An account at most 5 times in 24 hours, with at least 2 minutes in between. After two noes without a yes in between, not for 7 days. A no is `decline` by a device on the list, about one that isn't. A yes or the recovery code ends those 7 days. Over the limit all else is the same, the request is there, and the new device isn't told.
+
+### Not your account? Start your own
+
+An account must not be able to keep a sign-in whose owner doesn't want to be there. So every sign-in can leave the account it leads to, unless it made that account: one that only waits there by its address, and one that was joined to it. Nobody at the other account has to agree, and its list doesn't change.
+
+1. The answer to `/signin` has `canStartOwn: true` next to `pending`. Only then the app offers it. The field is missing otherwise, also from an older server.
+2. The person signs in once more, with a new nonce and a new ID token. The app sends `/signin` as always, with `insteadOf`: the account id of the answer before.
+3. The answer is that of any sign-in: a new `account`, `state` `new`. The app goes on as with every first device, with `start` and a recovery code. Other devices that waited at the other account by this sign-in are signed out there.
+
+| Answer | What the app does |
+|---|---|
+| `200` with another `account` | Goes on by its `state`. `pending` means that the person already has an account of their own, so asking again after a lost answer is safe |
+| `200` with the same `account` | An older server, which doesn't know the field. Nothing has changed: the app says that it didn't work |
+| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no". When it is the only one left there, it leaves the list as it is. Then it forgets both its keys, makes new ones, and signs in with `insteadOf` as a new device. Never again with the old keys, because that account can put them back on its list. It doesn't ask to be added there on the way, because that would show its new record |
+| `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
+| `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
+
+Pairings by hand end with the old keys, so the device takes them off in the same step. If there are any, the app says so first and lets the person stop, because a dishonest server could cause this step. The old keys are gone for good before the new ones are used, also when the app is closed in the middle.
+
+A device on the list never sees `canStartOwn`, because its sign-ins answer `active`. It gets to `onList` when the account added it after the answer with `canStartOwn`, for example while its owner was reading the waiting screen.
+
+When a sign-in finds the device on a list that its owner never agreed to (`active`, "The device list"), it asks `GET /signins` before it leaves. When the server answers, and the sign-in it came with isn't there as the one that made the account, the app offers "Start your own" too, and then goes straight on with new keys: the old ones were on that list already.
+
+The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
+
+**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. They go on without signing in. If one of them does sign in again by it, and the address doesn't match, it lands in a new, empty account (`new`), or gets `403 noNewAccounts`: to come back, its owner signs in the other way. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
+
+**The new keys on a Mac or iPhone.** A key that was there is never replaced, with this one exception (`DeviceKeys.renew`): the person pressed the button after `onList`, or after a sign-in that found this device on such a list. Both new keys are first written down together, on the Mac in the keychain and on the iPhone in the app's own folder. Cut off before that, it is still the old device, with both old keys. Cut off after it, it is the new one: the next start puts both in their places before it uses any key. If they can't be read then, the app doesn't start with keys and deletes nothing.
 
 ### Signing in with Apple in a browser
 
