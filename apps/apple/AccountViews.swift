@@ -273,7 +273,7 @@ private struct OwnPage: View {
     }
     private var onceMore: String {
         if own.lostPairings { return "Continue with \(name) once more, then pair your other devices again." }
-        return "This \(ThisDevice.name) was on that account and has left it. " + (own.losesPairings ? "If you continue, you have to pair your other devices again." : "Continue with \(name) once more.")
+        return "This \(ThisDevice.name) was already on that account. " + (own.losesPairings ? "If you continue, you have to pair your other devices again." : "Continue with \(name) once more.")
     }
     private var back: some View { Button("Back") { account.closeOwnStart() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8) }
     @ViewBuilder private func end(_ words: String) -> some View {
@@ -425,13 +425,16 @@ private struct UnsavedCodeCard: View {
     }
 }
 
-/// Offers notifications, before the system asks. That has a no of its own.
+/// Offers notifications, before the system asks.
 private struct OfferCard: View {
     let notices: Notices
-    private let title = "Know when a new device asks"
-    private var note: String { "Tiptop can tell you on this \(ThisDevice.name)" + (notices.comeWhenClosed ? ", also when it’s closed." : ".") }
+    private let title = "Turn on notifications", note = "So you know right away when a new device tries to join your account."
     var body: some View {
-        Card(title, note) { Button("Continue") { notices.ask() }.buttonStyle(MainButton()) }.saidAtOnce(title, note)
+        Card(title, note) {
+            Button("Turn on") { notices.ask() }.buttonStyle(MainButton())
+            Button("Not now") { notices.putOff() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+        }
+        .saidAtOnce(title, note)
     }
 }
 

@@ -130,6 +130,170 @@ await Test("Apple: the person goes back to the app", async () =>
 });
 await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
 await Test("Apple: it doesn't wait forever, and says so", () => TooLate(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
+await Test("Start your own: nobody leaves the page while it works", async () =>
+{
+    var (own, work) = (Own(), new TaskCompletionSource());
+    var run = own.Run(() => null, () => work.Task);
+    Same((false, OwnStep.Working), (own.CanLeave, own.Step(true)));
+    work.SetResult();
+    await run;
+    Same((true, OwnStep.Unsure), (own.CanLeave, own.Step(true)));
+});
+await Test("Start your own: nobody leaves the page while the keys are changed", () =>
+{
+    var own = Own();
+    own.Renews();
+    Same((false, OwnStep.Working), (own.CanLeave, own.Step(false)));
+    return Task.CompletedTask;
+});
+await Test("Start your own: it can be tried again unless it can't work", async () =>
+{
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+    {
+        var own = Own();
+        await own.Run(() => trouble, () => Task.CompletedTask);
+        var isOver = trouble is AccountTrouble.MadeAccount or AccountTrouble.NoNewAccounts or AccountTrouble.NotDone;
+        Same((trouble, isOver ? OwnStep.Over : OwnStep.Ask), (trouble, own.Step(false)));
+        // After another account than before they can try again with the first one. The server says whether the link is there.
+        own.Back();
+        own.Open();
+        Same((trouble, OwnStep.Ask), (trouble, own.Step(false)));
+    }
+});
+await Test("Start your own: the page closes once this PC is somewhere else", () =>
+{
+    var own = Own();
+    own.Follow(isWaiting: true, isActive: false);
+    Same(true, own.IsOpen);
+    own.Follow(isWaiting: false, isActive: false);
+    Same(false, own.IsOpen);
+    foreach (var isActive in (bool[])[false, true])
+    {
+        var next = AsNew();
+        next.Follow(isWaiting: false, isActive: false);
+        Same(true, next.IsOpen);
+        next.Follow(!isActive, isActive);
+        Same(false, next.IsOpen);
+    }
+    return Task.CompletedTask;
+});
+await Test("Start your own: with new keys the page stays until the sign-in was taken", async () =>
+{
+    async Task<bool> Stays(AccountTrouble? trouble, Action<StartingOwn> work)
+    {
+        var own = AsNew();
+        await own.Run(() => trouble, () => { work(own); return Task.CompletedTask; });
+        return own.IsOpen;
+    }
+    Same(true, await Stays(null, _ => { }));
+    Same(true, await Stays(null, own => own.Answered()));
+    // A no to Windows Hello, which starts the account: this PC has left the other one already.
+    Same(false, await Stays(null, own => { own.Answered(); own.OwnerAsked(); }));
+    Same(true, await Stays(AccountTrouble.Known, _ => { }));
+    // The answer got lost, or the server had a fault.
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+        Same((trouble, trouble is not (AccountTrouble.Known or AccountTrouble.Other)), (trouble, await Stays(trouble, own => own.Answered())));
+});
+await Test("Start your own: the press that changed the keys counts once", () =>
+{
+    var own = AsNew();
+    Same((true, false, false), (own.TakeGoesOn(), own.TakeGoesOn(), Own().TakeGoesOn()));
+    own.Back();
+    Same((false, null), (own.IsOpen, own.AsNew));
+    return Task.CompletedTask;
+});
+await Test("Start your own: it says what is lost before that happens, and never afterwards that nothing changed", async () =>
+{
+    var own = Own();
+    Same(null, own.Words("Google", null, null));
+    Same("This PC was on that account and has left it. Continue with Apple once more.", own.Words("Apple", null, OwnLeft.NoPairs));
+    Same("This PC was on that account and has left it. If you continue, you have to pair your other devices again.", own.Words("Google", null, OwnLeft.PairsStay));
+    Same("Continue with Google once more, then pair your other devices again.", own.Words("Google", null, OwnLeft.PairsGone));
+    Same("Can’t reach it", own.Words("Google", "Can’t reach it", OwnLeft.PairsStay));
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+    {
+        var last = AsNew();
+        await last.Run(() => trouble, () => Task.CompletedTask);
+        Same((trouble, false), (trouble, last.Words("Google", "x", OwnLeft.PairsGone)!.Contains("othing")));
+    }
+    await own.Run(() => AccountTrouble.NoNewAccounts, () => Task.CompletedTask);
+    Same("New accounts aren’t open yet. Nothing has changed.", own.Words("Google", "x", null));
+});
+await Test("Ways to sign in: one that was taken off stays in the list and says so", async () =>
+{
+    var (account, said) = (new PretendWays(), "");
+    var ways = new WaysToSignIn(account, () => { }, words => said = words);
+    Same(null, ways.Ways);
+    await ways.Look();
+    Same("google Made, apple On", Rows(ways));
+    await ways.TakeOff("apple");
+    Same("google Made, apple Off / Apple is off your account", $"{Rows(ways)} / {said}");
+    account.CanAskWays = false;
+    await ways.Look();
+    Same(null, ways.Ways);
+    account.CanAskWays = true;
+    await ways.Look();
+    Same("google Made, apple Off", Rows(ways));
+});
+await Test("Ways to sign in: one that can't be taken off stays, with the reason", async () =>
+{
+    foreach (var (ends, words) in ((AccountTrouble?, string?)[])[(AccountTrouble.MadeAccount, "Apple made this account, so it stays."), (AccountTrouble.Other, "That didn’t work. Try again."), (AccountTrouble.Known, "Offline"), (null, null)])
+    {
+        var account = new PretendWays { Ends = ends, IsNo = true };
+        var ways = new WaysToSignIn(account, () => { }, _ => { });
+        await ways.Look();
+        await ways.TakeOff("apple");
+        Same(words, ways.Problem);
+        Same("google Made, apple On", Rows(ways));
+        Same((null, null), (account.TroubleKind, ways.TakingOff));
+    }
+    // The answer got lost, and it is off.
+    var lost = new PretendWays { Ends = AccountTrouble.Other };
+    var there = new WaysToSignIn(lost, () => { }, _ => { });
+    await there.Look();
+    lost.Has = [new("google", true)];
+    lost.IsNo = true;
+    await there.TakeOff("apple");
+    Same("google Made, apple Off", Rows(there));
+    Same(null, there.Problem);
+});
+await Test("Ways to sign in: never an old answer, and nobody loses words they haven't read", async () =>
+{
+    var account = new PretendWays { TroubleKind = AccountTrouble.Other };
+    var ways = new WaysToSignIn(account, () => { }, _ => { });
+    await ways.Look();
+    Same((null, AccountTrouble.Other), (ways.Ways, account.TroubleKind));
+    account.ProblemSeen();
+    await ways.Look();
+    Same(2, ways.Ways?.Length);
+    ways.Open();
+    Same(null, ways.Ways);
+    account.Has = [];
+    await ways.Look();
+    Same(null, ways.Ways);
+});
+await Test("Ways to sign in: a warning about the list of devices stays, whatever happens here", async () =>
+{
+    foreach (var isAway in (bool[])[false, true])
+    {
+        var account = new PretendWays { TroubleKind = AccountTrouble.Other, IsWarned = true, IsAway = isAway, IsNo = true };
+        var ways = new WaysToSignIn(account, () => { }, _ => { });
+        ways.Open();
+        await ways.Look();
+        Same(isAway, ways.Ways == null);
+        await ways.TakeOff("apple");
+        Same((null, AccountTrouble.Other), (ways.Problem, account.TroubleKind));
+    }
+});
+await Test("Ways to sign in: both are always listed, first the one that made the account", () =>
+{
+    string Of(params SignInWay[] ways) => string.Join(", ", WaysToSignIn.Rows(ways).Select(row => $"{row.Provider} {row.Standing}"));
+    Same("google Made, apple On", Of(new("apple", false), new("other", false), new("google", true)));
+    Same("apple Made, google Off", Of(new SignInWay("apple", true)));
+    Same("Devices added with it stay. Remove any you don’t know. From now on, sign in with Google on every device.", WaysToSignIn.Note([new("google", true)]));
+    Same("Devices added with it stay. Remove any you don’t know.", WaysToSignIn.Note([]));
+    return Task.CompletedTask;
+});
 await Test("Licences: names, licences and paragraphs, with either line ends", () =>
 {
     foreach (var end in (string[])["\n", "\r\n"])
@@ -415,3 +579,31 @@ static async Task TooLate(Task<string> work)
     throw new Exception("It should have taken too long");
 }
 static void Same<T>(T wanted, T got) { if (!Equals(wanted, got)) throw new Exception($"wanted {wanted}, got {got}"); }
+static StartingOwn Own()
+{
+    var own = new StartingOwn(() => { });
+    own.Open();
+    return own;
+}
+static StartingOwn AsNew() => new(() => { }, new("other", "google", HadPairs: false));
+static string Rows(WaysToSignIn ways) => string.Join(", ", WaysToSignIn.Rows(ways.Ways!).Select(row => $"{row.Provider} {row.Standing}"));
+
+sealed class PretendWays : IWaysAccount
+{
+    public SignInWay[] Has = [new("apple", false), new("google", true)];
+    public AccountTrouble? Ends;
+    public bool IsNo;
+    public bool CanAskWays { get; set; } = true;
+    public AccountTrouble? TroubleKind { get; set; }
+    public bool IsWarned { get; set; }
+    public bool IsAway;
+    public string? ProblemWords => TroubleKind == null ? null : "Offline";
+    public void ProblemSeen() => TroubleKind = null;
+    public Task<SignInWay[]?> SignIns() => Task.FromResult<SignInWay[]?>(IsAway ? null : Has);
+    public Task<bool> TakeOffSignIn(string provider)
+    {
+        if (!IsWarned) TroubleKind = Ends;
+        if (!IsNo) Has = [.. Has.Where(way => way.Provider != provider)];
+        return Task.FromResult(!IsNo);
+    }
+}

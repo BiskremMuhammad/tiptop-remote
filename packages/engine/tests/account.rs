@@ -1478,7 +1478,8 @@ async fn the_last_one_on_the_list_does_not_take_itself_off() {
     until("it hears the server", || new.state().is_connected).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let state = new.state();
-    assert!(state.may_be_listed && state.request_ended && state.problem.is_none());
+    // Nor does it go on trying.
+    assert!(!state.may_be_listed && state.request_ended && state.problem.is_none());
     assert_eq!((state.phase, server.count_entries()), (WAITING, 5));
 
     let asked = new.viewer_key.used();

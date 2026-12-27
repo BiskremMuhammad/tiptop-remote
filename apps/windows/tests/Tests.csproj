@@ -20,5 +20,7 @@
     <Compile Include="../src/OpeningProblem.cs" />
     <Compile Include="../src/Row.cs" />
     <Compile Include="../src/Slowness.cs" />
+    <Compile Include="../src/StartingOwn.cs" />
+    <Compile Include="../src/WaysToSignIn.cs" />
   </ItemGroup>
 </Project>

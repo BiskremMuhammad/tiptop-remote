@@ -62,37 +62,58 @@ sealed partial class App : Application, IXamlMetadataProvider
         Theme.Apply("auto");
         window = new MainWindow();
         var queue = window.DispatcherQueue;
-        try { model = new AppModel(queue, window.Handle); }
-        catch (Exception error)
-        {
-            Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
-            Environment.Exit(1);
-        }
-
+        var model = Make();
         Theme.Apply(model.Settings.Appearance);
-        Theme.Follow(() => queue.TryEnqueue(() => Theme.Apply(model.Settings.Appearance)));
-        window.Show(model);
+        Theme.Follow(() => queue.TryEnqueue(() => Theme.Apply(this.model!.Settings.Appearance)));
         // Also while it can't be opened, because it keeps trying.
-        window.StaysOpen = () => model.Host.IsChosen;
+        window.StaysOpen = () => this.model!.Host.IsChosen;
         window.Closed += (_, _) => Quit();
         instance.Activated += (_, _) => queue.TryEnqueue(window.ComeForward);
 
         tray = new Tray(window.Handle, Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"), window.ComeForward, Menu);
         // An open computer closes when this PC locks or sleeps. Opening it again asks again.
-        tray.Left += () => model.Viewer.Session?.Leave();
+        tray.Left += () => this.model!.Viewer.Session?.Leave();
         tray.Heard += window.Front.Hear;
-        window.Front.Changed += () => model.Wallpapers.InFront(window.Front.Is);
+        window.Front.Changed += () => this.model!.Wallpapers.InFront(window.Front.Is);
         window.Front.Started(Native.IsLocked());
-        model.Host.Changed += tray.Update;
-        // Requests that need an answer, even when the window is closed.
-        model.Host.Asked += window.ComeForward;
-        if (model.Account != null) model.Account.Asked += window.ComeForward;
-
-        model.Start();
+        Run(model);
         if (!Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) window.Activate();
 #if DEMO
         if (Demo.IsOn) Demo.Act(window, model);
 #endif
+    }
+
+    /// `asNew`: after the last one deleted its keys.
+    AppModel Make(AsNew? asNew = null)
+    {
+        try { return model = new(window!.DispatcherQueue, window.Handle, asNew, model?.Settings); }
+        catch (Exception error)
+        {
+            Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
+            Environment.Exit(1);
+            throw;
+        }
+    }
+
+    void Run(AppModel model)
+    {
+        window!.Show(model);
+        model.Wallpapers.InFront(window.Front.Is);
+        model.Host.Changed += tray!.Update;
+        // Requests that need an answer, even when the window is closed.
+        model.Host.Asked += window.ComeForward;
+        if (model.Account != null) model.Account.Asked += window.ComeForward;
+        model.Renewed += asNew =>
+        {
+            Run(Make(asNew));
+            if (asNew != null) return;
+            this.model!.Account?.CouldNotRenew();
+            // The first page says it by itself.
+            if (this.model.First == null) window.SignIn();
+        };
+        model.Start();
+        // They pressed the button, and the old keys went for that.
+        if (model.Account is { } account && account.Own.TakeGoesOn()) _ = account.StartOwn(window.ComeForward);
     }
 
     (string, (string, Action?)?[]) Menu()

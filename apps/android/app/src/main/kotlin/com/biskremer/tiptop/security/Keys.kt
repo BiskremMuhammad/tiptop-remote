@@ -62,6 +62,7 @@ class DeviceKey : SigningKey {
 
     companion object {
         private const val NAME = "device"
+        internal val exists get() = Chip.store.containsAlias(NAME)
         internal fun forget() = Chip.store.deleteEntry(NAME)
     }
 }
@@ -131,6 +132,9 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
 
         /** Both keys, so that to everyone else this is a new device. The old one can't open anything any more. */
         fun forget() { Chip.store.deleteEntry(NAME); DeviceKey.forget() }
+
+        /** Before any key is made. The app may have been ended between the two: then the one that is left goes too, and never stands beside a new one. */
+        fun finishForgetting() { if (Chip.store.containsAlias(NAME) != DeviceKey.exists) forget() }
 
         private fun make() = try { newKey() } catch (error: InvalidAlgorithmParameterException) {
             throw if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) NoFingerprint() else error
