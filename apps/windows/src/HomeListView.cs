@@ -204,7 +204,8 @@ sealed partial class ListRow : Grid
     public ListRow(Action<Device> press, Func<Device, (string, Action, bool)[]> actions)
     {
         this.actions = actions;
-        picture = new() { VerticalAlignment = VerticalAlignment.Center, Children = { shadow, image } };
+        // Beside the button and not in it: its round corners would cut the shadow off.
+        picture = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(HomeList.Inset, 0, 0, 0), IsHitTestVisible = false, Children = { shadow, image } };
         (state.TextAlignment, state.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
         words = Ui.Column(3, name, state).With(new Thickness(0, 8, 0, 8), down: VerticalAlignment.Center);
         main.Margin = new Thickness(8, 0, 0, 0);
@@ -213,7 +214,7 @@ sealed partial class ListRow : Grid
 
         var inside = new Grid();
         foreach (var width in (ColumnDefinition[])[Wide(HomeList.Inset), slot, Wide(HomeList.Gap), new() { Width = new GridLength(1, GridUnitType.Star) }, new() { Width = GridLength.Auto }, Wide(52)]) inside.ColumnDefinitions.Add(width);
-        foreach (var (part, place) in ((FrameworkElement, int)[])[(picture, 1), (words, 3), (main, 4)])
+        foreach (var (part, place) in ((FrameworkElement, int)[])[(words, 3), (main, 4)])
         {
             SetColumn(part, place);
             inside.Children.Add(part);
@@ -226,6 +227,7 @@ sealed partial class ListRow : Grid
         more = Ui.Bare(Ui.Glyph("\uE712", 16), Menu, 10).With(new Thickness(0, 0, 6, 0), HorizontalAlignment.Right, VerticalAlignment.Center);
         (more.Width, more.Height) = (44, 44);
         Children.Add(Main);
+        Children.Add(picture);
         Children.Add(more);
         PointerEntered += (_, _) => { isOver = true; Ground(); };
         PointerExited += (_, _) => Leave();
