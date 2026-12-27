@@ -282,6 +282,7 @@ pub struct WindowsPc {
     tiptop: Arc<Tiptop>,
     /// `None` in the demo.
     key: Option<Arc<ViewerKey>>,
+    device_key: Option<Arc<DeviceKey>>,
     told: Told,
     browser: Mutex<Option<Browser>>,
     #[cfg(feature = "demo")]
@@ -305,13 +306,14 @@ impl WindowsPc {
             key: key.clone(),
             told: told.clone(),
         });
-        let tiptop = Tiptop::new(name, asking, device_key, storage)?;
+        let tiptop = Tiptop::new(name, asking, device_key.clone(), storage)?;
         if !can_show_hevc() {
             tiptop.set_codecs(vec![H264.into()]);
         }
         Ok(Self {
             tiptop: Arc::new(tiptop),
             key: Some(key),
+            device_key: Some(device_key),
             told,
             browser: Mutex::default(),
             #[cfg(feature = "demo")]
@@ -321,6 +323,18 @@ impl WindowsPc {
 
     pub fn tiptop(&self) -> Arc<Tiptop> {
         self.tiptop.clone()
+    }
+
+    /// Only for `AccountState::needs_new_keys`: both keys are gone for good. Everything made from this one is of no use any more, so
+    /// close it all and make a new `WindowsPc`. Computers and devices that were paired by hand have to be paired again.
+    pub fn forget_keys(&self) -> Result<(), Error> {
+        if let Some(key) = &self.key {
+            key.forget()?;
+        }
+        if let Some(key) = &self.device_key {
+            key.forget()?;
+        }
+        Ok(())
     }
 
     /// This PC as others see it, never proof of anything. Leave it out of the list of computers.
@@ -412,6 +426,7 @@ impl WindowsPc {
         Ok(Self {
             tiptop,
             key: None,
+            device_key: None,
             told,
             browser: Mutex::default(),
             demo: Some(demo),

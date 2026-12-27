@@ -175,6 +175,15 @@ impl Key {
         )
     }
 
+    /// It is gone from the chip for good.
+    fn delete(self) -> Result<()> {
+        unsafe { NCryptDeleteKey(self.0, 0) }
+            .map_err(|error| failed("Windows can't delete a key", error))?;
+        // Windows has let go of it already.
+        std::mem::forget(self);
+        Ok(())
+    }
+
     fn number(&self, property: PCWSTR) -> Option<u32> {
         let (mut value, mut size) = ([0; 4], 0);
         let own = NCRYPT_HANDLE(self.0.0);
@@ -365,6 +374,14 @@ impl DeviceKey {
             name,
         })))
     }
+
+    /// The next `open` makes a new one.
+    pub fn forget(&self) -> Result<()> {
+        match Provider::open(self.0.provider)?.key(&self.0.name)? {
+            Some(key) => key.delete(),
+            None => Ok(()),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -422,6 +439,17 @@ impl ViewerKey {
     /// Makes the key if there is none yet, which already asks for Windows Hello once. Slow: never on the network's threads.
     pub fn prepare(&self) -> Result<()> {
         self.0.public_or(|| self.0.create()).map(|_| ())
+    }
+
+    /// The next one is made when it is needed, and asks for Windows Hello once.
+    pub fn forget(&self) -> Result<()> {
+        let _making = (self.0.making.lock()).unwrap_or_else(PoisonError::into_inner);
+        // Without its secret nobody can use the key, so this comes first.
+        self.0.storage.remove(VIEWER_FILE.into())?;
+        match Provider::open(CHIP)?.key(&self.0.name)? {
+            Some(key) => key.delete(),
+            None => Ok(()),
+        }
     }
 }
 
@@ -733,6 +761,14 @@ mod tests {
         assert!(is_valid(&signature, b"open", &public));
         let again = DeviceKey::open_in(SOFTWARE, &name).unwrap();
         assert_eq!(again.public_key().unwrap(), public);
+
+        again.forget().unwrap();
+        again.forget().unwrap();
+        let gone = key.sign(b"open".to_vec(), SignReason::Unattended).await;
+        assert!(gone.is_err());
+        let new = DeviceKey::open_in(SOFTWARE, &name).unwrap();
+        assert_ne!(new.public_key().unwrap(), public);
+        new.forget().unwrap();
     }
 
     #[test]

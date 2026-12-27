@@ -33,6 +33,8 @@
 //! account.approve()                                   // after the person compared the codes
 //! // Not their account? While state().canStartOwn:
 //! account.startOwn("google", tokens)                  // they sign in once more, and state().phase goes on as after signIn
+//! // Then state().needsNewKeys may name the other account: forget both keys, make a new Tiptop with new ones, and on its account
+//! account.startOwnAsNew(notMine, "google", tokens)
 //! // On the account, account.signIns() lists the ways to sign in to it. One that didn't make it can go:
 //! account.takeOffSignIn("google")                     // suspends, and asks for the biometric
 //! ```

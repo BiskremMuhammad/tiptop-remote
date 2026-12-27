@@ -184,7 +184,7 @@ An account must not be able to keep a sign-in whose owner doesn't want to be the
 |---|---|
 | `200` with another `account` | Goes on by its `state`. `pending` means that the person already has an account of their own, so asking again after a lost answer is safe |
 | `200` with the same `account` | An older server, which doesn't know the field. Nothing has changed: the app says that it didn't work |
-| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no". Then it forgets both its keys, makes new ones, and signs in with `insteadOf` as a new device. Never again with the old keys, because that account can put them back on its list. It doesn't ask to be added there on the way, because that would show its new record |
+| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no". When it is the only one left there, it leaves the list as it is. Then it forgets both its keys, makes new ones, and signs in with `insteadOf` as a new device. Never again with the old keys, because that account can put them back on its list. It doesn't ask to be added there on the way, because that would show its new record |
 | `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
 | `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
 
