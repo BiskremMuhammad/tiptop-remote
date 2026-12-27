@@ -95,6 +95,7 @@ sealed class SystemNotices : INoticeSystem, IDisposable
     /// The demo opens nothing. This is what it would have opened.
     public static string? Asked;
     public static SystemNotices? Last;
+    public string Says => own == null ? "none for an administrator" : own.Setting.ToString();
     /// How many Windows has for this app now.
     public async Task<int> Count() => own == null ? 0 : (await own.GetAllAsync()).Count;
 #endif

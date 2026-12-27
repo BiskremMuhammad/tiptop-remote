@@ -345,7 +345,7 @@ static partial class Demo
             for (var i = 0; i < 50 && (count = await own.Count()) != wanted; i++) await Task.Delay(100);
             Must(count == wanted, $"{what} ({count})");
         }
-        Log($"allowed: {own.IsAllowed}, locked: {Native.IsLocked()?.ToString() ?? "no answer"}");
+        Log($"notifications, says Windows: {own.Says}, locked: {Native.IsLocked()?.ToString() ?? "no answer"}");
         Must(own.IsAllowed, "Windows shows what this app notifies");
         window.ComeForward();
         window.Front.Touched();

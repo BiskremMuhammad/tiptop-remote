@@ -21,14 +21,50 @@ function See($name, $options, $steps) {
 function SeeAsPerson($name, $options, $steps) {
     if (-not $env:GITHUB_ACTIONS) { See $name $options $steps; return }
     Add-Content $log "== $name"
-    $line = "\`"$App\`" --demo --shots \`"$Pictures\`" --steps \`"$steps\`" $options"
-    Start-Process runas "/trustlevel:0x20000 `"$line`""
-    Start-Sleep 5
-    for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1; if (-not (Get-Process 'Tiptop Remote' -ErrorAction SilentlyContinue)) { break } }
-    Get-Process 'Tiptop Remote' -ErrorAction SilentlyContinue | Stop-Process -Force
-    if ((Get-Content $log -Encoding utf8)[-1] -ne 'done') { $script:failed += $name; Add-Content $log 'FAILED before its end' }
+    $code = [AsPerson]::Run("`"$App`" --demo --shots `"$Pictures`" --steps `"$steps`" $options", 90000)
+    if ($code -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $code" }
 }
-if ($env:GITHUB_ACTIONS) { icacls $Pictures /grant "${env:USERNAME}:(OI)(CI)F" | Out-Null }
+if ($env:GITHUB_ACTIONS) {
+    Add-Type @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class AsPerson
+{
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Start { public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags; public short Show, B; public IntPtr C, In, Out, Error; }
+    [StructLayout(LayoutKind.Sequential)] struct Made { public IntPtr Process, Thread; public int Id, ThreadId; }
+    [StructLayout(LayoutKind.Sequential)] struct Label { public IntPtr Sid; public int Attributes; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr security, int level, int type, out IntPtr copy);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSidW(string text, out IntPtr sid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int what, ref Label label, int size);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, int logon, string app, string line, int flags, IntPtr environment, string folder, ref Start start, out Made made);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr what, uint time);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out int code);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, int code);
+    static void Must(bool isDone) { if (!isDone) throw new Win32Exception(); }
+
+    public static int Run(string line, uint time)
+    {
+        IntPtr token, copy, sid;
+        Must(OpenProcessToken(GetCurrentProcess(), 0xF01FF, out token));
+        Must(DuplicateTokenEx(token, 0xF01FF, IntPtr.Zero, 2, 1, out copy));
+        // Medium, as every app that a person starts by a click.
+        Must(ConvertStringSidToSidW("S-1-16-8192", out sid));
+        var label = new Label { Sid = sid, Attributes = 0x20 };
+        Must(SetTokenInformation(copy, 25, ref label, Marshal.SizeOf(typeof(Label)) + 12));
+        var start = new Start { Size = Marshal.SizeOf(typeof(Start)) };
+        Made made;
+        Must(CreateProcessWithTokenW(copy, 0, null, line, 0, IntPtr.Zero, null, ref start, out made));
+        if (WaitForSingleObject(made.Process, time) != 0) { TerminateProcess(made.Process, 2); WaitForSingleObject(made.Process, 5000); }
+        int code;
+        GetExitCodeProcess(made.Process, out code);
+        return code;
+    }
+}
+'@
+}
 
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
