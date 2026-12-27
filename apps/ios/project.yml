@@ -19,6 +19,7 @@ targets:
       - Sources
       - { path: ../apple, name: Shared }
       - Resources/Assets.xcassets
+      - { path: Resources/PrivacyInfo.xcprivacy, buildPhase: resources }
       - { path: ../mac/Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]
     settings:
@@ -36,6 +37,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.utilities
+        # Every cipher comes from Apple's own system, and how we use them is public in PROTOCOL.md. A cipher from elsewhere changes this answer.
+        ITSAppUsesNonExemptEncryption: false
         NSFaceIDUsageDescription: Tiptop Remote asks for Face ID to unlock the app, and every time you open a computer.
         NSLocalNetworkUsageDescription: Tiptop Remote finds and connects to your computers on this network.
         NSBonjourServices: [_tiptop._tcp]
