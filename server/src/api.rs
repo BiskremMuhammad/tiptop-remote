@@ -5,6 +5,7 @@ use crate::{
     error::{Fail, Result},
     hub::Hint,
     limits::{Rule, Who},
+    push::Ring,
     store::{self, Caller, Standing, now},
 };
 use axum::{
@@ -26,6 +27,8 @@ const MOST_ENTRIES: usize = 1000;
 const PAGE: usize = 64 * 1024;
 /// A profile, in bytes: a small picture and at most 32 names.
 const LARGEST_PROFILE: usize = 128 * 1024;
+/// Apple says never to count on their length. Today they have 32 bytes.
+const LARGEST_ADDRESS: usize = 200;
 const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
 
 type Server = State<Arc<App>>;
@@ -441,6 +444,53 @@ pub async fn set_profile(
     Ok(OK)
 }
 
+// MARK: Where Apple reaches a device
+
+#[derive(Deserialize)]
+pub struct Push {
+    #[serde(with = "base64_bytes")]
+    address: Vec<u8>,
+    /// Whether it is for Apple's service for development.
+    sandbox: bool,
+}
+
+pub async fn set_push(
+    State(app): Server,
+    token: Token,
+    Json(Push { address, sandbox }): Json<Push>,
+) -> Result<Json<Nothing>> {
+    if !(1..=LARGEST_ADDRESS).contains(&address.len()) {
+        return Err(Fail::bad("address"));
+    }
+    let inside = app.clone();
+    app.signed_in(token, move |db, caller| {
+        caller.active()?;
+        inside
+            .limits
+            .check(Rule::Push, Who::Device(caller.device))?;
+        // So that the app knows that it has to tell its owner itself.
+        let reaches = inside.bell.as_ref().is_some_and(|bell| match sandbox {
+            true => bell.reaches.sandbox,
+            false => bell.reaches.production,
+        });
+        if !reaches {
+            return Err(Fail::missing("noPush"));
+        }
+        store::set_reach(db, caller.device, &address, sandbox)
+    })
+    .await?;
+    Ok(OK)
+}
+
+pub async fn unset_push(State(app): Server, token: Token) -> Result<Json<Nothing>> {
+    app.signed_in(token, |db, caller| {
+        caller.active()?;
+        store::unset_reach(db, caller.device)
+    })
+    .await?;
+    Ok(OK)
+}
+
 // MARK: Joining
 
 #[derive(Deserialize)]
@@ -461,7 +511,7 @@ pub async fn ask(
 ) -> Result<Json<Asked>> {
     let inside = app.clone();
     let id = Id(random());
-    let account = app.signed_in(token, move |db, caller| {
+    let asked = app.signed_in(token, move |db, caller| {
         if caller.standing != Standing::Pending {
             return Err(Fail(StatusCode::FORBIDDEN, "notPending"));
         }
@@ -472,9 +522,23 @@ pub async fn ask(
             "INSERT INTO joins (id, account, device, commitment, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id.0, caller.account.0, caller.device.0, commit, now() + JOIN_LIFETIME],
         )?;
-        Ok(caller.account)
+        let rings = match &inside.bell {
+            Some(bell) => store::may_ring(db, caller.account, caller.device, bell.reaches)?,
+            None => false,
+        };
+        Ok((caller, rings))
     });
-    app.hub.hint(account.await?, Hint::Joins, None);
+    let (
+        Caller {
+            account, device, ..
+        },
+        rings,
+    ) = asked.await?;
+    app.hub.hint(account, Hint::Joins, None);
+    // The answer is the same whether it rings or not.
+    if let (Some(bell), true) = (&app.bell, rings) {
+        bell.ring(Ring { account, device });
+    }
     Ok(Json(Asked { id }))
 }
 
@@ -646,9 +710,18 @@ pub async fn decline(
     token: Token,
     Path(id): Path<String>,
 ) -> Result<Json<Nothing>> {
+    let inside = app.clone();
     let declined = app.signed_in(token, move |db, caller| {
         let (id, join) = open_join(db, caller, &id)?;
         db.execute("UPDATE joins SET declined = 1 WHERE id = ?1", [id.0])?;
+        // The new device may also stop asking by itself, and somebody may say no to one that is on the list by now. Neither is an
+        // answer about a stranger. Without a key nothing rings, so nothing is kept for it either.
+        if inside.bell.is_some()
+            && caller.standing == Standing::Active
+            && store::standing(db, caller.account, join.device)? == Standing::Pending
+        {
+            store::note_no(db, caller.account, join.device)?;
+        }
         Ok((caller.account, join.device))
     });
     let (account, device) = declined.await?;

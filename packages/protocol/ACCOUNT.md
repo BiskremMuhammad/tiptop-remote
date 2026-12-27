@@ -134,6 +134,8 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | `GET /devices` | active | `devices`: `id`, `online`, `hosting`, and `lastSeen` (milliseconds since 1970) unless it is signed out |
 | `GET /profile?have=n` | active | `version` (0 when there is none), and `body` unless that is `n` |
 | `PUT /profile` | active | `version`, the next one, and `body`. `409` when it isn't the next one |
+| `PUT /push` | active | `address` (1 to 200 bytes, as Apple gave it to the app) and `sandbox` (whether it is for Apple's service for development). `404 noPush` when the server can't notify there. Then the app has to tell its owner itself. See "Notifications" |
+| `DELETE /push` | active | also when there is none |
 | `POST /joins` | pending | `commit`. Returns `id`. Replaces the device's last one |
 | `GET /joins` | active: all. pending: its own | `joins`: `id`, `commit`, `platform`, and once they exist `answer` (`nonce`, `head`, `by`), `reveal` (`nonce`, `device`), `declined` |
 | `POST /joins/{id}/answer` | active | `nonce`, `head`. `409` if already answered |
@@ -154,7 +156,7 @@ Both WebSockets are pinged, and end when nothing comes back.
 
 Limits are counted per device, and per address for sign-ins and for devices that aren't on the list. Never per account: whoever only has the owner's Google or Apple account, or a removed device, could use up what the owner needs to remove a device. The relay is the exception, and only devices on the list can use it: its speed and its share of the day belong to the person, also after they delete the account and start again. At most 16 devices per account can wait to be added; the one unseen for longest makes room. Those that are there only by their address have 4 places of their own and make room only for each other. One network address brings six at once, then one every two minutes. The server hangs up on someone who doesn't read its answer for 30 seconds. Apps stop reading an answer after 1 MiB.
 
-The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
+The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. If a device takes notifications, Apple's address for it. If the server can notify: for 7 days, when a request rang or was declined, and which device had asked. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
 
 `test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
 
@@ -169,6 +171,15 @@ Somebody signs in one way for the first time, and an account that was made the o
 - The address is noted when a device gets on the list, once, and never replaced. It is noted at one account only. Accounts that exist already are never joined.
 - Two such devices can wait at once, or a sign-in gets an account of its own while its device waits. Then the device is added as always, but its sign-in isn't joined.
 - What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. The server also does without it while it takes new accounts. `THREATS.md` says why.
+
+### Notifications
+
+When a waiting device asks to be added (`POST /joins`), the server rings the devices on the list through Apple, also when the app is closed. Signing in alone rings nothing.
+
+- **What is sent is the same for everybody:** `{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"sound":"default"}}`. The words are in the app. No name, device, account, request or number. A new one takes the place of the last one, and it ends when the request does.
+- **The app reads nothing from it.** A tap opens the app, through its lock as always, and the app asks `GET /joins`. A server that lies can write any words there, so nothing may depend on them, and the app never asks for the PIN or the recovery code because of one.
+- The app sends its address at every start, after its owner allowed notifications, and takes it back with `DELETE` when they were turned off. An address belongs to the device that sent it last. The server deletes it when the device leaves the list or the account, and when Apple says that it is gone.
+- **How often:** the same device not again within 10 minutes, and not for 24 hours after a no. An account at most 5 times in 24 hours, with at least 2 minutes in between. After two noes without a yes in between, not for 7 days. A no is `decline` by a device on the list, about one that isn't. A yes or the recovery code ends those 7 days. Over the limit all else is the same, the request is there, and the new device isn't told.
 
 ### Signing in with Apple in a browser
 

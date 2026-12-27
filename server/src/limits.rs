@@ -26,6 +26,8 @@ pub enum Rule {
     Outsider,
     /// Devices that sign in to an account for the first time, per account and address.
     Newcomer,
+    /// Where Apple reaches a device, per device. An app says it at every start.
+    Push,
     /// Requests to be added, per device.
     Join,
     /// Relay calls, per device.
@@ -43,6 +45,7 @@ impl Rule {
             Rule::Profile => (60, Duration::from_secs(10)),
             Rule::Outsider => (30, Duration::from_secs(10)),
             Rule::Newcomer => (6, Duration::from_secs(120)),
+            Rule::Push => (10, Duration::from_secs(60)),
             Rule::Join => (20, Duration::from_secs(30)),
             Rule::Call => (30, Duration::from_secs(2)),
         }
