@@ -37,11 +37,12 @@ enum Theme {
     static func text(_ size: CGFloat, atMost: CGFloat? = nil) -> CGFloat { size }
     static func lines(_ most: Int) -> Int? { most }
     static let isLarge = false, isHuge = false, bar: CGFloat = 13
-    static let title: CGFloat = 28, code: CGFloat = 44, wayWidth: CGFloat = 260, wayHeight: CGFloat = 44
+    static let title: CGFloat = 28, heading: CGFloat = 20, code: CGFloat = 44, wayWidth: CGFloat = 260, wayHeight: CGFloat = 44
     static let body: CGFloat = 15, small: CGFloat = 13, tap: CGFloat = 0, rowHeight: CGFloat = 32, choiceHeight: CGFloat = 30, cardPadding: CGFloat = 32
     #else
     /// iPhone and iPad text is larger, and everything you tap is at least 44 points high.
     @MainActor static var title: CGFloat { text(30) }
+    @MainActor static var heading: CGFloat { text(22) }
     /// Six digits that two people compare.
     @MainActor static var code: CGFloat { text(44) }
     /// The buttons for signing in.
