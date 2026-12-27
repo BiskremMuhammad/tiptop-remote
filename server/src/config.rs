@@ -1,5 +1,6 @@
 use crate::address::AddressKey;
 use base64::{Engine, prelude::BASE64_STANDARD};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use std::{env, net::IpAddr, path::PathBuf, time::Duration};
 
 const GB: u64 = 1_000_000_000;
@@ -21,10 +22,14 @@ pub struct Config {
     pub new_accounts: bool,
     /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
     pub address_key: Option<AddressKey>,
+    /// For notifications through Apple. Without a key there are none.
+    pub push: PushServices,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
     /// How often sockets are pinged. One that stays silent for three of these is closed.
     pub heartbeat: Duration,
+    /// How long a request may take.
+    pub answer_within: Duration,
     /// How long a viewer waits for the computer it called.
     pub call_wait: Duration,
     /// The fastest all relays of one account go together, each way, in bytes per second.
@@ -73,6 +78,52 @@ impl ProviderConfig {
     }
 }
 
+/// Apple's two services for notifications. An address is only good at the one it was made for.
+#[derive(Clone, Default)]
+pub struct PushServices {
+    /// For apps from the App Store and TestFlight, and with a Developer ID.
+    pub production: Option<PushService>,
+    /// For apps that Xcode installed.
+    pub sandbox: Option<PushService>,
+}
+
+/// One of them, and our key for it. Never log this.
+#[derive(Clone)]
+pub struct PushService {
+    pub team_id: String,
+    pub key_id: String,
+    pub key: EncodingKey,
+    pub host: String,
+    pub port: u16,
+    /// How long to wait for a connection, and then for each answer. No setting changes this either.
+    pub patience: Duration,
+    /// Only for tests, which have an Apple of their own: the one certificate to trust, in place of the usual ones. No setting changes
+    /// this or the address.
+    pub only_trust: Option<Vec<u8>>,
+}
+
+impl PushService {
+    pub fn production(team_id: String, key_id: String, key: EncodingKey) -> Self {
+        Self::at("api.push.apple.com", team_id, key_id, key)
+    }
+
+    pub fn sandbox(team_id: String, key_id: String, key: EncodingKey) -> Self {
+        Self::at("api.sandbox.push.apple.com", team_id, key_id, key)
+    }
+
+    fn at(host: &str, team_id: String, key_id: String, key: EncodingKey) -> Self {
+        PushService {
+            team_id,
+            key_id,
+            key,
+            host: host.into(),
+            port: 443,
+            patience: Duration::from_secs(10),
+            only_trust: None,
+        }
+    }
+}
+
 impl Config {
     pub fn new(hosts: Vec<String>, database: PathBuf) -> Self {
         Config {
@@ -85,8 +136,10 @@ impl Config {
             loose_limits: false,
             new_accounts: true,
             address_key: None,
+            push: PushServices::default(),
             behind_proxy: false,
             heartbeat: Duration::from_secs(25),
+            answer_within: Duration::from_secs(20),
             call_wait: Duration::from_secs(20),
             relay_speed: 2_500_000,
             relay_per_account: 25 * GB,
@@ -119,6 +172,7 @@ impl Config {
             &env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default(),
             config.new_accounts,
         );
+        config.push = push_services();
         if test_provider && cfg!(debug_assertions) {
             // Everybody there is made up, so this protects nobody. It is refused below next to Google, Apple or a proxy.
             config.address_key = Some(AddressKey([0; 32]));
@@ -205,6 +259,48 @@ fn address_key(text: &str, new_accounts: bool) -> Option<AddressKey> {
     key
 }
 
+fn push_services() -> PushServices {
+    let team_id = env::var("TIPTOP_PUSH_TEAM_ID").unwrap_or_default();
+    let service = |id_name: &str, key_name: &str, make: fn(_, _, _) -> PushService| {
+        let [key_id, text] = [id_name, key_name].map(|name| env::var(name).unwrap_or_default());
+        let (team_id, key_id, text) = (team_id.trim(), key_id.trim(), text.trim());
+        if key_id.is_empty() && text.is_empty() {
+            return None;
+        }
+        let key = push_key(text).filter(|_| is_apple_id(team_id) && is_apple_id(key_id));
+        if key.is_none() {
+            tracing::error!(
+                "TIPTOP_PUSH_TEAM_ID, {id_name} and {key_name} aren't two ids of Apple's and a key, so nobody is notified with them"
+            );
+        }
+        Some(make(team_id.into(), key_id.into(), key?))
+    };
+    PushServices {
+        production: service(
+            "TIPTOP_PUSH_KEY_ID",
+            "TIPTOP_PUSH_KEY",
+            PushService::production,
+        ),
+        sandbox: service(
+            "TIPTOP_PUSH_SANDBOX_KEY_ID",
+            "TIPTOP_PUSH_SANDBOX_KEY",
+            PushService::sandbox,
+        ),
+    }
+}
+
+/// Ten letters and digits, for a team as for a key.
+fn is_apple_id(text: &str) -> bool {
+    text.len() == 10 && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// Apple's .p8 file in one line, without its first and last one. Tried at once, so that a broken one shows when the server starts.
+fn push_key(text: &str) -> Option<EncodingKey> {
+    let key = EncodingKey::from_ec_der(&BASE64_STANDARD.decode(text).ok()?);
+    let works = jsonwebtoken::encode(&Header::new(Algorithm::ES256), &(), &key).is_ok();
+    works.then_some(key)
+}
+
 pub fn database() -> PathBuf {
     env::var_os("TIPTOP_DATABASE").map_or_else(|| "tiptop.db".into(), PathBuf::from)
 }
@@ -263,6 +359,40 @@ mod tests {
                 assert_eq!(key(odd, new_accounts), None, "{odd}");
             }
         }
+    }
+
+    /// Apple's files name the curve twice, and other programs leave out the public key.
+    #[test]
+    fn a_push_key_may_be_written_in_each_usual_way() {
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+        let random = aws_lc_rs::rand::SystemRandom::new();
+        let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
+        let key = key.as_ref();
+        assert_eq!(key.len(), 138);
+        let (kind, private, public) = (&key[6..27], &key[36..68], &key[73..]);
+        let curve = &kind[11..];
+        let whole = |inner: &[u8]| {
+            let inner = [&[0x30, inner.len() as u8], inner].concat();
+            let body = [&[2, 1, 0], kind, &[4, inner.len() as u8], &inner].concat();
+            let length: &[u8] = &[0x81, body.len() as u8];
+            let length = if body.len() < 128 {
+                &length[1..]
+            } else {
+                length
+            };
+            BASE64_STANDARD.encode([&[0x30], length, &body].concat())
+        };
+        let start = [&[2, 1, 1, 4, 32], private].concat();
+        let end = [&[0xA1, 68, 3, 66, 0], public].concat();
+        let apples = whole(&[&start[..], &[0xA0, 10], curve, &end].concat());
+        assert!(apples.starts_with("MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg"));
+        assert_eq!(apples.len(), 200);
+        let usual = whole(&[&start[..], &end].concat());
+        assert_eq!(usual, BASE64_STANDARD.encode(key));
+        for text in [apples, usual, whole(&start)] {
+            assert!(push_key(&text).is_some(), "{} bytes", text.len());
+        }
+        assert!(push_key(&BASE64_STANDARD.encode(private)).is_none());
     }
 
     #[test]

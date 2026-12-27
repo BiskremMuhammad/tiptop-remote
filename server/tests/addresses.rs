@@ -688,6 +688,37 @@ async fn a_device_on_the_list_takes_a_joined_sign_in_off() {
     assert_eq!(world.sign_in(&mut waiting, APPLE, "").await, "new");
 }
 
+/// Nobody ever signed `start` there, so nothing keeps it.
+#[tokio::test]
+async fn an_empty_account_goes_with_its_last_device() {
+    let world = World::start().await;
+    let (mut mac, _) = world.account(GOOGLE, SAM).await;
+    let mut phone = new();
+    world.sign_in(&mut phone, APPLE, SAM).await;
+    world.say_yes(&mut mac, &phone).await;
+    let answer = world.take_off(&mac, "apple", &mac.viewer).await;
+    assert_eq!(answer, (OK, json!({})));
+    // The phone is still on the list, but this way leads elsewhere now. The other way it is back at once.
+    assert_eq!(world.sign_in(&mut phone, APPLE, "").await, "new");
+    assert!(!is_same(&mac, &phone));
+    assert_eq!(world.count("accounts"), 2);
+    assert_eq!(world.sign_in(&mut phone, GOOGLE, "").await, "active");
+    assert!(is_same(&mac, &phone));
+
+    let world = world.again(|_| {}).await;
+    for _ in 0..200 {
+        if world.count("accounts") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(world.count("accounts"), 1);
+    // As if it had never been there.
+    let mut later = new();
+    assert_eq!(world.sign_in(&mut later, APPLE, SAM).await, "pending");
+    assert!(is_same(&mac, &later));
+}
+
 // MARK: More than one account
 
 #[tokio::test]

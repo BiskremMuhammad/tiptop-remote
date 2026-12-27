@@ -1,5 +1,8 @@
 //! Everything the server keeps, in one SQLite file.
-use crate::error::{Fail, Result};
+use crate::{
+    error::{Fail, Result},
+    push::Reaches,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{
     fs::OpenOptions,
@@ -19,6 +22,13 @@ const WAITING_PER_ACCOUNT: i64 = 16;
 const WAITING_BY_ADDRESS: i64 = 4;
 /// How long such a device is remembered after it was last here.
 const FORGET_AFTER: i64 = 30 * 24 * 60 * 60 * 1000;
+
+const MINUTE: i64 = 60 * 1000;
+const DAY: i64 = 24 * 60 * MINUTE;
+/// How long what the limits for ringing count is kept, and how long an account stays silent after two noes.
+const WEEK: i64 = 7 * DAY;
+/// How often the devices of one account ring in 24 hours.
+const RINGS_PER_DAY: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE accounts (
@@ -75,7 +85,7 @@ CREATE INDEX joins_by_device ON joins (device);
 ";
 /// What came later, one step for each version of the file.
 /// Never make `accounts` anew: dropping it would delete every list and device with it.
-const STEPS: [&str; 2] = [
+const STEPS: [&str; 3] = [
     "
 -- The person's name and picture and what they call their devices. For showing only.
 CREATE TABLE profiles (
@@ -105,6 +115,23 @@ CREATE TABLE address_key (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     check_value BLOB NOT NULL
 ) STRICT;
+",
+    "
+-- Where Apple reaches a device on the list. It goes with the device.
+CREATE TABLE push_addresses (
+    device BLOB PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    address BLOB NOT NULL UNIQUE,
+    sandbox INTEGER NOT NULL,
+    since INTEGER NOT NULL
+) STRICT;
+-- What the limits for ringing count, for 7 days. `device` is the one that asked, which may be forgotten by now.
+CREATE TABLE rings (
+    account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    device BLOB NOT NULL,
+    at INTEGER NOT NULL,
+    what TEXT NOT NULL
+) STRICT;
+CREATE INDEX rings_by_account ON rings (account);
 ",
 ];
 const VERSION: i64 = 1 + STEPS.len() as i64;
@@ -665,6 +692,7 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
     }
     for new in (log.devices().iter()).filter(|device| !before.contains(&device.id)) {
         join_sign_in(db, log.account(), new.id)?;
+        settle_noes(db, log.account())?;
     }
     for gone in before.into_iter().filter(|id| log.device(*id).is_none()) {
         let here = "device = ?1 AND device IN (SELECT id FROM devices WHERE account = ?2)";
@@ -674,6 +702,11 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
         )?;
         db.execute(
             &format!("DELETE FROM joins WHERE {here}"),
+            params![gone.0, account],
+        )?;
+        // Its row in `devices` stays for a while, so this one doesn't go by itself.
+        db.execute(
+            &format!("DELETE FROM push_addresses WHERE {here}"),
             params![gone.0, account],
         )?;
     }
@@ -727,6 +760,154 @@ pub fn save_profile(db: &Transaction, account: Id, version: i64, body: &[u8]) ->
     Ok(())
 }
 
+// MARK: Ringing
+
+/// Where Apple reaches a device on the list. Never log this.
+pub struct Reach {
+    pub device: Id,
+    pub address: Vec<u8>,
+    pub sandbox: bool,
+    pub since: i64,
+}
+
+/// An address belongs to the device that sent it last: it is the same phone, installed or signed in anew.
+pub fn set_reach(db: &Transaction, device: Id, address: &[u8], sandbox: bool) -> Result<()> {
+    db.execute(
+        "DELETE FROM push_addresses WHERE address = ?1 AND device <> ?2",
+        params![address, device.0],
+    )?;
+    db.execute(
+        "INSERT INTO push_addresses (device, address, sandbox, since) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (device) DO UPDATE SET address = excluded.address, sandbox = excluded.sandbox, since = excluded.since",
+        params![device.0, address, sandbox, now()],
+    )?;
+    Ok(())
+}
+
+pub fn unset_reach(db: &Transaction, device: Id) -> Result<()> {
+    db.execute("DELETE FROM push_addresses WHERE device = ?1", [device.0])?;
+    Ok(())
+}
+
+/// Those that Apple gave up, unless the device sent an address again meanwhile.
+pub fn forget_reach(db: &Transaction, gone: &[Reach]) -> Result<()> {
+    for Reach {
+        device,
+        address,
+        since,
+        ..
+    } in gone
+    {
+        db.execute(
+            "DELETE FROM push_addresses WHERE device = ?1 AND address = ?2 AND since = ?3",
+            params![device.0, address, since],
+        )?;
+    }
+    Ok(())
+}
+
+/// Every device on the list that has an address for a service we have a key for.
+pub fn reach(db: &Transaction, account: Id, reaches: Reaches) -> Result<Vec<Reach>> {
+    // By way of both, so that a device that was removed or is signed in elsewhere never rings.
+    let mut query = db.prepare_cached(
+        "SELECT devices.id, push_addresses.address, sandbox, since FROM push_addresses
+         JOIN devices ON devices.id = push_addresses.device
+         JOIN members ON members.device = devices.id AND members.account = devices.account
+         WHERE devices.account = ?1 AND CASE WHEN sandbox THEN ?3 ELSE ?2 END",
+    )?;
+    let rows = query.query_map(
+        params![account.0, reaches.production, reaches.sandbox],
+        |row| {
+            Ok(Reach {
+                device: Id(row.get(0)?),
+                address: row.get(1)?,
+                sandbox: row.get(2)?,
+                since: row.get(3)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// When the device's request ends, if it still waits for somebody.
+pub fn open_request(db: &Transaction, account: Id, device: Id) -> Result<Option<i64>> {
+    let found = db.query_row(
+        "SELECT expires FROM joins WHERE account = ?1 AND device = ?2 AND expires > ?3
+            AND answer_nonce IS NULL AND declined = 0",
+        params![account.0, device.0, now()],
+        |row| row.get(0),
+    );
+    Ok(found.optional()?)
+}
+
+/// Whether the account's devices ring for this one, which asks to be added. If so, it counts from now on.
+///
+/// Somebody with only the sign-in can make as many new devices as they like, so what counts is the account.
+pub fn may_ring(db: &Transaction, account: Id, device: Id, reaches: Reaches) -> Result<bool> {
+    if reach(db, account, reaches)?.is_empty() {
+        return Ok(false);
+    }
+    let now = now();
+    let may = db.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND (
+                what = 'silent' AND at > ?3
+                OR what IN ('no', 'settled') AND device = ?2 AND at > ?4
+                OR what = 'rang' AND device = ?2 AND at > ?5
+                OR what = 'rang' AND at > ?6))
+            AND (SELECT count(*) FROM rings WHERE account = ?1 AND what = 'rang' AND at > ?4) < ?7",
+        params![
+            account.0,
+            device.0,
+            now - WEEK,
+            now - DAY,
+            now - 10 * MINUTE,
+            now - 2 * MINUTE,
+            RINGS_PER_DAY
+        ],
+        |row| row.get(0),
+    )?;
+    if may {
+        note(db, account, device, "rang")?;
+    }
+    Ok(may)
+}
+
+/// A device on the list said no. The second one without a yes in between makes the account silent.
+pub fn note_no(db: &Transaction, account: Id, device: Id) -> Result<()> {
+    let is_second: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND what = 'no' AND at > ?2)",
+        params![account.0, now() - WEEK],
+        |row| row.get(0),
+    )?;
+    note(db, account, device, "no")?;
+    if is_second {
+        note(db, account, device, "silent")?;
+    }
+    Ok(())
+}
+
+/// After a yes or the recovery code the account isn't silent, and the noes before count only for the devices that got them. The yes
+/// itself isn't kept.
+fn settle_noes(db: &Transaction, account: Id) -> Result<()> {
+    db.execute(
+        "DELETE FROM rings WHERE account = ?1 AND what = 'silent'",
+        [account.0],
+    )?;
+    db.execute(
+        "UPDATE rings SET what = 'settled' WHERE account = ?1 AND what = 'no'",
+        [account.0],
+    )?;
+    Ok(())
+}
+
+fn note(db: &Transaction, account: Id, device: Id, what: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO rings (account, device, at, what) VALUES (?1, ?2, ?3, ?4)",
+        params![account.0, device.0, now(), what],
+    )?;
+    Ok(())
+}
+
 pub fn delete_account(db: &Transaction, account: Id) -> Result<()> {
     db.execute("DELETE FROM accounts WHERE id = ?1", [account.0])?;
     Ok(())
@@ -737,6 +918,7 @@ pub fn clean(db: &Transaction) -> Result<()> {
     let now = now();
     db.execute("DELETE FROM tokens WHERE expires <= ?1", [now])?;
     db.execute("DELETE FROM joins WHERE expires <= ?1", [now])?;
+    db.execute("DELETE FROM rings WHERE at <= ?1", [now - WEEK])?;
     db.execute(
         "DELETE FROM devices WHERE seen < ?1
             AND NOT EXISTS (SELECT 1 FROM members WHERE device = id AND members.account = devices.account)",
