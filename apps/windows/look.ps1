@@ -20,8 +20,8 @@ function See($name, $options, $steps) {
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
-    # The second time shows that Done went back to the same page of Settings.
-    See "licences-$look" @('--look', $look) "press:Settings wait:700 press:Experience wait:700 press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look press:Done wait:900 shot:licences-left-$look press:Licences wait:700 press:Done wait:500 press:Done wait:700 press:Settings wait:500"
+    # Esc goes back one page at a time, and Done too.
+    See "help-$look" @('--look', $look) "press:Help wait:900 shot:help-$look helps focus:Privacy shot:help-focus-$look press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look escape says:Contact_support shot:help-back-$look press:Licences wait:700 press:Done wait:700 says:Contact_support escape silent:Contact_support press:Settings wait:700 press:Experience wait:700 silent:Licences press:Done wait:700 narrow:bar-narrow-$look"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 # The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
@@ -111,6 +111,7 @@ if ($env:GITHUB_ACTIONS) {
 try {
     foreach ($look in 'light', 'dark') {
         See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
+        See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }
 finally {

@@ -236,7 +236,8 @@ static class Ui
     public static Button Quiet(string text, Action pressed)
     {
         var button = Bare(text, pressed, 15);
-        (button.Foreground, button.FontSize, button.Padding, button.Height) = (Theme.Soft, 13, new Thickness(13, 0, 13, 1), 30);
+        // Higher only for very large text.
+        (button.Foreground, button.FontSize, button.Padding, button.MinHeight) = (Theme.Soft, 13, new Thickness(13, 0, 13, 1), 30);
         button.PointerEntered += (_, _) => (button.Foreground, button.Background) = (Theme.Text, Theme.Fill);
         button.PointerExited += (_, _) => (button.Foreground, button.Background) = (Theme.Soft, Theme.Clear);
         return button;
@@ -410,8 +411,8 @@ static class Ui
             if (inside.Children.Count > 0) inside.Children.Add(Rule());
             inside.Children.Add(row);
         }
-        var panel = new Border { Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = new Thickness(18, 0, 18, 0), Child = inside };
-        return title == "" ? panel : Column(8, Line(title, 13, Theme.Soft, FontWeights.Medium).With(new Thickness(18, 0, 0, 0)), panel);
+        var panel = new Border { Background = Theme.Panel, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Theme.Corner.Group), Padding = new Thickness(16, 0, 16, 0), Child = inside };
+        return title == "" ? panel : Column(8, Line(title, 13, Theme.Soft, FontWeights.Medium).With(new Thickness(16, 0, 0, 0)), panel);
     }
 
     public static FrameworkElement Row(string title, string note, FrameworkElement? control)
@@ -423,7 +424,8 @@ static class Ui
             (text.TextAlignment, text.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
             words.Children.Add(text);
         }
-        return Sides(words, control, 24, 64);
+        else words.Margin = new Thickness(0, 12, 0, 12);
+        return Sides(words, control, 24, note == "" ? 56 : 64);
     }
 
     static Grid Sides(FrameworkElement left, FrameworkElement? right, double space, double height)

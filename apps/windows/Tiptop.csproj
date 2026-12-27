@@ -58,5 +58,7 @@
     <!-- GitHub's Windows run checks that it is up to date. -->
     <Content Include="../../licences/windows.txt" Link="Licences.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tiptop.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- For the page Help. -->
+    <Content Include="../../design/icon/icon-1024.png" Link="Icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
