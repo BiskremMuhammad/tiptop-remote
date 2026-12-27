@@ -128,7 +128,7 @@ foreach ($scene in 'signin', 'recovery', 'unsaved') {
 foreach ($look in 'light', 'dark') {
     See "adding-new-$look" @('--look', $look, '--account', 'waiting') "says:Open_Tiptop_on_your_other_device shot:adding-waiting-$look scene:code says:Same_code_there? shot:adding-code-$look press:Yes,_same_code says:Now_say_yes_there shot:adding-agreed-$look press:No says:Not_added shot:adding-ended-$look press:Ask_again says:Open_Tiptop_on_your_other_device scene:unsure silent:Not_added says:Not_finished_yet shot:adding-unsure-$look"
     See "adding-recover-$look" @('--look', $look, '--account', 'ended') "press:I_don’t_have_my_other_devices wait:900 enter:K7Q2M-9XTRA shot:adding-recover-$look scene:wrongcode says:That_recovery_code_isn’t_right._Check_it_and_try_again. kept:K7Q2M-9XTRA shot:adding-wrong-code-$look press:Back wait:900"
-    See "adding-only-$look" @('--look', $look, '--account', 'only') "says:Use_your_recovery_code says:No_other_device_can_let_this_one_in. silent:Not_added silent:Ask_again silent:Back enter:K7Q2M-9XTRA wait:500 shot:adding-only-$look"
+    See "adding-only-$look" @('--look', $look, '--account', 'only') "says:Use_your_recovery_code says:This_PC_becomes_your_only_device._The_others_are_removed,_and_you_get_a_new_code. silent:Not_added silent:Ask_again silent:Back enter:K7Q2M-9XTRA wait:500 shot:adding-only-$look"
     See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
 }
 See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
