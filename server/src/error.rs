@@ -20,6 +20,10 @@ impl Fail {
     /// The person is who they say, but has no account here, and this server takes no new ones.
     pub const NO_NEW_ACCOUNTS: Fail = Fail(StatusCode::FORBIDDEN, "noNewAccounts");
     pub const NOT_ON_LIST: Fail = Fail(StatusCode::FORBIDDEN, "notOnList");
+    /// This sign-in made the account, so it can't leave it.
+    pub const MADE_ACCOUNT: Fail = Fail(StatusCode::FORBIDDEN, "madeAccount");
+    /// The device is on the list of the account that its sign-in should leave.
+    pub const ON_LIST: Fail = Fail(StatusCode::FORBIDDEN, "onList");
     pub const STALE: Fail = Fail(StatusCode::CONFLICT, "stale");
     pub const BUSY: Fail = Fail(StatusCode::TOO_MANY_REQUESTS, "tooMany");
     pub const FULL: Fail = Fail(StatusCode::SERVICE_UNAVAILABLE, "full");

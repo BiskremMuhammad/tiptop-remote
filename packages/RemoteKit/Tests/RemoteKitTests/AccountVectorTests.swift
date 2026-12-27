@@ -13,7 +13,7 @@ import Testing
         struct Recovery: Decodable { var code, shown: String; var typed, notCodes: [String]; var privateKey, publicKey: Data }
         struct Messages: Decodable {
             struct Signed: Decodable { var key, message, signature: Data }
-            var host: String; var nonce, record: Data; var signin, token, delete: Signed
+            var host: String; var nonce, record: Data; var signin, token, delete, takeOffGoogle: Signed
         }
         var account: String, devices: [Machine], logs: [Log], refused: [Refused], join: Join, recovery: Recovery, messages: Messages
     }
@@ -66,7 +66,8 @@ import Testing
 
     @Test func requestsAreSignedTheSameWay() throws {
         let messages = vectors.messages, server = try #require(AccountServer(url: URL(string: "https://\(messages.host):8443")!)), id = try #require(Data(hex: vectors.account))
-        for (label, signed, parts) in [("tiptop signin v1", messages.signin, messages.nonce + messages.record), ("tiptop token v1", messages.token, messages.nonce), ("tiptop delete v1", messages.delete, messages.nonce + id)] {
+        for (label, signed, parts) in [("tiptop signin v1", messages.signin, messages.nonce + messages.record), ("tiptop token v1", messages.token, messages.nonce), ("tiptop delete v1", messages.delete, messages.nonce + id),
+                                       ("tiptop take off v1", messages.takeOffGoogle, messages.nonce + id + Data("google".utf8))] {
             #expect(server.message(label, parts) == signed.message, "\(label)")
             #expect(isValid(signed.signature, of: signed.message, by: signed.key), "\(label)")
         }

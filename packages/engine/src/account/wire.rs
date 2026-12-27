@@ -18,10 +18,14 @@ pub(super) struct Challenge {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct SignedIn {
     pub account: Id,
     pub state: Standing,
     pub token: String,
+    /// Missing from an older server.
+    #[serde(default)]
+    pub can_start_own: bool,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +119,19 @@ pub(super) struct Hint {
 pub(super) struct Collected {
     pub id_token: String,
     pub name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SignIns {
+    pub sign_ins: Vec<Way>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Way {
+    pub provider: String,
+    #[serde(default)]
+    pub made: bool,
 }
 
 #[derive(Deserialize)]
