@@ -468,6 +468,8 @@ impl AccountService {
 
     /// Where Google reaches this device: the Firebase installation ID. Only while this device is on the account. Never shows a `problem`,
     /// because nobody pressed a button.
+    /// Wait for the answer before calling this or `unset_push` again: two at once may arrive in the wrong order, and cancelling the call
+    /// here doesn't stop it. To turn it off, call `unset_push` whatever the answer was.
     pub async fn set_push(&self, address: String) -> PushAnswer {
         let body = json!({ "service": "google", "address": text(address) });
         self.push(Method::PUT, Some(body)).await
