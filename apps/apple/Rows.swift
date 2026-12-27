@@ -38,14 +38,14 @@ struct Choice<Value: Hashable>: View {
 }
 
 struct Row<Control: View>: View {
-    let title: String, note: String
+    let title: String, note: String, isProblem: Bool
     let control: Control
-    init(_ title: String, _ note: String = "", @ViewBuilder control: () -> Control) { self.title = title; self.note = note; self.control = control() }
+    init(_ title: String, _ note: String = "", isProblem: Bool = false, @ViewBuilder control: () -> Control) { self.title = title; self.note = note; self.isProblem = isProblem; self.control = control() }
     var body: some View {
         Beside(spacing: 24, alignment: .leading) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
-                if !note.isEmpty { Text(note).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+                if !note.isEmpty { Text(note).font(.system(size: Theme.small)).foregroundStyle(isProblem ? Theme.accent : Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
             if !Theme.isHuge { Spacer(minLength: 0) }
             control

@@ -2,9 +2,7 @@ package com.biskremer.tiptop.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -15,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
@@ -33,9 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -43,25 +36,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.biskremer.tiptop.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-/** The end of Settings: the version, and the word that opens the page. With large letters that goes below. */
-@Composable
-internal fun AboutLine(licences: () -> Unit) = FlowRow(horizontalArrangement = Arrangement.Center) {
-    Text("Tiptop Remote ${BuildConfig.VERSION_NAME}", Modifier.padding(horizontal = 8.dp), size = Theme.small, color = Theme.colors.soft, align = TextAlign.Center)
-    val taps = remember { MutableInteractionSource() }
-    val pressed by taps.collectIsPressedAsState()
-    val line = Theme.colors.soft.copy(alpha = Theme.colors.soft.alpha * 0.45f)
-    // As high as its letters, so that nothing is pushed away. Compose itself takes touches in 48 around it.
-    Box(Modifier.alpha(if (pressed) 0.6f else 1f).tap(source = taps, action = licences).padding(horizontal = 12.dp)) {
-        Text("Licences", Modifier.drawBehind { drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }, size = Theme.small, color = Theme.colors.soft)
-    }
-}
 
 /** What the app has inside that others wrote, and their licences. */
 @Composable

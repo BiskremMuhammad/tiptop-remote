@@ -16,4 +16,7 @@ internal fun turnOnHint(devices: List<Account.Device>): String? {
 object TiptopLink {
     const val ADDRESS = "https://tiptop.biskremer.com"
     const val SHOWN = "tiptop.biskremer.com"
+    /** WhatsApp. Opened as it stands here, as is the next one: nothing about this copy, the device or the account goes along, and no message is written. */
+    const val SUPPORT = "https://wa.me/201550799688"
+    const val PRIVACY = "$ADDRESS/privacy"
 }

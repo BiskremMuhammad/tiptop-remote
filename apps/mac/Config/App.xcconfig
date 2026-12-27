@@ -28,4 +28,9 @@ TIPTOP_GOOGLE_CLIENT =
 TIPTOP_APPLE_SIGN_IN = NO
 // Only works with a development server on this Mac or this network.
 TIPTOP_TEST_SIGN_IN = NO
+
+// Updates. The key is the public half, which isn't secret: `make update-key` shows it. Without it no copy updates itself.
+// Only `make release` turns updates on. A copy that somebody built for themselves must not be replaced.
+TIPTOP_UPDATE_KEY =
+TIPTOP_UPDATES =
 #include? "Account.local.xcconfig"

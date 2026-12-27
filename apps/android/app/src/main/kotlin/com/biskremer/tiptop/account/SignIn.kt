@@ -31,14 +31,17 @@ object SignIn {
     /** Null when this copy was built without it. The server must know it too. */
     val apple: AppleInBrowser? = if (BuildConfig.APPLE) AppleInBrowser(isAnswer = ::isAppleAnswer) else null
 
-    /** In the person's own browser and in a task of its own, never in an app that claims Apple's address. */
-    fun openPage(activity: Activity, page: String) = try {
-        activity.startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
-            selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
-        })
-    } catch (_: ActivityNotFoundException) {
-        throw AppleInBrowser.NoBrowser("This ${if (activity.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"} has no browser. Try another way.")
+    fun openPage(activity: Activity, page: String) {
+        if (!showsPage(activity, page)) throw AppleInBrowser.NoBrowser("This ${if (activity.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"} has no browser. Try another way.")
     }
+
+    /** In the person's own browser and in a task of its own, never in an app that claims the address, unless it `mayBeApp`. False when nothing can open it. */
+    fun showsPage(activity: Activity, page: String, mayBeApp: Boolean = false) = try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
+            if (!mayBeApp) selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+        })
+        true
+    } catch (_: ActivityNotFoundException) { false }
 
     /** Whether Android gives our link to this app. If not, the way back would end in the browser. Before Android 12 nobody can ask. */
     fun getsLinks(context: Context): Boolean {

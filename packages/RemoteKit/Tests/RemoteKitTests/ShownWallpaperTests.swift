@@ -232,6 +232,15 @@ import Testing
         }
     }
 
+    /// Also the second one, which takes the place of the first.
+    @Test func itStaysOutOfBackups() throws {
+        let mac = Mac(), picture = try #require(WallpaperFile(painted(60, 40)))
+        for wallpaper in [Data([1]), Data([2])] {
+            try mac.saved.save(picture, of: wallpaper)
+            #expect(try URL(filePath: mac.file.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        }
+    }
+
     @Test func itIsSealedAndADamagedOneIsAsGoodAsNone() throws {
         let mac = Mac(), wallpaper = Data([1]), picture = try #require(WallpaperFile(painted(60, 40)))
         try mac.saved.save(picture, of: wallpaper)

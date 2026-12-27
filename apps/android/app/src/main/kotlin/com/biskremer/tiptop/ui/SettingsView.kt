@@ -41,7 +41,7 @@ import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, licences: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
     val signIns = remember(model.account) { model.account?.let(::WaysToSignIn) }
@@ -70,7 +70,6 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                     Line()
                     SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
                 }
-                AboutLine(licences)
             }
         }
         DoneBar(done)
