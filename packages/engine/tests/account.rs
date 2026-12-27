@@ -2112,6 +2112,50 @@ async fn the_only_device_with_a_new_viewer_key_needs_the_recovery_code() {
     assert!(listed == public(&pc.viewer_key) && listed != public(&old));
 }
 
+/// The page for the recovery code stays until the account is recovered, also when the network fails on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_keeps_its_reason_until_it_is_done() {
+    let server = Server::start().await;
+    let hold = || {
+        let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+        *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+        (arrives, go)
+    };
+    let (pc, code) = first(&server, "Office").await;
+    let pc = Arc::new(pc.restarted_with(&server, SoftwareKey::new()));
+    pc.sign_in("me").await;
+    let needs_code = |problem| {
+        let state = pc.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert!(state.request_ended && !state.may_be_listed);
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
+    };
+    needs_code(None);
+
+    // First it leaves the list, then it sends the recovery.
+    let (leaves, go) = hold();
+    let (own, typed) = (pc.clone(), code.clone());
+    let recovering = tokio::spawn(async move { own.account.recover(typed).await });
+    leaves.await.unwrap();
+    needs_code(None);
+    server.network.lose_replies.store(1, Ordering::SeqCst);
+    let (recovers, go_on) = hold();
+    go.send(()).unwrap();
+    recovers.await.unwrap();
+    needs_code(None);
+
+    server.network.is_down.send_replace(true);
+    go_on.send(()).unwrap();
+    recovering.await.unwrap();
+    needs_code(Some(AccountProblem::Offline));
+
+    server.network.is_down.send_replace(false);
+    pc.account.recover(code).await;
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(!state.request_ended && state.end_reason.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn two_first_devices_at_once_become_one_and_a_request() {
     let server = Server::start().await;

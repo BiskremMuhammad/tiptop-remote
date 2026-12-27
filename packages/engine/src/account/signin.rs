@@ -550,7 +550,10 @@ impl Inner {
             self.leave_unverified(era, account, list).await?;
             // That "yes" is used up, and only the code helps now.
             self.change(era, |state| {
-                self.let_go_of_request(state, None);
+                // Still true until the account is recovered, also when the network fails on the way.
+                let reason = (state.end_reason)
+                    .take_if(|reason| *reason == AccountProblem::NeedsRecoveryCode);
+                self.let_go_of_request(state, reason);
                 Ok(())
             })?;
         }
