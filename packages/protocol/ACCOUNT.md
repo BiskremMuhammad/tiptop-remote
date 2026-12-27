@@ -188,9 +188,9 @@ An account must not be able to keep a sign-in whose owner doesn't want to be the
 | `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
 | `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
 
-Pairings by hand end with the old keys, so the device takes them off in the same step. The old keys are gone for good before the new ones are used, also when the app is closed in the middle.
+Pairings by hand end with the old keys, so the device takes them off in the same step. If there are any, the app says so first and lets the person stop, because a dishonest server could cause this step. The old keys are gone for good before the new ones are used, also when the app is closed in the middle.
 
-When a sign-in finds the device on a list that its owner never agreed to (`active`, "The device list"), it asks `GET /signins` before it leaves. If the sign-in it came with is there and didn't make the account, the app offers "Start your own" too, and then goes straight on with new keys: the old ones were on that list already.
+When a sign-in finds the device on a list that its owner never agreed to (`active`, "The device list"), it asks `GET /signins` before it leaves. Unless the sign-in it came with is there as the one that made the account, the app offers "Start your own" too, and then goes straight on with new keys: the old ones were on that list already.
 
 The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
 

@@ -142,11 +142,8 @@ await Test("Start your own: nobody leaves the page while it works", async () =>
 await Test("Start your own: nobody leaves the page while the keys are changed", () =>
 {
     var own = Own();
-    own.Renews(true);
+    own.Renews();
     Same((false, OwnStep.Working), (own.CanLeave, own.Step(false)));
-    // The old ones couldn't be deleted.
-    own.Renews(false);
-    Same((true, OwnStep.Ask), (own.CanLeave, own.Step(false)));
     return Task.CompletedTask;
 });
 await Test("Start your own: it can be tried again unless it can't work", async () =>

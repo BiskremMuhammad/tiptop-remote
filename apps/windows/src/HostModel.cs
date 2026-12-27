@@ -213,17 +213,10 @@ sealed class HostModel : Observable, HostEvents
 
     public bool HasPairs => (host?.State() ?? State).Devices.Any(device => !device.FromAccount);
 
-    /// Nobody can open this PC meanwhile.
-    public void Rest(bool now)
+    /// For good. Nobody can open this PC until another `HostModel` goes on.
+    public void Rest()
     {
-        rests = now;
-        if (!now)
-        {
-            if (!app.Settings.IsSaved) saving.Start();
-            StartIfEnabled();
-            StayAwake();
-            return;
-        }
+        rests = true;
         saving.Stop();
         host?.Stop();
         StayAwake();

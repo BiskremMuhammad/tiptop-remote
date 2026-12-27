@@ -599,24 +599,71 @@ async fn whoever_adds_it_again_and_again_cannot_hold_it() {
 /// The app was quit in the middle, and the next sign-in finds the old keys on that list again. They can still say that it isn't theirs.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_restart_on_that_list_new_keys_come_at_once() {
+    // Without a normal yes the sign-in never joined, and leads there only by its address.
+    for has_joined in [true, false] {
+        let world = World::start().await;
+        let (mac, phone) = world.two().await;
+        phone.account.pause();
+        let (_, adding) = world.keeps_adding(&mac, &phone);
+        if has_joined {
+            world.join_sign_in();
+        }
+        until("it is on that list", || world.count("members") == 2).await;
+        let again = world.device_with("Phone", phone.key.clone(), phone.device_key.clone());
+        again.sign_in(world.person(APPLE)).await;
+        let state = again.state();
+        assert_eq!((state.phase, state.problem), (WAITING, None));
+        assert!(state.can_start_own && again.trusts_nobody());
+        let person = world.person(APPLE);
+        again.start_own(person.clone()).await;
+        again.has_only_refused(None);
+        let asked = person.asked.load(Ordering::SeqCst);
+        assert_eq!(asked, 0, "not for nothing");
+        world.with_new_keys(&again).await;
+        adding.abort();
+    }
+}
+
+/// New keys are due, and the person thinks about it, goes back, and asks to be added there after all. Then they press the link again.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_keys_wait_for_the_person() {
     let world = World::start().await;
     let (mac, phone) = world.two().await;
+    let old = mac.clone();
+    compare(&phone, &mac).await;
+    // It doesn't hear of the no.
+    mac.account.pause();
+    let person = world.person(APPLE);
+    *person.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        old.account.approve().await;
+    }));
+    phone.start_own(person).await;
+    until("new keys are due", || {
+        phone.state().needs_new_keys.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let state = phone.state();
+    assert!(state.needs_new_keys.is_some() && !state.can_start_own);
+    phone.has_only_refused(None);
+
+    phone.account.ask_again().await;
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.can_start_own && !state.request_ended && state.needs_new_keys.is_none());
+    let person = world.person(APPLE);
+    phone.start_own(person.clone()).await;
+    let asked = person.asked.load(Ordering::SeqCst);
+    assert_eq!(asked, 0, "never again with the old keys");
+    phone.has_only_refused(None);
+
+    // Closed before the press. The old keys are still there, and an ordinary sign-in goes on as before.
     phone.account.pause();
-    let (_, adding) = world.keeps_adding(&mac, &phone);
-    // The yes joined the sign-in there, as the server does it for a real one.
-    world.join_sign_in();
-    until("it is on that list", || world.count("members") == 2).await;
     let again = world.device_with("Phone", phone.key.clone(), phone.device_key.clone());
     again.sign_in(world.person(APPLE)).await;
     let state = again.state();
     assert_eq!((state.phase, state.problem), (WAITING, None));
-    assert!(state.can_start_own && again.trusts_nobody());
-    let person = world.person(APPLE);
-    again.start_own(person.clone()).await;
-    again.has_only_refused(None);
-    assert_eq!(person.asked.load(Ordering::SeqCst), 0, "not for nothing");
-    world.with_new_keys(&again).await;
-    adding.abort();
+    assert!(state.can_start_own && !state.request_ended);
 }
 
 /// They agreed, typed a code that was wrong, and then said that it isn't their account while the server stumbles once.

@@ -44,9 +44,9 @@ sealed class StartingOwn(Action changed, AsNew? asNew = null)
         changed();
     }
 
-    public void Renews(bool now)
+    public void Renews()
     {
-        IsRenewing = now;
+        IsRenewing = true;
         changed();
     }
 

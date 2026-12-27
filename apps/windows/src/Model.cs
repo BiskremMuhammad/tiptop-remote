@@ -35,8 +35,8 @@ sealed class AppModel
     /// Null when this copy was built without a server.
     public readonly AccountModel? Account;
     public readonly nint Window;
-    /// Its keys are gone for good, and another `AppModel` has to go on.
-    public event Action<AsNew>? Renewed;
+    /// Its keys are gone for good, and another `AppModel` has to go on. Null: they couldn't be deleted. Then it goes on as after a restart.
+    public event Action<AsNew?>? Renewed;
 
     /// Throws when this PC can't keep Tiptop's keys. `asNew` and `kept`: after `Renewed`, and the settings from before.
     public AppModel(DispatcherQueue queue, nint window, AsNew? asNew = null, Settings? kept = null)
@@ -107,32 +107,32 @@ sealed class AppModel
 #endif
         (Pairs.Any() || Host.HasPairs);
 
-    /// Ends every pairing made by hand and deletes both keys for good. Null: that is done, and `Renewed` has told. Otherwise why not: then the
-    /// next press goes on with it, or the next start before it uses any key.
-    public async Task<string?> Renew(AsNew next)
+    /// Ends every pairing made by hand and deletes both keys for good. After that, `Renewed`.
+    /// This one never goes on, also when it fails: if only a part is deleted, the next `WindowsPc` deletes the rest before it uses any key.
+    public async Task Renew(AsNew next)
     {
         // Nothing may use the keys any more, or save something where the next ones keep it.
         Viewer.Cancel();
         Viewer.Session?.Leave();
-        Host.Rest(true);
-        Account?.Rest(true);
+        Host.Rest();
+        Account?.Rest();
         var paired = Pairs.Select(peer => peer.Id()).ToArray();
+        var isDone = true;
         try { await Task.Run(Pc.ForgetKeys); }
-        catch (EngineException)
+        catch (EngineException) { isDone = false; }
+#if DEMO
+        if (Demo.Option("--then") == "broken") isDone = false;
+#endif
+        if (isDone)
         {
-            Host.Rest(false);
-            Account?.Rest(false);
-            Viewer.Refresh();
-            return "That didn’t work. Try again.";
+            foreach (var id in paired) Settings.Looks.Remove(id);
+            Settings.Save();
         }
-        foreach (var id in paired) Settings.Looks.Remove(id);
-        Settings.Save();
         Wallpapers.InFront(false);
         foreach (var part in (Observable?[])[Viewer, Wallpapers, Host, Account]) part?.Retire();
         Account?.End();
         Pc.Dispose();
-        Renewed?.Invoke(next);
-        return null;
+        Renewed?.Invoke(isDone ? next : null);
     }
 
     public void SetAppearance(string look)

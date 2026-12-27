@@ -217,22 +217,20 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         FollowOwn();
     }
 
-    /// Also when the last try to take them off the lists failed halfway.
-    bool hadPairs;
     public OwnLeft? HasLeft => Own.AsNew is { } next ? next.HadPairs ? OwnLeft.PairsGone : OwnLeft.NoPairs
-        : State.NeedsNewKeys == null ? null : hadPairs || app.HasPairs ? OwnLeft.PairsStay : OwnLeft.NoPairs;
+        : State.NeedsNewKeys == null ? null : app.HasPairs ? OwnLeft.PairsStay : OwnLeft.NoPairs;
 
-    /// Both keys and everything that was paired by hand go for good, and another `AccountModel` goes on. This one stays only when that failed.
+    /// Both keys and everything that was paired by hand go for good, and another `AccountModel` goes on.
     async Task Renew(string notMine)
     {
         if (!Own.IsOpen || SignedInWith is not { } provider) return;
         (IsLate, Trouble) = (false, null);
-        hadPairs |= app.HasPairs;
-        Own.Renews(true);
-        if (await app.Renew(new(notMine, provider, hadPairs)) is not { } why) return;
-        Trouble = why;
-        Own.Renews(false);
+        Own.Renews();
+        await app.Renew(new(notMine, provider, app.HasPairs));
     }
+
+    /// The keys couldn't be deleted, and this one began as after a restart.
+    public void CouldNotRenew() { Trouble = "That didn’t work. Try again."; Notify(); }
 
     void FollowOwn()
     {
@@ -242,9 +240,9 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         if (Own.IsOpen && Own.Step(State.MayBeListed) == OwnStep.Unsure && State.Problem != null) ProblemSeen();
     }
 
-    /// While the keys are being deleted, it does nothing with them.
-    public void Rest(bool now) { if (now) service?.Pause(); else service?.Resume(); }
-    /// For good. Its news may still be on the way.
+    /// The keys are being deleted. It never goes on, or it could overwrite what the next one saved.
+    public void Rest() => service?.Pause();
+    /// Its news may still be on the way.
     public void End()
     {
         service?.Dispose();

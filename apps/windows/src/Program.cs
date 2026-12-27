@@ -103,7 +103,14 @@ sealed partial class App : Application, IXamlMetadataProvider
         // Requests that need an answer, even when the window is closed.
         model.Host.Asked += window.ComeForward;
         if (model.Account != null) model.Account.Asked += window.ComeForward;
-        model.Renewed += asNew => Run(Make(asNew));
+        model.Renewed += asNew =>
+        {
+            Run(Make(asNew));
+            if (asNew != null) return;
+            this.model!.Account?.CouldNotRenew();
+            // The first page says it by itself.
+            if (this.model.First == null) window.SignIn();
+        };
         model.Start();
         // They pressed the button, and the old keys went for that.
         if (model.Account is { } account && account.Own.TakeGoesOn()) _ = account.StartOwn(window.ComeForward);
