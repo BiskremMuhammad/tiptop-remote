@@ -18,6 +18,8 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 
 `make android-trial` builds a copy for your own phone that signs in to this Mac's `make server`, with the web client id from `google.local.mk`.
 
+`make android-release SERVER=https://…` builds the copy for people, only from `main` as it is at GitHub: no demo, smaller, and not signed. With `ANDROID_APPLE=YES` it has Apple too. `make android-sign KEY=<file>` signs it with the owner's key and asks for the password itself. The copy gets its name, `dist/Tiptop-android.apk`, only when it really was our key and no debug build. The key and its password are never in this repo, in Gradle or in a setting. A copy from Google Play will have Google's signature, so Android sees it as another app.
+
 ## Where things are
 
 | Path | What |

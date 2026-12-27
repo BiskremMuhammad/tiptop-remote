@@ -14,7 +14,7 @@ struct SessionView: View {
             let onSide = space.size.height < 500 && space.size.width > space.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session, isCovered: isCovered).ignoresSafeArea()
+                RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
