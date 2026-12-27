@@ -8,20 +8,13 @@ import Testing
 final class PretendChip: Chip, @unchecked Sendable {
     private var keys: [Data: (key: P256.Signing.PrivateKey, asks: Bool)] = [:], sealing: [Data: SymmetricKey] = [:]
     private(set) var given: [Data] = []
-    /// What it says to every key, for as long as it is set.
-    var answers: Error?
-    var isLocked = false
-    /// Runs when it gets a key, before it answers. The Mac could go down right then.
-    var whenGiven: () -> Void = {}
+    func forgetGiven() { given = [] }
 
     static let damaged = NSError(domain: "CryptoTokenKit", code: -3)
-    static let locked = NSError(domain: "CryptoTokenKit", code: -1, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed))])
 
     private func blob() -> Data { Data((0..<324).map { _ in UInt8.random(in: 0...255) }) }
     private func take<Key>(_ blob: Data, _ keys: [Data: Key]) throws -> Key {
         given.append(blob)
-        whenGiven()
-        if let answers { throw answers }
         guard let key = keys[blob] else { throw Self.damaged }
         return key
     }
@@ -32,7 +25,6 @@ final class PretendChip: Chip, @unchecked Sendable {
     func secret(of blob: Data) throws -> SymmetricKey { try take(blob, sealing) }
     func sign(_ message: Data, with blob: Data, _ context: LAContext) throws -> Data {
         let (key, asks) = try take(blob, keys)
-        if asks, isLocked { throw Self.locked }
         if asks, context.interactionNotAllowed { throw LAError(.notInteractive) }
         return try key.signature(for: message).rawRepresentation
     }

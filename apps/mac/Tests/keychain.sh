@@ -1,5 +1,5 @@
 #!/bin/sh
-# make test-keychain: tries moving the keys with the real keychain, before the app does it with real keys.
+# make test-keychain: tries keeping keys and lists with the real keychain, before the app does it with real ones.
 # $1: the finished app, whose signature and profile are borrowed. $2: a folder to build in.
 set -eu
 app=$1; work=$2; kit=$(dirname "$0")/../../../packages/RemoteKit/Sources/RemoteKit
