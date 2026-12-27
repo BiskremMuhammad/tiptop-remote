@@ -230,17 +230,29 @@ impl PeerStore {
         })
     }
 
-    /// All that were paired by hand. Returns whether there were any.
-    pub fn remove_paired(&self) -> Result<bool, Error> {
-        let mut peers = self.lock();
-        let before = peers.len();
-        peers.retain(|peer| peer.from_account);
-        let had_any = peers.len() < before;
-        // Also when there are none here: the last try may not have been saved.
-        let saved = save(&*self.storage, self.name, &*peers);
-        drop(peers);
-        self.changed.send_replace(());
-        saved.map(|()| had_any)
+    /// All that were paired by hand, from both or from none. Returns whether there were any.
+    pub(crate) fn remove_paired(hosts: &Self, devices: &Self) -> Result<bool, Error> {
+        let (mut known_hosts, mut known_devices) = (hosts.lock(), devices.lock());
+        let without = |peers: &[Peer]| -> Vec<Peer> {
+            let listed = peers.iter().filter(|peer| peer.from_account);
+            listed.cloned().collect()
+        };
+        let (next_hosts, next_devices) = (without(&known_hosts), without(&known_devices));
+        // Also when nothing changes here: an earlier removal may not have been saved.
+        let saved = save(&*hosts.storage, hosts.name, &next_hosts)
+            .and_then(|()| save(&*devices.storage, devices.name, &next_devices));
+        if let Err(error) = saved {
+            // If this fails too, the next try saves both again.
+            let _ = save(&*hosts.storage, hosts.name, &*known_hosts);
+            return Err(error);
+        }
+        let had_any = *known_hosts != next_hosts || *known_devices != next_devices;
+        (*known_hosts, *known_devices) = (next_hosts, next_devices);
+        drop((known_hosts, known_devices));
+        for store in [hosts, devices] {
+            store.changed.send_replace(());
+        }
+        Ok(had_any)
     }
 
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
@@ -364,27 +376,65 @@ mod tests {
         assert_eq!(keys(), [2]);
     }
 
+    /// Keeps what was saved, and fails for one name.
+    #[derive(Default)]
+    struct Files {
+        saved: Mutex<std::collections::HashMap<String, Vec<u8>>>,
+        broken: Mutex<Option<&'static str>>,
+    }
+
+    impl Storage for Files {
+        fn load(&self, name: String) -> Result<Option<Vec<u8>>, PlatformError> {
+            Ok(self.saved.lock().unwrap().get(&name).cloned())
+        }
+        fn save(&self, name: String, data: Vec<u8>) -> Result<(), PlatformError> {
+            if *self.broken.lock().unwrap() == Some(&*name) {
+                return Err(PlatformError::Failed { why: "full".into() });
+            }
+            self.saved.lock().unwrap().insert(name, data);
+            Ok(())
+        }
+        fn remove(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+
     #[test]
-    fn all_that_were_paired_by_hand_go_at_once() {
-        let disk = Arc::new(Disk::default());
-        let store = PeerStore::hosts(disk.clone()).unwrap();
-        let listed = Peer {
-            from_account: true,
-            ..store.trust(&[1], "Mine".into(), None, None).unwrap()
+    fn all_that_were_paired_by_hand_go_or_none() {
+        let files = Arc::new(Files::default());
+        let open = || {
+            let hosts = PeerStore::hosts(files.clone()).unwrap();
+            (hosts, PeerStore::devices(files.clone()).unwrap())
         };
-        store.match_account(vec![listed]).unwrap();
-        assert!(!store.remove_paired().unwrap());
-        for key in [2, 3] {
-            store.trust(&[key], "By hand".into(), None, None).unwrap();
+        let (hosts, devices) = open();
+        for store in [&hosts, &devices] {
+            let mine = store.trust(&[1], "Mine".into(), None, None).unwrap();
+            let listed = Peer {
+                from_account: true,
+                ..mine
+            };
+            store.remove(&[1]).unwrap();
+            store.match_account(vec![listed]).unwrap();
         }
-        assert!(store.remove_paired().unwrap());
-        assert_eq!(store.all().len(), 1);
-        store.trust(&[2], "By hand".into(), None, None).unwrap();
-        disk.is_full.store(true, Ordering::SeqCst);
-        for _ in 0..2 {
-            assert!(store.remove_paired().is_err(), "it isn't saved yet");
-            assert_eq!(store.all().len(), 1);
+        assert!(!PeerStore::remove_paired(&hosts, &devices).unwrap());
+        for store in [&hosts, &devices] {
+            store.trust(&[2], "By hand".into(), None, None).unwrap();
         }
+        let count =
+            |(hosts, devices): &(PeerStore, PeerStore)| (hosts.all().len(), devices.all().len());
+        for broken in ["hosts", "devices"] {
+            *files.broken.lock().unwrap() = Some(broken);
+            // The second try notices it too.
+            for _ in 0..2 {
+                assert!(PeerStore::remove_paired(&hosts, &devices).is_err());
+                assert_eq!((hosts.all().len(), devices.all().len()), (2, 2));
+                assert_eq!(count(&open()), (2, 2), "the same after a restart");
+            }
+        }
+        *files.broken.lock().unwrap() = None;
+        assert!(PeerStore::remove_paired(&hosts, &devices).unwrap());
+        assert_eq!((hosts.all().len(), devices.all().len()), (1, 1));
+        assert_eq!(count(&open()), (1, 1));
     }
 
     #[test]

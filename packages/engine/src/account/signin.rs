@@ -289,7 +289,7 @@ impl Inner {
             return Ok(());
         }
         // Nobody here agreed to that list. The server says `canStartOwn` only to a device that waits, but now it can be asked.
-        let can_start_own = self.is_only_joined(era).await;
+        let can_start_own = self.can_leave(era).await;
         self.change(era, |state| {
             (state.can_start_own, state.was_listed) = (can_start_own, true);
             Ok(())
@@ -324,14 +324,15 @@ impl Inner {
     }
 
     /// Whether the person signed in in a way that didn't make this account. Then it can leave. False when the server doesn't say.
-    async fn is_only_joined(&self, era: u64) -> bool {
+    async fn can_leave(&self, era: u64) -> bool {
         let Ok(provider) = self.change(era, |state| Ok(state.provider.clone())) else {
             return false;
         };
         let ways = self.ask::<SignIns>(era, Method::GET, "signins", None).await;
         ways.is_ok_and(|SignIns { sign_ins }| {
+            // One that only waits here by its address isn't among them.
             let mut ways = sign_ins.iter();
-            ways.any(|way| !way.made && Some(&way.provider) == provider.as_ref())
+            !ways.any(|way| way.made && Some(&way.provider) == provider.as_ref())
         })
     }
 

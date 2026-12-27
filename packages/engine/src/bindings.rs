@@ -334,11 +334,11 @@ impl Tiptop {
         Ok(account)
     }
 
-    /// Everything that was paired by hand knows this device by its old keys, so take it off right before you delete those. If this fails, keep
-    /// the keys and try again. Returns whether there was anything: then the person has to pair it again. See `AccountState.needs_new_keys`.
+    /// Everything that was paired by hand knows this device by its old keys, so take it off right before you delete those, after the person
+    /// agreed. All or nothing: if this fails, everything is still there. Keep the keys then, and try again. Returns whether there was
+    /// anything: then the person has to pair it again. See `AccountState.needs_new_keys`.
     pub fn forget_pairings(&self) -> Result<bool, Error> {
-        let (hosts, devices) = (self.hosts.remove_paired(), self.devices.remove_paired());
-        Ok(hosts? | devices?)
+        PeerStore::remove_paired(&self.hosts, &self.devices)
     }
 
     /// What this device can show, best first: `hevc`, `h264` or both, which is what it starts with. Every computer can make

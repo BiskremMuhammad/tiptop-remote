@@ -168,9 +168,13 @@ pub struct AccountState {
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub can_start_own: bool,
     /// After `start_own`: the other account had added this device. It is off again, or the only one left there. That account knows its
-    /// keys and could add them again, so they have to go: `forget_pairings`, delete both, make new ones and a new `AccountService`, and call
-    /// `start_own_as_new` with this, never `sign_in`. The old ones must be gone for good before the new ones are used, also when the app is
-    /// closed in the middle.
+    /// keys and could add them again, so they have to go. Nothing happens by itself, and this stays for as long as the person thinks about it.
+    /// If anything was paired by hand, say first that it has to be paired again, and let them stop: a dishonest server could cause this.
+    /// They may go back, and `ask_again` works as ever. `can_start_own` is false meanwhile, so show the link for either of the two.
+    ///
+    /// After their yes: `pause` this service and never `resume` it, or it could overwrite what the new one saved. Then `forget_pairings`,
+    /// delete both keys, make new ones and a new `AccountService`, and call `start_own_as_new` with this, never `sign_in`. The old keys must
+    /// be gone for good before the new ones are used, also when the app is closed in the middle.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub needs_new_keys: Option<String>,
 }
@@ -735,7 +739,7 @@ impl AccountService {
     /// The person read it.
     pub fn problem_seen(&self) {
         let mut state = self.0.lock();
-        state.problem = None;
+        (state.problem, state.warning) = (None, None);
         self.0.publish(&state);
     }
 

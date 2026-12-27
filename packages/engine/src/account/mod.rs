@@ -245,6 +245,9 @@ struct State {
     wants_new_keys: bool,
     /// It was on the account's list when the person signed in, without anybody here having agreed.
     was_listed: bool,
+    /// The account's list or something signed in it doesn't add up, or is too new. Stays until a look at the server finds it right again,
+    /// whatever else the person does meanwhile.
+    warning: Option<AccountProblem>,
     /// Which way they signed in.
     provider: Option<String>,
     is_owner_asked: bool,
@@ -295,6 +298,7 @@ impl Default for State {
             is_starting_own: false,
             wants_new_keys: false,
             was_listed: false,
+            warning: None,
             provider: None,
             is_owner_asked: false,
             is_recovering: false,
@@ -445,7 +449,7 @@ impl Inner {
             photo: state.profile.photo.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
-            problem: state.problem.clone(),
+            problem: state.warning.as_ref().or(state.problem.as_ref()).cloned(),
             has_agreed: state.joining.as_ref().is_some_and(|mine| mine.agreed),
             may_be_listed: state.may_be_listed,
             is_adding: state.is_adding,
@@ -481,7 +485,7 @@ impl Inner {
             self.wake.notify_one();
         }
         state.phase = AccountPhase::Active;
-        state.problem = None;
+        (state.problem, state.warning) = (None, None);
         (state.joining, state.request_ended, state.end_reason) = (None, false, None);
         state.can_start_own = false;
         state.nothing_to_take_back();
@@ -577,6 +581,7 @@ impl Inner {
                 self.forget(state);
                 state.held = held;
             }
+            state.warn_of(&fault);
             state.problem = fault.problem().filter(|_| !is_expected);
             Ok(())
         });
@@ -634,6 +639,7 @@ impl Inner {
             Err(fault) => {
                 let _ = self.change(era, |state| {
                     state.is_leaving = false;
+                    state.warn_of(&fault);
                     state.problem = fault.problem();
                     Ok(())
                 });
@@ -1013,7 +1019,13 @@ impl Inner {
 
     async fn sign_ins(&self, era: u64) -> Result<Vec<AccountSignIn>, Fault> {
         let is_on = self.change(era, |state| {
-            state.problem = None;
+            // Nobody did anything, a page was only opened. So only what this look can find out again goes.
+            state.problem.take_if(|problem| {
+                matches!(
+                    problem,
+                    AccountProblem::Offline | AccountProblem::Busy | AccountProblem::Server { .. }
+                )
+            });
             Ok(state.log.is_some())
         })?;
         if !is_on {
@@ -1167,7 +1179,20 @@ impl State {
     }
 
     /// This device is on the list, or no longer signed in.
+    /// Only on the account: anywhere else nothing goes on with that list.
+    fn warn_of(&mut self, fault: &Fault) {
+        if self.phase == AccountPhase::Active
+            && let Fault::Problem(
+                problem @ (AccountProblem::UntrustedList | AccountProblem::NeedsUpdate),
+            ) = fault
+        {
+            self.warning = Some(problem.clone());
+        }
+    }
+
     fn nothing_to_take_back(&mut self) {
+        // The old keys stay known there, also when the person asks once more to be added.
+        self.was_listed |= self.wants_new_keys;
         (self.refused, self.may_be_listed, self.wants_new_keys) = (None, false, false);
         if let Some(going_on) = self.taking_back.take() {
             going_on.abort();
