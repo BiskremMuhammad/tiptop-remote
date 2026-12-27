@@ -115,6 +115,6 @@ sealed class AppModel
             var answer = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(Window, reason);
             return answer == UserConsentVerificationResult.Verified ? null : refused;
         }
-        catch (Exception) { return "Windows Hello didn't work. Try again."; }
+        catch (Exception) { return "Windows Hello didn’t work. Try again."; }
     }
 }
