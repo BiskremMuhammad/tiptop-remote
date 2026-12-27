@@ -48,7 +48,7 @@ public final class AccountService {
             /// Nothing has happened yet, and nothing went wrong.
             case asks
             case working
-            /// Somebody had said yes at the other account. This device has left it, and gets new keys when the person goes on.
+            /// Somebody had said yes at the other account. This device has left it, unless nobody else is there, and gets new keys when the person goes on.
             case onceMore
             /// The same, until it is certain. It goes on trying.
             case takingOff

@@ -273,7 +273,7 @@ private struct OwnPage: View {
     }
     private var onceMore: String {
         if own.lostPairings { return "Continue with \(name) once more, then pair your other devices again." }
-        return "This \(ThisDevice.name) was on that account and has left it. " + (own.losesPairings ? "If you continue, you have to pair your other devices again." : "Continue with \(name) once more.")
+        return "This \(ThisDevice.name) was already on that account. " + (own.losesPairings ? "If you continue, you have to pair your other devices again." : "Continue with \(name) once more.")
     }
     private var back: some View { Button("Back") { account.closeOwnStart() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8) }
     @ViewBuilder private func end(_ words: String) -> some View {
