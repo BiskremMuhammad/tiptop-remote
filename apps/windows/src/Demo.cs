@@ -542,13 +542,13 @@ static partial class Demo
     /// What the page Help leads to, and nothing is added to it.
     static void Helps(MainWindow window)
     {
-        foreach (var (name, page) in ((string, string)[])[("Contact support", "https://tiptop.biskremer.com/support"), ("Privacy", "https://tiptop.biskremer.com/privacy")])
+        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy)])
         {
             Web.Asked = null;
             Press(window, name);
             Must(Web.Asked == page, $"“{name}” opens {page} in the browser");
             var row = Find<Button>(window).Single(button => NameOf(button) == name);
-            Must(Microsoft.UI.Xaml.Automation.AutomationProperties.GetHelpText(row) == "Opens in your browser", "a screen reader says so");
+            Must(Microsoft.UI.Xaml.Automation.AutomationProperties.GetHelpText(row).EndsWith("Opens in your browser"), "a screen reader says so");
         }
         var version = Find<TextBlock>(window).Single(text => text.Text.StartsWith("Version "));
         var rows = (FrameworkElement)Find<Button>(window).Single(button => NameOf(button) == "Privacy");
@@ -557,7 +557,7 @@ static partial class Demo
         version.SelectAll();
         Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
         version.Select(version.ContentStart, version.ContentStart);
-        Must(!Find<ButtonBase>(window).Any(button => NameOf(button) == "Developer") && Says(window, "Biskremer"), "the developer's name is there and leads nowhere");
+        Must(!Find<ButtonBase>(window).Any(button => NameOf(button) == "Developer") && Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there and leads nowhere");
     }
 
     /// Narrower and narrower, until the first button leaves the bar.

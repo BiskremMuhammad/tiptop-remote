@@ -32,9 +32,9 @@ sealed partial class HelpView : UserControl
         // To copy it into a mail to support.
         foreach (var text in ((Grid)version).Children.OfType<StackPanel>().SelectMany(words => words.Children.OfType<TextBlock>())) (text.IsTextSelectionEnabled, text.SelectionHighlightColor) = (true, Theme.Selection);
 
-        var page = Ui.Column(24, Ui.Column(0, icon, name, Ui.Text("Your computers, from any of your devices.", Theme.Small, Theme.Soft)), Ui.Panel("", version),
-            Ui.Panel("", Link("Contact support", true, () => Open(Web.Support)), Link("Privacy", true, () => Open(Web.Privacy)), Link("Licences", false, licences),
-                Ui.Row("Developer", "", Ui.Line("Biskremer", Theme.Small, Theme.Soft))), problem);
+        var page = Ui.Column(24, Ui.Column(0, icon, name, Ui.Text("Your desktops at your fingertips", Theme.Small, Theme.Soft)), Ui.Panel("", version),
+            Ui.Panel("", Link("Contact support", true, () => Open(Web.Support), "WhatsApp"), Link("Privacy", true, () => Open(Web.Privacy)), Link("Licences", false, licences),
+                Ui.Row("Developer", "", Ui.Line("biskremer", Theme.Small, Theme.Soft))), problem);
         (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
         var scroll = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -43,15 +43,15 @@ sealed partial class HelpView : UserControl
     }
 
     /// All of the row can be pressed. The arrow leads out of the app, the chevron to a page in it.
-    static Button Link(string title, bool isInBrowser, Action pressed)
+    static Button Link(string title, bool isInBrowser, Action pressed, string note = "")
     {
         var icon = Ui.Glyph(isInBrowser ? "\uE72A" : "\uE76C", 12).With(down: VerticalAlignment.Center);
         icon.MirroredWhenRightToLeft = true;
         // Windows has no arrow that points up and out.
         if (isInBrowser) (icon.RenderTransformOrigin, icon.RenderTransform) = (new Windows.Foundation.Point(0.5, 0.5), new RotateTransform { Angle = -45 });
         AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
-        var row = Ui.Bare(Ui.Row(title, "", icon), pressed, Theme.Corner.Inner).Named(title);
-        if (isInBrowser) AutomationProperties.SetHelpText(row, "Opens in your browser");
+        var row = Ui.Bare(Ui.Row(title, "", note == "" ? icon : Ui.Across(8, Ui.Line(note, Theme.Small, Theme.Soft), icon)), pressed, Theme.Corner.Inner).Named(title);
+        if (isInBrowser) AutomationProperties.SetHelpText(row, note == "" ? "Opens in your browser" : $"{note}. Opens in your browser");
         (row.HorizontalAlignment, row.HorizontalContentAlignment, row.VerticalContentAlignment) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
         // Between the lines above and below. Outside of them the group would cut it off.
         row.FocusVisualMargin = new Thickness(-8, 4, -8, 4);

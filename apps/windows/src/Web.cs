@@ -6,7 +6,7 @@ namespace Tiptop;
 static class Web
 {
     /// Opened as they stand here: nothing about this copy, this PC or the account goes along.
-    public const string Support = "https://tiptop.biskremer.com/support", Privacy = "https://tiptop.biskremer.com/privacy";
+    public const string Support = "https://wa.me/201550799688", Privacy = "https://tiptop.biskremer.com/privacy";
 
     /// Windows would start any program for another kind of address.
     public static void Open(Uri page)
