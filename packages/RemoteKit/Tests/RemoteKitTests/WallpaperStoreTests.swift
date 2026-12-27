@@ -231,7 +231,7 @@ import Testing
         store.opened(id, offersWallpaper: false)
         #expect(!isDue(store, day - 1), "Still the older one")
         store.opened(id, offersWallpaper: true)
-        #expect(!isDue(store, 899) && isDue(store, 900))
+        #expect(isDue(store, 1))
         // A refused picture still waits.
         let refusing = self.store { _ in nil }
         refusing.take(arrived(try file()), from: id, now: start)
@@ -251,17 +251,29 @@ import Testing
             store.take(good, from: id, now: start)
             #expect(!isDue(store, day - 1))
             store.opened(id, offersWallpaper: true)
-            // Also when the app ended meanwhile.
-            for store in [store, self.store()] { #expect(!isDue(store, 899) && isDue(store, 900)) }
-            // It couldn't be reached: it stays due.
+            // At once, also when it was asked a moment ago, and when the app ended meanwhile.
+            for store in [store, self.store()] { #expect(isDue(store, 1)) }
+            // It couldn't be reached: it stays due, and waits as always.
             store.isAsking(id, now: after(900))
             #expect(!isDue(store, 1799) && isDue(store, 1800))
             store.isAsking(id, now: after(1800))
             store.take(news, from: id, now: after(1800))
             #expect(!isDue(store, 1800 + day - 1), "Once is enough")
         }
+        // It had none to show, and may have one now.
+        let none = self.store()
+        none.isAsking(id, now: start)
+        none.take(.nothing, from: id, now: start)
+        #expect(!isDue(none, 899))
+        none.opened(id, offersWallpaper: true)
+        #expect(isDue(none, 1))
+        none.isAsking(id, now: after(1))
+        none.take(.nothing, from: id, now: after(1))
+        #expect(!isDue(none, 900) && isDue(none, 901))
+
         // It has an older version now, and says so.
         let store = store()
+        store.take(.notOffered, from: id, now: start)
         store.opened(id, offersWallpaper: false)
         #expect(!isDue(store, day - 1))
 
