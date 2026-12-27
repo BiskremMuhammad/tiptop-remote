@@ -185,6 +185,10 @@ static partial class Demo
                         break;
                     case "keys": await Keys(window); break;
                     case "front": await InFront(window, model); break;
+                    case "notify": await Notify(window, model, value); break;
+                    // As if somebody had clicked a notification.
+                    case "clicked": model.Notices!.Clicked(); break;
+                    case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
                     case "cancelled": await Cancelled(window, model); break;
@@ -328,6 +332,59 @@ static partial class Demo
         Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
         Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
+    /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.
+    static async Task Notify(MainWindow window, AppModel model, string picture)
+    {
+        var own = SystemNotices.Last!;
+        async Task Has(int wanted, string what)
+        {
+            var count = -1;
+            for (var i = 0; i < 50 && (count = await own.Count()) != wanted; i++) await Task.Delay(100);
+            Must(count == wanted, $"{what} ({count})");
+        }
+        Log($"allowed: {own.IsAllowed}, locked: {Native.IsLocked()?.ToString() ?? "no answer"}");
+        Must(own.IsAllowed, "Windows shows what this app notifies");
+        window.ComeForward();
+        window.Front.Touched();
+        await Task.Delay(700);
+        model.Account!.PretendTo(Account("request"));
+        await Task.Delay(900);
+        Must(window.Front.Is && Says(window, "Is this new Android device yours?") && await own.Count() == 0, "in front there is only the page");
+        model.Account.PretendTo(Account("devices"));
+        await Task.Delay(900);
+        window.AppWindow.Hide();
+        await Task.Delay(500);
+        // Another request than the one before.
+        var asks = Account("request");
+        model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "2" } });
+        await Has(1, "with the window closed, there is one notification");
+        Must(!Native.IsWindowVisible(window.Handle), "and the window stays closed");
+        await Task.Delay(2500);
+        var (width, height) = (Native.GetSystemMetrics(0), Native.GetSystemMetrics(1));
+        await Save(picture, new(width, height), Copy(0, 0, width, height));
+        // Where Windows shows it: 364 wide, above the taskbar on the right.
+        var area = Microsoft.UI.Windowing.DisplayArea.Primary.WorkArea;
+        var (x, y) = (area.X + area.Width - 200, area.Y + area.Height - 50);
+        mouse_event(0x8001, x * 65535 / (width - 1), y * 65535 / (height - 1), 0, 0);
+        await Task.Delay(300);
+        mouse_event(2, 0, 0, 0, 0);
+        mouse_event(4, 0, 0, 0, 0);
+        for (var i = 0; !Native.IsWindowVisible(window.Handle) && i < 50; i++) await Task.Delay(100);
+        await Task.Delay(1500);
+        Must(Native.IsWindowVisible(window.Handle) && Native.GetForegroundWindow() == window.Handle && Says(window, "Is this new Android device yours?"), "a click brings the window up, with the request");
+        await Has(0, "and the notification is gone");
+        // The limit counts from the first one.
+        model.Settings.NotifiedAt = [];
+        model.Account.PretendTo(Account("devices"));
+        window.AppWindow.Hide();
+        await Task.Delay(500);
+        model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "3" } });
+        await Has(1, "the next request notifies too");
+        model.Account.PretendTo(Account("devices"));
+        await Has(0, "and when it ends, so does the notification");
+        window.ComeForward();
     }
 
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);

@@ -5,7 +5,7 @@ using Tiptop.Engine;
 namespace Tiptop;
 
 /// The owner's account, as the engine sees it. It decides which devices are the owner's; opening one still asks, every time.
-sealed class AccountModel : Observable, AccountEvents, IWaysAccount
+sealed class AccountModel : Observable, AccountEvents, IWaysAccount, INoticeAccount
 {
     static readonly AccountState nothing = new(new AccountPhase.SignedOut(), [], null, false, null, false, null, false, null, null, null, false, null, null);
     public AccountState State { get; private set; } = nothing;
@@ -26,9 +26,6 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     public readonly bool HasTestSignIn;
     /// Something only this PC knows, such as a picture it can't read.
     public string? Trouble { get; private set; }
-    /// Another device wants to be added.
-    public event Action? Asked;
-
     /// Null in the demo, and on a new PC until somebody signs in: the engine wants this PC's key for it, and making that asks for Windows Hello.
     AccountService? service;
     readonly Func<AccountService>? make;
@@ -143,17 +140,24 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     void Read()
     {
         if (service == null) return;
-        var before = State.Request?.Id;
         State = service.State();
         IsLeftOut &= !IsActive;
         // However a sign-in ends, the next one starts from its first card.
         if (State.Phase is not AccountPhase.Waiting) (TypedCode, IsRecovering) = ("", false);
         FollowOwn();
         Notify();
-        if (State.Request is { } request && request.Id != before) Asked?.Invoke();
     }
 
     public void Start() => service?.Start();
+    public string? RequestId => State.Request?.Id;
+    public long? LastLooked => State.LastLooked;
+    public void LookAgain()
+    {
+#if DEMO
+        if (service == null) { if (State.IsConnected) Pretend(state => state with { LastLooked = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }); return; }
+#endif
+        service?.LookAgain();
+    }
 
     /// `answered`: the browser is done, so this app can come to the front again.
     public Task SignInWithGoogle(Action answered) => Google(answered, tokens => SignIn("google", () => service?.SignIn("google", tokens)));

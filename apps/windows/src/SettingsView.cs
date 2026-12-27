@@ -39,8 +39,10 @@ sealed partial class SettingsView : UserControl
         Content = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
         void Update() { if (IsLoaded) Fill(); }
-        Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; };
-        Unloaded += (_, _) => { model.Host.Changed -= Update; if (model.Account != null) model.Account.Changed -= Update; };
+        // They may have been in Windows Settings.
+        void Seen(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState != WindowActivationState.Deactivated) Update(); }
+        Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; window.Activated += Seen; };
+        Unloaded += (_, _) => { model.Host.Changed -= Update; if (model.Account != null) model.Account.Changed -= Update; window.Activated -= Seen; };
         Fill();
     }
 
@@ -67,7 +69,7 @@ sealed partial class SettingsView : UserControl
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
-                content.Show((tab, unsaved, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved), () => SecurityPage(hasPin), isStill: isStill);
+                content.Show((tab, unsaved, step, first, note, hasPin, mine?.IsActive, mine?.State.IsRecoveryCodeUnsaved, model.Notices?.IsAllowed), () => SecurityPage(hasPin), isStill: isStill);
                 break;
             default: content.Show((tab, unsaved, model.Host.ClipboardNote), ExperiencePage, isStill: isStill); break;
         }
@@ -88,6 +90,7 @@ sealed partial class SettingsView : UserControl
         const string idle = "Close when I stop using it";
         var settings = model.Settings;
         return Ui.Panel("", PinRows(hasPin), model.Account is { IsActive: true } account ? RecoveryRow(account) : null,
+            model.Account?.IsActive == true && model.Notices is { } notices ? NoticesRow(notices) : null,
             Ui.Row(idle, Note(idle, "Also when this PC locks"), Ui.Choice(idle, [(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], settings.IdleMinutes, minutes => Keep(idle, settings.TryIdleMinutes(minutes)))));
     }
 
@@ -97,6 +100,13 @@ sealed partial class SettingsView : UserControl
         Button? get = null;
         get = Ui.Link(isMissing ? "Get one" : "New code", async () => { get!.IsEnabled = false; await account.NewRecoveryCode(); get.IsEnabled = true; });
         return Ui.Row("Recovery code", isMissing ? "You haven’t saved one yet" : "For when you lose all your devices", get);
+    }
+
+    /// The switch is Windows' own, so that there is only one.
+    static FrameworkElement NoticesRow(Notices notices)
+    {
+        var isOn = notices.IsAllowed;
+        return Ui.Row("New device requests", isOn ? "Tiptop tells you while it’s running" : "You only see them in Tiptop", Ui.Link(isOn ? "Change…" : "Allow…", notices.OpenSettings));
     }
 
     UIElement ExperiencePage()

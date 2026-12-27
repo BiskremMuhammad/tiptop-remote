@@ -30,6 +30,8 @@ The first key is made when somebody first signs in or opens a computer, not when
 
 Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
 
+When another device asks to be added and nobody has the window in front of them, Windows shows "Something needs you in Tiptop" (`Notices.cs` decides, `SystemNotices.cs` asks Windows). It is Windows' own notification, made on this PC: nothing goes through a server of Microsoft's, and it comes only while Tiptop runs. It says no more than that, and a click only opens the window. For it, Windows keeps the app's name, icon and place under `HKEY_CURRENT_USER\Software\Classes`. Started as an administrator, the app gets no notifications.
+
 Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
 ## Known limits

@@ -17,6 +17,7 @@
     <Compile Include="../src/LicenceText.cs" />
     <Compile Include="../src/Loopback.cs" />
     <Compile Include="../src/NameWords.cs" />
+    <Compile Include="../src/Notices.cs" />
     <Compile Include="../src/OpeningProblem.cs" />
     <Compile Include="../src/Row.cs" />
     <Compile Include="../src/Slowness.cs" />

@@ -214,6 +214,21 @@ static class AccountCards
 
     // MARK: Cards
 
+    /// Somebody clicked the notification, and there is no request to show.
+    public static Grid Clicked(AfterClick card, Action close)
+    {
+        var (title, note) = card switch
+        {
+            AfterClick.Nothing => ("Nothing needs you now", "It was answered on another device, or it ran out."),
+            AfterClick.Offline => ("You’re offline", "If something still needs you, it shows here when you’re back online."),
+            _ => ("One moment", ""),
+        };
+        var made = card == AfterClick.Moment ? Ui.Card(title, note, Ui.Busy().With(new Thickness(0, 13, 0, 13)), Ui.Link("Cancel", close).On(VirtualKey.Escape))
+            : Ui.Card(title, note, Ui.Primary("OK", close).On(VirtualKey.Enter));
+        made.Loaded += (_, _) => Ui.Say(made, Spoken(title, note == "" ? null : note));
+        return made;
+    }
+
     static Grid Saved(AccountModel account, string code)
     {
         var groups = code.Split('-');
