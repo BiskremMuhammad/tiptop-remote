@@ -54,7 +54,7 @@ import Testing
         let mac = HostAuthenticator(key: host, name: "Mac", devices: try PeerStore(ListName.devices, in: PlainLists(folder)), pin: pin, timeout: .seconds(10)) { _ in nil }
         let viewer = ViewerAuthenticator(key: evil, deviceKey: SoftwareKey(), name: "Evil", hosts: hosts, pin: stolen, wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         async let opened = mac.authenticate(far)
-        async let inside = viewer.authenticate(near, expected: host.publicKey)
+        async let inside = viewer.authenticate(near, picked: .known(host.publicKey, name: "Air"))
         _ = try await (opened, inside)
         #expect(stolen.record == pin.record)
     }

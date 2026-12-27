@@ -12,13 +12,13 @@ import Testing
         let options = NWProtocolWebSocket.Options(), parameters = NWParameters.tcp
         options.maximumMessageSize = 1 << 20
         parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
-        let listener = try NWListener(using: parameters, on: .any)
+        let listener = try localListener(parameters)
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { $0.start(queue: .global()); feed.yield($0) }
         listener.start(queue: .global())
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         let near = RelayStream(URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(listener.port!.rawValue)")!))
-        return (near, await incoming.first { _ in true }!)
+        return (near, try #require(try await within("the connection") { await incoming.first { _ in true } }))
     }
     private var binary: NWConnection.ContentContext { .init(identifier: "b", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)]) }
     private func send(_ data: Data, on far: NWConnection) async throws {
@@ -93,7 +93,8 @@ import Testing
         #expect(try await near.receive(exactly: 100_000).count == 100_000)
         // Not waited for: once the connection is ended, the system sometimes never says what became of them.
         for _ in 0..<8 { far.send(content: piece, contentContext: binary, completion: .idempotent) }
-        try await Task.sleep(for: .milliseconds(500))
+        // All of it at once never comes, so this waits until it is over, and takes nothing out before.
+        do { _ = try await near.receive(exactly: 10 * piece.count - 100_000); Issue.record("It kept everything"); return } catch {}
         var count = 0
         while (try? await near.receive(exactly: 1024)) != nil { count += 1024 }
         #expect(count < 256 * 1024, "It ended the connection instead of keeping everything")
@@ -160,7 +161,7 @@ import Testing
     }
 
     @Test func anAnswerWithoutEndIsCutOff() async throws {
-        let listener = try NWListener(using: .tcp, on: .any), chunk = Data(repeating: 0x20, count: 1 << 20)
+        let listener = try localListener(), chunk = Data(repeating: 0x20, count: 1 << 20)
         let sent = OSAllocatedUnfairLock(initialState: 0), hungUp = OSAllocatedUnfairLock(initialState: false)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())

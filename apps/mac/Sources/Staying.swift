@@ -1,6 +1,7 @@
 import AppKit
 import IOKit.ps
 import IOKit.pwr_mgt
+import RemoteKit
 import ServiceManagement
 
 /// A Mac that restarted can only be opened if Tiptop is running.
@@ -48,13 +49,13 @@ final class IdleClose {
     private var timer: Timer?
     private var watching: [(NotificationCenter, Any)] = []
 
-    init(close: @escaping @MainActor (String?) -> Void) {
+    init(close: @escaping @MainActor (OpeningProblem?) -> Void) {
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let minutes = UserDefaults.standard.integer(forKey: Self.setting)
                 // Any key, click or movement on this Mac counts, whichever app it goes to.
                 let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-                if minutes > 0, idle > Double(minutes) * 60 { close("Closed, because nobody was using it.") }
+                if minutes > 0, idle > Double(minutes) * 60 { close(.unused) }
             }
         }
         let locked = (DistributedNotificationCenter.default() as NotificationCenter, Notification.Name("com.apple.screenIsLocked"))

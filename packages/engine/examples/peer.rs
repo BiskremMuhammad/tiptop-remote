@@ -23,6 +23,8 @@ struct Scenario {
     port: Option<u16>,
     secret: String,
     device_secret: String,
+    /// What the other side announces, for pairing with it.
+    id: Option<String>,
     /// Who this side already trusts.
     peers: Vec<Peer>,
     pin: Option<PinRecord>,
@@ -126,6 +128,10 @@ async fn main() {
     let timeout = Duration::from_secs(10);
 
     let result = if let Some(port) = scenario.port {
+        let picked = match peers.all().pop() {
+            Some(known) => Picked::Known(known.key),
+            None => Picked::New(scenario.id.unwrap_or_default()),
+        };
         let viewer = ViewerAuthenticator {
             key: if scenario.typed.is_some() {
                 dismissed(&key)
@@ -140,7 +146,7 @@ async fn main() {
             timeout,
         };
         viewer
-            .authenticate(tcp::connect("127.0.0.1", port).await.unwrap(), None)
+            .authenticate(tcp::connect("127.0.0.1", port).await.unwrap(), &picked)
             .await
     } else {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

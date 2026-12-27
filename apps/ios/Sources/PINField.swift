@@ -1,11 +1,12 @@
 import RemoteKit
 import SwiftUI
 
+/// On the page that opens Tiptop itself. The one that opens a computer names it.
 extension PINQuestion {
     var title: String {
         switch self {
         case .first: "Enter your PIN"
-        case .wrong(let left): left == 1 ? "Wrong PIN. 1 try left." : "Wrong PIN. \(left) tries left."
+        case .wrong(let left): NameWords.wrong(left)
         }
     }
 }
@@ -68,7 +69,7 @@ struct PINField: View {
 private struct NumberKey: ButtonStyle {
     let size: CGSize
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 26)).foregroundStyle(Theme.text).frame(width: size.width, height: size.height)
+        configuration.label.font(.system(size: Theme.text(26, atMost: 34))).foregroundStyle(Theme.text).frame(width: size.width, height: size.height)
             .background(Theme.fill, in: .capsule).contentShape(.capsule).opacity(configuration.isPressed ? 0.5 : 1)
     }
 }

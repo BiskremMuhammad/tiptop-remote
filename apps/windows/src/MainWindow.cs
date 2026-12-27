@@ -2,6 +2,8 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Graphics;
 using Windows.System;
@@ -17,14 +19,20 @@ sealed partial class MainWindow : Window
     public bool IsFull => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
     /// Closing the window ends the app, unless this PC can be opened.
     public Func<bool> StaysOpen = () => false;
+    public readonly Front Front = new();
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
     readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), licences = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
-    UIElement? drag;
+    /// What moves the window: a page that covers everything, or else what is below it.
+    UIElement? pageDrag, drag;
+    /// Everything but the questions.
+    Cover? behind;
     AppModel? model;
     Home? home;
+    HomeStyleButton? style;
+    Button? changeLook;
     bool isSigningIn, isRecovering, codeCanWait;
     (string Title, string Note, string Yes, Action Act)? question;
 
@@ -48,6 +56,13 @@ sealed partial class MainWindow : Window
             home?.Leave();
             AppWindow.Hide();
         };
+        Activated += (_, e) => { Front.Activated(e.WindowActivationState != WindowActivationState.Deactivated); Seen(); };
+        AppWindow.Changed += (_, _) => Seen();
+        void Seen() => Front.Shown(Native.IsWindowVisible(Handle) && !Native.IsIconic(Handle));
+
+        // Also what a button or a text field keeps for itself.
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Front.Touched()), true);
+        root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => Front.Touched()), true);
 
         root.Background = Theme.Base;
         root.Children.Add(new Rectangle { Fill = Theme.Glow });
@@ -67,10 +82,7 @@ sealed partial class MainWindow : Window
     {
         this.model = model;
         home = new(model, this);
-        root.Children.Add(home);
-        root.Children.Add(settings);
-        root.Children.Add(licences);
-        root.Children.Add(bar);
+        root.Children.Add(behind = new(new Grid { Children = { home, settings, licences, bar } }));
         root.Children.Add(cards);
         void Follow()
         {
@@ -108,6 +120,9 @@ sealed partial class MainWindow : Window
 
     public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }
 
+    /// How much of the bar belongs to Windows' own buttons.
+    public double CaptionWidth => IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4;
+
     /// Everything around the stage follows from the state.
     public void Layout()
     {
@@ -124,22 +139,47 @@ sealed partial class MainWindow : Window
             if (isSeen == Visibility.Visible) Motion.Arrive(settings, from: 0);
         }
 
-        captions.Width = new GridLength(IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4);
+        captions.Width = new GridLength(CaptionWidth);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
-        buttons.Show(home.IsBusy ? null : (Page, home.Device != null, Theme.IsDark), () => !isHome
+        // While somebody picks a look, there is only the "Done" of that.
+        buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
             ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Settings : Page.Home)).On(VirtualKey.Escape)
-            : Ui.Across(4, Page == Page.Home ? ThemeSwitch(model) : null, home.Device == null ? null : Ui.Quiet("Change look", () => Go(Page == Page.Look ? Page.Home : Page.Look)), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+            // The first pages have one way on, and one that leaves them for later.
+            : model.First is { } first ? Ui.Across(4, ThemeSwitch(model), first == FirstPage.Welcome ? Ui.Quiet("Not now", () => { model.SkipWelcome(); home.Update(); }).On(VirtualKey.Escape) : null)
+            : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, ThemeSwitch(model), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+        // Not made again for this, or the button would lose the keyboard. In the list, each computer has its own "Change look".
+        if (changeLook != null) changeLook.Visibility = home.IsList ? Visibility.Collapsed : Visibility.Visible;
+        style?.Show(home.IsList);
 
         var (viewer, host) = (model.Viewer, model.Host);
         if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
         else if (viewer.CodeCheck is { } check)
-            cards.Show(check, () => Pairing($"Does {check.Host} show this code?", "", check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
+            cards.Show(check, () => Pairing(NameWords.Code(check.Host), NameWords.Picked(check.Picked, check.Host), check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
-            cards.Show(key, () => AccountCards.Make(account, key, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }, comeForward: ComeForward), from: 0);
-        else cards.Show(null, () => null);
+            cards.Show(key, () => AccountCards.Make(account, key, this, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0,
+                // From one page to the next, what is behind must not shine through.
+                isStill: cards.Children.FirstOrDefault() is StepPage);
+        else
+        {
+            // While the last one goes away, the keyboard may go back to what was behind it.
+            Ui.InFront = null;
+            cards.Show(null, () => null);
+        }
         Ui.InFront = cards.Children.Count > 0 ? cards : null;
+        // Otherwise the open computer would get the answer.
+        viewer.Session?.TakeKeys(Ui.InFront == null);
+        // A menu belongs to what is behind.
+        if (Ui.InFront != null && behind is { IsCovered: false } && root.XamlRoot is { } shown)
+            foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(shown)) popup.IsOpen = false;
+        if (behind != null) behind.IsCovered = Ui.InFront != null;
+        var page = cards.Children.FirstOrDefault() as StepPage;
+        page?.Refresh();
+        var part = page is { IsLoaded: true } ? page.Drag : null;
+        if (part == pageDrag) return;
+        pageDrag = part;
+        if (!IsFull) Drag();
     }
 
     /// From light to dark and back in one click.
@@ -152,8 +192,13 @@ sealed partial class MainWindow : Window
         return button;
     }
 
-    static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse) =>
-        Ui.Card(title, note, Ui.Code(code), Ui.Primary(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+    static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse)
+    {
+        var digits = Ui.Code(code);
+        // All of it, because the first key goes to a button.
+        digits.Loaded += (_, _) => Ui.Say(digits, $"{title} {note} {string.Join(' ', code.ToCharArray())}");
+        return Ui.TallCard(title, note, digits, Ui.Primary(yes, accept), Ui.Link(no, refuse).On(VirtualKey.Escape));
+    }
 
     /// Brings it up from wherever it is.
     public void ComeForward()
@@ -165,7 +210,8 @@ sealed partial class MainWindow : Window
     }
 
     /// The part of the screen that moves the window. Null: the bar of the window itself.
-    public void DragBy(UIElement? part) => SetTitleBar(drag = part ?? handle);
+    public void DragBy(UIElement? part) { drag = part; Drag(); }
+    void Drag() => SetTitleBar(pageDrag ?? drag ?? handle);
 
     public void ToggleFullScreen()
     {
@@ -175,7 +221,7 @@ sealed partial class MainWindow : Window
         if (!goesFull)
         {
             AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-            SetTitleBar(drag);
+            Drag();
             Colour();
         }
         AppWindow.SetPresenter(goesFull ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);

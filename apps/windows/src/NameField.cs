@@ -13,6 +13,8 @@ sealed partial class NameField : Grid
 
     readonly string name, placeholder;
     readonly double size;
+    /// In the list it is only there while somebody types, and as wide as its row.
+    readonly bool isInRow;
     readonly Action<string> save;
     readonly Action closed;
     readonly TextBlock line;
@@ -20,9 +22,9 @@ sealed partial class NameField : Grid
     TextBox? box;
 
     /// `label` says what a click does. `closed`: the screen may change again.
-    public NameField(string name, string label, double size, Action<string> save, Action closed, string placeholder = "Name")
+    public NameField(string name, string label, double size, Action<string> save, Action closed, string placeholder = "Name", bool isInRow = false)
     {
-        (this.name, this.size, this.save, this.closed, this.placeholder) = (name, size, save, closed, placeholder);
+        (this.name, this.size, this.save, this.closed, this.placeholder, this.isInRow) = (name, size, save, closed, placeholder, isInRow);
         line = Ui.Line(name == "" ? placeholder : name, size, name == "" ? Theme.Soft : null, IsBig ? FontWeights.SemiBold : FontWeights.Medium);
         line.MaxWidth = IsBig ? 420 : 300;
         var pencil = Ui.Glyph("\uE70F", IsBig ? 15 : 11).With(down: VerticalAlignment.Center);
@@ -30,7 +32,8 @@ sealed partial class NameField : Grid
         // So that the name itself is in the middle, not the name with its pencil.
         shown.Padding = new Thickness(IsBig ? 25 : 0, 0, 0, 0);
         shown.HorizontalAlignment = HorizontalAlignment = IsBig ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        Children.Add(shown);
+        if (isInRow) HorizontalAlignment = HorizontalAlignment.Stretch;
+        else Children.Add(shown);
         Unloaded += (_, _) => Finish(true);
     }
 
@@ -40,9 +43,15 @@ sealed partial class NameField : Grid
     {
         if (box != null) return;
         IsOpen = true;
-        var own = box = Ui.Field(placeholder, placeholder, size, IsBig ? 44 : 32);
+        var own = box = Ui.Field(placeholder, placeholder, size, IsBig || isInRow ? 44 : 32);
         (own.Text, own.MaxLength, own.Width, own.FontWeight) = (name, 100, IsBig ? 360 : 260, IsBig ? FontWeights.SemiBold : FontWeights.Medium);
         own.TextAlignment = IsBig ? TextAlignment.Center : TextAlignment.Left;
+        if (isInRow)
+        {
+            (own.Width, own.FontWeight) = (double.NaN, FontWeights.SemiBold);
+            own.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1.5);
+            own.Resources["TextControlBorderBrushFocused"] = Theme.Accent;
+        }
         // A little higher than the name, and nothing around it moves.
         var extra = (own.Height - size * 1.33) / 2;
         own.Margin = new Thickness(0, -extra, 0, -extra);
@@ -68,7 +77,7 @@ sealed partial class NameField : Grid
         var isNew = keep && typed != name;
         if (isNew && typed != "") line.Text = typed;
         Children.Clear();
-        Children.Add(shown);
+        if (!isInRow) Children.Add(shown);
         // Not in the middle of the key press that ended it.
         DispatcherQueue.TryEnqueue(() =>
         {

@@ -10,7 +10,7 @@ import SwiftUI
 final class ViewerService {
     struct Device: Identifiable, Equatable {
         let id: String
-        let name: String
+        var name: String
         let endpoint: NWEndpoint?
         let isPaired: Bool
         let look: DeviceLook
@@ -22,15 +22,32 @@ final class ViewerService {
         var isOwnPair = false
         var isReachable: Bool { endpoint != nil || isRemote }
     }
-    enum Stage: Equatable { case reaching, biometric, checkingPIN, pin(PINQuestion) }
-    struct CodeCheck { let hostName: String; let code: String }
 
     private(set) var devices: [Device] = []
-    private(set) var opening: String?
-    private(set) var stage = Stage.reaching
-    var problem: String?
+    private let questions = Opening()
+    /// The one that is being opened, and the same one also while it is open.
+    var opening: String? { questions.opening }
+    var pressed: String? { questions.pressed }
+    /// The name of that computer, from the press until it is closed.
+    var openingName: String { questions.name }
+    var stage: Opening.Stage { questions.stage }
+    var codeCheck: Opening.CodeCheck? { questions.codeCheck }
+    /// Something that has to be said until the next try.
+    struct Problem: Equatable {
+        let words: String
+        /// The computer that this is about. Nil when it is about none.
+        var id: String?
+        /// Its name, for a place where that isn't clear. Nil when the words say it.
+        var name: String?
+        /// The button says "Try again".
+        var canTryAgain = false
+    }
+    private(set) var problem: Problem?
+    /// What stands in place of its state.
+    func problem(of device: Device) -> Problem? { problem?.id == device.id ? problem : nil }
+    /// One that has no computer on the screen to stand with.
+    var looseProblem: Problem? { problem.flatMap { problem in devices.contains { $0.id == problem.id } ? nil : problem } }
     private(set) var session: RemoteSession?
-    private(set) var codeCheck: CodeCheck?
     /// The system doesn't let the app look around on this network.
     private(set) var isBlocked = false
 
@@ -40,6 +57,8 @@ final class ViewerService {
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private var openKey: Data?
+    /// As it was when it was pressed. It stays among `devices` like that until it is closed again or didn't open.
+    @ObservationIgnored private var pressedDevice: Device?
     @ObservationIgnored private let ownHostID: String
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut() } } }
@@ -50,16 +69,14 @@ final class ViewerService {
     @ObservationIgnored private var nearby: [String: (name: String, endpoint: NWEndpoint, look: String?)] = [:]
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
-    @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var pinAnswer: CheckedContinuation<PINAnswer, Never>?
 
     init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, ownHostID: String, wallpapers: WallpaperStore? = nil) {
         self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
         if let wallpapers {
             // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
-            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, reach: { [weak self] id in
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, ways: { [weak self] id in
                 guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
-                return try await reach(device.endpoint, relay(to: device))
+                return ways(to: device)
             }, changed: { [weak self] in
                 // It may also have said for the first time which system it runs.
                 self?.refresh()
@@ -78,7 +95,7 @@ final class ViewerService {
             Task { @MainActor in
                 self?.nearby = results.reduce(into: [:]) { found, result in
                     guard case .service(let name, _, _, _) = result.endpoint, case .bonjour(let record) = result.metadata, let id = record["id"] else { return }
-                    found[id] = (name, result.endpoint, record["look"])
+                    found[id] = (name.asDeviceName, result.endpoint, record["look"])
                 }
                 self?.refresh()
             }
@@ -94,8 +111,9 @@ final class ViewerService {
 
     #if DEBUG
     struct Nearby { let id: String, name: String, look: String; let endpoint: () -> NWEndpoint? }
+    func pretendGone(_ id: String) { nearby[id] = nil; refresh() }
     func pretend(_ found: [Nearby]) {
-        for item in found { if let endpoint = item.endpoint() { nearby[item.id] = (item.name, endpoint, item.look) } }
+        for item in found { if let endpoint = item.endpoint() { nearby[item.id] = (item.name.asDeviceName, endpoint, item.look) } }
         refresh()
     }
     #endif
@@ -113,9 +131,9 @@ final class ViewerService {
     func rename(_ device: Device, to name: String) {
         guard device.isPaired, let peer = store.all.first(where: { $0.id == device.id }) else { return }
         if peer.fromAccount == true, let account {
-            Task { await account.rename(device: device.id, to: name); if let trouble = account.problem { problem = trouble } }
+            Task { await account.rename(device: device.id, to: name); if let trouble = account.problem { problem = Problem(words: trouble) } }
         } else {
-            do { try store.rename(key: peer.key, to: name) } catch { problem = error.localizedDescription }
+            do { try store.rename(key: peer.key, to: name) } catch { say(.notSaved) }
             refresh()
         }
     }
@@ -131,14 +149,16 @@ final class ViewerService {
         }
         let known = Set(paired.map(\.id) + [ownHostID])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
-        devices = (paired + new).sorted { ($0.isPaired ? 0 : 1, $0.name, $0.id) < ($1.isPaired ? 0 : 1, $1.name, $1.id) }
+        if questions.pressed == nil { pressedDevice = nil }
+        pressedDevice?.name = questions.name
+        devices = HomeRow.with(paired + new, pressed: pressedDevice).sorted { ($0.isPaired ? 0 : 1, $0.name, $0.id) < ($1.isPaired ? 0 : 1, $1.name, $1.id) }
         pictures.list(Dictionary(uniqueKeysWithValues: store.all.map { ($0.id, $0.system) }))
         wallpapers?.reachable = devices.filter { $0.isPaired && $0.isReachable }.map(\.id)
     }
 
     /// The account's list of devices, or which of them are online, changed.
     func trust(_ peers: [Peer]) {
-        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { problem = error.localizedDescription }
+        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { say(.notSaved) }
         leaveUntrusted()
         wallpapers?.listChanged()
         refresh()
@@ -150,83 +170,96 @@ final class ViewerService {
         if let openKey, store.peer(withKey: openKey) == nil { session?.leave() }
     }
 
-    func open(_ device: Device) {
-        guard device.isReachable else { return }
-        connect(to: device.endpoint, relay: relay(to: device), label: device.id, expected: store.all.first { $0.id == device.id }?.key)
+    private func say(_ what: OpeningProblem, about id: String? = nil) { problem = Problem(words: what.words, id: id, name: id == nil ? nil : questions.name, canTryAgain: id != nil && what.canTryAgain) }
+    private func sayGone(_ id: String, _ name: String) { problem = Problem(words: NameWords.gone(name), id: id) }
+    /// Where nobody sees which row or page it belongs to.
+    var spokenProblem: String? { problem.map { [$0.name, $0.words].compactMap { $0 }.joined(separator: ". ") } }
+    func forgetProblem() { problem = nil }
+
+    /// False when nothing comes of the press. One computer opens at a time, the one that was pressed first.
+    /// What opens is settled here: this key or this id, under this name.
+    @discardableResult func open(_ device: Device) -> Bool {
+        guard questions.pressed == nil, device.isReachable else { return false }
+        guard device.isPaired else { return connect(to: device, .new(id: device.id)) }
+        // Without its key, a paired computer isn't opened at all.
+        guard let key = store.all.first(where: { $0.id == device.id })?.key else {
+            sayGone(device.id, device.name)
+            refresh()
+            return true
+        }
+        return connect(to: device, .known(key, name: device.name))
     }
 
-    private func relay(to device: Device) -> (() async throws -> any ByteStream)? {
-        guard device.isRemote else { return nil }
-        return { [account] in
+    /// Which of them is used is up to who proves to be this computer.
+    private func ways(to device: Device) -> Ways {
+        guard device.isRemote else { return Ways(endpoint: device.endpoint, relay: nil) }
+        return Ways(endpoint: device.endpoint, relay: { [account] in
             guard let account else { throw AccountError.offline }
             return try await account.relay(to: device.id)
-        }
+        })
     }
 
-    /// For a computer that isn't on this network, such as one reached over a VPN.
-    func open(address: String) {
-        connect(to: .hostPort(host: NWEndpoint.Host(address), port: LocalService.port), relay: nil, label: address, expected: nil)
-    }
-
-    /// Straight over this network when possible, else through the relay.
-    private func reach(_ endpoint: NWEndpoint?, _ relay: (() async throws -> any ByteStream)?) async throws -> any ByteStream {
-        if let endpoint {
-            let stream = NetworkStream(NWConnection(to: endpoint, using: NetworkStream.parameters))
-            do { try await stream.start(timeout: relay == nil ? 10 : 3); return stream } catch { if relay == nil || Task.isCancelled { throw error } }
-        }
-        guard let relay else { throw StreamError.closed }
-        return try await relay()
-    }
-
-    private func connect(to endpoint: NWEndpoint?, relay: (() async throws -> any ByteStream)?, label: String, expected: Data?) {
-        guard opening == nil, session == nil else { return }
+    private func connect(to device: Device, _ picked: Picked) -> Bool {
+        guard questions.begin(device.id, name: device.name) else { return false }
+        pressedDevice = device
         // Ends a visit first.
         wallpapers?.isBusy = true
-        opening = label
-        stage = .reaching
-        problem = nil
+        forgetProblem()
+        let expected: Data? = if case .known(let key, _) = picked { key } else { nil }
         let prompt = BiometricPrompt()
         self.prompt = prompt
         attempt = Task { [self] in
-            defer { opening = nil; codeCheck = nil; attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
+            defer { questions.end(isOpen: session != nil); attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
             do {
-                let stream = try await reach(endpoint, relay)
-                stage = .biometric
                 let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
-                                                        askPIN: { _, question in await self.askPIN(question) },
-                                                        confirmCode: { host, code in await self.confirm(host, code) })
-                let (channel, peer) = try await authenticator.authenticate(stream, expected: expected)
+                                                        asks: { await self.questions.asks($0) },
+                                                        askPIN: { _, question in await self.questions.askPIN(question) },
+                                                        confirmCode: { host, code in await self.questions.confirm(host: host, code: code) })
+                let proved = try await authenticator.reach(picked, by: ways(to: device))
+                let (channel, peer) = try await authenticator.authenticate(proved)
                 // It may have been removed while the person was asked, or called off at the last moment, for example by leaving the app.
-                guard store.peer(withKey: peer.key) != nil, !Task.isCancelled else { channel.close(); return }
-                let session = RemoteSession(channel: channel, name: peer.name)
+                guard store.peer(withKey: peer.key) != nil, !Task.isCancelled else {
+                    channel.close()
+                    if !Task.isCancelled { sayGone(device.id, questions.name) }
+                    return
+                }
+                let session = RemoteSession(channel: channel, name: questions.name)
                 session.onEnd = { [weak self, weak session] reason in
                     guard let self, let session, self.session === session else { return }
                     self.session = nil
                     openKey = nil
-                    problem = reason
+                    if let reason { say(reason, about: device.id) }
+                    questions.closed()
                     wallpapers?.isBusy = opening != nil
+                    refresh()
                 }
                 self.session = session
                 openKey = peer.key
-            } catch IdentityError.cancelled, AuthError.codeRejected {
+            } catch where Task.isCancelled {
                 // The user changed their mind; nothing to explain.
+            } catch IdentityError.cancelled, AuthError.codeRejected {
+                // The same.
+            } catch AuthError.hostChanged where expected.map({ store.peer(withKey: $0) == nil }) == true {
+                // Removed after it was pressed.
+                sayGone(device.id, questions.name)
             } catch AuthError.denied(.unknownDevice) {
                 if let expected { wallpapers?.isUnknown(at: Peer.id(of: expected)) }
                 // It proved who it is and said it doesn't know this device. Then pairing again is the only way in, so it shows up as new.
                 if let expected, let peer = store.peer(withKey: expected), peer.fromAccount == true {
-                    problem = "That computer doesn’t know this device yet. Check that Tiptop is signed in there, then try again."
+                    say(.notSignedInThere, about: device.id)
                 } else {
                     if let expected { try? store.remove(key: expected); wallpapers?.listChanged() }
-                    problem = AuthError.denied(.unknownDevice).localizedDescription
+                    sayGone(device.id, questions.name)
                 }
             } catch {
-                if !Task.isCancelled { problem = error.localizedDescription }
+                say(OpeningProblem(error), about: device.id)
             }
         }
+        return true
     }
 
     func cancel() {
-        answerPIN(.cancel)
+        questions.cancel()
         prompt.dismiss()
         attempt?.cancel()
     }
@@ -239,7 +272,7 @@ final class ViewerService {
 
     func remove(_ device: Device) {
         guard let peer = store.all.first(where: { $0.id == device.id }) else { return }
-        do { try store.remove(key: peer.key) } catch ListError.notYet {} catch { problem = error.localizedDescription }
+        do { try store.remove(key: peer.key) } catch ListError.notYet {} catch { say(.notSaved) }
         leaveUntrusted()
         UserDefaults.standard.removeObject(forKey: "look." + device.id)
         wallpapers?.forget(device.id)
@@ -251,46 +284,13 @@ final class ViewerService {
     /// Takes the biometric prompt away; the authenticator then asks for the PIN.
     var hasPIN: Bool { pin.isSet }
     func usePIN() { prompt.dismiss() }
+    /// It is a new one, and the PIN is no way to pair.
+    var isPairing: Bool { questions.saidYes }
 
-    func answerPIN(_ reply: PINAnswer) {
-        guard let pinAnswer else { return }
-        self.pinAnswer = nil
-        stage = if case .pin = reply { .checkingPIN } else { .biometric }
-        pinAnswer.resume(returning: reply)
-    }
+    func answerPIN(_ reply: PINAnswer) { questions.answerPIN(reply) }
 
-    private func askPIN(_ question: PINQuestion) async -> PINAnswer {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else { continuation.resume(returning: .cancel); return }
-                pinAnswer = continuation
-                stage = .pin(question)
-            }
-        } onCancel: {
-            Task { @MainActor in self.answerPIN(.cancel) }
-        }
-    }
-
-    // MARK: Pairing code
-
-    func answerCode(_ matches: Bool) {
-        answer?.resume(returning: matches)
-        answer = nil
-        codeCheck = nil
-    }
-
-    private func confirm(_ hostName: String, _ code: String) async -> Bool {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else { continuation.resume(returning: false); return }
-                answer = continuation
-                codeCheck = CodeCheck(hostName: hostName, code: code)
-            }
-        } onCancel: {
-            // Only one connection can be opening, so this can't hit someone else's question.
-            Task { @MainActor in self.answerCode(false) }
-        }
-    }
+    /// With the yes, the page has the name that the computer gave itself too.
+    func answerCode(_ matches: Bool) { questions.answerCode(matches); refresh() }
 }
 
 /// For a paired computer that is gone.

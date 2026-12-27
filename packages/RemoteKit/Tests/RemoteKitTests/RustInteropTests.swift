@@ -232,7 +232,7 @@ struct RustInteropTests {
     }
 
     func scenario(knowsMe: Bool = false, agrees: Bool = false, pin: PINRecord? = nil, typed: [String]? = nil, pictures: Int? = nil, files: RustPeer.Files? = nil) -> RustPeer.Scenario {
-        .init(secret: theirs.key.rawRepresentation, deviceSecret: theirDevice.key.rawRepresentation,
+        .init(secret: theirs.key.rawRepresentation, deviceSecret: theirDevice.key.rawRepresentation, id: Peer.id(of: mine.publicKey),
               peers: knowsMe ? [.init(key: mine.publicKey, name: "Swift", added: 0, deviceKey: myDevice.publicKey)] : [],
               pin: pin, typed: typed, agrees: agrees, pictures: pictures, files: files)
     }
@@ -245,11 +245,11 @@ struct RustInteropTests {
     func open(_ rust: RustPeer, key: (any SigningKey)? = nil, hosts: PeerStore, pin: PINStore? = nil,
               askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer = { _, _ in .cancel },
               confirmCode: (@Sendable (String, String) async -> Bool)? = nil) async throws -> (SecureChannel, Peer) {
-        let stream = NetworkStream(NWConnection(host: "127.0.0.1", port: try await rust.port(), using: NetworkStream.parameters))
+        let stream = NetworkStream(localCall(try await rust.port()))
         try await stream.start()
         let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
                                          wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
-        return try await viewer.authenticate(stream, expected: confirmCode == nil ? theirs.publicKey : nil)
+        return try await viewer.authenticate(stream, picked: confirmCode == nil ? .known(theirs.publicKey, name: "Known") : .new(id: Peer.id(of: theirs.publicKey)))
     }
     func expectRefusal(_ reason: DenialReason, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void) async {
         await #expect(sourceLocation: sourceLocation) { try await work() } throws: { if case AuthError.denied(reason) = $0 { true } else { false } }
@@ -302,7 +302,7 @@ final class RustPeer: @unchecked Sendable {
     struct Known: Codable { var key: Data, name: String, added: Int, deviceKey: Data? }
     struct Scenario: Encodable {
         var port: UInt16?
-        var secret: Data, deviceSecret: Data, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
+        var secret: Data, deviceSecret: Data, id: String, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
     }
     /// `send` goes to Swift by itself. `copied` can be fetched there, when Rust is the host.
     struct Files: Encodable { var inbox: URL, send: URL, copied: URL
@@ -345,10 +345,7 @@ final class RustPeer: @unchecked Sendable {
 
     /// Starts it as a viewer, and returns the connection it makes.
     static func connecting(_ scenario: Scenario) async throws -> (RustPeer, NetworkStream) {
-        // Only this address: on all of them, macOS can give it the port of a Rust host that listens on 127.0.0.1, which then gets the connection.
-        let parameters = NetworkStream.parameters
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
+        let listener = try localListener(NetworkStream.parameters)
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { feed.yield($0) }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in

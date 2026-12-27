@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Inside a computer: its picture, a way out, and a keyboard.
 struct SessionView: View {
-    let session: RemoteSession
+    let session: RemoteSession, isCovered: Bool
     @State private var isTyping = false
     @State private var full = CGRect.zero
     @State private var free = CGRect.zero
@@ -14,7 +14,7 @@ struct SessionView: View {
             let onSide = space.size.height < 500 && space.size.width > space.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session).ignoresSafeArea()
+                RemoteScreen(session: session, isCovered: isCovered).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
@@ -62,17 +62,22 @@ struct SessionView: View {
 
     private func bar(wide: Bool) -> some View {
         ZStack {
-            Text(session.name).font(.system(size: Theme.small, weight: .semibold)).lineLimit(1).padding(.horizontal, 90)
+            VStack(spacing: 0) {
+                Text(session.name).font(.system(size: Theme.bar, weight: .semibold)).lineLimit(1)
+                // No room beside the buttons.
+                if !wide { SlowConnection(session: session) }
+            }
+            .padding(.horizontal, 90)
             HStack(spacing: 0) {
                 Button("Leave") { session.leave() }
                 Spacer()
-                if wide { Text(session.status).font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.soft) }
+                if wide { SlowConnection(session: session).padding(.trailing, 8) }
                 SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }
-            .buttonStyle(QuietButton())
+            .buttonStyle(QuietButton(inBar: true))
         }
-        .padding(.horizontal, 6).frame(height: 48).background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]) }
+        .padding(.horizontal, 6).frame(minHeight: 48).background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]) }
     }
 
     private func round(_ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {

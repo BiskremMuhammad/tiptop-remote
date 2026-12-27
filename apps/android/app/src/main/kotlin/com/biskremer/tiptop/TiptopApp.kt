@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,7 +22,7 @@ class TiptopApp : Application() {
         /** Without a screen lock nothing can protect the key that opens computers. */
         data object NoLock : Start
         data object NoFingerprint : Start
-        class Failed(val why: String) : Start
+        data object Failed : Start
         class Ready(val model: AppModel) : Start
     }
 
@@ -52,13 +53,13 @@ class TiptopApp : Application() {
         scope.launch {
             start = try {
                 val model = Demo.model(this@TiptopApp, intent, scope)
-                    ?: withContext(Dispatchers.IO) { AppModel.real(this@TiptopApp, asker, scope) { scope.launch { start = Start.Waiting; begin(intent, ViewerKey.LOST, ready) } } }
-                model.viewer.problem = problem
+                    ?: withContext(Dispatchers.IO) { AppModel.real(this@TiptopApp, asker, scope) { hadAccount -> scope.launch { start = Start.Waiting; begin(intent, ViewerKey.lostWords(hadAccount), ready) } } }
+                problem?.let(model.viewer::say)
                 Demo.show(model, intent)
                 lock.used = model.wallpapers::inUse
                 ready(model)
                 Start.Ready(model)
-            } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Start.Failed(error.message ?: error.toString()) }
+            } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Log.e("tiptop", "It can’t start", error); Start.Failed }
             isStarting = false
         }
     }

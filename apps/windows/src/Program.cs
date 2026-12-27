@@ -65,7 +65,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         try { model = new AppModel(queue, window.Handle); }
         catch (Exception error)
         {
-            Native.MessageBox(0, Words.For(error), "Tiptop can’t start", 0x10);
+            Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
             Environment.Exit(1);
         }
 
@@ -80,6 +80,9 @@ sealed partial class App : Application, IXamlMetadataProvider
         tray = new Tray(window.Handle, Path.Combine(AppContext.BaseDirectory, "Tiptop.ico"), window.ComeForward, Menu);
         // An open computer closes when this PC locks or sleeps. Opening it again asks again.
         tray.Left += () => model.Viewer.Session?.Leave();
+        tray.Heard += window.Front.Hear;
+        window.Front.Changed += () => model.Wallpapers.InFront(window.Front.Is);
+        window.Front.Started(Native.IsLocked());
         model.Host.Changed += tray.Update;
         // Requests that need an answer, even when the window is closed.
         model.Host.Asked += window.ComeForward;

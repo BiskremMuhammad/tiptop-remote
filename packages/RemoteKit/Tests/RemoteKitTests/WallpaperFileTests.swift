@@ -12,6 +12,28 @@ struct WallpaperVectors: Decodable {
     struct Refused: Decodable { let name: String, file: Data }
     struct GoodSign: Decodable { let name: String, file: Data, sign: Int, width: Int, height: Int, fingerprint: Data }
     struct RefusedSign: Decodable { let name: String, file: Data, sign: Int }
+    /// What a computer says in a wallpaper message, kept as JSON.
+    struct Answer: Decodable {
+        let name: String, answer: [String: Value], brings: String?, lightBar: Bool?
+        var message: Data { get throws { try JSONEncoder().encode(answer) } }
+        enum Value: Codable {
+            case flag(Bool), number(Int), text(String)
+            init(from decoder: any Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let flag = try? value.decode(Bool.self) { self = .flag(flag) } else if let number = try? value.decode(Int.self) { self = .number(number) } else { self = .text(try value.decode(String.self)) }
+            }
+            func encode(to encoder: any Encoder) throws {
+                var value = encoder.singleValueContainer()
+                switch self {
+                case .flag(let flag): try value.encode(flag)
+                case .number(let number): try value.encode(number)
+                case .text(let text): try value.encode(text)
+                }
+            }
+        }
+    }
+    struct Answers: Decodable { let have: Data, good: [Answer], refused: [Answer] }
+    let answers: Answers
     let request: Request, good: [Good], refused: [Refused], goodSigns: [GoodSign], refusedSigns: [RefusedSign]
     static func read() throws -> WallpaperVectors {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: URL(filePath: #filePath).appending(path: "../../../../protocol/vectors/wallpaper-v1.json").standardized))

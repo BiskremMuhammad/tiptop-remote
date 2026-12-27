@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -32,7 +33,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -101,6 +101,11 @@ private const val COLOURS = 57f
 /** One that was never opened has no wallpaper here, and the engine keeps no switch for it. */
 internal fun hasSwitch(device: ViewerService.Device?, wallpapers: RealWallpapers) = wallpapers.hasSwitches && device?.isPaired == true
 
+/** Nothing until its own picture is there, never the one of another shape that was in the same place. In another finish the old one stays that long. */
+@Composable
+internal fun <T : Any> pictureOf(look: DeviceLook, lit: Lit?, load: suspend (DeviceLook, Lit?) -> T?): T? =
+    key(look.hint) { produceState<T?>(null, look, lit) { value = load(look, lit) }.value }
+
 /** Pick a shape, then a finish, and whether its wallpaper shows. When there isn't room for all of it, the shapes scroll, and in a low window all of it but the kinds. */
 @Composable
 fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWallpapers, isNarrow: Boolean, pick: (DeviceLook) -> Unit, done: () -> Unit) = BoxWithConstraints(contentAlignment = Alignment.Center) {
@@ -154,7 +159,7 @@ fun LookPicker(device: ViewerService.Device, art: DeviceArt, wallpapers: RealWal
                 for ((id, name) in row) {
                     val one = look.copy(shape = id)
                     val on = one == look
-                    val picture = produceState<ImageBitmap?>(null, one, lit) { value = art.thumbnail(one, lit) }.value
+                    val picture = pictureOf(one, lit, art::thumbnail)
                     Column(
                         Modifier.weight(1f).semantics { selected = on }.tap(RoundedCornerShape(14.dp)) { pick(one) }.background(if (on) Theme.colors.fill else Color.Transparent, RoundedCornerShape(14.dp)).padding(horizontal = parts.padding.dp, vertical = 8.dp),
                         Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,

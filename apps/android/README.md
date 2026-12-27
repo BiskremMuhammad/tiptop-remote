@@ -41,7 +41,8 @@ Apple asks in the person's own browser. Its answer goes to our server, whose pag
 - The app itself is locked too, exactly when it closes the open computer. Coming back asks for the fingerprint, face, screen lock or our PIN. That never answers the question for opening a computer.
 - Some versions ask for the screen lock on a page of its own, and its yes can arrive before the app is visible. That one yes is kept for 3 seconds. Every other yes in the background does nothing. When its answer never comes, a button shows after 3 seconds, and a tap starts a new question.
 - Other computers are asked for their wallpaper only while the app is in front and unlocked: `LockKeeper.used`. While a computer is open nobody is asked, so every `Session` needs its `leave()`.
-- Until the pictures in `apps/mac/Resources/Devices` have black screens, nobody is asked at all and the switches don't show: `DeviceArt.hasScreens`.
+- Nobody is asked, and the switches don't show, unless the pictures in `apps/mac/Resources/Devices` have black screens: `DeviceArt.hasScreens`.
+- After the pictures change, run `design/devices/edges.py` for `edges.txt`. The shadow comes from `floor.json` beside the pictures: its middle is 0.02 under the computer's lower edge at each step of the turn, or at 0.895 without the list.
 - The lock is a window of its own (`ui/LockWindow.kt`) over everything, and nothing of the app is made before it is there. What needs the owner waits for `untilUnlocked`.
 - `FLAG_SECURE` is on while a remote picture, a code or a PIN shows, and while the app is locked. Up to Android 12 it is always on, because only that keeps the app out of the list of recent apps.
 - A swipe up covers the app before it gets smaller. Android 10 only says so once the finger lets go, so until then the app can still be seen there.

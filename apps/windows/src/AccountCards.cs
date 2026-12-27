@@ -7,11 +7,11 @@ using Windows.System;
 
 namespace Tiptop;
 
-/// Everything about the account that needs an answer now, one card at a time, over whatever is on screen.
+/// Everything about the account that needs an answer now, one thing at a time, over whatever is on screen. Adding a device has pages of its own.
 static class AccountCards
 {
-    enum Kind { SignIn, Waiting, Approve, Ended, Code, Recover, RecoveryCode, Unsaved, Request }
-    /// What the card shows. The same key keeps the card, with what was typed in it.
+    enum Kind { SignIn, Waiting, Code, Unsure, Ended, Recover, RecoveryCode, Unsaved, Request }
+    /// What it shows. The same key keeps it, with what was typed in it.
     sealed record Shown(Kind Kind, string Text, string? Problem, string? Code);
 
     public static object? Key(AccountModel account, bool isSigningIn, bool isRecovering, bool codeCanWait)
@@ -19,17 +19,19 @@ static class AccountCards
         var (state, problem) = (account.State, Words.For(account.State.Problem));
         if (state.RecoveryCode is { } groups) return new Shown(Kind.RecoveryCode, string.Join('-', groups), null, null);
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
+        // No other device can say yes, so asking again would only end here once more.
+        var needsCode = state is { RequestEnded: true, MayBeListed: false, EndReason: AccountProblem.NeedsRecoveryCode };
         if (state.Phase is AccountPhase.Waiting waiting)
-            return isRecovering ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, null) : state.RequestEnded ? new Shown(Kind.Ended, Words.For(state.EndReason) ?? "", null, null)
-                : waiting.Code == null ? new Shown(Kind.Waiting, "", problem, null) : waiting.Code == account.MatchedCode ? new Shown(Kind.Approve, "", problem, null)
-                : new Shown(Kind.Code, "", null, waiting.Code);
-        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : state.Phase is AccountPhase.Working ? "working" : "",
-            account.IsLate ? Words.For(new AccountProblem.Expired()) : problem, null);
+            return isRecovering || needsCode && waiting.Code == null ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, needsCode ? "only" : null)
+                : waiting.Code != null ? new Shown(Kind.Code, "", problem, waiting.Code)
+                // It says "Not added" only once the engine knows that this PC isn't on the list.
+                : new Shown(state.MayBeListed ? Kind.Unsure : state.RequestEnded ? Kind.Ended : Kind.Waiting, "", problem, null);
+        if (isSigningIn && !account.IsActive) return new Shown(Kind.SignIn, account.InBrowserWith is { } who ? who : account.IsWorking ? "working" : "", account.SignInProblem, null);
         if (account.IsActive && state.IsRecoveryCodeUnsaved && !codeCanWait) return new Shown(Kind.Unsaved, "", problem, null);
         return null;
     }
 
-    public static UIElement? Make(AccountModel account, object key, Action<bool> recover, Action close, Action later, Action comeForward)
+    public static UIElement? Make(AccountModel account, object key, MainWindow window, Action<bool> recover, Action close, Action later)
     {
         var shown = (Shown)key;
         var problem = Ui.Problem(shown.Problem);
@@ -38,22 +40,21 @@ static class AccountCards
             Kind.SignIn when shown.Text is "Apple" or "Google" => Ui.Card("Finish in your browser", $"{shown.Text} asks you there. Then this goes on by itself.",
                 Ui.Busy().With(new Thickness(0, 13, 0, 13)), Ui.Link("Cancel", account.LeaveBrowser).On(VirtualKey.Escape)),
             Kind.SignIn => Ui.Card("Sign in", "Use the same account on all your devices. They find each other by themselves.", problem,
-                shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, comeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
-            Kind.Code => Code(account, shown.Code!, () => recover(true)),
-            Kind.Approve => Waiting(account, "Now approve it there", "This screen goes on by itself.", problem, () => recover(true)),
-            Kind.Waiting => Waiting(account, "One more step", "Open Tiptop on a device you already use. It will ask if this PC is yours.", problem, () => recover(true)),
-            Kind.Ended => Ui.Card("Not added", $"{shown.Text} Your recovery code still works.".TrimStart(),
-                Ui.Link("I don’t have my other devices", () => recover(true)), Ui.Link("Ask again", account.Cancel).On(VirtualKey.Escape)),
-            Kind.Recover => Recover(account, problem, shown.Text, () => recover(false)),
+                shown.Text == "working" ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : Ways(account, window.ComeForward), Ui.Link("Not now", close).On(VirtualKey.Escape)),
+            Kind.Waiting => Waiting(account, window, shown.Problem, () => recover(true)),
+            Kind.Code => Code(account, window, shown.Code!, shown.Problem),
+            Kind.Unsure => Unsure(account, window, shown.Problem),
+            Kind.Ended => Ended(account, window, shown.Problem, () => recover(true)),
+            Kind.Recover => Recover(account, window, shown.Problem, shown.Text, shown.Code == "only" ? null : () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),
             // Nobody saved the code that works now, and it can't be shown again.
             Kind.Unsaved => Ui.Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.", problem,
                 Go("Show my code", account.NewRecoveryCode), Ui.Link("Later", later).On(VirtualKey.Escape)),
-            _ => Request(account, shown, problem),
+            _ => Request(account, window, shown),
         };
     }
 
-    static StackPanel Ways(AccountModel account, Action comeForward)
+    public static StackPanel Ways(AccountModel account, Action comeForward)
     {
         var ways = new StackPanel { Spacing = 10, Margin = new Thickness(0, 6, 0, 0) };
         if (account.HasApple) ways.Children.Add(Ui.Apple(async () => await account.SignInWithApple(comeForward)));
@@ -63,49 +64,83 @@ static class AccountCards
         return ways;
     }
 
-    static Grid Waiting(AccountModel account, string title, string note, UIElement? problem, Action recover) => Ui.Card(title, note, problem,
-        Ui.Busy().With(new Thickness(0, 10, 0, 10)), Ui.Link("I don’t have my other devices", recover), Ui.Link("Cancel", account.Cancel).On(VirtualKey.Escape));
+    // MARK: This PC is new on the account
 
-    /// This PC is new on the account.
-    static Grid Code(AccountModel account, string code, Action recover)
+    static TextBlock? Trouble(string? problem) => problem == null ? null : Ui.Note(problem, isProblem: true);
+    static string Spoken(params string?[] parts) => string.Join(' ', parts.OfType<string>().Select(part => part[^1] is '.' or '?' ? part : part + "."));
+    static string Digits(string code) => string.Join(' ', code.ToCharArray());
+    static Button Lost(Action recover) => Ui.Link("I don’t have my other devices", recover).With(new Thickness(0, 8, 0, 0));
+
+    static StepPage Waiting(AccountModel account, MainWindow window, string? problem, Action recover)
     {
-        var both = new Grid();
-        void Show(UIElement card) { both.Children.Clear(); both.Children.Add(card); }
-        void Ask()
-        {
-            // Whoever has a lost device can say yes there as often as they like.
-            var lost = Ui.Link("I don’t have my other devices", recover);
-            Show(Ui.Card("Does your other device show this code?", "", Ui.Problem(Words.For(account.State.Problem)), Ui.Code(code),
-                Go("Yes, they match", async () =>
-                {
-                    lost.IsEnabled = false;
-                    // Then the next card takes this one's place.
-                    if (!await account.CodesMatch(code)) Ask();
-                }),
-                lost, Ui.Link("No, cancel", account.Cancel).On(VirtualKey.Escape)));
-        }
-        Ask();
-        return both;
+        const string words = "Open Tiptop on your other device", note = "It asks if this is you.";
+        var (title, lost) = (Ui.Title(words), Lost(recover));
+        return new(window, Spoken(words, note, problem), title, Ui.Column(0, Ui.Busy().With(new Thickness(0, 0, 0, 12), HorizontalAlignment.Center), title, Ui.Note(note), Trouble(problem), lost), account.Cancel,
+            () => lost.IsEnabled = !account.IsAnswering);
     }
 
-    /// Every other device is lost.
-    static Grid Recover(AccountModel account, UIElement? problem, string work, Action back)
+    /// The code stays in sight until somebody has said yes or no. Enter says neither.
+    static StepPage Code(AccountModel account, MainWindow window, string code, string? problem)
     {
-        var isWorking = work != "";
+        const string compare = "Same code there?", agreed = "Now say yes there";
+        var title = Ui.Title(account.State.HasAgreed ? agreed : compare);
+        var (yes, busy) = (Ui.Primary("Yes, same code", async () => await account.CodesMatch()), Ui.Busy().With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center));
+        var no = Ui.Link("No", account.Refuse).With(new Thickness(0, 8, 0, 0));
+        return new(window, Spoken(title.Text, problem, Digits(code)), title, Ui.Column(0, title, Trouble(problem), Ui.Code(code).With(new Thickness(0, 20, 0, 8)),
+            new Grid { Height = 44, Margin = new Thickness(0, 8, 0, 0), Children = { yes, busy } }, no), account.Cancel, () =>
+        {
+            var hasAgreed = account.State.HasAgreed;
+            (yes.Visibility, busy.Visibility) = hasAgreed ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+            (yes.IsEnabled, no.IsEnabled) = (!account.IsAnswering, !account.IsAnswering);
+            var now = hasAgreed ? agreed : compare;
+            if (title.Text == now) return;
+            title.Text = now;
+            if (title.IsLoaded) Ui.Say(title, now);
+        });
+    }
+
+    /// After a no from here, until it is known that this PC is off the list. Mostly that takes no time.
+    static StepPage Unsure(AccountModel account, MainWindow window, string? problem)
+    {
+        const string words = "Not finished yet", note = "This PC may still be on your account. Taking it off.";
+        var (title, again) = (Ui.Title(words), Ui.Link("Ask again", async () => await account.AskAgain()).With(new Thickness(0, 16, 0, 0)));
+        var all = Ui.Column(0, Ui.Busy().With(new Thickness(0, 0, 0, 12), HorizontalAlignment.Center), title, Ui.Note(note), Trouble(problem), again);
+        return new(window, "", title, Ui.Column(0, Ui.Later(all, title, Spoken(words, note, problem), again)), account.Cancel, () => again.IsEnabled = !account.IsAnswering);
+    }
+
+    static StepPage Ended(AccountModel account, MainWindow window, string? problem, Action recover)
+    {
+        const string words = "Not added", note = "You’re still signed in.";
+        var (title, again, lost) = (Ui.Title(words), Ui.Primary("Ask again", async () => await account.AskAgain()).With(new Thickness(0, 16, 0, 0)), Lost(recover));
+        return new(window, Spoken(words, note, problem), title, Ui.Column(0, title, Ui.Note(note), Trouble(problem), again, lost), account.Cancel,
+            () => (again.IsEnabled, lost.IsEnabled) = (!account.IsAnswering, !account.IsAnswering));
+    }
+
+    /// Every other device is lost. What went wrong stays with what was typed until they try again or leave.
+    /// `back`: null when there is no other way, because no other device can say yes.
+    static StepPage Recover(AccountModel account, MainWindow window, string? problem, string work, Action? back)
+    {
+        const string note = "This PC becomes your only device. The others are removed, and you get a new code.";
+        var words = back == null ? "Use your recovery code" : "Enter your recovery code";
+        var (title, isWorking) = (Ui.Title(words), work != "");
         var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
-        (box.FontFamily, box.TextAlignment, box.CharacterCasing) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper);
+        (box.FontFamily, box.TextAlignment, box.CharacterCasing, box.Width, box.Margin) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper, 360, new Thickness(0, 24, 0, 16));
         (box.Text, box.IsReadOnly) = (account.TypedCode, isWorking);
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1.5);
+        box.Resources["TextControlBorderBrushFocused"] = Theme.Accent;
         // Their own question has its own way out.
-        var leave = isWorking ? Ui.Link("Cancel", account.Cancel) : Ui.Link("Back", () => { account.TypedCode = ""; back(); });
-        leave.On(VirtualKey.Escape).IsEnabled = work != "asking";
+        var leave = back == null ? null : isWorking ? Ui.Link("Cancel", account.Cancel) : Ui.Link("Back", () => { account.TypedCode = ""; back(); });
+        if (leave != null) leave.On(VirtualKey.Escape).With(new Thickness(0, 8, 0, 0)).IsEnabled = work != "asking";
         var go = Ui.Primary("Continue", async () => await account.Recover(box.Text)).On(VirtualKey.Enter);
         void Look() => go.IsEnabled = !isWorking && EngineTools.IsRecoveryCode(box.Text);
         Look();
         box.TextChanged += (_, _) => { account.TypedCode = box.Text; Look(); };
         box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.Select(box.Text.Length, 0); };
-        return Ui.Card("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.", problem, box,
-            isWorking ? Ui.Busy().With(new Thickness(0, 13, 0, 13)) : go, leave);
+        FrameworkElement next = isWorking ? new Grid { Height = 44, Children = { Ui.Busy().With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center) } } : go;
+        return new(window, isWorking ? "" : Spoken(words, note, problem), title, Ui.Column(0, title, Ui.Note(note), Trouble(problem), box, next, leave), back == null && work != "asking" ? account.Cancel : null);
     }
+
+    // MARK: Cards
 
     static Grid Saved(AccountModel account, string code)
     {
@@ -127,13 +162,23 @@ static class AccountCards
         return own = Ui.Primary(text, async () => { own!.IsEnabled = false; await work(); own.IsEnabled = true; });
     }
 
-    /// Another device is new, and this one can let it in.
-    static Grid Request(AccountModel account, Shown shown, UIElement? problem)
+    /// Another device is new, and this one can let it in. Its name stands only in the second question: before that, nothing has proved it.
+    /// Neither Enter nor Esc answers, and Windows Hello asks after "Yes, add it".
+    static StepPage Request(AccountModel account, MainWindow window, Shown shown)
     {
         var parts = shown.Text.Split('\n');
-        if (shown.Code is { } code)
-            return Ui.Card($"Does {(parts[2] == "" ? "it" : parts[2])} show this code?", "Approve only if both codes are the same.", problem, Ui.Code(code), Go("Approve", account.Approve), Ui.Link("No, they’re different", account.Decline));
-        var kind = parts[1] switch { "ios" => "an iPhone", "android" => "an Android device", "windows" => "a Windows PC", "linux" => "a Linux PC", "mac" => "a Mac", _ => "a device" };
-        return Ui.Card($"Are you adding {kind}?", "Someone signed in to your account there. If it isn’t you, say no.", problem, Go("Yes, it’s me", () => account.Look(parts[0])), Ui.Link("No, it’s not me", account.Decline));
+        var kind = parts[1] switch { "ios" => "iPhone", "android" => "Android device", "windows" => "Windows PC", "linux" => "Linux PC", "mac" => "Mac", _ => "device" };
+        const string note = "Someone signed in to your account there.";
+        var title = Ui.Title(shown.Code == null ? $"Is this new {kind} yours?" : NameWords.Code(parts[2] == "" ? "it" : parts[2]));
+        // Also inside a name that is longer than the line.
+        title.TextWrapping = TextWrapping.Wrap;
+        var yes = shown.Code == null ? Ui.Primary("Yes, it’s mine", async () => await account.Look(parts[0])) : Ui.Primary("Yes, add it", async () => await account.Approve());
+        var no = Ui.Link("No", account.Decline).With(new Thickness(0, 8, 0, 0));
+        var page = shown.Code is { } code
+            ? Ui.Column(0, title, Trouble(shown.Problem), Ui.Code(code).With(new Thickness(0, 20, 0, 8)), yes.With(new Thickness(0, 8, 0, 0)), no)
+            : Ui.Column(0, title, Ui.Note(note), Trouble(shown.Problem), yes.With(new Thickness(0, 16, 0, 0)), no);
+        // Once they said yes, the way out is Windows' own question. Afterwards the yes may be on its way already.
+        return new(window, shown.Code == null ? Spoken(title.Text, note, shown.Problem) : Spoken(title.Text, shown.Problem, Digits(shown.Code)), title, page, refresh: () =>
+            (yes.IsEnabled, no.IsEnabled) = (!account.IsAnswering && !account.State.IsAdding, !account.IsAnswering && !account.State.IsAdding));
     }
 }

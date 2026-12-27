@@ -39,13 +39,7 @@ struct SettingsView: View {
             Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
         }
         .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
-        .task {
-            // macOS doesn't announce permission changes.
-            while !Task.isCancelled {
-                model.host.refreshPermissions()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
+        .task { await model.host.watchPermissions() }
     }
 }
 

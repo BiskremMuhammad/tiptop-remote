@@ -36,8 +36,8 @@ const UNTIL_READY: Duration = Duration::from_secs(10);
 pub struct WallpaperFile {
     data: Vec<u8>,
     fingerprint: [u8; 32],
-    /// How many of the last bytes are the sign, and whether the bar is light.
-    sign: Option<(usize, bool)>,
+    /// How many of the last bytes are the sign.
+    sign: Option<usize>,
 }
 
 impl WallpaperFile {
@@ -46,16 +46,16 @@ impl WallpaperFile {
     }
 
     /// `None` when the sign isn't as the protocol wants it, or both together are too big.
-    pub fn with_sign(picture: &PlainJpeg, sign: &PlainJpeg, light_bar: bool) -> Option<Self> {
+    pub fn with_sign(picture: &PlainJpeg, sign: &PlainJpeg) -> Option<Self> {
         let size = sign.data().len();
         let fits = sign.size() == (SIGN_SIDE, SIGN_SIDE)
             && size <= LARGEST_SIGN
             && picture.data().len() + size <= LARGEST;
         let data = || [picture.data(), sign.data()].concat();
-        fits.then(|| Self::of(data(), Some((size, light_bar))))
+        fits.then(|| Self::of(data(), Some(size)))
     }
 
-    fn of(data: Vec<u8>, sign: Option<(usize, bool)>) -> Self {
+    fn of(data: Vec<u8>, sign: Option<usize>) -> Self {
         Self {
             fingerprint: sha256(&[&data]),
             data,
@@ -82,6 +82,8 @@ pub struct WallpaperVisits {
 
 #[derive(Default)]
 struct State {
+    /// Whether this PC's bar is light, if that is known.
+    light_bar: Option<bool>,
     visitors: Vec<Vec<u8>>,
     /// When each device got a picture, for the last hour.
     given: HashMap<Vec<u8>, Vec<Instant>>,
@@ -117,6 +119,11 @@ impl WallpaperVisits {
     /// little for it.
     pub fn show(&self, file: Option<WallpaperFile>) {
         self.file.send_replace(Some(file.map(Arc::new)));
+    }
+
+    /// Whether this Windows PC's bar is light, for the drawn one on the owner's devices. `None`: unknown, and then nothing is said.
+    pub fn show_bar(&self, is_light: Option<bool>) {
+        self.lock().light_bar = is_light;
     }
 
     /// There was none, and now the owner wants one shown: visits wait for it again. One that is there stays.
@@ -201,10 +208,11 @@ impl WallpaperVisits {
         let mut file = None;
         if let Some(ready) = ready {
             answer.fingerprint = Some(ready.fingerprint.into());
+            // Also when the picture is the same: the bar changes without it.
+            answer.light_bar = self.lock().light_bar;
             if answer.fingerprint != have {
                 answer.size = Some(ready.data.len() as u32);
-                answer.sign = ready.sign.map(|(size, _)| size as u32);
-                answer.light_bar = ready.sign.map(|(_, is_light)| is_light);
+                answer.sign = ready.sign.map(|size| size as u32);
                 file = Some(ready);
             }
         }

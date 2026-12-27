@@ -19,26 +19,123 @@ function See($name, $options, $steps) {
 
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
-    See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look press:Leave wait:1800 shot:left-$look"
+    See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
     # The second time shows that Done went back to the same page of Settings.
     See "licences-$look" @('--look', $look) "press:Settings wait:700 press:Experience wait:700 press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look press:Done wait:900 shot:licences-left-$look press:Licences wait:700 press:Done wait:500 press:Done wait:700 press:Settings wait:500"
 }
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
+# The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
+See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
+See 'shadow-low' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 shot:shadow-low-look press:Done wait:900 shot:shadow-low press:Open wait:1300 shot:shadow-low-turned open press:Leave wait:1500'
+See 'turned-stack' @('--look', 'light') 'press:Change_look wait:900 press:Screen wait:900 press:Stack wait:900 press:Done wait:900 press:Open wait:1300 shot:turned-stack open press:Leave wait:1500'
+See 'turned-pin' @('--look', 'light', '--pin') 'press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 press:Open wait:3000 shot:turned-pin'
+See 'into-tent' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 press:Done wait:900 press:Open open zoom:into-tent press:Leave wait:1500 shot:out-of-tent'
+# The desk stands lowest, and the page for the PIN wants room below it.
+foreach ($look in 'light', 'dark') {
+    foreach ($size in '', '-small') {
+        $first = if ($size) { 'small wait:700' } else { 'wait:100' }
+        See "pin-desk$size-$look" @('--look', $look, '--pin') "press:Change_look wait:900 press:Screen wait:900 press:Desk wait:900 press:Done wait:900 $first press:Open wait:3500 shot:pin-desk$size-$look apart type:123456 wait:3000 shot:pin-desk-wrong$size-$look apart"
+    }
+}
+# The computers as a list. The mouse goes out of the way again, or it would be in the next pictures.
+foreach ($look in 'light', 'dark') {
+    See "list-$look" @('--look', $look) "over press:Show_as_list wait:1500 shot:list-$look over:Studio_Mac shot:list-over-$look over:More_for_Studio_Mac over press:MacBook_Air open press:Leave wait:2500 shot:list-left-$look press:More_for_MacBook_Air wait:700 shot:list-menu-$look press:Change_look wait:1200 shot:list-look-$look press:Done wait:1500 away:Studio_Mac wait:700 shot:list-away-$look press:Show_as_carousel wait:1200 shot:list-carousel-$look"
+    See "list-many-$look" @('--look', $look) "over press:Show_as_list wait:700 around:12 wait:1500 shot:list-many-$look scroll:250 wait:700 shot:list-scrolled-$look scroll:9000 wait:700 shot:list-end-$look"
+    See "list-small-$look" @('--look', $look) "over small wait:700 around:5 wait:700 press:Show_as_list wait:1500 shot:list-small-$look press:More_for_Studio_Mac wait:700 press:Rename wait:700 shot:list-rename-$look write:Studio wait:700 press:More_for_Studio"
+}
+See 'list-message' @('--look', 'light') 'over press:Show_as_list wait:1500 forget press:MacBook_Air wait:4000 shot:list-message'
+# Nobody answers at the pretend computers. For the first second it says nothing. The message stays with its computer, and floats when that one is gone.
+$quiet = 'The_quiet_Windows_PC_on_the_desk_in_the_big_hall'
+# PowerShell takes ’ for the end of a text in single quotes.
+$notRunning = "Tiptop_isn’t_running_there._Open_it."
+foreach ($look in 'light', 'dark') {
+    See "opening-$look" @('--look', $look) "slow:4000 around:1 wait:700 press:Studio_Mac wait:900 press:$quiet wait:900 press:Pair wait:500 silent:Connecting… says:Connecting… shot:connecting-$look says:$notRunning shot:failed-$look press:Try_again wait:500 silent:$notRunning says:$notRunning away:$quiet wait:700 shot:failed-gone-$look wait:10500 silent:$notRunning"
+    See "opening-list-$look" @('--look', $look) "over around:1 wait:700 press:Show_as_list wait:1500 press:$quiet says:$notRunning wait:1500 shot:list-failed-$look away:$quiet wait:700 says:$notRunning shot:list-failed-gone-$look"
+}
+See 'list-asks' @('--look', 'light', '--pin') 'over listed'
+# The first start, on a PC that knows no other computer yet. The last one knows some.
+foreach ($look in 'light', 'dark') {
+    See "first-welcome-$look" @('--look', $look, '--first', '--alone', '--account', 'signin') "says:Your_computers,_anywhere shot:first-welcome-$look press:Not_now says:No_computers_yet shot:first-skipped-$look press:Settings wait:900"
+    See "first-working-$look" @('--look', $look, '--first', '--alone', '--account', 'working') "says:Your_computers,_anywhere shot:first-working-$look browser:Google says:Finish_in_your_browser shot:first-browser-$look"
+    See "first-failed-$look" @('--look', $look, '--first', '--alone', '--account', 'failed') "says:Your_computers,_anywhere shot:first-failed-$look"
+    See "first-question-$look" @('--look', $look, '--first', '--alone', '--account', 'devices') "says:Open_this_PC_from_your_devices? shot:first-question-$look turnon:$look shot:first-ready-$look press:Settings wait:900"
+    See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look return:Open open press:Leave wait:1500"
+}
+# The key is gone, and the account with it. No device of the account can open this PC until somebody signs in.
+foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--account', 'held') "press:Settings wait:700 press:This_PC wait:700 shot:held-$look held shot:held-over-$look" }
+# The same when only the key is new. The account's devices are gone from the list then, and signing in brings them back.
+foreach ($look in 'light', 'dark') { See "left-out-$look" @('--look', $look, '--account', 'leftout') "press:Settings wait:700 press:This_PC wait:700 shot:left-out-$look held" }
+See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
+# The longest name there can be, and one from right to left. Each on its own, because three wrong PINs are the last.
+foreach ($look in 'light', 'dark') {
+    See "pin-wrong-$look" @('--look', $look, '--pin') "press:Open wait:3000 type:123456 wait:3000 shot:pin-wrong-$look"
+    See "pin-long-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:The_quiet_MacBook_Air_on_the_desk_in_the_library wait:700 press:Open wait:3000 shot:pin-long-$look type:123456 wait:3000 shot:pin-long-wrong-$look"
+    See "pin-arabic-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب_الكبيرة wait:700 press:Open wait:3000 type:123456 wait:3000 shot:pin-arabic-wrong-$look"
+}
+See 'pressed' @('--look', 'light', '--pin') 'pressed'
+See 'pressed-removed' @('--look', 'light', '--pin') 'pressed:removed'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
 See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wallpaper wait:700 shot:wallpaper-off press:Done wait:700 press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 shot:wallpapers-off press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look'
 See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
 See 'rename' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 shot:rename write:Travel_Mac wait:700 press:Rename_Travel_Mac wait:700 write:MacBook_Air wait:700 shot:renamed'
 See 'pairing' @('--look', 'light') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new press:Pair wait:1500 shot:pairing press:Yes,_pair open press:Leave wait:1500'
+# A PC whose taskbar is dark, in both themes.
+foreach ($look in 'light', 'dark') {
+    See "dark-bar-$look" @('--look', $look) "press:Studio_Mac wait:900 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 darkbar wait:1500 shot:dark-bar-$look"
+}
+See 'names' @('--look', 'light') 'names'
+# Equal names, two that differ, the longest there can be, and one from right to left.
+foreach ($look in 'light', 'dark') {
+    foreach ($size in '', '-small') {
+        $first = if ($size) { 'small wait:700' } else { 'wait:100' }
+        $steps = "$first press:Studio_Mac wait:900 press:Tower_PC wait:900 press:Pair wait:1500 shot:code-same$size-$look press:No wait:900"
+        $names = @{ differs = 'Office_PC', 'Tower_PC'; arabic = 'حاسوب_المكتب', 'حاسوب_غرفة_المكتب_الكبيرة'
+            long = 'The_quiet_Windows_PC_on_the_desk_in_the_big_hall', 'The_other_Windows_PC_on_the_desk_in_the_big_hall' }
+        foreach ($kind in 'differs', 'long', 'arabic') {
+            $steps += " picked:$($names[$kind][0]) called:$($names[$kind][1]) wait:700 press:Pair wait:1500 shot:code-$kind$size-$look press:No wait:900"
+        }
+        See "code$size-$look" @('--look', $look) $steps
+    }
+}
+See 'cancelled' @('--look', 'light', '--pin') 'cancelled'
+# With the text of Windows at 200 %. Only on GitHub's machines, because it is a setting of the whole PC. Elsewhere the demo sets the size itself.
+$access = 'HKCU:\Software\Microsoft\Accessibility'
+if ($env:GITHUB_ACTIONS) {
+    if (-not (Test-Path $access)) { New-Item $access | Out-Null }
+    $before = (Get-ItemProperty $access).TextScaleFactor
+    Set-ItemProperty $access TextScaleFactor 200 -Type DWord
+}
+try {
+    foreach ($look in 'light', 'dark') {
+        See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
+    }
+}
+finally {
+    if ($env:GITHUB_ACTIONS) {
+        if ($before) { Set-ItemProperty $access TextScaleFactor $before -Type DWord } else { Remove-ItemProperty $access TextScaleFactor }
+    }
+}
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
-foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
+foreach ($scene in 'signin', 'recovery', 'unsaved') {
     $first = if ($scene -eq 'signin') { 'shot:account-outside press:Settings wait:600 press:Sign_in wait:900' } else { 'wait:300' }
     See "account-$scene" @('--look', 'light', '--account', $scene) "$first shot:account-$scene"
 }
-See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
+# Adding a device, one step after the other. What the engine says about each is pretended.
+foreach ($look in 'light', 'dark') {
+    See "adding-new-$look" @('--look', $look, '--account', 'waiting') "says:Open_Tiptop_on_your_other_device shot:adding-waiting-$look scene:code says:Same_code_there? shot:adding-code-$look press:Yes,_same_code says:Now_say_yes_there shot:adding-agreed-$look press:No says:Not_added shot:adding-ended-$look press:Ask_again says:Open_Tiptop_on_your_other_device scene:unsure silent:Not_added says:Not_finished_yet shot:adding-unsure-$look"
+    See "adding-recover-$look" @('--look', $look, '--account', 'ended') "press:I_don’t_have_my_other_devices wait:900 enter:K7Q2M-9XTRA shot:adding-recover-$look scene:wrongcode says:That_recovery_code_isn’t_right._Check_it_and_try_again. kept:K7Q2M-9XTRA shot:adding-wrong-code-$look press:Back wait:900"
+    See "adding-only-$look" @('--look', $look, '--account', 'only') "says:Use_your_recovery_code says:This_PC_becomes_your_only_device._The_others_are_removed,_and_you_get_a_new_code. silent:Not_added silent:Ask_again silent:Back enter:K7Q2M-9XTRA wait:500 shot:adding-only-$look"
+    See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
+}
+See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
+See 'card-covered' @('--look', 'light', '--account', 'devices') 'coveredcard'
+See 'adding-open' @('--look', 'light', '--account', 'devices') 'press:Open open overopen press:Leave wait:1500'
+See 'adding-once' @('--look', 'light', '--account', 'code') 'wait:900 pressonce:Yes,_same_code says:Now_say_yes_there'
+See 'adding-small' @('--look', 'light', '--account', 'approve') 'small wait:900 shot:adding-approve-small scene:code wait:500 shot:adding-code-small'
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'

@@ -152,8 +152,8 @@ pub struct WallpaperRequest {
     pub have: Option<Vec<u8>>,
 }
 
-/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `light_bar` only come from
-/// a Windows PC.
+/// No `fingerprint`: there is none to show. No `size` next to one: it is the one you have. `sign` and `light_bar` mean something
+/// only for a Windows PC. No `light_bar`: it is light.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WallpaperAnswer {

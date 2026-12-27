@@ -75,10 +75,11 @@ struct LockPage: View {
 
     private func pin(_ question: PINQuestion) -> some View {
         VStack(spacing: 6) {
-            Text(question.title).fontWeight(.semibold).padding(.bottom, 10)
+            Text(question.title).fontWeight(.semibold).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.bottom, 10)
             PINField(label: "Your PIN", done: typed)
             Button(Biometric.use, action: unlock).buttonStyle(LinkButton()).padding(.top, 4)
         }
+        .padding(.horizontal, Theme.isLarge ? 24 : 0).scrollsWhenLarge()
     }
 
     /// With reduced motion everything takes 0.2 s at once.
@@ -135,7 +136,9 @@ private struct LockLayout: Layout {
                           width: max(0, bounds.width - safe.leading - safe.trailing), height: max(0, bounds.height - safe.top - safe.bottom))
         if let keys = subviews.first(where: { $0[Part.self] == .pin }) { cache.keys = keys.sizeThatFits(ProposedViewSize(room.size)) }
         // Both widths include the room around the icon for its shadow. The picture is drawn for the large one.
-        let large: CGFloat = 144, small: CGFloat = 108
+        let large: CGFloat = 144
+        // Large words above the keys take the icon's room.
+        let small: CGFloat = isWide ? 108 : min(108, max(1, room.height - cache.keys.height - Self.gap - 16))
 
         for subview in subviews {
             switch subview[Part.self] {
@@ -163,6 +166,6 @@ private struct LockLayout: Layout {
     /// Where the keys begin: icon, gap and keys together are in the middle. On a phone that lies on its side the keys need all the height.
     private func keys(_ cache: Cache, in room: CGRect, small: CGFloat, markHeight: CGFloat) -> CGPoint {
         isWide ? CGPoint(x: room.midX - (small + Self.gapWide + cache.keys.width) / 2 + small + Self.gapWide, y: room.midY)
-               : CGPoint(x: room.midX, y: room.midY - (markHeight + Self.gap + cache.keys.height) / 2 + markHeight + Self.gap)
+               : CGPoint(x: room.midX, y: min(room.midY - (markHeight + Self.gap + cache.keys.height) / 2 + markHeight + Self.gap, max(room.minY, room.maxY - cache.keys.height)))
     }
 }

@@ -42,6 +42,7 @@ async fn opened_over(
     hosts
         .trust(&host_key.public(), "Air".into(), None, None)
         .unwrap();
+    let picked = Picked::Known(host_key.public());
     let host = HostAuthenticator {
         key: host_key,
         name: "Air".into(),
@@ -62,7 +63,7 @@ async fn opened_over(
         prompts: Person::typing(&[]),
         timeout: OPEN_TIMEOUT,
     };
-    let opening = tokio::try_join!(viewer.authenticate(near, None), host.authenticate(far));
+    let opening = tokio::try_join!(viewer.authenticate(near, &picked), host.authenticate(far));
     let (viewer, host) = opening.unwrap();
     (viewer, host, hosts, devices)
 }

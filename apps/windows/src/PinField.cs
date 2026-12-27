@@ -16,7 +16,8 @@ sealed partial class PinField : UserControl
     readonly string label;
     string digits = "";
 
-    public PinField(string label, Action<string> done)
+    /// `news` is said before the field says its own name.
+    public PinField(string label, Action<string> done, string? news = null)
     {
         (this.label, this.done) = (label, done);
         var row = Ui.Across(14, dots).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
@@ -27,7 +28,11 @@ sealed partial class PinField : UserControl
         GotFocus += (_, _) => box.BorderThickness = new Thickness(1.5);
         LostFocus += (_, _) => box.BorderThickness = new Thickness(0);
         Tapped += (_, _) => Focus(FocusState.Pointer);
-        Loaded += (_, _) => Focus(FocusState.Programmatic);
+        Loaded += (_, _) =>
+        {
+            if (news != null) Ui.Say(this, news);
+            Focus(FocusState.Programmatic);
+        };
         Unloaded += (_, _) => Type("");
     }
 
