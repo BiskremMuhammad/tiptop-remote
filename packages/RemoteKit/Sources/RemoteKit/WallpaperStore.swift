@@ -19,7 +19,9 @@ public final class WallpaperStore: @unchecked Sendable {
         /// Made by us from the pixels. What arrived is never kept.
         var picture: Data?
         /// Of a Windows PC.
-        var sign: Data?, lightBar: Bool?
+        var sign: Data?
+        /// Only next to a picture, and only when it isn't light.
+        var lightBar: Bool?
 
         mutating func answer(_ now: Date, isOlder: Bool = false) { (answered, self.isOlder, isDue) = (now, isOlder, false) }
 
@@ -31,6 +33,7 @@ public final class WallpaperStore: @unchecked Sendable {
     }
 
     /// Plain JPEGs. `sign` is for the drawn bar of a computer that is drawn as a Windows PC, and for nothing else.
+    /// `hasLightBar`: also when that PC didn't say.
     public struct Kept: Equatable, Sendable { public let picture: Data; public let sign: Data?; public let hasLightBar: Bool }
 
     /// How soon to ask again: while there is no picture, and when one came. Also when that one was refused, or a computer that was taken over
@@ -60,7 +63,7 @@ public final class WallpaperStore: @unchecked Sendable {
     }
 
     public func wallpaper(of id: String) -> Kept? {
-        lock.withLock { read(id).flatMap { record in record.picture.map { Kept(picture: $0, sign: record.sign, hasLightBar: record.lightBar == true) } } }
+        lock.withLock { read(id).flatMap { record in record.picture.map { Kept(picture: $0, sign: record.sign, hasLightBar: record.lightBar != false) } } }
     }
     func picture(of id: String) -> Data? { wallpaper(of: id)?.picture }
     /// What to send along as `have`.
@@ -111,7 +114,17 @@ public final class WallpaperStore: @unchecked Sendable {
         lock.withLock { asked[id]?.pause = Self.soon; return }
         switch news {
         case .notOffered: lock.withLock { _ = change(id) { $0.answer(now, isOlder: true) } }; return false
-        case .same: lock.withLock { _ = change(id) { $0.answer(now) } }; return false
+        case .same(let hasLightBar):
+            return lock.withLock {
+                var isOther = false
+                // The picture stays as it is. Next to one that was refused there is no bar either.
+                let isSaved = change(id) {
+                    $0.answer(now)
+                    isOther = $0.picture != nil && ($0.lightBar != false) != hasLightBar
+                    if isOther { $0.lightBar = hasLightBar ? nil : false }
+                }
+                return isSaved && isOther
+            }
         case .nothing, .unknownHere:
             return lock.withLock {
                 let had = read(id)?.picture != nil
@@ -152,7 +165,7 @@ public final class WallpaperStore: @unchecked Sendable {
             guard let ours = remake(theirs) else { return nil }
             sign = ours.data
         }
-        return Kept(picture: picture.data, sign: sign, hasLightBar: parcel.lightBar == true)
+        return Kept(picture: picture.data, sign: sign, hasLightBar: parcel.hasLightBar)
     }
 
     private func keep(_ ours: Kept, _ fingerprint: Data, for id: String, _ now: Date) -> Bool {
@@ -162,7 +175,7 @@ public final class WallpaperStore: @unchecked Sendable {
             trying[id] = nil
             // Normally the note from just before.
             var record = read(id) ?? Record(asked: asked[id]?.at, answered: now)
-            (record.fingerprint, record.picture, record.sign, record.lightBar) = (fingerprint, ours.picture, ours.sign, ours.hasLightBar ? true : nil)
+            (record.fingerprint, record.picture, record.sign, record.lightBar) = (fingerprint, ours.picture, ours.sign, ours.hasLightBar ? nil : false)
             do { try write(record, id); return true } catch {
                 // The phone was just locked, or the disk is full. The note would say that the picture was refused, and it is a good one.
                 try? FileManager.default.removeItem(at: file(id))

@@ -2,10 +2,11 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
-from licences import Missing, STANDARD, TEXTS, chosen, joined, nuget, page, texts, write
+from licences import Missing, STANDARD, TEXTS, chosen, joined, library, nuget, page, texts, write
 
 MIT = "Copyright (c) {}\n\nPermission is hereby granted, free of charge, to any person obtaining a copy"
 
@@ -134,6 +135,42 @@ class Licences(unittest.TestCase):
         for name, licence in [("Somebody.Else", in_file), ("Microsoft.Old", "<licenseUrl>https://a</licenseUrl>")]:
             with self.assertRaisesRegex(Missing, name):
                 published(name, licence, license="Theirs")
+
+    def test_androids_libraries(self):
+        kept = self.folder()
+
+        def described(group, name, version, about):
+            folder = kept / group / name / version / "a1"
+            folder.mkdir(parents=True)
+            (folder / "one.pom").write_text(f'<project xmlns="http://a">{about}</project>')
+            return kept / group / name / version / "b2" / "one.aar"
+
+        def made(group, name, *licences, above="", **files):
+            file = described(group, name, "1.2", above + "<licenses>" + "".join(f"<license><name>{one}</name></license>" for one in licences) + "</licenses>")
+            file.parent.mkdir()
+            with zipfile.ZipFile(file, "w") as inside:
+                for path, text in files.items():
+                    inside.writestr(path.replace("__", "."), text)
+            return list(library(group, name, "1.2", file))
+
+        [(name, [(kind, text)], _)] = made("a.b", "one", "The Apache Software License, Version 2.0")
+        self.assertEqual((name, kind), ("a.b 1.2", "Apache-2.0"))
+        self.assertIn("END OF TERMS", text)
+        described("a.b", "all", "3", "<licenses><license><name>Apache License, Version 2.0</name></license></licenses>")
+        parent = "<parent><groupId>a.b</groupId><artifactId>all</artifactId><version>3</version></parent>"
+        self.assertEqual(made("a.b", "two", above=parent)[0][1][0][0], "Apache-2.0")
+        # One may choose, and what it has inside itself is there too.
+        own, inside = made("net.java.dev.jna", "jna", "LGPL-2.1-or-later", "Apache-2.0")
+        self.assertEqual((own[1][0][0], inside[0]), ("Apache-2.0", "libffi"))
+        others = "x\n" + MIT.format("ü") + "\nand more"
+        start, length = 2, len(MIT.format("ü").encode())
+        parts = json.dumps({"Thing": {"start": start, "length": length}})
+        google, thing = made("com.google.android.gms", "base", "Android Software Development Kit License", third_party_licenses__json=parts, third_party_licenses__txt=others)
+        self.assertEqual(thing, ("Thing", [("MIT", MIT.format("ü"))], ""))
+        self.assertIn("Google’s terms\n\nNot open source. More about it:\nhttps://", page([google]))
+        for group, licences in [("somebody", ["GNU General Public License"]), ("nobody", [])]:
+            with self.assertRaisesRegex(Missing, group):
+                made(group, "one", *licences)
 
     def test_a_page_that_is_out_of_date_stops_it(self):
         with mock.patch("licences.HERE", self.folder()):

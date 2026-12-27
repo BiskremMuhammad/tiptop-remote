@@ -70,7 +70,7 @@ object SignIn {
             val answer = (activity.application as TiptopApp).asker.inFront { CredentialManager.create(activity).getCredential(activity, request) }
             GoogleIdTokenCredential.createFrom(answer.credential.data).idToken
         } catch (_: GetCredentialCancellationException) { throw CancellationException("The person closed it") }
-        catch (_: NoCredentialException) { throw IllegalStateException("There is no Google account on this device. Add one in its settings, then try again.") }
+        catch (_: NoCredentialException) { throw Told("There is no Google account on this device. Add one in its settings, then try again.") }
     }
 
     fun test(name: String) = Account.Provider("test") { nonce -> testIdToken(name, nonce) }

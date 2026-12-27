@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,20 +38,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -60,16 +68,22 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/** False behind a card or a page that asks something: no key of a connected keyboard gets there. */
+internal val LocalReachable = compositionLocalOf { true }
 
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
 fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {
     val taps = source ?: remember { MutableInteractionSource() }
     val focused by taps.collectIsFocusedAsState()
     val name = if (label == null) Modifier else Modifier.semantics { contentDescription = label }
-    then(name).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).clickable(taps, null, enabled, role = Role.Button, onClick = action)
+    val isReachable = LocalReachable.current
+    then(name).focusProperties { canFocus = isReachable }.border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.accent else Color.Transparent, shape).clickable(taps, null, enabled, role = Role.Button, onClick = action)
 }
 
 @Composable
@@ -129,11 +143,68 @@ fun Card(title: String, note: String = "", content: @Composable () -> Unit) = Bo
     }
 }
 
+/**
+ * The same for words of any length: they scroll where they need to, and `content` always stays visible. In a low window it stands beside them.
+ * Where that leaves the words less than two lines, as in half a phone, the whole card scrolls.
+ */
+@Composable
+fun HeldCard(title: String, note: String, content: @Composable () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = 0.78f)).pointerInput(Unit) {}.safeDrawingPadding().padding(20.dp), Alignment.Center,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val isLow = maxHeight < 380.dp && maxWidth > 480.dp
+    val edge = if (isLow) 18.dp else 30.dp
+    val free = maxHeight - edge * 2
+    val size = Theme.title * 0.72f
+    Layout(
+        {
+            Column(Modifier.scrolls(rememberScrollState()), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                Text(title, size = size, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                if (note.isNotEmpty()) Text(note, color = Theme.colors.soft, align = TextAlign.Center)
+            }
+            Column(Modifier, Arrangement.spacedBy(if (isLow) 6.dp else 12.dp), Alignment.CenterHorizontally) { content() }
+        },
+        Modifier.widthIn(max = if (isLow) 640.dp else 400.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).clip(shape).heightIn(max = maxHeight)
+            .scrolls(rememberScrollState()).semantics { paneTitle = title }.padding(horizontal = 26.dp, vertical = edge),
+    ) { (words, held), room ->
+        val gap = (if (isLow) 26.dp else 12.dp).roundToPx()
+        val wide = if (isLow) (room.maxWidth - gap) / 2 else room.maxWidth
+        val below = held.measure(Constraints(maxWidth = wide))
+        val high = wordsHeight(
+            words.maxIntrinsicHeight(wide), if (isLow) maxOf(free.roundToPx(), below.height) else free.roundToPx() - gap - below.height, (size.toPx() * 1.32f * 2).roundToInt(),
+        )
+        val above = words.measure(Constraints(maxWidth = wide, maxHeight = high))
+        if (isLow) {
+            val all = maxOf(above.height, below.height)
+            layout(room.maxWidth, all) {
+                above.place((wide - above.width) / 2, (all - above.height) / 2)
+                below.place(wide + gap + (wide - below.width) / 2, (all - below.height) / 2)
+            }
+        } else layout(room.maxWidth, above.height + gap + below.height) {
+            above.place((wide - above.width) / 2, 0)
+            below.place((wide - below.width) / 2, above.height + gap)
+        }
+    }
+}
+
+/** `all`: what the words need, `free`: what the rest leaves them. With less than `least` they get everything, and the whole card scrolls. */
+internal fun wordsHeight(all: Int, free: Int, least: Int) = if (all <= free || free < least) all else free
+
+/** Scrolls, and fades out where there is more below. That covers a third at most. */
+@Composable
+internal fun Modifier.scrolls(state: ScrollState, ground: Color = Theme.colors.panel): Modifier {
+    return drawWithContent {
+        drawContent()
+        val high = minOf(36.dp.toPx(), size.height / 3)
+        if (state.canScrollForward) drawRect(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), size.height - high, size.height), Offset(0f, size.height - high), Size(size.width, high))
+    }.verticalScroll(state)
+}
+
 /** Six digits both people compare. */
 @Composable
 fun CodeText(code: String) = Text(
     code.take(3) + " " + code.drop(3), Modifier.padding(vertical = 6.dp).semantics { contentDescription = code.toList().joinToString(" ") },
-    size = Theme.title * 1.5f, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true,
+    size = Theme.code, weight = FontWeight.SemiBold, lines = 1, mono = true, shrinks = true,
 )
 
 @Composable
@@ -174,10 +245,11 @@ fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit
 fun Switch(label: String, on: Boolean, change: (Boolean) -> Unit) {
     val taps = remember { MutableInteractionSource() }
     val focused by taps.collectIsFocusedAsState()
+    val isReachable = LocalReachable.current
     val track by animateColorAsState(if (on) Theme.colors.accent else Theme.colors.line, label = "track")
     val place by animateDpAsState(if (on) 22.dp else 3.dp, tween(250, easing = Theme.settleEasing), label = "thumb")
     Box(
-        Modifier.semantics { contentDescription = label }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).toggleable(on, taps, null, role = Role.Switch, onValueChange = change).wrapContentHeight()
+        Modifier.semantics { contentDescription = label }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).focusProperties { canFocus = isReachable }.toggleable(on, taps, null, role = Role.Switch, onValueChange = change).wrapContentHeight()
             .size(48.dp, 29.dp).border(if (focused) 2.dp else 0.dp, if (focused) Theme.colors.text else Color.Transparent, CircleShape).background(track, CircleShape),
         Alignment.CenterStart,
     ) { Box(Modifier.offset { IntOffset(place.roundToPx(), 0) }.size(23.dp).background(Color.White, CircleShape)) }

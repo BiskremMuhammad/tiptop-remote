@@ -200,7 +200,7 @@ public struct WallpaperFile: Sendable, Equatable {
 struct WallpaperParcel: Sendable {
     let fingerprint: Data, size: Int
     /// How many of the last bytes are the Start sign of a Windows PC, and whether its bar is light.
-    var sign: Int?, lightBar: Bool?
+    var sign: Int?, hasLightBar = true
     /// The file, filled up with zeros.
     let bytes: Data
 

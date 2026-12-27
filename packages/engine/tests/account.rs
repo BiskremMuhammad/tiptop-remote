@@ -27,6 +27,8 @@ use tokio::{
 struct Server {
     /// What the apps use. It leads to the real server through [`pass`].
     url: String,
+    /// The real one.
+    address: SocketAddr,
     database: PathBuf,
     network: Arc<Network>,
     stop: Option<oneshot::Sender<()>>,
@@ -38,6 +40,10 @@ struct Network {
     is_down: watch::Sender<bool>,
     /// Something else answers in the server's place.
     is_misdirected: AtomicBool,
+    /// The same with this status, such as `403 Forbidden`.
+    says: Mutex<Option<&'static str>>,
+    /// Something in between refuses new entries, and lets everything else through.
+    refuses_entries: AtomicBool,
     /// This many replies to new entries get lost after the server acted on them.
     lose_replies: AtomicU32,
     /// For the next new entry.
@@ -64,6 +70,18 @@ impl Server {
         let (stop, stopped) = oneshot::channel::<()>();
         tokio::spawn(serve(real, config, async { drop(stopped.await) }));
 
+        let (url, network) = Self::way_to(address).await;
+        Server {
+            url,
+            address,
+            database,
+            network,
+            stop: Some(stop),
+        }
+    }
+
+    /// A network of its own, for a device that has trouble while the others don't.
+    async fn way_to(address: SocketAddr) -> (String, Arc<Network>) {
         let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", front.local_addr().unwrap());
         let network = Arc::new(Network::default());
@@ -73,18 +91,38 @@ impl Server {
                 tokio::spawn(pass(app, address, own.clone()));
             }
         });
-        Server {
-            url,
-            database,
-            network,
-            stop: Some(stop),
-        }
+        (url, network)
     }
 
     /// Changes the database behind the server's back, as a dishonest server would.
     fn sql(&self, sql: &str) {
         let database = rusqlite::Connection::open(&self.database).unwrap();
         database.execute_batch(sql).unwrap();
+    }
+
+    /// From now on something in between answers everything with this, also on the connections there are. `None`: the server again.
+    fn says(&self, status: Option<&'static str>) {
+        *self.network.says.lock().unwrap() = status;
+        self.network.is_down.send_replace(true);
+        self.network.is_down.send_replace(false);
+    }
+
+    /// The request of this device, as the server has it: its id, its commitment, and the nonce and record it revealed.
+    fn join_of(&self, device: &Machine) -> [Option<Vec<u8>>; 4] {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let sql = format!(
+            "SELECT id, commitment, reveal_nonce, reveal_device FROM joins WHERE device = X'{}'",
+            device.id()
+        );
+        let read = |row: &rusqlite::Row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]);
+        database.query_row(&sql, [], read).unwrap()
+    }
+
+    /// How many changes the lists have in all.
+    fn count_entries(&self) -> i64 {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let count = database.query_row("SELECT count(*) FROM entries", [], |row| row.get(0));
+        count.unwrap()
     }
 
     /// From now on this is the account's list.
@@ -124,6 +162,17 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
         let _ = app.write_all(page.as_bytes()).await;
         return;
     }
+    let says = *network.says.lock().unwrap();
+    if let Some(status) = says {
+        let _ = app.read(&mut [0; 4096]).await;
+        let body = r#"{"error":"blocked"}"#;
+        let length = body.len();
+        let page = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
+        let _ = app.write_all(page.as_bytes()).await;
+        return;
+    }
     let mut server = TcpStream::connect(server).await.unwrap();
     let (mut from_app, mut from_server) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
     let (mut is_lost, mut held) = (false, None);
@@ -132,6 +181,11 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
             count = app.read(&mut from_app) => {
                 let Ok(count @ 1..) = count else { return };
                 if from_app[..count].starts_with(b"POST /v1/entries") {
+                    if network.refuses_entries.load(Ordering::SeqCst) {
+                        let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
                     let lose = network.lose_replies.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
                     is_lost = lose.is_ok();
                     held = network.hold_reply.lock().unwrap().take();
@@ -187,6 +241,16 @@ impl Machine {
         server: &Server,
         name: &str,
         platform: DevicePlatform,
+        keys: (Arc<SoftwareKey>, Arc<SoftwareKey>),
+        storage: Arc<Memory>,
+    ) -> Self {
+        Self::at(&server.url, name, platform, keys, storage)
+    }
+
+    fn at(
+        url: &str,
+        name: &str,
+        platform: DevicePlatform,
         (viewer_key, device_key): (Arc<SoftwareKey>, Arc<SoftwareKey>),
         storage: Arc<Memory>,
     ) -> Self {
@@ -194,7 +258,7 @@ impl Machine {
         let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
         let (calls, news) = (Arc::new(Mutex::new(vec![])), Arc::new(News::default()));
         let account = AccountService::new(AccountSetup {
-            server: server.url.clone(),
+            server: url.into(),
             name: name.into(),
             platform,
             look: Some("laptop-pro".into()),
@@ -247,6 +311,14 @@ impl Machine {
     /// As if the app was quit and opened again.
     fn restarted(self, server: &Server) -> Self {
         let keys = (self.viewer_key.clone(), self.device_key.clone());
+        let (name, platform, storage) = (self.name.clone(), self.platform, self.storage.clone());
+        drop(self);
+        Self::with(server, &name, platform, keys, storage)
+    }
+
+    /// The same, but with another viewer key, as after Windows Hello was set up again.
+    fn restarted_with(self, server: &Server, viewer_key: Arc<SoftwareKey>) -> Self {
+        let keys = (viewer_key, self.device_key.clone());
         let (name, platform, storage) = (self.name.clone(), self.platform, self.storage.clone());
         drop(self);
         Self::with(server, &name, platform, keys, storage)
@@ -356,6 +428,10 @@ fn append(log: &mut AccountLog, change: &Change, by: &SoftwareKey) {
 /// Everything the person does on both sides, up to the two codes.
 async fn compare(new: &Machine, old: &Machine) {
     new.sign_in("me").await;
+    both_see_the_code(new, old).await;
+}
+
+async fn both_see_the_code(new: &Machine, old: &Machine) {
     assert_eq!((new.phase(), new.state().problem), (WAITING, None));
     until("the request arrives", || old.state().request.is_some()).await;
     let request = old.state().request.unwrap();
@@ -469,7 +545,8 @@ async fn devices_find_each_other_and_open_through_the_relay() {
             viewer(&phone, phone.viewer_key.clone()),
             mac.device_key.public(),
         );
-        let opening = tokio::spawn(async move { viewer.authenticate(near, Some(&key)).await });
+        let opening =
+            tokio::spawn(async move { viewer.authenticate(near, &Picked::Known(key)).await });
         until("the Mac is called", || {
             !mac.calls.lock().unwrap().is_empty()
         })
@@ -560,44 +637,124 @@ async fn a_computer_that_is_on_is_seen_as_soon_as_it_is_added_and_after_every_br
     }
 }
 
-/// What an app does: this network first, else the relay.
+/// What answers at an address. Returns its port.
+async fn answering<F: Future<Output = ()> + Send + 'static>(
+    answer: impl Fn(TcpStream) -> F + Send + 'static,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream));
+        }
+    });
+    port
+}
+
+/// What an app does: this network first, else the relay. Only the computer with the stored key counts, on either way.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_nearest_way_is_taken() {
+async fn the_nearest_way_with_the_stored_key_is_taken() {
     let server = Server::start().await;
     let (mac, _) = first(&server, "Studio").await;
     let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
     add(&phone, &mac).await;
-    let id = mac.id();
+    let (id, key) = (mac.id(), mac.device_key.public());
     let relay = || Some((&phone.account, id.as_str()));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let (near, closed) = {
+    let to = |port| Some(("127.0.0.1", port));
+
+    let closed = {
         let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        (
-            listener.local_addr().unwrap().port(),
-            other.local_addr().unwrap().port(),
-        )
+        other.local_addr().unwrap().port()
     };
-    assert_eq!(reach(None, relay()).await.err(), Some(Error::Away));
-    let refused = reach(Some(("127.0.0.1", closed)), relay()).await.err();
-    assert!(matches!(refused, Some(Error::Unreachable { .. })));
+    let as_host = |host: HostAuthenticator| {
+        let host = Arc::new(host);
+        answering(move |stream| {
+            let host = host.clone();
+            async move { drop(host.authenticate(stream).await) }
+        })
+    };
+    let near = as_host(host(&mac)).await;
+    let another = as_host(HostAuthenticator {
+        key: SoftwareKey::new(),
+        ..host(&mac)
+    })
+    .await;
+    let silent = answering(|stream| async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(stream);
+    })
+    .await;
+    let nonsense = answering(|mut stream| async move {
+        let _ = stream.write_all(&[7; 200]).await;
+    })
+    .await;
+
+    // Without a relay.
+    assert_eq!(reach(&key, None, relay()).await.err(), Some(Error::Away));
+    let refused = reach(&key, to(closed), relay()).await.err();
+    assert_eq!(refused, Some(Error::NotRunning));
+    for port in [another, nonsense] {
+        let error = reach(&key, to(port), relay()).await.err();
+        assert_eq!(error, Some(Error::HostNotGenuine));
+    }
+    assert!(reach(&key, to(near), relay()).await.is_ok());
+    assert!(phone.hosts.peer(&key).is_some(), "it stays on the list");
 
     mac.account.set_hosting(true);
     until("the phone sees that remote access is on", || {
         phone.account.is_ready(&id)
     })
     .await;
-    let calls = || mac.calls.lock().unwrap().len();
-    let _direct = reach(Some(("127.0.0.1", near)), relay()).await.unwrap();
-    let _accepted = listener.accept().await.unwrap();
-    assert_eq!(calls(), 0);
-    for address in [None, Some(("127.0.0.1", closed))] {
-        let before = calls();
-        let _far = reach(address, relay()).await.unwrap();
-        until("the Mac is called", || calls() == before + 1).await;
+    let (calls, called) = (mac.calls.clone(), Arc::new(AtomicUsize::new(0)));
+    let (count, far) = (called.clone(), Arc::new(host(&mac)));
+    tokio::spawn(async move {
+        loop {
+            let call = calls.lock().unwrap().pop();
+            if let Some(call) = call {
+                count.fetch_add(1, Ordering::SeqCst);
+                let far = far.clone();
+                tokio::spawn(async move { drop(far.authenticate(call).await) });
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let calls = || called.load(Ordering::SeqCst);
+    let picked = Picked::Known(key.clone());
+    let me = viewer(&phone, phone.viewer_key.clone());
+    let ways = [
+        None,
+        to(closed),
+        to(another),
+        to(nonsense),
+        to(silent),
+        to(near),
+    ];
+    for address in ways {
+        let (before, asked) = (calls(), phone.viewer_key.used());
+        let begun = Instant::now();
+        let met = reach(&key, address, relay()).await.unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(6), "{address:?}");
+        assert_eq!(phone.viewer_key.used(), asked, "nobody is asked before");
+        assert!(me.open(met, &picked).await.is_ok(), "{address:?}");
+        assert_eq!(phone.viewer_key.used(), asked + 1, "and then once");
+        let through_relay = usize::from(address != to(near));
+        assert_eq!(calls(), before + through_relay, "{address:?}");
     }
+
+    // A no is a no.
+    let before = calls();
+    phone.viewer_key.is_dismissed.store(true, Ordering::SeqCst);
+    let met = reach(&key, to(near), relay()).await.unwrap();
+    let no = me.open(met, &picked).await.err();
+    assert_eq!((no, calls()), (Some(Error::Cancelled), before));
+
+    // Through the relay the key counts just the same.
+    let other = SoftwareKey::new().public();
+    let error = reach(&other, None, relay()).await.err();
+    assert_eq!(error, Some(Error::HostNotGenuine));
     // A device this one doesn't know isn't looked for.
     let stranger = "0".repeat(32);
-    let nobody = reach(None, Some((&phone.account, &stranger))).await;
+    let nobody = reach(&key, None, Some((&phone.account, &stranger))).await;
     assert_eq!(nobody.err(), Some(Error::Away));
 }
 
@@ -614,7 +771,7 @@ async fn a_stranger_on_the_relay_gets_nowhere() {
     .await;
     let near = phone.account.relay(&mac.id()).await.unwrap();
     let (thief, key) = (viewer(&phone, SoftwareKey::new()), mac.device_key.public());
-    let opening = tokio::spawn(async move { thief.authenticate(near, Some(&key)).await });
+    let opening = tokio::spawn(async move { thief.authenticate(near, &Picked::Known(key)).await });
     until("the Mac is called", || {
         !mac.calls.lock().unwrap().is_empty()
     })
@@ -769,6 +926,7 @@ async fn a_no_does_not_hide_that_the_code_was_wrong() {
         Some(Box::pin(async move { other.account.decline() }));
     new.account.recover(WRONG.into()).await;
     until("the new Mac hears it", || new.state().request_ended).await;
+    until("it knows that it is off", || !new.state().may_be_listed).await;
     let state = new.state();
     assert_eq!(state.problem, Some(AccountProblem::WrongRecoveryCode));
     assert_eq!(state.end_reason, Some(AccountProblem::Declined));
@@ -948,6 +1106,418 @@ async fn saying_no_stops_the_new_device() {
         (AccountPhase::SignedOut, None)
     );
     until("the request goes away", || mac.state().request.is_none()).await;
+}
+
+// MARK: A request that ends
+
+/// An account with two devices, and a third that shows its code there. Who was there first, comes first.
+async fn a_third(server: &Server) -> (Arc<Machine>, Machine, Arc<Machine>) {
+    let (mac, _) = first(server, "Studio").await;
+    let other = Machine::new(server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    let new = Machine::new(server, "Phone", DevicePlatform::Android);
+    compare(&new, &mac).await;
+    (Arc::new(mac), other, Arc::new(new))
+}
+
+/// The server has only the first two on the list, and they are untouched. The new one knows that, trusts nobody and still waits.
+async fn only_the_new_one_is_off(mac: &Machine, other: &Machine, new: &Machine) {
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    until("it is off the list there", || {
+        [mac, other]
+            .iter()
+            .all(|one| one.names() == ["Studio", "Air"])
+    })
+    .await;
+    for one in [mac, other] {
+        assert_eq!(
+            (one.phase(), one.state().problem),
+            (AccountPhase::Active, None)
+        );
+    }
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.request_ended && !state.has_agreed && state.devices.is_empty());
+    assert!(new.hosts.all().is_empty() && new.trusted.all().is_empty());
+}
+
+/// It is still signed in, and asking again needs no second sign-in. Nothing of the first request is used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_on_the_new_device_ends_only_the_request() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    new.account.refuse();
+    new.account.ask_again().await;
+    assert_eq!(new.state(), AccountState::default(), "nothing to say no to");
+    new.sign_in("me").await;
+    new.account.ask_again().await;
+    both_see_the_code(&new, &mac).await;
+    let (before, code) = (server.join_of(&new), new.phase());
+    let id = mac.state().request.unwrap().id;
+    assert!(!new.state().has_agreed);
+    assert!(new.account.codes_match().await && new.state().has_agreed);
+
+    new.account.refuse();
+    let state = new.state();
+    assert_eq!((state.phase, state.end_reason), (WAITING, None));
+    assert!(state.request_ended && !state.has_agreed);
+    until("the question goes away there", || {
+        mac.state().request.is_none()
+    })
+    .await;
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    assert!(!new.account.codes_match().await && new.hosts.all().is_empty());
+    assert_eq!(server.count_entries(), 1);
+
+    // Twice at once is one request.
+    let asked = new.viewer_key.used();
+    tokio::join!(new.account.ask_again(), new.account.ask_again());
+    assert!(!new.state().request_ended);
+    both_see_the_code(&new, &mac).await;
+    assert_ne!(mac.state().request.unwrap().id, id);
+    assert_ne!(new.phase(), code);
+    let after = server.join_of(&new);
+    for part in 0..3 {
+        assert!(
+            before[part].is_some() && before[part] != after[part],
+            "{part}"
+        );
+    }
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        new.phase() != AccountPhase::Active,
+        "the yes to the first code counts for nothing"
+    );
+    assert_eq!(new.viewer_key.used(), asked);
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
+    let state = new.state();
+    assert!(!state.has_agreed && !state.request_ended && !state.may_be_listed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_after_the_yes_there_leaves_the_list() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    let asked = new.viewer_key.used();
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    new.account.refuse();
+    assert!(new.state().may_be_listed, "not known yet");
+    only_the_new_one_is_off(&mac, &other, &new).await;
+    assert_eq!(new.viewer_key.used(), asked, "only its own key signs that");
+    new.account.ask_again().await;
+    both_see_the_code(&new, &mac).await;
+    mac.account.approve().await;
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
+}
+
+/// They said yes there, nobody said anything here, and then it ended: by a no from there, or after its 10 minutes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_ends_after_the_yes_leaves_the_list() {
+    for reason in [AccountProblem::Declined, AccountProblem::Expired] {
+        let server = Server::start().await;
+        let (mac, other, new) = a_third(&server).await;
+        mac.account.approve().await;
+        assert_eq!(mac.names().len(), 3);
+        assert!(!new.state().request_ended);
+        if reason == AccountProblem::Declined {
+            let id = new.id();
+            server.sql(&format!(
+                "UPDATE joins SET declined = 1 WHERE device = X'{id}'"
+            ));
+        } else {
+            new.account.set_join_life(Duration::ZERO);
+        }
+        until("the request ends", || new.state().request_ended).await;
+        only_the_new_one_is_off(&mac, &other, &new).await;
+        assert_eq!(new.state().end_reason, Some(reason));
+        assert_eq!(server.count_entries(), 4, "it left once");
+        new.account.set_join_life(Duration::from_secs(600));
+        new.account.ask_again().await;
+        both_see_the_code(&new, &mac).await;
+        assert!(!new.state().request_ended && new.state().end_reason.is_none());
+    }
+}
+
+/// It never says that it is off before it is, whoever answers in the server's place, and goes on by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_without_a_network_goes_on_trying() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    let unsure = |what: &str| {
+        let state = new.state();
+        assert!(state.may_be_listed && state.request_ended, "{what}");
+        assert_eq!(state.phase, WAITING, "{what}");
+        assert_eq!(server.count_entries(), 3, "{what}");
+    };
+    server.network.is_down.send_replace(true);
+    new.account.refuse();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    unsure("no network");
+    for status in ["403 Forbidden", "401 Unauthorized", "404 Not Found"] {
+        server.says(Some(status));
+        // Asking again doesn't get through, starts the tries anew, and changes nothing about that.
+        new.account.ask_again().await;
+        assert!(new.state().problem.is_some(), "{status}");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        unsure(status);
+    }
+    server.says(None);
+    only_the_new_one_is_off(&mac, &other, &new).await;
+}
+
+/// The device there hasn't heard of the no, and says yes when this one already knows that it isn't on the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_lands_after_the_no_is_taken_back() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    until("it hears the server", || new.state().is_connected).await;
+    mac.account.pause();
+    new.account.refuse();
+    until("it knows that it is off", || !new.state().may_be_listed).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 3);
+    until("it has left", || server.count_entries() == 4).await;
+    mac.account.resume();
+    only_the_new_one_is_off(&mac, &other, &new).await;
+}
+
+/// The owner is being asked on the other device when the no comes, from either side. Their yes then adds nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_during_the_question_there_adds_nobody() {
+    for is_from_there in [true, false] {
+        let server = Server::start().await;
+        let (mac, _) = first(&server, "Studio").await;
+        let mac = Arc::new(mac);
+        let new = Arc::new(Machine::new(&server, "Phone", DevicePlatform::Android));
+        compare(&new, &mac).await;
+        let (old, own) = (mac.clone(), new.clone());
+        let was_adding = Arc::new(AtomicBool::new(false));
+        let seen = was_adding.clone();
+        *mac.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+            seen.store(old.state().is_adding, Ordering::SeqCst);
+            if is_from_there {
+                old.account.decline();
+            } else {
+                own.account.refuse();
+            }
+            until("the question goes away", || old.state().request.is_none()).await;
+        }));
+        mac.account.approve().await;
+        assert!(was_adding.load(Ordering::SeqCst), "the app can see it");
+        let state = mac.state();
+        assert_eq!((state.request, state.problem), (None, None));
+        assert!(!state.is_adding);
+        assert_eq!((mac.names().len(), server.count_entries()), (1, 1));
+        until("the new one hears it", || new.state().request_ended).await;
+        assert_eq!(new.phase(), WAITING);
+    }
+}
+
+/// "Cancel" signs out while it still takes itself off, and its owner signs in again at once. Before the removal got anywhere, and after
+/// the server took it without this device hearing so.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
+    for is_taken in [false, true] {
+        let server = Server::start().await;
+        let (mac, other, new) = a_third(&server).await;
+        mac.account.approve().await;
+        assert_eq!(mac.names().len(), 3);
+        if is_taken {
+            let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+            *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+            new.account.refuse();
+            arrives.await.unwrap();
+            assert!(new.state().may_be_listed);
+            new.account.cancel_joining();
+            drop(go);
+        } else {
+            server.network.is_down.send_replace(true);
+            new.account.refuse();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(new.state().may_be_listed);
+            new.account.cancel_joining();
+            server.network.is_down.send_replace(false);
+        }
+        assert_eq!(new.state(), AccountState::default());
+        compare(&new, &mac).await;
+        assert_eq!(server.count_entries(), 4, "it left once");
+        until("only the new one is off", || {
+            other.names() == ["Studio", "Air"]
+        })
+        .await;
+        assert!(!new.state().may_be_listed && !new.state().request_ended);
+        mac.account.approve().await;
+        assert!(new.account.codes_match().await);
+        until("it is added", || new.phase() == AccountPhase::Active).await;
+        assert_eq!(new.names(), ["Studio", "Air", "Phone"]);
+        assert_eq!(
+            (mac.phase(), other.phase()),
+            (AccountPhase::Active, AccountPhase::Active)
+        );
+    }
+}
+
+/// Without a network nobody can say how it ended, so it goes on waiting until the server answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
+    let server = Server::start().await;
+    let (mac, other, new) = a_third(&server).await;
+    mac.account.approve().await;
+    server.network.is_down.send_replace(true);
+    until("it notices", || !new.state().is_connected).await;
+    new.account.set_join_life(Duration::ZERO);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let state = new.state();
+    assert!(!state.request_ended && !state.may_be_listed);
+    assert!(matches!(
+        state.phase,
+        AccountPhase::Waiting { code: Some(_) }
+    ));
+    server.network.is_down.send_replace(false);
+    until("the request ends", || new.state().request_ended).await;
+    only_the_new_one_is_off(&mac, &other, &new).await;
+    assert_eq!(new.state().end_reason, Some(AccountProblem::Expired));
+}
+
+/// They said yes there. The no here comes while the owner of this device is asked, or right after both said yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_during_the_question_here_counts() {
+    for is_asked in [true, false] {
+        let server = Server::start().await;
+        let (mac, other, new) = a_third(&server).await;
+        mac.account.approve().await;
+        assert_eq!(mac.names().len(), 3);
+        if is_asked {
+            let own = new.clone();
+            *new.viewer_key.meanwhile.lock().unwrap() =
+                Some(Box::pin(async move { own.account.refuse() }));
+            assert!(!new.account.codes_match().await);
+        } else {
+            // It hasn't looked at the list yet.
+            new.account.pause();
+            assert!(new.account.codes_match().await && new.state().has_agreed);
+            new.account.refuse();
+            new.account.resume();
+        }
+        only_the_new_one_is_off(&mac, &other, &new).await;
+        assert_eq!(server.count_entries(), 4);
+    }
+
+    // Once it is on the account there is nothing to say no to.
+    let server = Server::start().await;
+    let (mac, _, new) = a_third(&server).await;
+    mac.account.approve().await;
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
+    new.account.refuse();
+    assert_eq!(new.phase(), AccountPhase::Active);
+    assert_eq!((new.names().len(), server.count_entries()), (3, 3));
+}
+
+/// Another device changes the list while the owner is asked, so the server refuses their yes and they are asked once more. Then they
+/// dismiss that question, or press "No".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_to_the_second_question_adds_nobody() {
+    for is_pressed in [true, false] {
+        let server = Server::start().await;
+        let (mac, other, new) = a_third(&server).await;
+        let (own, other) = (mac.clone(), Arc::new(other));
+        let (quicker, asked) = (other.clone(), mac.viewer_key.used());
+        *mac.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+            quicker.account.new_recovery_code().await;
+            let again = own.clone();
+            *own.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+                assert!(again.state().is_adding);
+                if is_pressed {
+                    again.account.decline();
+                } else {
+                    again.viewer_key.is_dismissed.store(true, Ordering::SeqCst);
+                }
+            }));
+        }));
+        mac.account.approve().await;
+        assert_eq!(mac.viewer_key.used(), asked + 2);
+        let state = mac.state();
+        assert_eq!((state.problem, state.is_adding), (None, false));
+        assert_eq!(state.request.is_none(), is_pressed);
+        // Whoever only dismissed the question can still say no.
+        mac.account.decline();
+        assert_eq!(mac.state().request, None);
+        assert_eq!((mac.names().len(), server.count_entries()), (2, 3));
+        until("the new one hears it", || new.state().request_ended).await;
+        only_the_new_one_is_off(&mac, &other, &new).await;
+        assert_eq!(new.state().end_reason, Some(AccountProblem::Declined));
+    }
+}
+
+/// Then it is the only one on the list, and stays there, because nobody could open an empty one again. Asking again takes the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_one_on_the_list_does_not_take_itself_off() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let other = Machine::new(&server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    let (url, network) = Server::way_to(server.address).await;
+    let keys = (SoftwareKey::new(), SoftwareKey::new());
+    let new = Machine::at(&url, "Phone", DevicePlatform::Android, keys, Arc::default());
+    compare(&new, &mac).await;
+    mac.account.approve().await;
+    network.is_down.send_replace(true);
+    new.account.refuse();
+    mac.account.sign_out().await;
+    other.account.sign_out().await;
+    assert!(mac.is_out() && other.is_out());
+    network.is_down.send_replace(false);
+    until("it hears the server", || new.state().is_connected).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let state = new.state();
+    assert!(state.may_be_listed && state.request_ended && state.problem.is_none());
+    assert_eq!((state.phase, server.count_entries()), (WAITING, 5));
+
+    let asked = new.viewer_key.used();
+    new.account.ask_again().await;
+    let state = new.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(!state.may_be_listed && !state.request_ended && state.recovery_code.is_some());
+    assert_eq!(new.names(), ["Phone"]);
+    assert_eq!(
+        new.viewer_key.used(),
+        asked + 1,
+        "for the new recovery code"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_there_comes_too_late_once_the_yes_is_on_its_way() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let mac = Arc::new(mac);
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    compare(&new, &mac).await;
+    let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+    *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+    let own = mac.clone();
+    let adding = tokio::spawn(async move { own.account.approve().await });
+    arrives.await.unwrap();
+    let before = mac.state();
+    assert!(before.is_adding && before.request.is_some());
+    mac.account.decline();
+    assert_eq!(mac.state().request, before.request);
+    go.send(()).unwrap();
+    adding.await.unwrap();
+    let state = mac.state();
+    assert_eq!((state.request, state.problem), (None, None));
+    assert!(!state.is_adding);
+    assert_eq!(mac.names(), ["Studio", "Phone"]);
+    assert!(new.account.codes_match().await);
+    until("it is added", || new.phase() == AccountPhase::Active).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1405,6 +1975,33 @@ async fn only_the_server_itself_can_say_that_a_device_is_out() {
     until("it connects again", || mac.state().is_connected).await;
 }
 
+/// The same for a change that this device makes. Only one that is really off the list forgets the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_to_a_change_from_something_in_between_leaves_the_account_alone() {
+    let server = Server::start().await;
+    let refuses = |now| (server.network.refuses_entries).store(now, Ordering::SeqCst);
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    add(&laptop, &mac).await;
+    refuses(true);
+    mac.account.remove(laptop.id()).await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::Active);
+    assert!(matches!(state.problem, Some(AccountProblem::Server { .. })));
+    laptop.account.sign_out().await;
+    assert_eq!(laptop.phase(), AccountPhase::Active);
+    assert_eq!((mac.names(), laptop.names()), (laptop.names(), mac.names()));
+    assert!(!mac.trusted.all().is_empty() && !laptop.trusted.all().is_empty());
+    assert_eq!(server.count_entries(), 2);
+    refuses(false);
+    mac.account.remove(laptop.id()).await;
+    assert_eq!(
+        (mac.names(), mac.state().problem),
+        (vec!["Studio".into()], None)
+    );
+    until("the laptop is out", || laptop.is_out()).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn lost_files_dont_lock_the_owner_out() {
     let server = Server::start().await;
@@ -1440,6 +2037,123 @@ async fn lost_files_dont_lock_the_owner_out() {
     assert_eq!((laptop.phase(), laptop.state().problem), (WAITING, None));
     assert!(laptop.hosts.all().is_empty() && laptop.trusted.all().is_empty());
     until("it is off the list", || mac.names() == ["Studio"]).await;
+}
+
+/// The list still has the old key, which opens nothing any more. A new one gets there only with another device's yes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_viewer_key_has_to_be_added_again() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let pc = Machine::new(&server, "Office", DevicePlatform::Windows);
+    add(&pc, &mac).await;
+    let (old, entries) = (pc.viewer_key.clone(), server.count_entries());
+
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    let state = pc.state();
+    assert_eq!(state.phase, AccountPhase::SignedOut);
+    assert_eq!(state.problem, Some(AccountProblem::NotOnAccount));
+    assert!(state.devices.is_empty());
+    assert!(pc.hosts.all().is_empty() && pc.trusted.all().is_empty());
+    pc.account.start();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(pc.is_out() && server.count_entries() == entries);
+
+    // Nothing was thrown away, so with the old key everything is as before.
+    let pc = pc.restarted_with(&server, old.clone());
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(!pc.hosts.all().is_empty());
+
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    pc.sign_in("me").await;
+    assert_eq!((pc.phase(), pc.state().problem), (WAITING, None));
+    until("the old key is off the list", || mac.names() == ["Studio"]).await;
+    assert!(mac.trusted.all().is_empty() && pc.hosts.all().is_empty());
+    both_see_the_code(&pc, &mac).await;
+    mac.account.approve().await;
+    assert!(pc.account.codes_match().await);
+    until("it is added", || pc.phase() == AccountPhase::Active).await;
+    assert!(mac.trusted.peer(&pc.viewer_key.public()).is_some());
+    assert!(mac.trusted.peer(&old.public()).is_none());
+    // And now its yes counts again.
+    until("the PC connects", || pc.state().is_connected).await;
+    mac.account.sign_out().await;
+    until("the PC is alone", || pc.names() == ["Office"]).await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&phone, &pc).await;
+}
+
+/// Nobody is left who could add it, and an empty list would help nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_only_device_with_a_new_viewer_key_needs_the_recovery_code() {
+    let server = Server::start().await;
+    let (pc, code) = first(&server, "Office").await;
+    let old = pc.viewer_key.clone();
+    let pc = pc.restarted_with(&server, SoftwareKey::new());
+    pc.sign_in("me").await;
+    let stays = |problem| {
+        let state = pc.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert!(state.request_ended && !state.may_be_listed);
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
+        assert_eq!(server.count_entries(), 1);
+    };
+    stays(None);
+    pc.account.ask_again().await;
+    stays(None);
+    pc.account.recover(WRONG.into()).await;
+    stays(Some(AccountProblem::WrongRecoveryCode));
+    pc.account.recover(code).await;
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some());
+    assert!(!state.request_ended && state.end_reason.is_none());
+    let listed = pc.list().devices()[0].record.viewer_key;
+    assert!(listed == public(&pc.viewer_key) && listed != public(&old));
+}
+
+/// The page for the recovery code stays until the account is recovered, also when the network fails on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovery_keeps_its_reason_until_it_is_done() {
+    let server = Server::start().await;
+    let hold = || {
+        let ((is_there, arrives), (go, wait)) = (oneshot::channel(), oneshot::channel());
+        *server.network.hold_reply.lock().unwrap() = Some(HeldReply { is_there, go: wait });
+        (arrives, go)
+    };
+    let (pc, code) = first(&server, "Office").await;
+    let pc = Arc::new(pc.restarted_with(&server, SoftwareKey::new()));
+    pc.sign_in("me").await;
+    let needs_code = |problem| {
+        let state = pc.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert!(state.request_ended && !state.may_be_listed);
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
+    };
+    needs_code(None);
+
+    // First it leaves the list, then it sends the recovery.
+    let (leaves, go) = hold();
+    let (own, typed) = (pc.clone(), code.clone());
+    let recovering = tokio::spawn(async move { own.account.recover(typed).await });
+    leaves.await.unwrap();
+    needs_code(None);
+    server.network.lose_replies.store(1, Ordering::SeqCst);
+    let (recovers, go_on) = hold();
+    go.send(()).unwrap();
+    recovers.await.unwrap();
+    needs_code(None);
+
+    server.network.is_down.send_replace(true);
+    go_on.send(()).unwrap();
+    recovering.await.unwrap();
+    needs_code(Some(AccountProblem::Offline));
+
+    server.network.is_down.send_replace(false);
+    pc.account.recover(code).await;
+    let state = pc.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(!state.request_ended && state.end_reason.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -6,6 +6,7 @@ a licence that nobody here has said yes to, stops it with the package's name.
 
     make licences                                   on a Mac: android.txt, and that Mac and iPhone still have nothing to show
     licences.py apple                               only the second
+    licences.py android <folder>                    after the Android app is built, which brings its libraries here
     licences.py windows <published app> [folder]    on Windows, after build.ps1: windows.txt
 
 With a folder, the page goes there instead, and it fails when the one in this folder says something else. When something is missing,
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import textwrap
 import xml.etree.ElementTree as xml
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -295,6 +297,69 @@ def csharp_generator():
     yield f"uniffi-bindgen-cs {version}", [("MPL-2.0", STANDARD["MPL-2.0"].read_text(encoding="utf-8"))], f"https://github.com/NordSecurity/uniffi-bindgen-cs/tree/{version}"
 
 
+# Google's sign-in, which isn't open source. Its packages only name the Android SDK licence and link to it.
+GOOGLES = {"com.google.android.gms", "com.google.android.libraries.identity.googleid"}
+
+
+def libraries():
+    """The Kotlin and Java libraries of the Android app, as Gradle puts them into it."""
+    folder = ROOT / "apps/android"
+    listed = subprocess.run(["./gradlew", "--no-daemon", "--offline", "--quiet", ":app:libraries"], cwd=folder, capture_output=True, encoding="utf-8")
+    if listed.returncode:
+        raise Missing("Gradle can't list the Android app's libraries:\n" + listed.stderr)
+    found = re.findall(r"^library ([^:\s]+):([^:\s]+):(\S+) (.+)$", listed.stdout, re.M)
+    if not found:
+        raise Missing("Gradle lists no libraries of the Android app.")
+    for group, name, version, file in sorted(found):
+        yield from library(group, name, version, Path(file))
+
+
+def library(group, name, version, file):
+    """One of them: `file` is where Gradle keeps it, with what its maker says about it in the folder beside."""
+    kept = file.parents[4]
+    # The parts of one library have one licence, so they are one name on the page.
+    title = f"{group} {version}"
+    with zipfile.ZipFile(file) as inside:
+        papers = [one for one in inside.namelist() if belongs(Path(one).name) and Path(one).suffix in ("", ".md", ".txt") and not one.endswith("/")]
+        read = {one: inside.read(one) for one in papers}
+        parts = json.loads(inside.read("third_party_licenses.json")) if "third_party_licenses.json" in inside.namelist() else {}
+    others = read.pop("third_party_licenses.txt", b"")
+    said = " OR ".join(licences_in(kept, group, name, version))
+    if group in GOOGLES:
+        yield title, [("Google’s terms", "Android Software Development Kit License")], "https://developer.android.com/studio/terms.html"
+    else:
+        yield title, texts(f"{group}:{name}", said, {Path(one).name: text.decode("utf-8", "replace") for one, text in read.items()}), ""
+    for part, place in parts.items():
+        yield part, given(others[place["start"] : place["start"] + place["length"]].decode("utf-8", "replace")), ""
+    if (group, name) == ("net.java.dev.jna", "jna"):
+        # It is inside JNA's own library for each processor, and the package doesn't say so.
+        yield "libffi", [("MIT", (TEXTS / "libffi.txt").read_text(encoding="utf-8"))], ""
+
+
+def licences_in(kept, group, name, version):
+    """What its description says, or the one that this builds on. Several there mean that one may choose."""
+    file = next((kept / group / name / version).glob("*/*.pom"), None)
+    if file is None:
+        raise Missing(f"{group}:{name} {version}: its description isn't in {kept}.")
+    about = xml.parse(file).getroot()
+    space = about.tag.partition("}")[0] + "}" if "}" in about.tag else ""
+    if names := [one.findtext(f"{space}name", "").strip() for one in about.iter(f"{space}license")]:
+        return ["Apache-2.0" if "apache" in one.lower() and "2.0" in one else re.sub(r"[\s()/]+", "-", one) for one in names]
+    above = about.find(f"{space}parent")
+    return [] if above is None else licences_in(kept, *(above.findtext(space + one).strip() for one in ("groupId", "artifactId", "version")))
+
+
+def given(text):
+    """The licence of something inside a library of somebody else, who already chose it."""
+    if same := apache(text):
+        return [("Apache-2.0", same[0]), *([("Notice", "\n".join(same[1]))] if same[1] else [])]
+    kinds = [kind for kind, sign in SIGNS.items() if sign in plain(text)]
+    # Every BSD-3 has the words of BSD-2.
+    if "BSD-3-Clause" in kinds and "BSD-2-Clause" in kinds:
+        kinds.remove("BSD-2-Clause")
+    return [(kinds[0] if len(kinds) == 1 else "Notice", text)]
+
+
 def swift():
     """The Apple apps use only what belongs to the system. Whoever adds a package has to add it here too."""
     package = (ROOT / "packages/RemoteKit/Package.swift").read_text(encoding="utf-8")
@@ -342,7 +407,7 @@ def joined(text):
 
 
 # These ask for a link, or are read best at their makers'.
-LINKED = {"MPL-2.0": "Used unchanged. The source:", "Microsoft’s terms": "Not open source. More about it:"}
+LINKED = {"MPL-2.0": "Used unchanged. The source:", "Microsoft’s terms": "Not open source. More about it:", "Google’s terms": "Not open source. More about it:"}
 
 
 def page(packages):
@@ -402,8 +467,7 @@ def main(platform="", *folders):
         return
     swift()
     if platform != "apple":
-        # The Kotlin and Java libraries are still missing here.
-        write("android", [engine(["aarch64-linux-android", "x86_64-linux-android"])], *folders)
+        write("android", [engine(["aarch64-linux-android", "x86_64-linux-android"]), libraries()], *folders)
 
 
 if __name__ == "__main__":

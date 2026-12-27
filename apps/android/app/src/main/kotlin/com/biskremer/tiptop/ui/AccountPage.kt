@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -164,8 +165,10 @@ private fun DeviceRow(device: Account.Device, look: DeviceLook?, lit: Lit?, art:
 
 /** A few things to do, right where you tapped. */
 @Composable
-private fun Menu(actions: List<Pair<String, () -> Unit>>, alignment: Alignment, close: () -> Unit) {
+internal fun Menu(actions: List<Pair<String, () -> Unit>>, alignment: Alignment, close: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
+    // It is a window of its own, and would stay in front of a page that asks something.
+    if (!LocalReachable.current) LaunchedEffect(Unit) { close() }
     // The room around it is for its shadow, which a popup would cut off.
     val below = with(LocalDensity.current) { 12.dp.roundToPx() }
     Popup(alignment, IntOffset(if (alignment == Alignment.TopEnd) with(LocalDensity.current) { 24.dp.roundToPx() } else 0, below), close, PopupProperties(focusable = true)) {

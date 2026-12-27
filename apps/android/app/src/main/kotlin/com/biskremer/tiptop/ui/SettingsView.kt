@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -28,52 +30,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.AppModel
-import com.biskremer.tiptop.BuildConfig
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.account.Account
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
+fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, licences: () -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
-    Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 32.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
-            Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-            model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
-            Panel("Security") {
-                PinRow(model, typesPin)
-                model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
-                Line()
-                Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
-            }
-            Panel("Experience") {
-                ThemePicker(settings)
-                Line()
-                val wallpapers = model.wallpapers
-                if (wallpapers.hasSwitches) {
-                    SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(asking) { if (asking != null) focus.clearFocus() }
+    CompositionLocalProvider(LocalReachable provides (LocalReachable.current && asking == null)) {
+        Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+                Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
+                model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
+                Panel("Security") {
+                    PinRow(model, typesPin)
+                    model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
                     Line()
+                    Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
                 }
-                SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
-                Line()
-                SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                Panel("Experience") {
+                    ThemePicker(settings)
+                    Line()
+                    val wallpapers = model.wallpapers
+                    if (wallpapers.hasSwitches) {
+                        SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+                        Line()
+                    }
+                    SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
+                    Line()
+                    SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                }
+                AboutLine(licences)
             }
-            Text("Tiptop Remote ${BuildConfig.VERSION_NAME}", size = Theme.small * 0.93f, color = Theme.colors.soft)
         }
-    }
-    // What scrolls fades away under the clock and the button.
-    val base = Theme.colors.base
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
-        Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
+        DoneBar(done)
     }
     val account = model.account
     val question = asking
     if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }
+}
+
+/** The way out of a page that scrolls. What scrolls fades away under the clock and the button. */
+@Composable
+internal fun DoneBar(done: () -> Unit) {
+    val base = Theme.colors.base
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
+        Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
+    }
 }
 
 /** The choice stands beside its name where there is room, else below. */
@@ -111,7 +123,7 @@ private fun PinRow(model: AppModel, typesPin: (Boolean) -> Unit) = Column {
             else {
                 go(Step.Saving)
                 scope.launch {
-                    note = try { model.viewer.setPin(second); "Saved. Each computer gets it the next time you open it with your fingerprint or face." } catch (error: Exception) { error.message ?: "The PIN couldn’t be saved." }
+                    note = try { model.viewer.setPin(second); "Saved. Each computer gets it the next time you open it with your fingerprint or face." } catch (_: Exception) { OpeningProblem.NotSaved.words }
                     go(Step.Idle)
                 }
             }
@@ -124,6 +136,6 @@ private fun PinRow(model: AppModel, typesPin: (Boolean) -> Unit) = Column {
 private fun Field(title: String, next: (String) -> Unit) = key(title) {
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         Text(title, size = Theme.small, color = Theme.colors.soft)
-        PinField(title, next)
+        PinField(title, done = next)
     }
 }

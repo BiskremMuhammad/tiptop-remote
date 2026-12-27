@@ -2,9 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Monorepo for Tiptop Remote. In the owner's workspace, `../CLAUDE.md` holds the owner's rules and wins over everything here, and `../TIPTOP_PLAN.md` holds the plan.
-
-[`TEAM.md`](TEAM.md) says how a change travels from a task to a release, and who has to review it. Follow it for every change.
+Monorepo for Tiptop Remote.
 
 ## Commands
 
@@ -43,7 +41,7 @@ cd packages/RemoteKit && swift test --scratch-path ~/Library/Caches/Tiptop/swift
 | `packages/account` | Rust: the signed list of an account's devices. The server and the engine use it; RemoteKit has the same in Swift. |
 | `packages/engine` | Rust: what RemoteKit does, for Android (Kotlin) and Windows (C#). Same protocol, same rules, same test vectors. |
 | `server` | Rust: the account server and the relay. It is not trusted: it can't add a device or read what passes. |
-| `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`. |
+| `design/devices` | `render.py` (Blender) makes the 75 device styles, `pack.py` turns them into `apps/mac/Resources/Devices`, `bars.py` draws the docks and taskbars on their screens. |
 | `design/icon` | The app icon. `icon-small.svg` is for 64 px and below. |
 | `apps/apple` | Swift the Mac and iPhone apps share: looks, theme, account screens, settings rows, finding and opening devices, the open session. |
 | `apps/mac` | One app that opens other devices and can be opened. |

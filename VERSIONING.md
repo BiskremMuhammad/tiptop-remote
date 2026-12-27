@@ -51,7 +51,7 @@ The release jobs will create the tags. Nobody does it by hand.
 
 ## What changes together
 
-Three things need a second change in the same pull request: Rust in `rust-toolchain.toml` takes the server's image in `server/Dockerfile` and the pages in `licences/` along, .NET in `global.json` takes `licences/windows.txt` along, and WinUI in `apps/windows/Tiptop.csproj` takes the WebView2 line below it and `licences/windows.txt` along. For `licences/windows.txt`, take the file from the artifact "licences" of the Windows run that fails.
+Four things need a second change in the same pull request: Rust in `rust-toolchain.toml` takes the server's image in `server/Dockerfile` and the pages in `licences/` along, .NET in `global.json` takes `licences/windows.txt` along, WinUI in `apps/windows/Tiptop.csproj` takes the WebView2 line below it and `licences/windows.txt` along, and a library in `apps/android/gradle/libs.versions.toml` takes `licences/android.txt` along, which `make licences` writes. For `licences/windows.txt`, take the file from the artifact "licences" of the Windows run that fails.
 
 ## The wire protocol
 

@@ -2,6 +2,7 @@ import CoreVideo
 import CryptoKit
 import Foundation
 import Network
+import os
 import Testing
 @testable import RemoteKit
 
@@ -39,7 +40,7 @@ import Testing
             try await channel.send(.hostAuth, json: HostAuth(name: "Air", key: hostKey.publicKey, signature: hostKey.sign(Proof.host(channel), reason: "")))
             _ = try await channel.receive()
         }
-        let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, expected: hostKey.publicKey) }
+        let error = await #expect(throws: (any Error).self) { try await viewer(hosts: trusted()).authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         #expect(error.map(isTimedOut) == true && ContinuousClock.now - started < .seconds(10), "\(String(describing: error))")
         _ = try? await host.value
         far.close()
@@ -56,24 +57,35 @@ import Testing
     /// Face ID may take longer than a computer may.
     @Test func thePersonHasTheirOwnTime() async throws {
         struct Slow: SigningKey {
-            let key: SoftwareKey
+            let key: SoftwareKey, time: Duration, asked = Counter(), answered = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
             var publicKey: Data { key.publicKey }
-            func sign(_ message: Data, reason: String) async throws -> Data { try await Task.sleep(for: .seconds(3)); return try await key.sign(message, reason: reason) }
+            func sign(_ message: Data, reason: String) async throws -> Data {
+                asked.increment()
+                try? await Task.sleep(for: time)
+                answered.withLock { $0 = .now }
+                return try await key.sign(message, reason: reason)
+            }
         }
-        let (near, far) = try await connectedPair(), devices = try temporaryStore()
-        _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
-        let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(30), patience: .seconds(2)) { _ in nil }
-        async let accepted = host.authenticate(far)
-        let (channel, peer) = try await viewer(key: Slow(key: viewerKey), hosts: trusted(), patience: .seconds(2)).authenticate(near, expected: hostKey.publicKey)
-        _ = try await accepted
-        #expect(peer.name == "Air")
-        channel.close()
+        // On a slow machine the computers themselves may miss the short limit, before the person is asked or after the answer. Only then the long one follows.
+        for limit in [Duration.seconds(2), .seconds(15)] {
+            let (near, far) = try await connectedPair(), devices = try temporaryStore(), person = Slow(key: viewerKey, time: limit + .seconds(1))
+            _ = try devices.trust(key: viewerKey.publicKey, name: "Pro")
+            let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: try temporaryPINs(), timeout: .seconds(30), patience: limit) { _ in nil }
+            do {
+                async let accepted = host.authenticate(far)
+                let (channel, peer) = try await viewer(key: person, hosts: trusted(), patience: limit).authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
+                _ = try await accepted
+                #expect(peer.name == "Air")
+                channel.close()
+                return
+            } catch where limit == .seconds(2) && (person.asked.value == 0 || person.answered.withLock { $0.map { .now - $0 >= limit } } == true) {}
+        }
     }
 
     /// Cancel works at once, also while the computer says nothing.
     @Test func callingItOffEndsTheWait() async throws {
         let (near, far) = try await connectedPair(), viewer = try self.viewer(hosts: trusted(), patience: .seconds(30))
-        let opening = Task { [hostKey] in try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        let opening = Task { [hostKey] in try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         try await Task.sleep(for: .milliseconds(200))
         let started = ContinuousClock.now
         opening.cancel()
@@ -104,14 +116,14 @@ import Testing
     /// The connection breaks right after the reason, before anybody read it. Now and then the system itself throws away what it had, and nobody
     /// can prevent that. So this tries a few times: when the app is at fault, it never works.
     @Test func whatArrivedBeforeItBrokeIsStillRead() async throws {
-        let listener = try NWListener(using: .tcp, on: .any)
+        let listener = try localListener()
         let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { $0.start(queue: .global()); feed.yield($0) }
         listener.start(queue: .global())
         defer { listener.cancel() }
         while listener.port?.rawValue ?? 0 == 0 { try await Task.sleep(for: .milliseconds(5)) }
         for tries in 1...5 {
-            let near = NetworkStream(NWConnection(host: "127.0.0.1", port: listener.port!, using: NetworkStream.parameters))
+            let near = NetworkStream(localCall(listener.port!))
             try await near.start()
             defer { near.close() }
             let far = try #require(try await within("the connection") { await incoming.first { _ in true } })
@@ -365,6 +377,8 @@ import Testing
         encoder.drops = .max
         let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(100), trying: .milliseconds(350))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
+        await until { encoder.calls.value > 1 }
+        // Time for all twenty. A slow machine only makes it fewer than five.
         try await Task.sleep(for: .seconds(2))
         #expect((2...5).contains(encoder.calls.value))
         withExtendedLifetime(sender) {}
@@ -377,25 +391,51 @@ import Testing
         #expect(try await giveUp(after: .seconds(10)) { 7 } == 7)
         await #expect(throws: StreamError.self) { try await giveUp(after: .seconds(10)) { () -> Int in throw StreamError.closed } }
         // It doesn't care about being cancelled either.
-        let late = Counter(), started = ContinuousClock.now
+        let late = Counter(), go = DispatchSemaphore(value: 0)
         await #expect(throws: AuthError.self) {
             try await giveUp(after: .milliseconds(100), late: { (_: Int) in late.increment() }) {
-                await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 2) { done.resume(returning: 7) } }
+                await withCheckedContinuation { done in Thread.detachNewThread { _ = go.wait(timeout: .now() + 30); done.resume(returning: 7) } }
             }
         }
-        #expect(ContinuousClock.now - started < .seconds(1.9) && late.value == 0)
-        try await Task.sleep(for: .seconds(3))
+        #expect(late.value == 0)
+        // Only now it answers. A busy Mac may need long to get to it.
+        go.signal()
+        let limit = ContinuousClock.now + .seconds(30)
+        while late.value == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(300))
         #expect(late.value == 1, "What came too late is put away, once")
     }
 
     @Test func itDoesNotTryForEver() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         encoder.drops = .max
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2))
+        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2), trying: .seconds(40))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
-        try await Task.sleep(for: .seconds(1))
+        await until { encoder.calls.value > VideoSender.mostTries }
+        try await Task.sleep(for: .milliseconds(500))
         #expect(encoder.calls.value == 1 + VideoSender.mostTries)
         withExtendedLifetime(sender) {}
         viewer.close(); host.close()
+    }
+}
+
+@Suite struct SlownessTests {
+    /// What it says after each look, a second apart.
+    func says(_ looks: [(trip: Int?, silence: Int)]) -> [Bool] {
+        var slowness = Slowness()
+        return looks.map { slowness.look(roundTrip: $0.trip.map { .milliseconds($0) }, silence: .milliseconds($0.silence)) }
+    }
+
+    @Test func itComesAndGoesAfterThreeLooks() {
+        #expect(says([(250, 0), (250, 0), (200, 0), (10, 0), (10, 0), (10, 0)]) == [false, false, true, true, true, false])
+        // One slow answer now and then says nothing, and one quick one doesn't end it.
+        #expect(says([(250, 0), (250, 0), (199, 0), (250, 0), (250, 0)]).allSatisfy { !$0 })
+        #expect(says([(250, 0), (250, 0), (250, 0), (10, 0), (250, 0), (10, 0), (10, 0)]).last == true)
+    }
+
+    @Test func noAnswerIsSlowToo() {
+        #expect(says([(nil, 1000), (nil, 2000), (nil, 3000), (nil, 4000), (nil, 5000)]) == [false, false, false, false, true])
+        #expect(says([(10, 3000), (10, 4000), (10, 5000)]).last == true)
+        #expect(says([(nil, 500), (10, 1000), (10, 1000), (10, 1000)]).allSatisfy { !$0 })
     }
 }

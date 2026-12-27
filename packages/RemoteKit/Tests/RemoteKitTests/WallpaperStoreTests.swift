@@ -50,7 +50,7 @@ import Testing
         let next = WallpaperStore(folder: afterwards, sealingKey: key, hosts: hosts, settings: settings)
         #expect(next.fingerprint(of: id) == file.fingerprint, "So the other computer says that it is the same, and sends nothing")
         #expect(next.picture(of: id) == nil)
-        next.take(.same, from: id)
+        #expect(!next.take(.same(hasLightBar: false), from: id))
         #expect(next.picture(of: id) == nil)
     }
 
@@ -68,16 +68,28 @@ import Testing
     @Test func aStartSignIsKeptWithThePictureOrBothAreRefused() throws {
         let store = store(), examples = try WallpaperVectors.read()
         func come(_ file: Data, _ sign: Int) {
-            store.take(.picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: WallpaperFile.fingerprint(file), size: file.count, sign: sign, lightBar: true, bytes: WallpaperPieces.fill(file)))), from: studio.id)
+            store.take(.picture(WallpaperNew(parcel: WallpaperParcel(fingerprint: WallpaperFile.fingerprint(file), size: file.count, sign: sign, hasLightBar: false, bytes: WallpaperPieces.fill(file)))), from: studio.id)
         }
         for example in examples.goodSigns {
             come(example.file, example.sign)
             let kept = try #require(store.wallpaper(of: studio.id), "\(example.name)")
-            #expect(kept.hasLightBar && kept.sign.flatMap { WallpaperFile.size(of: $0) }?.width == 96, "\(example.name)")
+            #expect(!kept.hasLightBar && kept.sign.flatMap { WallpaperFile.size(of: $0) }?.width == 96, "\(example.name)")
         }
         for example in examples.refusedSigns { come(example.file, example.sign); #expect(store.wallpaper(of: studio.id) == nil, "\(example.name)") }
         store.take(arrived(try file()), from: studio.id)
-        #expect(store.wallpaper(of: studio.id)?.sign == nil && store.wallpaper(of: studio.id)?.hasLightBar == false)
+        #expect(store.wallpaper(of: studio.id)?.sign == nil && store.wallpaper(of: studio.id)?.hasLightBar == true)
+    }
+
+    @Test func theBarChangesWithoutANewPicture() throws {
+        let made = Counter(), store = store { made.increment(); return $0 }, id = studio.id
+        #expect(!store.take(.same(hasLightBar: false), from: id) && store.wallpaper(of: id) == nil, "Nothing to paint a bar under yet")
+        store.take(arrived(try file()), from: id)
+        let first = try #require(store.wallpaper(of: id))
+        #expect(first.hasLightBar && !store.take(.same(hasLightBar: true), from: id), "Nothing changed")
+        #expect(store.take(.same(hasLightBar: false), from: id))
+        for store in [store, self.store()] { #expect(store.wallpaper(of: id)?.hasLightBar == false && store.picture(of: id) == first.picture) }
+        #expect(!store.take(.same(hasLightBar: false), from: id))
+        #expect(store.take(.same(hasLightBar: true), from: id) && store.wallpaper(of: id) == first && made.value == 1)
     }
 
     @Test func itIsDeletedWhenItHasToBe() throws {
@@ -89,7 +101,7 @@ import Testing
             #expect(store.picture(of: studio.id) == nil && store.fingerprint(of: studio.id) == nil && store.picture(of: air.id) != nil)
         }
         try fill()
-        #expect(!store.take(.notOffered, from: studio.id) && !store.take(.same, from: studio.id) && store.picture(of: studio.id) != nil)
+        #expect(!store.take(.notOffered, from: studio.id) && !store.take(.same(hasLightBar: true), from: studio.id) && store.picture(of: studio.id) != nil)
         store.remove(studio.id)
         #expect(files == [air.id])
         try fill()
@@ -163,7 +175,7 @@ import Testing
         store.take(arrived(file), from: id, now: start)
         #expect(store.next(of: [id], now: start.addingTimeInterval(86_399)) == nil)
         #expect(store.next(of: [id], now: start.addingTimeInterval(86_400)) == id)
-        for news in [WallpaperNews.nothing, .unknownHere, .same, .notOffered] {
+        for news in [WallpaperNews.nothing, .unknownHere, .same(hasLightBar: false), .notOffered] {
             store.take(news, from: id, now: start)
             #expect(store.fingerprint(of: id) == file.fingerprint && store.picture(of: id) == nil)
             #expect(store.next(of: [id], now: start.addingTimeInterval(86_399)) == nil)
@@ -207,7 +219,7 @@ import Testing
         // It couldn't be reached: soon again, not only tomorrow.
         store.isAsking(air.id, now: after(day))
         #expect(store.next(of: [air.id], now: after(day + 899)) == nil && store.next(of: [air.id], now: after(day + 900)) == air.id)
-        store.take(.same, from: air.id, now: after(day + 900))
+        store.take(.same(hasLightBar: true), from: air.id, now: after(day + 900))
         #expect(store.next(of: [air.id], now: after(day + 1800)) == nil)
         #expect(store.next(of: [air.id], now: after(-2 * day)) == air.id, "The clock was wrong")
     }
@@ -233,7 +245,7 @@ import Testing
 
     @Test func afterASessionItIsDueOnce() throws {
         let id = studio.id, good = arrived(try file())
-        for news in [WallpaperNews.same, good, .notOffered] {
+        for news in [WallpaperNews.same(hasLightBar: true), good, .notOffered] {
             let store = store()
             store.isAsking(id, now: start)
             store.take(good, from: id, now: start)

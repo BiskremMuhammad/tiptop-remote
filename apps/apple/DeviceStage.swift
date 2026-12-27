@@ -5,18 +5,33 @@ import SwiftUI
 /// No press effect: the picture itself moves.
 struct StillButton: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
 
+/// The shadow on the ground. The numbers are fractions of the picture.
+struct GroundShadow: Equatable {
+    var x: CGFloat = 0.5
+    var y: CGFloat
+    var width: CGFloat = 0.72, height: CGFloat = 0.17
+    var blur: CGFloat = 34
+
+    /// Under a large picture. It follows the device while that turns.
+    static func under(_ look: DeviceLook, step: Int) -> GroundShadow { GroundShadow(y: DeviceFloors.shadow(under: DeviceArt.floor(look, step: step))) }
+}
+
 struct DevicePicture: View {
     let image: CGImage?, look: DeviceLook
     /// Which picture of the turn it is.
     var step = 0
     let screen: OnScreen
+    var size = ScreenSize.large
+    /// Nil for the usual one.
+    var shadow: GroundShadow?
     var body: some View {
+        let shadow = shadow ?? .under(look, step: step)
         ZStack(alignment: .bottom) {
             GeometryReader { space in
-                Ellipse().fill(Theme.shadow).frame(width: space.size.width * 0.72, height: space.size.height * 0.17).blur(radius: 34)
-                    .position(x: space.size.width / 2, y: space.size.height * 0.895)
+                Ellipse().fill(Theme.shadow).frame(width: space.size.width * shadow.width, height: space.size.height * shadow.height).blur(radius: shadow.blur)
+                    .position(x: space.size.width * shadow.x, y: space.size.height * shadow.y)
             }
-            if let image { LitDevice(image: image, look: look, step: step, screen: screen) }
+            if let image { LitDevice(image: image, look: look, step: step, screen: screen, size: size) }
         }
     }
 }
@@ -30,18 +45,24 @@ struct MainAction {
     /// Nil when it can't be done, as for a computer that is away.
     let run: (() -> Void)?
 
-    init(_ device: ViewerService.Device, _ account: AccountService?, signIn: @escaping () -> Void, open: @escaping () -> Void) {
+    /// `problem`: what went wrong with this computer.
+    init(_ device: ViewerService.Device, _ account: AccountService?, _ problem: ViewerService.Problem?, signIn: @escaping () -> Void, open: @escaping () -> Void) {
         isSignIn = !device.isPaired && account.map { $0.phase != .active } ?? false
-        name = isSignIn ? "Sign in" : device.isPaired ? "Open" : "Pair"
+        name = isSignIn ? "Sign in" : problem?.canTryAgain == true ? "Try again" : device.isPaired ? "Open" : "Pair"
         run = isSignIn ? signIn : device.isReachable ? open : nil
     }
 }
 
 extension View {
-    /// The pictures of the computers near this one are read before they are needed.
-    func preparing(_ devices: [ViewerService.Device], around index: Int) -> some View {
-        let looks = devices.indices.filter { abs($0 - index) <= 3 }.map { devices[$0].look }
-        return task(id: looks) { await DeviceArt.prepare(looks) }
+    /// Return does this as well. Apart from the button that shows: SwiftUI keeps the first action that a button with this key had, so this one has to look things up when it is pressed.
+    func onReturn(_ isOn: Bool = true, _ action: @escaping () -> Void) -> some View {
+        background { if isOn { Button("Open", action: action).keyboardShortcut(.defaultAction).hidden().accessibilityHidden(true) } }
+    }
+
+    /// The large pictures are read before they are needed: of the computers near this one, or in a list only of the one that comes to the front.
+    func preparing(_ devices: [ViewerService.Device], around index: Int, reach: Int?) -> some View {
+        let looks = reach.map { reach in devices.indices.filter { abs($0 - index) <= reach }.map { devices[$0].look } } ?? []
+        return task(id: looks) { await DeviceArt.prepare(looks); if !Task.isCancelled { RowArt.shared.largeCame() } }
     }
 
     /// Makes the device in this picture something to press. VoiceOver has the button for it.
@@ -140,22 +161,22 @@ final class TurnPlayer {
     /// Which computer it is. Another one may look the same.
     private var id: String?
     private var frame = 0
+    /// Where the middle of the device is in its picture once it faces you, from left to right.
+    private(set) var middle: CGFloat = 0.5
     @ObservationIgnored private var playing: Task<Void, Never>?
 
-    func image(of device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : DeviceArt.still(device.look) }
-    /// Only those that can be seen or are about to be: the one in front, its neighbours, and one more on each side for while they move.
-    func image(of device: ViewerService.Device, away: Int) -> CGImage? { away == 0 ? image(of: device) : abs(away) <= 2 ? DeviceArt.still(device.look) : nil }
+    /// The one that turns right now.
+    func turning(_ device: ViewerService.Device) -> CGImage? { device.id == id && frames.indices.contains(frame) ? frames[frame] : nil }
     /// Which picture that is.
     func step(of id: String?) -> Int { id == self.id && frames.indices.contains(frame) ? frame : 0 }
-
-    /// How far it has turned: 0 at rest, 1 when it faces you.
-    func progress(of id: String?) -> CGFloat { frames.count > 1 ? CGFloat(step(of: id)) / CGFloat(frames.count - 1) : 0 }
 
     func face(_ device: ViewerService.Device, still: Bool) {
         playing?.cancel()
         playing = Task {
             let loaded = await DeviceArt.turn(device.look)
+            let middle = await Task.detached(priority: .userInitiated) { DeviceShape(loaded.last).bounds.midX }.value
             guard !Task.isCancelled, loaded.count == DeviceArt.frames else { return }
+            self.middle = middle
             id = device.id; frames = loaded; frame = 0
             if still { frame = loaded.count - 1 } else { await play(to: loaded.count - 1) }
         }
@@ -169,10 +190,12 @@ final class TurnPlayer {
             if !Task.isCancelled { frames = []; id = nil }   // tens of megabytes; not needed while idle
         }
     }
+    /// Half a second for a whole turn, by the clock: a busy device leaves pictures out and isn't slower.
     private func play(to end: Int) async {
-        while frame != end, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(34))
-            if !Task.isCancelled { frame += frame < end ? 1 : -1 }
+        let from = frame, way = end > from ? 1 : -1, started = ContinuousClock.now, each = Duration.milliseconds(34)
+        while frame != end {
+            guard (try? await Task.sleep(until: started + each * (abs(frame - from) + 1), clock: .continuous)) != nil, !Task.isCancelled else { return }
+            frame = from + way * min(abs(end - from), max(abs(frame - from) + 1, Int((ContinuousClock.now - started) / each)))
         }
     }
 }

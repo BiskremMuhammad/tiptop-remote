@@ -13,7 +13,7 @@ import kotlin.concurrent.thread
 import kotlin.math.sin
 
 /** Slow warm bands, enough to see that the picture is alive, and a light square wherever the pointer is. What it gets is in the log. */
-class DemoComputer(override val name: String, override val listener: Computer.Listener) : Computer {
+class DemoComputer(override val key: ByteArray, override val name: String, override val listener: Computer.Listener) : Computer {
     @Volatile private var pointer = Point(0.5f, 0.5f)
     @Volatile private var isDown = false
     private var painter: Thread? = null
@@ -33,7 +33,7 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
                 on.unlockCanvasAndPost(canvas)
                 time += 0.02f
                 listener.shown()
-                listener.roundTrip(3.2)
+                listener.roundTrip(if (isSlow) 250.0 else 3.2)
                 Thread.sleep(16)
             }
         }
@@ -83,6 +83,8 @@ class DemoComputer(override val name: String, override val listener: Computer.Li
     companion object {
         /** As if a file was copied over there. */
         var copiesFiles = false
+        /** As if the connection was. */
+        var isSlow = false
         private const val WIDTH = 1600
         private const val HEIGHT = 1000
         private const val COPIED = "Summer trip.mov"

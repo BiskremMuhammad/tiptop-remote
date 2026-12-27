@@ -56,6 +56,7 @@ impl HostPlatform for Pretend {
 struct Computer {
     hosting: Hosting,
     platform: Arc<Pretend>,
+    key: Vec<u8>,
     devices: Arc<PeerStore>,
 }
 
@@ -66,8 +67,10 @@ impl Computer {
 
     fn with_pin(pin: Arc<PinStore>) -> Self {
         let (platform, devices) = (Arc::new(Pretend::default()), no_devices());
+        let own = SoftwareKey::new();
+        let key = own.public();
         let hosting = Hosting::new(HostSetup {
-            key: SoftwareKey::new(),
+            key: own,
             name: "Office".into(),
             look: Some("tower-classic".into()),
             devices: devices.clone(),
@@ -78,6 +81,7 @@ impl Computer {
         Self {
             hosting,
             platform,
+            key,
             devices,
         }
     }
@@ -88,7 +92,11 @@ impl Computer {
 
     async fn is_open(&self, viewer: &ViewerAuthenticator) -> Result<ViewerSession, Error> {
         let stream = tcp::connect("127.0.0.1", self.port()).await?;
-        let opened = viewer.authenticate(stream, None).await?;
+        let picked = match viewer.hosts.peer(&self.key) {
+            Some(known) => Picked::Known(known.key),
+            None => Picked::New(id_of(&self.key)),
+        };
+        let opened = viewer.authenticate(stream, &picked).await?;
         Ok(ViewerSession::start(opened, Arc::new(Quiet)))
     }
 

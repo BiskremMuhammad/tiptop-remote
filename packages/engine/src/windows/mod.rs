@@ -5,6 +5,7 @@
 //! pc.Browse(finder);                                    // computers on this network
 //! pc.SetWindow(hwnd); await pc.Prepare();               // Windows Hello, once, to make the key
 //! var session = await pc.Open(key, address, port, attempt, prompts, events);   // asks every time
+//! var first = await pc.Pair(id, address, port, attempt, prompts, events);      // a new one
 //! var screen = new RemoteScreen(session, panel, hwnd, …);                      // pictures out, keys in
 //! ```
 #![allow(unsafe_code)]
@@ -264,6 +265,17 @@ impl SigningKey for AskingKey {
     }
 }
 
+async fn unless_given_up(
+    attempt: &Attempt,
+    session: impl Future<Output = Result<Session, Error>>,
+) -> Result<Arc<Session>, Error> {
+    let mut given_up = attempt.0.subscribe();
+    tokio::select! {
+        session = session => session.map(Arc::new),
+        _ = given_up.wait_for(|given_up| *given_up) => Err(Error::Cancelled),
+    }
+}
+
 /// This PC, with its keys. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct WindowsPc {
@@ -327,8 +339,14 @@ impl WindowsPc {
         *self.told.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
     }
 
+    /// Whether this PC has the key that opens other computers, so `prepare` has nothing to make. Asks nobody, and is quick.
+    pub fn has_key(&self) -> bool {
+        // The demo has its own.
+        self.key.as_ref().is_none_or(|key| key.is_there())
+    }
+
     /// Makes the key that opens other computers if there is none yet, which asks for Windows Hello.
-    /// Call it before the first `open`, pairing or sign-in.
+    /// Call it before the first `open`, `pair` or sign-in.
     pub async fn prepare(&self) -> Result<(), Error> {
         let Some(key) = self.key.clone() else {
             return Ok(());
@@ -336,35 +354,37 @@ impl WindowsPc {
         blocking(move || Ok(key.prepare()?)).await
     }
 
-    /// Opens a computer, which asks for Windows Hello every time. `host`: the key of one in `Tiptop.hosts()`, which also works
-    /// through the account's relay. Without it, this pairs with the computer at `address`.
+    /// Opens a computer, which asks for Windows Hello every time, and never pairs. `host`: the key of one in `Tiptop.hosts()`.
+    /// Without an `address` it goes through the account's relay.
     pub async fn open(
         &self,
-        host: Option<Vec<u8>>,
+        host: Vec<u8>,
         address: Option<String>,
         port: u16,
         attempt: Arc<Attempt>,
         prompts: Arc<dyn ViewerPrompts>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Arc<Session>, Error> {
-        let open = async {
-            match (host, address) {
-                (Some(host), address) => {
-                    let tiptop = &self.tiptop;
-                    tiptop.open_host(host, address, port, prompts, events).await
-                }
-                (None, Some(address)) => {
-                    let tiptop = &self.tiptop;
-                    tiptop.open(address, port, None, prompts, events).await
-                }
-                (None, None) => Err(Error::Away),
-            }
-        };
-        let mut given_up = attempt.0.subscribe();
-        tokio::select! {
-            session = open => session.map(Arc::new),
-            _ = given_up.wait_for(|given_up| *given_up) => Err(Error::Cancelled),
-        }
+        let tiptop = &self.tiptop;
+        unless_given_up(
+            &attempt,
+            tiptop.open_host(host, address, port, prompts, events),
+        )
+        .await
+    }
+
+    /// Pairs with a new computer on this network, and never opens one of `Tiptop.hosts()`. `id`: as `Nearby.id` said it.
+    pub async fn pair(
+        &self,
+        id: String,
+        address: String,
+        port: u16,
+        attempt: Arc<Attempt>,
+        prompts: Arc<dyn ViewerPrompts>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Session>, Error> {
+        let tiptop = &self.tiptop;
+        unless_given_up(&attempt, tiptop.pair(id, address, port, prompts, events)).await
     }
 
     /// Tells about computers on this network, now and whenever that changes.
@@ -500,6 +520,16 @@ impl RemoteScreen {
         self.session.release_all();
     }
 
+    /// Off while the app asks something over the screen, so that it can be answered with the keyboard. Keys are Windows' own then, and
+    /// nothing stays pressed there. A key that is down while this changes does nothing on the other side of the change. On at first.
+    pub fn take_keys(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        // After `close` there may be another screen, and this one has no say about its keys.
+        if hook.is_some() {
+            KeyboardHook::take_keys(on);
+        }
+    }
+
     /// What is held for the other computer, for clicks. Windows doesn't know, because those keys never reach it.
     pub fn modifiers(&self) -> u8 {
         KeyboardHook::modifiers()
@@ -508,11 +538,6 @@ impl RemoteScreen {
     /// Since the last key that went to the other computer.
     pub fn quiet_seconds(&self) -> f64 {
         KeyboardHook::quiet().as_secs_f64()
-    }
-
-    /// Pictures shown since the last call.
-    pub fn count(&self) -> u32 {
-        self.glass.count()
     }
 
     /// Gives this PC its keyboard back and ends the session.
@@ -547,11 +572,11 @@ mod tests {
         );
         let file = format!("{folder}laptop-slim-sand-08.webp");
         let picture = super::read_webp(file, vec![], None, vec![]).unwrap();
-        assert_eq!((picture.width, picture.height), (900, 720));
-        assert_eq!(picture.pixels.len(), 900 * 720 * 4);
+        assert_eq!((picture.width, picture.height), (800, 640));
+        assert_eq!(picture.pixels.len(), 800 * 640 * 4);
         let (corner, middle) = (
             &picture.pixels[..4],
-            &picture.pixels[(360 * 900 + 450) * 4..][..4],
+            &picture.pixels[(320 * 800 + 400) * 4..][..4],
         );
         assert_eq!(corner, [0; 4], "nothing around the laptop");
         assert_eq!(middle[3], 255);

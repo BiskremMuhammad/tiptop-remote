@@ -14,7 +14,11 @@ struct DeviceShape: Shape {
         return shape
     }
 
-    private init(_ image: CGImage?) {
+    /// Measured away from the main thread. Afterwards `of` has it at once.
+    @MainActor static func isKnown(_ look: DeviceLook) -> Bool { known[look] != nil }
+    @MainActor static func keep(_ shape: DeviceShape, of look: DeviceLook) { known[look] = shape }
+
+    init(_ image: CGImage?) {
         let width = 300, height = 240
         let alpha = Self.alpha(image, width, height)
         let lines: [ClosedRange<CGFloat>?] = (0..<height).map { y in
@@ -29,7 +33,7 @@ struct DeviceShape: Shape {
         bounds = CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
-    /// All devices stand on one line, so this comes from the full picture. A small one would be a point off.
+    /// On an upright phone all devices stand on one line, so this comes from the full picture. A small one would be a point off.
     private static func lowestEdge(_ image: CGImage?) -> CGFloat? {
         guard let image else { return nil }
         return alpha(image, image.width, image.height).lastIndex { $0 > 127 }.map { CGFloat($0 / image.width + 1) / CGFloat(image.height) }

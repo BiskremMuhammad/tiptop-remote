@@ -44,9 +44,23 @@ func within<T: Sendable>(_ what: String, _ limit: Duration = .seconds(10), _ wor
     }
 }
 
+/// Listens on a free port of 127.0.0.1 only, so that tests that run beside each other stay apart.
+func localListener(_ parameters: NWParameters = .tcp) throws -> NWListener {
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    return try NWListener(using: parameters)
+}
+
+/// Calls it, from a port of its own. Without that, macOS sometimes reuses the route of an earlier connection of this process, in the other direction:
+/// when the listener got a port from which somebody called a moment ago. The old source port comes with it, and the call fails with "Address already in use".
+func localCall(_ port: NWEndpoint.Port) -> NWConnection {
+    let parameters = NetworkStream.parameters
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    return NWConnection(host: "127.0.0.1", port: port, using: parameters)
+}
+
 /// A real TCP connection over loopback: (viewer end, host end).
 func connectedPair() async throws -> (NetworkStream, NetworkStream) {
-    let listener = try NWListener(using: NetworkStream.parameters, on: .any)
+    let listener = try localListener(NetworkStream.parameters)
     let (incoming, feed) = AsyncStream.makeStream(of: NWConnection.self)
     listener.newConnectionHandler = { feed.yield($0) }
     let (ports, tell) = AsyncThrowingStream.makeStream(of: NWEndpoint.Port.self)
@@ -57,11 +71,11 @@ func connectedPair() async throws -> (NetworkStream, NetworkStream) {
     listener.start(queue: .global())
     defer { listener.stateUpdateHandler = nil; listener.cancel() }
     let port = try #require(try await within("a port") { try await ports.first { _ in true } })
-    let viewer = NetworkStream(NWConnection(host: "127.0.0.1", port: port, using: NetworkStream.parameters))
-    async let started: Void = viewer.start()
+    let viewer = NetworkStream(localCall(port))
+    // Before waiting for the other end, or nobody hears why a call failed.
+    try await viewer.start()
     let connection = try #require(try await within("the connection") { await incoming.first { _ in true } })
     let host = NetworkStream(connection)
     try await host.start()
-    try await started
     return (viewer, host)
 }

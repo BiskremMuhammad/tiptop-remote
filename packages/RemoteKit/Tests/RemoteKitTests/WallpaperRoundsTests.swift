@@ -40,8 +40,9 @@ import Testing
         for computer in [studio, air] { _ = try hosts.trust(key: computer.key.publicKey, name: "Studio") }
         store = WallpaperStore(folder: keyFolder().appending(path: "Wallpapers"), sealingKey: SymmetricKey(size: .bits256), hosts: hosts, settings: settings)
         let changes = changes
-        rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), pause: .milliseconds(50), reach: { id in
-            try await (id == studio.peer.id ? studio : air).connect()
+        rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), pause: .milliseconds(50), ways: { id in
+            let computer = id == studio.peer.id ? studio : air
+            return Ways(direct: { _ in try await computer.connect() })
         }, changed: { changes.increment() })
         (self.hosts, self.studio, self.air) = (hosts, studio, air)
     }
@@ -62,7 +63,7 @@ import Testing
         let id = studio.peer.id, hosts = hosts, store = store, studio = studio
         var told: [Bool] = []
         let rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), pause: .seconds(30),
-                                     reach: { _ in try await studio.connect() }, changed: { told.append(hosts.all.first { $0.id == id }?.system != nil && store.wallpaper(of: id) != nil) })
+                                     ways: { _ in Ways(direct: { _ in try await studio.connect() }) }, changed: { told.append(hosts.all.first { $0.id == id }?.system != nil && store.wallpaper(of: id) != nil) })
         rounds.reachable = [id]
         rounds.isInUse = true
         try await until("It was told") { !told.isEmpty }
@@ -74,7 +75,7 @@ import Testing
     /// Until the pictures of the devices have black screens there is nowhere to show a wallpaper.
     @Test func withoutBlackScreensNobodyIsAsked() async throws {
         let calls = Counter(), rounds = WallpaperRounds(store: store, hosts: hosts, visitor: WallpaperVisitor(viewerKey: viewerKey.publicKey, deviceKey: deviceKey), canShow: false, pause: .milliseconds(50),
-                                                        reach: { _ in calls.increment(); throw StreamError.closed }, changed: {})
+                                                        ways: { _ in calls.increment(); throw StreamError.closed }, changed: {})
         rounds.reachable = ids
         rounds.isInUse = true
         rounds.setOn(false); rounds.setOn(true)

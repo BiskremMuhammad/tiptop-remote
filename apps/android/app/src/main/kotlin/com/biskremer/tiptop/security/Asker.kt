@@ -9,6 +9,7 @@ import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import com.biskremer.tiptop.OpeningProblem
 import java.lang.ref.WeakReference
 import java.security.Signature
 import kotlin.coroutines.resume
@@ -34,7 +35,7 @@ class Asker(val questions: OwnQuestions = OwnQuestions()) {
     sealed interface Answer {
         class Yes(val signature: Signature) : Answer
         /** Dismissed, or it can't be used now. `why` only when the person should know more than that. */
-        class No(val why: String? = null) : Answer
+        class No(val why: OpeningProblem? = null) : Answer
     }
 
     /** Cancelling takes the prompt off the screen. `other`: what the button says where the device's own PIN isn't in the prompt. */
@@ -66,8 +67,8 @@ class Asker(val questions: OwnQuestions = OwnQuestions()) {
                     answer(result.cryptoObject?.signature?.let(Answer::Yes) ?: Answer.No())
 
                 override fun onAuthenticationError(code: Int, message: CharSequence?) = answer(Answer.No(when (code) {
-                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT,
-                    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS -> message?.toString()
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT -> OpeningProblem.TooManyTries
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT, BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS -> OpeningProblem.CannotAsk
                     else -> null
                 }))
             })

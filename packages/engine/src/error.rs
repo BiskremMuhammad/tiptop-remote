@@ -18,6 +18,9 @@ pub enum EngineError {
     Closed,
     #[error("can't reach that device: {why}")]
     Unreachable { why: String },
+    /// The computer is there, but nothing listens at that address.
+    #[error("Tiptop isn't running there")]
+    NotRunning,
     /// On the account, but remote access is off there, or it isn't connected.
     #[error("that device isn't online")]
     Away,
@@ -26,6 +29,12 @@ pub enum EngineError {
     /// Or it was removed while it was being opened.
     #[error("this isn't the device that was paired")]
     HostChanged,
+    /// Picked as a new one, but it is on the list. Open it from there.
+    #[error("that device is already paired")]
+    AlreadyKnown,
+    /// Picked as a new one, but what answered isn't the one that was announced.
+    #[error("another device answered")]
+    OtherHost,
     #[error("the codes don't match, or pairing was cancelled")]
     CodeRejected,
     /// The PIN was changed on one of the two. Opening once with the biometric matches them.

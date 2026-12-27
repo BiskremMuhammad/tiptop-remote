@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Tiptop;
 
 // Signing in through the browser, with a pretend Google and a pretend browser on this computer. No account and no internet.
@@ -137,8 +139,265 @@ await Test("Licences: names, licences and paragraphs, with either line ends", ()
     }
     return Task.CompletedTask;
 });
+await Test("Shadow: under every shape, in every picture of its turn", () =>
+{
+    var pictures = Path.Combine(Here(), "../../mac/Resources/Devices");
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(pictures, "floor.json")), 16);
+    using var screens = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(pictures, "screens.json")));
+    Same(string.Join(' ', screens.RootElement.EnumerateObject().Select(shape => shape.Name).Order(StringComparer.Ordinal)), string.Join(' ', floors.Keys.Order(StringComparer.Ordinal)));
+    Same(36, floors.Count);
+    var tent = floors["laptop-tent"];
+    Same("0.883 0.608", FormattableString.Invariant($"{Floor.Shadow(tent[0]):0.000} {Floor.Shadow(tent[15]):0.000}"));
+    Same(0.895, Floor.Shadow(null));
+    return Task.CompletedTask;
+});
+await Test("Turn: whatever faces you stands on the same line, and nothing jumps on the way", () =>
+{
+    var floors = Floor.Read(File.ReadAllBytes(Path.Combine(Here(), "../../mac/Resources/Devices/floor.json")), 16);
+    foreach (var (shape, edges) in floors)
+    {
+        double[] stands = [.. edges.Select((edge, frame) => edge + Floor.Shift(edge, frame / 15.0))];
+        Same($"{shape} rests where it did", stands[0] == edges[0] ? $"{shape} rests where it did" : $"{shape} moved");
+        Same($"{shape} 0.880", FormattableString.Invariant($"{shape} {stands[15]:0.000}"));
+        Same($"{shape} True", $"{shape} {stands.Zip(stands.Skip(1), (one, next) => Math.Abs(next - one)).Max() < 0.02}");
+    }
+    // Half way it has gone half of the way that is left.
+    Same("0.040 -0.044", FormattableString.Invariant($"{Floor.Shift(0.8, 0.5):0.000} {Floor.Shift(0.968, 0.5):0.000}"));
+    Same(0.0, Floor.Shift(null, 1));
+    return Task.CompletedTask;
+});
+await Test("Shadow: what can't be read is left out, and nothing else", () =>
+{
+    var good = string.Join(',', Enumerable.Repeat("0.9", 16));
+    var most = good[4..];
+    foreach (var broken in (string[])["", "nothing", "null", "7", "[]", $"[{good}]", $$"""{"laptop-pro":[{{good}}]""", $$"""{"\ud800":[{{good}}]}"""])
+        Same($"{broken}: 0", $"{broken}: {Floor.Read(Encoding.UTF8.GetBytes(broken), 16).Count}");
+    foreach (var row in (string[])["1", "null", "{}", "[]", $"[{most}]", $"[{good},0.9]", $"[{most},1.2]", $"[{most},0]", $"[{most},-0.9]", $"[{most},1e999]", $"[{most},null]", $"[{most},\"0.9\"]"])
+        Same($"{row}: laptop-slim", $"{row}: {string.Join(' ', Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":{{row}},"laptop-slim":[{{good}}]}"""), 16).Keys)}");
+    Same(1, Floor.Read(Encoding.UTF8.GetBytes($$"""{"laptop-pro":[{{most}},1]}"""), 16).Count);
+    return Task.CompletedTask;
+});
+await Test("Wallpapers: other computers are asked only while the app is in front", () =>
+{
+    const uint session = 0x2B1, power = 0x218;
+    var (front, told) = (new Front(), new List<bool>());
+    front.Changed += () => told.Add(front.Is);
+    void Now(bool wanted, string when) => Same($"{when}: {wanted}", $"{when}: {front.Is}");
+    Now(false, "at the start");
+    front.Shown(true);
+    front.Started(false);
+    Now(false, "started behind other windows");
+    front.Activated(true);
+    Now(true, "in front");
+    front.Activated(false);
+    Now(false, "another window in front");
+    front.Activated(true);
+    front.Shown(false);
+    Now(false, "minimised, and still the active one");
+    front.Shown(true);
+    Now(true, "back");
+    foreach (var (message, away, back) in ((uint, nint, nint)[])[(session, 7, 8), (session, 2, 1), (session, 4, 3), (power, 4, 7), (power, 4, 18)])
+    {
+        front.Hear(message, away);
+        Now(false, $"away {message} {away}");
+        // Behind the lock screen it stays the active window, or becomes that again.
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"still away {message} {away}");
+        front.Hear(message, back);
+        Now(true, $"back {message} {back}");
+    }
+    front.Hear(session, 7);
+    foreach (var (message, what) in ((uint, nint)[])[(power, 4), (power, 18), (power, 7), (session, 4), (session, 3), (session, 5), (0x10, 8)])
+    {
+        front.Hear(message, what);
+        Now(false, $"locked, whatever else happens: {message} {what}");
+    }
+    front.Hear(session, 8);
+    Now(true, "unlocked");
+    // Windows may start the app again behind the lock screen, and the window is the active one there.
+    Front Started(bool? isLocked)
+    {
+        var started = new Front();
+        front = started;
+        started.Shown(true);
+        started.Started(isLocked);
+        started.Activated(true);
+        return started;
+    }
+    Started(false);
+    Now(true, "started as usual");
+    foreach (var isLocked in (bool?[])[true, null])
+    {
+        Started(isLocked);
+        Now(false, $"started, locked: {isLocked}");
+        front.Activated(false);
+        front.Activated(true);
+        Now(false, $"active again, locked: {isLocked}");
+        front.Touched();
+        Now(isLocked == null, $"touched, locked: {isLocked}");
+        front.Hear(session, 7);
+        front.Touched();
+        Now(false, $"locked and touched, locked: {isLocked}");
+        front.Hear(session, 8);
+        Now(true, $"unlocked, locked: {isLocked}");
+    }
+    Started(null).Hear(session, 8);
+    Now(true, "unlocked is an answer too");
+    Same(true, told.Count % 2 == 1 && told.Select((now, i) => now == (i % 2 == 0)).All(isRight => isRight));
+    return Task.CompletedTask;
+});
+await Test("Opening: the computer that was pressed stays in front", () =>
+{
+    // The first letter is the id, the rest the name.
+    string[] Ids(string[] found, string? pressed, params string[] before) => [.. Row.With(found, pressed, before, one => one[..1])];
+    string Front(string[] row, string? pressed, string? chosen, string ready = "") => row[Row.InFront(row, pressed, chosen, one => one[..1], one => one[..1] == ready)];
+    string[] all = ["aAir", "bStudio", "cTower"];
+    Same("bStudio", Front(all, null, "b"));
+    Same("bStudio", Front(all, "b", "a"));
+    Same("aAir", Front(all, "a", "c", ready: "b"));
+    Same("cTower", Front(all, null, "gone", ready: "c"));
+    Same("aAir", Front(all, null, null));
+    // Renamed, and in another order.
+    Same("bNew", Front(["bNew", "aAir"], "b", "a"));
+    // Gone from the list, it stays, under the last name it had.
+    string[] left = ["aAir", "cTower"];
+    Same("aAir cTower bNew", string.Join(' ', Ids(left, "bStudio", "aAir", "bNew", "cTower")));
+    Same("aAir cTower bStudio", string.Join(' ', Ids(left, "bStudio")));
+    Same("bNew", Front(Ids(left, "bStudio", "bNew"), "b", "a", ready: "a"));
+    Same("bStudio", string.Join(' ', Ids([], "bStudio")));
+    // Neither twice nor longer than it is needed.
+    Same("aAir bNew", string.Join(' ', Ids(["aAir", "bNew"], "bStudio", "bStudio")));
+    Same("aAir cTower", string.Join(' ', Ids(left, null, "aAir", "bStudio", "cTower")));
+    return Task.CompletedTask;
+});
+await Test("Opening: the words name the computer, whichever way its name is written", () =>
+{
+    Same("PIN to open \u2068MacBook Air\u2069", NameWords.Pin("MacBook Air"));
+    Same("Windows Hello to open \u2068MacBook Air\u2069", NameWords.Hello("MacBook Air"));
+    Same("\u2068حاسوب\u2069 is no longer paired. Pair it again.", NameWords.Gone("حاسوب"));
+    Same("Wrong PIN. 2 tries left.", NameWords.Wrong(2));
+    Same("Wrong PIN. 1 try left.", NameWords.Wrong(1));
+    return Task.CompletedTask;
+});
+await Test("Pairing: the card says when a computer gives another name than the one that was picked", () =>
+{
+    Same("Does \u2068Studio Mac\u2069 show this code?", NameWords.Code("Studio Mac"));
+    Same("You picked \u2068Office PC\u2069. It will be saved as \u2068Studio Mac\u2069.", NameWords.Picked("Office PC", "Studio Mac"));
+    Same("", NameWords.Picked("Studio Mac", "Studio Mac"));
+    // One letter with its accent, and a letter followed by one.
+    Same("", NameWords.Picked("Cafe\u0301", "Caf\u00E9"));
+    // Capitals and spaces in between count.
+    Same(false, NameWords.Picked("studio Mac", "Studio Mac") == "");
+    Same(false, NameWords.Picked("Studio  Mac", "Studio Mac") == "");
+    // Announced with spaces for its dots, also at the ends. The words keep them.
+    Same("", NameWords.Picked("Dr  Lee s PC", "Dr. Lee.s PC"));
+    Same("", NameWords.Picked("Studio Mac", ".Studio Mac."));
+    Same("", NameWords.Picked("Cafe\u0301 1", "Caf\u00E9.1."));
+    Same(false, NameWords.Picked("StudioMac", "Studio.Mac") == "");
+    Same("You picked \u2068Office PC\u2069. It will be saved as \u2068Studio.Mac\u2069.", NameWords.Picked("Office PC", "Studio.Mac"));
+    // It has no other form, and that is no reason to stop.
+    Same(false, NameWords.Picked("Mac\uFFFE", "Mac") == "");
+    Same("", NameWords.Picked("Mac\uFFFE", "Mac\uFFFE"));
+    return Task.CompletedTask;
+});
+await Test("Slow connection: it comes and goes after three looks, and no answer is slow too", () =>
+{
+    // What it says after each look, a second apart.
+    static string Says(params (int? Trip, int Silence)[] looks)
+    {
+        var slowness = new Slowness();
+        return string.Concat(looks.Select(look => slowness.Look(look.Trip is { } trip ? TimeSpan.FromMilliseconds(trip) : null, TimeSpan.FromMilliseconds(look.Silence)) ? 'S' : '-'));
+    }
+    Same("--SSS-", Says((250, 0), (250, 0), (200, 0), (10, 0), (10, 0), (10, 0)));
+    // One slow answer now and then says nothing, and one quick one doesn't end it.
+    Same("-----", Says((250, 0), (250, 0), (199, 0), (250, 0), (250, 0)));
+    Same("--SSSSS", Says((250, 0), (250, 0), (250, 0), (10, 0), (250, 0), (10, 0), (10, 0)));
+    Same("----S", Says((null, 1000), (null, 2000), (null, 3000), (null, 4000), (null, 5000)));
+    Same("--S", Says((10, 3000), (10, 4000), (10, 5000)));
+    return Task.CompletedTask;
+});
+await Test("Home list: the same sums as on the Mac", () =>
+{
+    static string Of(HomeList list) => FormattableString.Invariant($"{list.Q:0.##} {list.Row:0.##} {list.Slot:0.##} {list.Device.Width:0.##}x{list.Device.Height:0.##} {list.Wide} {list.First:0.##} {list.Below} {list.Scrolls}");
+    // Few computers have large rows, with 44 % of what is free above them.
+    Same("1 104 128 112x76 560 216.96 16 False", Of(new(1100, 760, 3)));
+    // In between all rows fit exactly.
+    Same("0.15 87 107.6 91.6x62.4 560 48 16 False", Of(new(1100, 760, 8)));
+    // The smallest window: only the fade says that there is an eighth.
+    Same("0 84 104 88x60 560 48 48 True", Of(new(820, 632, 8)));
+    // A long message makes room for itself, and nothing gets smaller.
+    Same("1 104 128 112x76 560 202.88 16 False", Of(new(1100, 760, 3, 32)));
+    Same("0 84 104 88x60 0 48 48 True", Of(new(40, 30, 3)));
+    // A device of 2 x 2 in the upper left of a picture of 5 x 4 stands in the middle of its place.
+    var pixels = new byte[5 * 4 * 4];
+    foreach (var i in (int[])[0, 1, 5, 6]) pixels[i * 4 + 3] = 255;
+    var device = Bounds.Of(pixels, 5, 4, null);
+    Same(new Bounds(0, 0, 0.4, 0.5), device);
+    Same(0.6, Bounds.Of(pixels, 5, 4, 0.6).Height);
+    Same("121 89 190", FormattableString.Invariant($"{new HomeList(1100, 760, 3).Picture(device).X:0.##} {new HomeList(1100, 760, 3).Picture(device).Y:0.##} {new HomeList(1100, 760, 3).Picture(device).Width:0.##}"));
+    return Task.CompletedTask;
+});
+await Test("what went wrong is said in a few words, at the right computer", () =>
+{
+    foreach (var problem in Enum.GetValues<OpeningProblem>())
+    {
+        var words = problem.Words();
+        if (problem != OpeningProblem.NotProved && words.Split(' ').Length > 10) throw new Exception($"too long: {words}");
+        Same(problem == OpeningProblem.Failed, words == "Something went wrong.");
+        Same(problem is not (OpeningProblem.AlreadyKnown or OpeningProblem.NotSaved or OpeningProblem.Unused), problem.CanTryAgain());
+    }
+    Same("That computer couldn't prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
+    var trouble = new Trouble(OpeningProblem.NotRunning, "a", "Studio PC");
+    Same(new Trouble("Tiptop isn’t running there. Open it.", "a", "Studio PC", true), trouble);
+    Same("Studio PC. Tiptop isn’t running there. Open it.", trouble.Spoken);
+    Same(false, trouble.IsLoose(["b", "a"]));
+    Same(true, trouble.IsLoose(["b"]));
+    Same(true, new Trouble("Couldn’t save this. Try again.").IsLoose(["a"]));
+    return Task.CompletedTask;
+});
+await Test("the words about Windows Hello are there exactly as long as it asks", () =>
+{
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: false));
+    Same(OpeningStep.Reaching, OpeningSteps.After(isAsking: false, saidYes: false));
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: true));
+    // A new computer: now somebody there has to say yes.
+    Same(OpeningStep.TheirYes, OpeningSteps.After(isAsking: false, saidYes: true));
+    Same("Now say yes there", OpeningSteps.Waiting(OpeningStep.TheirYes));
+    Same("Connecting…", OpeningSteps.Waiting(OpeningStep.Reaching));
+    return Task.CompletedTask;
+});
+await Test("the first start asks one thing after the other, and each only once", () =>
+{
+    var pc = new FirstStart(HasServer: true, IsSignedOut: true, IsOnAccount: false, HasComputers: false, IsOn: false, SkippedWelcome: false, WasAsked: false);
+    Same<FirstPage?>(FirstPage.Welcome, pc.Page);
+    // The other device still has to say yes.
+    pc = pc with { IsSignedOut = false };
+    Same<FirstPage?>(null, pc.Page);
+    pc = pc with { IsOnAccount = true };
+    Same<FirstPage?>(FirstPage.Question, pc.Page);
+    Same<FirstPage?>(FirstPage.Question, (pc with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (pc with { IsOn = true }).Page);
+    // Every no counts, also after it was on and is off again.
+    Same<FirstPage?>(null, (pc with { WasAsked = true }).Page);
+    var outside = new FirstStart(true, true, false, false, false, false, false);
+    Same<FirstPage?>(null, (outside with { SkippedWelcome = true }).Page);
+    // Whoever uses it without an account sees nothing new.
+    Same<FirstPage?>(null, (outside with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (outside with { IsOn = true }).Page);
+    Same<FirstPage?>(null, (outside with { HasServer = false }).Page);
+    return Task.CompletedTask;
+});
+await Test("why this PC can't be opened is said without the words of Windows", () =>
+{
+    Same<string?>("Couldn’t start.", HostWords.Short("Couldn't start: Only one usage of each socket address: 10048"));
+    Same<string?>("Only over the internet right now.", HostWords.Short("Only over the internet right now: address in use"));
+    Same<string?>(null, HostWords.Short(null));
+    return Task.CompletedTask;
+});
 return 0;
 
+static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 static Dictionary<string, string> Read(string form) => form.Split('&').Select(pair => pair.Split('=', 2)).ToDictionary(pair => pair[0], pair => WebUtility.UrlDecode(pair[1]));
 static async Task Test(string name, Func<Task> work)
 {

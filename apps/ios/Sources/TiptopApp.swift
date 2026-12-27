@@ -1,3 +1,4 @@
+import RemoteKit
 import SwiftUI
 
 @main
@@ -20,6 +21,7 @@ struct MainView: View {
     @AppStorage("appearance") private var appearance = "auto"
     @State private var page = Page.home
     @State private var signingIn = false
+    @State private var asksAccount = false
     @State private var lock: LockKeeper
 
     init(model: AppModel) {
@@ -41,15 +43,15 @@ struct MainView: View {
 
     private var app: some View {
         ZStack {
-            HomeView(viewer: model.viewer, account: model.account, page: $page) { signingIn = true }
-                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings)
+            HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, isCovered: asksAccount, page: $page) { signingIn = true }
+                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).accessibilityHidden(page == .settings || model.viewer.codeCheck != nil || asksAccount)
             if page == .settings {
-                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.transition(.opacity.combined(with: .scale(scale: 1.015)))
+                SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
             if let check = model.viewer.codeCheck {
-                PairingCard(title: "Does \(check.hostName) show this code?", code: check.code, no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }
+                PairingCard(title: NameWords.code(check.host), code: check.code, names: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }.disabled(asksAccount)
             }
-            if let account = model.account { AccountCards(account: account, signingIn: $signingIn) }
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .animation(Theme.settle, value: model.viewer.codeCheck?.code)

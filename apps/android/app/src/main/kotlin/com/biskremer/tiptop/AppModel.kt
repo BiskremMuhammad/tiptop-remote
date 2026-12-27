@@ -18,6 +18,7 @@ import com.biskremer.tiptop.security.SealedStorage
 import com.biskremer.tiptop.security.ViewerKey
 import com.biskremer.tiptop.ui.DeviceArt
 import com.biskremer.tiptop.engine.PlatformException
+import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.Tiptop
 import com.biskremer.tiptop.engine.WallpaperEvents
 import com.biskremer.tiptop.engine.Wallpapers
@@ -50,14 +51,14 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
 
     companion object {
         /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
-        fun real(context: Context, asker: Asker, scope: CoroutineScope, restart: () -> Unit): AppModel {
+        fun real(context: Context, asker: Asker, scope: CoroutineScope, restart: (hadAccount: Boolean) -> Unit): AppModel {
             val settings = Settings(context)
             var viewer: ViewerService? = null
             val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
             val key = ViewerKey(asker, object : ViewerKey.Watcher {
-                override fun asking() { viewer?.prompting() }
-                override fun refused(why: String) { viewer?.refused(why) }
-                override fun lost() { ViewerKey.forget(); restart() }
+                override fun asks(isAsking: Boolean, reason: SignReason?) { viewer?.asks(isAsking, reason) }
+                override fun refused(why: OpeningProblem, reason: SignReason?) { viewer?.refused(why, reason) }
+                override fun lost() { val hadAccount = (viewer?.account?.phase ?: Account.Phase.SignedOut) != Account.Phase.SignedOut; ViewerKey.forget(); restart(hadAccount) }
                 override val other get() = if (viewer?.hasPin == true) "Use PIN instead" else "Cancel"
             })
             val tiptop = Tiptop(name(context), key, DeviceKey(), storage)
