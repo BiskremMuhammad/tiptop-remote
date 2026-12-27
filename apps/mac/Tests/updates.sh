@@ -84,6 +84,9 @@ start() {
     defaults delete $id 2>/dev/null || true
     mkdir run && cp -R build-5/Try.app run/ && : >server.log
     for file in "$@"; do touch "run/$file"; done
+    launch
+}
+launch() {
     OS_ACTIVITY_DT_MODE=YES run/Try.app/Contents/MacOS/try >run/log 2>&1 & app=$!
 }
 stop() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; app=; }
@@ -161,7 +164,15 @@ until_true fetched .zip || true
 held="$HOME/Library/Caches/$id/org.sparkle-project.Sparkle/PersistentDownloads/held"
 mkdir -p "${held%/*}" && touch "$held" && chflags uchg "$held"; rm slow
 if until_true grep -q "The update can't be removed" run/log && until_true gone && sleep 3 && [ "$(installed)" = 5 ] && [ ! -e run/started-6 ]; then say ok "what can't be taken away ends the app"; else say no "what can't be taken away ends the app"; fi
-chflags nouchg "$held"; stop
+stop
+# Started again, it must stay open, however often it tries.
+rm -f run/state; : >server.log; launch
+if until_true grep -q "no new one is loaded" run/log && until_true says quiet && sleep 5 && ! gone && ! grep -q GET server.log && [ "$(installed)" = 5 ]; then say ok "started again, it stays open and loads nothing"; else say no "started again, it stays open and loads nothing"; fi
+touch run/press
+if until_true says failed && sleep 3 && ! gone && ! grep -q GET server.log && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it didn't work"; else say no "and by hand it says that it didn't work"; fi
+chflags nouchg "$held"; touch run/press
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in as soon as that is gone"; else say no "and it goes in as soon as that is gone"; fi
+stop
 
 touch slow; start manual
 until_true says "$found dot" || true; touch run/press
