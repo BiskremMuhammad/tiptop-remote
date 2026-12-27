@@ -57,6 +57,32 @@ import Testing
         try #require(what())
     }
 
+    /// A restart in the middle of the first start: the remembered step chooses the page, and only the owner's yes makes this Mac listen.
+    @Test func aRememberedStepTurnsNothingOn() async throws {
+        let name = "tiptop-tests-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        FirstStartMemory(defaults).isAllowing = true
+        // They pressed "Turn on", and then no.
+        await turnOn { false }.value
+
+        let memory = FirstStartMemory(defaults)
+        #expect(memory.isAllowing && !memory.wasAsked)
+        control.startIfChosen()
+        func page() -> FirstStart? {
+            var facts = FirstStart.Facts()
+            facts.isSignedOut = false; facts.isOnAccount = true; facts.canBeOpened = true; facts.isAllowed = false
+            facts.isOn = control.isChosen; facts.wasAsked = memory.wasAsked; facts.isAllowing = memory.isAllowing
+            return FirstStart.now(facts)
+        }
+        #expect(page() == .question, "It asks again")
+        memory.wasAsked = true
+        #expect(page() == nil)
+        try await aWhile()
+        #expect(!control.isChosen && !control.isOpen && !isSaved && !app.listens && app.tries == 0 && app.heard.isEmpty)
+        await turnOn().value
+        #expect(page() == .permissions && app.listens && isSaved)
+    }
+
     /// After a restart too.
     @Test func whatWasChosenIsShownWhenItDoesNotStart() async throws {
         await turnOn().value

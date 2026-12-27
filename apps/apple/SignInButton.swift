@@ -19,7 +19,7 @@ struct SignInButton: View {
                 }
                 Text(title).multilineTextAlignment(Theme.isLarge ? .center : .leading)
             }
-            .font(.system(size: Theme.body, weight: .medium)).padding(.horizontal, Theme.isLarge ? 20 : 0).padding(.vertical, Theme.isLarge ? 8 : 0).frame(maxWidth: 300, minHeight: 48)
+            .font(.system(size: Theme.body, weight: .medium)).padding(.horizontal, Theme.isLarge ? 20 : 0).padding(.vertical, Theme.isLarge ? 8 : 0).frame(maxWidth: Theme.wayWidth, minHeight: Theme.wayHeight)
             .foregroundStyle(text).background(fill, in: .capsule).overlay { Capsule().strokeBorder(line) }.contentShape(.capsule)
         }
         .buttonStyle(Press())

@@ -29,14 +29,23 @@ enum Theme {
     static let shadow = Color(Color(hex: 0x4A3020, opacity: 0.2), Color(hex: 0x000000, opacity: 0.42))
     static let accent = Color(Color(hex: 0x9F5437), Color(hex: 0xDD9A76))
 
+    /// The four corners of design/DESIGN.md.
+    enum corner { static let inner: CGFloat = 10, field: CGFloat = 14, group: CGFloat = 20, card: CGFloat = 26 }
+
     #if os(macOS)
     /// macOS has no text size that an app could follow, so here all of it is as the designer drew it.
     static func text(_ size: CGFloat, atMost: CGFloat? = nil) -> CGFloat { size }
     static func lines(_ most: Int) -> Int? { most }
     static let isLarge = false, isHuge = false, bar: CGFloat = 13
+    static let title: CGFloat = 28, code: CGFloat = 44, wayWidth: CGFloat = 260, wayHeight: CGFloat = 44
     static let body: CGFloat = 15, small: CGFloat = 13, tap: CGFloat = 0, rowHeight: CGFloat = 32, choiceHeight: CGFloat = 30, cardPadding: CGFloat = 32
     #else
     /// iPhone and iPad text is larger, and everything you tap is at least 44 points high.
+    @MainActor static var title: CGFloat { text(30) }
+    /// Six digits that two people compare.
+    @MainActor static var code: CGFloat { text(44) }
+    /// The buttons for signing in.
+    static let wayWidth: CGFloat = 280, wayHeight: CGFloat = 50
     @MainActor static var body: CGFloat { text(17) }
     @MainActor static var small: CGFloat { text(15) }
     /// Small words beside others that can't move away: the top row and the bar above an open computer. As large as Apple's own bars get.
@@ -156,9 +165,10 @@ struct LinkButton: ButtonStyle {
     var inBar = false
     /// In a row of Settings. Below the row's words, with the largest text, it starts where they do.
     var inRow = false
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: inBar ? Theme.bar : Theme.small)).foregroundStyle(Theme.accent).multilineTextAlignment(Theme.isLarge ? .center : .leading).padding(.leading, inRow && Theme.isHuge ? 0 : 10).padding(.trailing, 10).padding(.vertical, 5).frame(minHeight: Theme.tap)
-            .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(.rect).opacity(enabled ? configuration.isPressed ? 0.6 : 1 : 0.35)
     }
 }
 

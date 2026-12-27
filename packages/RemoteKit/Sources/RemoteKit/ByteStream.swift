@@ -24,13 +24,11 @@ public extension ByteStream {
 public enum StreamError: LocalizedError {
     case closed
     case unreachable(String)
+    /// The computer is there, but Tiptop doesn't listen on it.
+    case refused
 
-    public var errorDescription: String? {
-        switch self {
-        case .closed: "The connection closed."
-        case .unreachable(let why): "Can't reach that device. \(why)"
-        }
-    }
+    /// The same words wherever it is shown. The log takes `forLog`.
+    public var errorDescription: String? { OpeningProblem(self).words }
 }
 
 /// What was sent but hasn't left yet. The other end may stop reading at any moment, and that must not fill our memory.
@@ -84,7 +82,7 @@ public final class NetworkStream: ByteStream, @unchecked Sendable {
                     // "Waiting" also covers the local-network permission prompt, so only a refusal is final.
                     attempt.lastError = error.localizedDescription
                     if case .posix(.ECONNREFUSED) = error {
-                        attempt.finish(.failure(StreamError.unreachable("Tiptop isn't open for connections there.")))
+                        attempt.finish(.failure(StreamError.refused))
                         connection.cancel()
                     }
                 case .failed(let error):
