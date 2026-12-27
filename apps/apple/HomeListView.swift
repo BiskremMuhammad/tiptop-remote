@@ -334,7 +334,7 @@ private struct ListRow<Actions: View>: View {
     }
 
     private var row: some View {
-        Button { if held.opens() { main.run?() } } label: { label }
+        Button { if let run = main.run, held.opens() { run() } } label: { label }
         .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture, opens: main.run != nil, held: held)).disabled(!canPress)
         // One element, that VoiceOver calls unavailable when there is nothing to open.
         .accessibilityRepresentation { Button(device.name) { if canPress { main.run?() } }.disabled(main.run == nil).accessibilityValue(problem ?? state) }
@@ -347,11 +347,12 @@ private struct ListRow<Actions: View>: View {
         #if os(iOS)
         // While it is held, the row lies on a plate of its own.
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contextMenu { actions } preview: {
+        .contextMenu { if held.offersMenu { actions } } preview: {
             label.overlay(alignment: .topTrailing) { dots.frame(height: plan.row).padding(.trailing, 6) }
                 .foregroundStyle(Theme.text).background(Theme.panel).contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .onAppear { held.menu(isUp: true) }.onDisappear { held.menu(isUp: false) }
         }
+        .onChange(of: canPress) { if $1 { held.isBack() } }
         #else
         .contextMenu { actions }
         #endif
