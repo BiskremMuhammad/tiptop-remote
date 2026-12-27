@@ -158,7 +158,7 @@ Limits are counted per device, and per address for sign-ins and for devices that
 
 The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
 
-`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. With `"email": "sam@gmail.com", "email_verified": true` in it as well, it has an address, and `test2` is a second one of the same kind, so that joining can be tried: only in a debug build. Both exist only when the server is started with them, on a private address, and never together with a proxy, Google or Apple.
 
 ### One account, by Apple and by Google
 
@@ -184,13 +184,13 @@ An account must not be able to keep a sign-in whose owner doesn't want to be the
 |---|---|
 | `200` with another `account` | Goes on by its `state`. `pending` means that the person already has an account of their own, so asking again after a lost answer is safe |
 | `200` with the same `account` | An older server, which doesn't know the field. Nothing has changed: the app says that it didn't work |
-| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no", and signs in once more |
+| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no". Then it forgets both its keys, makes new ones, and signs in with `insteadOf` as a new device. Never again with the old keys, because that account can put them back on its list. It doesn't ask to be added there on the way, because that would show its new record |
 | `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
 | `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
 
-The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
+The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
 
-**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word.
+**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
 
 ### Signing in with Apple in a browser
 

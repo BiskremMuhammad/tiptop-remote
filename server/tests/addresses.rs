@@ -501,9 +501,10 @@ async fn whoever_was_kept_at_another_account_starts_their_own() {
     }
 }
 
-/// The app does this when it finds itself on a list that its owner didn't agree to.
+/// The app does this when it finds itself on a list that its owner didn't agree to: it takes itself off, and goes on with
+/// new keys, because that account can add the old ones again.
 #[tokio::test]
-async fn a_device_that_takes_itself_off_the_list_can_start_its_own() {
+async fn a_device_on_the_list_starts_its_own_with_new_keys() {
     let world = World::start().await;
     let server = &world.server;
     let (mut other, _) = world.account(APPLE, SAM).await;
@@ -511,13 +512,16 @@ async fn a_device_that_takes_itself_off_the_list_can_start_its_own() {
     let mut phone = new();
     world.sign_in(&mut phone, GOOGLE, SAM).await;
     world.say_yes(&mut other, &phone).await;
-    let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
-    assert_eq!(answer, refused("onList"));
     phone.read(server).await;
     let mut entry = phone.entry(Change::Remove { device: phone.id() });
     entry.signature = phone.key.sign(&entry_message(&entry.body));
     entry.signer = phone.key.public();
     assert_eq!(phone.post(server, "entries", json!(entry)).await.0, OK);
+    world.say_yes(&mut other, &phone).await;
+    let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!(answer, refused("onList"));
+
+    let mut phone = new();
     let (status, answer) = world.start_own(&mut phone, GOOGLE, theirs).await;
     assert_eq!((status, &answer["state"]), (OK, &json!("new")), "{answer}");
     world.start_list(&mut phone).await;
@@ -561,6 +565,42 @@ async fn whoever_only_waits_by_address_starts_their_own() {
     let mut later = new();
     world.sign_in(&mut later, GOOGLE, SAM).await;
     assert_eq!(later.log.account(), mine);
+}
+
+/// What the apps can try against `make server`.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn the_test_providers_have_addresses_too() {
+    let server = Server::start_with(|config| config.address_key = Some(AddressKey(KEY))).await;
+    let sign_in = async |app: &mut App, provider: &str, email: &str, not_mine: Option<Id>| {
+        let nonce = server.challenge().await;
+        let mut request = app.sign_in_request(HOST, "", &nonce);
+        let token =
+            json!({ "sub": "sam", "nonce": base64(nonce), "email": email, "email_verified": true });
+        request["provider"] = json!(provider);
+        request["idToken"] = json!(token.to_string());
+        request["insteadOf"] = json!(not_mine);
+        let (status, answer) = server.send("POST", "signin", "", Some(request)).await;
+        assert_eq!(status, OK, "{answer}");
+        app.token = answer["token"].as_str().unwrap().into();
+        app.state = answer["state"].as_str().unwrap().into();
+        app.log = AccountLog::new(answer["account"].as_str().unwrap().parse().unwrap());
+        app.state.clone()
+    };
+    let mut mac = new();
+    assert_eq!(sign_in(&mut mac, "test", SAM, None).await, "new");
+    let record = mac.record.clone();
+    let start = Change::Start {
+        record: &record,
+        recovery_key: &RecoveryCode::new(&random()).key().public(),
+    };
+    mac.change(&server, start).await;
+    let mut phone = new();
+    assert_eq!(sign_in(&mut phone, "test2", SAM, None).await, "pending");
+    assert!(is_same(&mac, &phone));
+    let theirs = Some(mac.log.account());
+    assert_eq!(sign_in(&mut phone, "test2", SAM, theirs).await, "new");
+    assert!(!is_same(&mac, &phone));
 }
 
 #[tokio::test]
