@@ -49,4 +49,11 @@ for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
     if [ "$(tr '\n' ',' < "$heard")" = "4 down,4 up,225 down,$usage down,all up,4 down,4 up," ] && ! grep -q '^never said' "$out"; then echo "ok     keys behind a $2"
     else echo "FAILED keys behind a $2:"; cat "$out" "$heard"; result=1; fi
 done
+# A page or a card covers the strip at the top of the window too: a click there doesn't reach "Leave" behind it. Once it is gone, the same click does.
+for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
+    set -- $ask; out=$folder/strip$1
+    open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_ACCOUNT=devices --env "TIPTOP_HEARD=$folder/heard" --env "TIPTOP_STEPS=wait:2500 size:1000,700 return says:Leave wait:2500 key:$1 says:$3 wait:1000 click:965,20 wait:1500 open press:No press:Don’t_allow wait:1500 open click:965,20 wait:1500 open" "$app" --args -homeIsList 0
+    if [ "$(grep '^open' "$out" | sed 's/^open nothing$/closed/;s/^open .*/open/' | tr '\n' ',')" = "open,open,closed," ] && ! grep -q '^never said' "$out"; then echo "ok     a click at the top behind a $2"
+    else echo "FAILED a click at the top behind a $2:"; cat "$out"; result=1; fi
+done
 exit $result
