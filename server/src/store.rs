@@ -75,7 +75,7 @@ CREATE INDEX joins_by_device ON joins (device);
 ";
 /// What came later, one step for each version of the file.
 /// Never make `accounts` anew: dropping it would delete every list and device with it.
-const STEPS: [&str; 2] = [
+const STEPS: [&str; 3] = [
     "
 -- The person's name and picture and what they call their devices. For showing only.
 CREATE TABLE profiles (
@@ -105,6 +105,23 @@ CREATE TABLE address_key (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     check_value BLOB NOT NULL
 ) STRICT;
+",
+    "
+-- Where Apple reaches a device on the list. It goes with the device.
+CREATE TABLE push_addresses (
+    device BLOB PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    address BLOB NOT NULL UNIQUE,
+    sandbox INTEGER NOT NULL,
+    since INTEGER NOT NULL
+) STRICT;
+-- What the limits for ringing count, for 7 days. `device` is the one that asked, which may be forgotten by now.
+CREATE TABLE rings (
+    account BLOB NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    device BLOB NOT NULL,
+    at INTEGER NOT NULL,
+    what TEXT NOT NULL
+) STRICT;
+CREATE INDEX rings_by_account ON rings (account);
 ",
 ];
 const VERSION: i64 = 1 + STEPS.len() as i64;
