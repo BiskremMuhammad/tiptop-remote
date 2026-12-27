@@ -70,12 +70,12 @@ class PagesTest {
 
     /** Where the four choices of "Close when I stop using it" stand, once all of them are on the screen. */
     private fun choices(): List<Rect> {
-        val names = listOf("5 min", "15 min", "1 hour", "Never")
+        val four = listOf("5 min", "15 min", "1 hour", "Never")
         choose("Settings"); until("No settings") { "Done" in names() }
         repeat(20) {
-            if (!names().containsAll(names)) { all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); settle() }
+            if (!names().containsAll(four)) { all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); settle() }
         }
-        return names.map { name -> Rect().also { place -> generateSequence(all().first { name(it) == name }) { it.parent }.first { it.isClickable }.getBoundsInScreen(place) } }
+        return four.map { name -> Rect().also { place -> generateSequence(all().first { name(it) == name }) { it.parent }.first { it.isClickable }.getBoundsInScreen(place) } }
     }
 
     /** Down to the end with Tab, then up again. */
