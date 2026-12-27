@@ -16,6 +16,7 @@ struct OwnAccountTests {
         var keyFailures = 0
         /// The same, but the new ones count already.
         var lateFailures = 0
+        let owner = Owner()
         private(set) var trusted: [DeviceRecord]?
         private(set) var account: AccountService!
         private let server: PretendServer
@@ -32,7 +33,7 @@ struct OwnAccountTests {
             let disk = Disk(folder)
             self.disk = disk
             trusted = nil
-            let keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
+            let keys = DeviceKeys(viewer: AskingKey(key: viewerKey, owner: owner), device: deviceKey) { [unowned self] in
                 let new = (viewer: SoftwareKey(), device: SoftwareKey())
                 return .init(viewer: new.viewer, device: new.device) { counts in
                     (self.viewerKey, self.deviceKey) = new
@@ -50,6 +51,21 @@ struct OwnAccountTests {
             account.hasPairings = { [unowned self] in !hosts.all.isEmpty || !devices.all.isEmpty }
             account.trust = { [weak self] in self?.trusted = $0 }
             account.start()
+        }
+    }
+
+    /// Whoever is asked for the biometric.
+    final class Owner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var no = false
+        var saysNotNow: Bool { get { lock.withLock { no } } set { lock.withLock { no = newValue } } }
+    }
+    private struct AskingKey: SigningKey {
+        let key: SoftwareKey, owner: Owner
+        var publicKey: Data { key.publicKey }
+        func sign(_ message: Data, reason: String) async throws -> Data {
+            if owner.saysNotNow { throw IdentityError.cancelled }
+            return try await key.sign(message, reason: reason)
         }
     }
 
@@ -353,6 +369,48 @@ struct OwnAccountTests {
         #expect(mine.id != id && mine.account.phase == .active && server.leadsTo != theirs && server.list(theirs) == list)
     }
 
+    /// Alone on that list, "Back" ends on the page that waits, also when it isn't known yet that nobody else is there. Nothing is taken over.
+    @Test(arguments: [true, false]) func backWhenAloneThereEnds(isEarly: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        @Sendable @MainActor func onlyMine() async throws {
+            try await sayYes(theirs, to: mine)
+            var list = try #require(server.list(theirs))
+            try list.append(try await list.entry(.remove, deviceID: Peer.id(of: other.deviceKey.publicKey), signedBy: other.deviceKey))
+            server.put(list)
+        }
+        mine.account.openOwnStart()
+        if isEarly {
+            await mine.account.startOwn(.init(id: "google") { _ in
+                try await onlyMine()
+                server.set { $0.holds = "GET entries?after=-1" }
+                return .init(idToken: "{}")
+            })
+            #expect(mine.account.ownStart?.step == .takingOff)
+            mine.account.closeOwnStart()
+            // Pressed again before the answer is there, it doesn't offer new keys yet.
+            mine.account.openOwnStart()
+            #expect(mine.account.ownStart?.step == .takingOff)
+            mine.account.closeOwnStart()
+            server.release()
+        } else {
+            try await onlyMine()
+            await mine.account.startOwn(google)
+            try await until("it knows") { mine.account.ownStart?.step == .onceMore }
+            mine.account.closeOwnStart()
+        }
+        let list = server.list(theirs)
+        try await until("it doesn't go on trying") { !mine.account.mayBeListed }
+        // Also when news comes from the server.
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == .waiting(code: nil) && mine.account.requestEnded && !mine.account.mayBeListed && mine.account.canStartOwn && mine.account.problem == nil)
+        #expect(server.list(theirs) == list && mine.id == id && mine.account.recoveryCode == nil)
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .onceMore)
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
+    }
+
     /// They typed the code of that account, and only the answer was missing. Then it is theirs, and nothing is given up.
     @Test func afterALostRecoveryItKeepsTheAccount() async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
@@ -364,6 +422,31 @@ struct OwnAccountTests {
         await mine.account.startOwn(google)
         try await until("it is on the account") { mine.account.phase == .active }
         #expect(mine.id == id && server.leadsTo == theirs && server.signIns.count == 1 && mine.account.recoveryCode != nil)
+    }
+
+    /// "Not now" to that question, then "Back": it doesn't go on trying, and the next press asks again.
+    @Test func notNowToTheirOwnListEnds() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.drops = "GET entries?after=-1" }
+        await mine.account.recover(with: other.code)
+        try #require(server.list(theirs)?.devices.map(\.id) == [mine.id])
+        server.set { $0.drops = nil }
+        let list = server.list(theirs)
+        mine.owner.saysNotNow = true
+        mine.account.openOwnStart()
+        await mine.account.startOwn(google)
+        try await until("they said not now") { mine.account.ownStart?.step == .asks }
+        mine.account.closeOwnStart()
+        try await until("it doesn't go on trying") { !mine.account.mayBeListed }
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == .waiting(code: nil) && !mine.account.mayBeListed && server.list(theirs) == list && mine.id == id)
+        mine.owner.saysNotNow = false
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .asks)
+        await mine.account.startOwn(google)
+        try await until("it is on the account") { mine.account.phase == .active }
+        #expect(mine.id == id && server.leadsTo == theirs && mine.account.recoveryCode != nil)
     }
 
     // MARK: Signing out

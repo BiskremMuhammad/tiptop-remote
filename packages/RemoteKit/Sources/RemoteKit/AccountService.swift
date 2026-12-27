@@ -307,7 +307,9 @@ public final class AccountService {
         guard canStartOwn, ownStart == nil, !isRecovering, let notMine else { return }
         problem = nil
         ownStart = OwnStart(provider: notMine.provider, step: .asks)
-        if needsNewKeys { sayOnceMore() }
+        guard needsNewKeys else { return }
+        // New keys only once it is certain whose list it is. Their own, with a code that nobody has seen, would be locked for good.
+        if mayBeListed { ownStart?.step = .takingOff; takeBack() } else { sayOnceMore() }
     }
     /// "Back". Not while the server may be at it. With new keys this device waits nowhere any more, so it is signed out.
     public func closeOwnStart() {
@@ -371,6 +373,7 @@ public final class AccountService {
             // Alone on that list, it doesn't take itself off, so it could always be put back.
             case _ where error as? AccountError == .onlyDevice || error as? AccountServer.Refusal == .init(status: 403, code: "onList"):
                 ownStart?.step = .takingOff
+                needsNewKeys = true
                 mayBeListed = true
                 takeBack()
             // Another sign-in than before. With the first one it still works.
@@ -654,11 +657,16 @@ public final class AccountService {
                     do {
                         try await takeBackOnce(account, refused, era)
                         mayBeListed = false
-                    } catch AccountError.onlyDevice where ownStart?.step == .takingOff {
+                    } catch AccountError.onlyDevice where needsNewKeys {
                         // They typed its recovery code before, and only the answer was missing. Then it is theirs.
-                        if let list = try await readList(account), unsavedCodes.contains(list.recoveryKey), try await takeOwnList(list, era) { return }
+                        if let list = try await readList(account), unsavedCodes.contains(list.recoveryKey) {
+                            // After "Back" nobody is asked for anything. The next press on the button gets here again.
+                            if ownStart?.step != .takingOff { needsNewKeys = false } else if try await takeOwnList(list, era) { return }
+                        }
                         guard era == self.era else { return }
-                        // An empty list helps nobody, so it stays as it is.
+                        // An empty list helps nobody, so it stays as it is, and nothing is left to do there, also after "Back".
+                        self.refused = nil
+                        mayBeListed = false
                     }
                     if ownStart?.step == .takingOff { return sayOnceMore() }
                     // Such as "no internet", from asking again in between. Anything else, such as a wrong recovery code, is still true.
@@ -670,6 +678,10 @@ public final class AccountService {
                 // "Not now" to their own list. It isn't asked again by itself.
                 } catch where era == self.era && ownStart?.step == .takingOff && Self.isCancel(error) && !Task.isCancelled {
                     ownStart?.step = .asks
+                    needsNewKeys = false
+                    // It stays on their own list, so nothing is left to do there. The next press finds that out again.
+                    self.refused = nil
+                    mayBeListed = false
                     return
                 } catch {}
                 guard era == self.era, mayBeListed, (try? await Task.sleep(for: .seconds(pause))) != nil else { return }
