@@ -29,7 +29,7 @@ struct HelpPage<Version: View>: View {
     }
 
     private var page: some View {
-        ScrollView {
+        ScrollingPage(done: done) {
             VStack(spacing: 24) {
                 VStack(spacing: 4) {
                     Image("Icon").resizable().interpolation(.high).frame(width: 72, height: 72).padding(.bottom, 4).accessibilityHidden(true)
@@ -50,17 +50,50 @@ struct HelpPage<Version: View>: View {
                     Row("Developer") { Text("biskremer").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }.accessibilityElement(children: .combine)
                 }
             }
-            .frame(maxWidth: 560).padding(.horizontal, edge).padding(.top, 56).padding(.bottom, 32).frame(maxWidth: .infinity)
+            .frame(maxWidth: 560).padding(.horizontal, edge)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(Backdrop())
-        .overlay(alignment: .topTrailing) { DoneButton(action: done) }
         .accessibilityAction(.escape, done)
     }
 }
 
+/// A page that scrolls, with "Done" in the top row. On iPhone and iPad it scrolls below that row, never under it, and fades out there.
+struct ScrollingPage<Content: View>: View {
+    /// From the top of the page to what is on it.
+    var above: CGFloat = 56
+    let done: () -> Void
+    @ViewBuilder let content: Content
+    #if os(iOS)
+    @State private var gone: CGFloat = 0
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        scroll(above).background(Backdrop()).overlay(alignment: .topTrailing) { DoneButton(action: done) }
+        #else
+        VStack(spacing: 0) {
+            DoneButton(action: done).frame(maxWidth: .infinity, alignment: .trailing)
+            // The row is higher with larger text, and then the page begins lower.
+            scroll(above - Theme.tap).coordinateSpace(.named("page"))
+                // Not at the lower edge, where it goes on to the end of the screen.
+                .mask { VStack(spacing: 0) { Fade.top(gone).frame(height: Fade.line); Color.black }.ignoresSafeArea(edges: [.horizontal, .bottom]) }
+        }
+        .background(Backdrop())
+        #endif
+    }
+
+    private func scroll(_ above: CGFloat) -> some View {
+        ScrollView {
+            content.padding(.top, above).padding(.bottom, 32).frame(maxWidth: .infinity)
+                #if os(iOS)
+                .onGeometryChange(for: CGFloat.self) { [line = Fade.line] in Fade.gone($0.frame(in: .named("page")).minY, line) } action: { gone = $0 }
+                #endif
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 /// The way back from a page, at the end of the top row.
-struct DoneButton: View {
+private struct DoneButton: View {
     let action: () -> Void
     var body: some View {
         #if os(macOS)
