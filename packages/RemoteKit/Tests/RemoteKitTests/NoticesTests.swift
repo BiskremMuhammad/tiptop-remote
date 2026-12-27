@@ -8,6 +8,9 @@ struct NoticesTests {
     @MainActor @Observable final class Account: NoticeAccount {
         var isActive = true
         var isConnected = true
+        var stay = 0
+        /// Holds back the server's answer.
+        @ObservationIgnored var isSlow = false
         var requestID: String?
         var lastLooked: Date?
         @ObservationIgnored var answers = true
@@ -17,17 +20,19 @@ struct NoticesTests {
         @ObservationIgnored var heard: [Data?] = []
         @ObservationIgnored var services: [PushService] = []
         func lookAgain() { if answers { lastLooked = .now } }
-        func setPush(_ address: Data, _ service: PushService) async throws -> Bool { try hear(address); services.append(service); return can }
+        func setPush(_ address: Data, _ service: PushService) async throws -> Bool { try hear(address); services.append(service); let answer = can; while isSlow { try await Task.sleep(for: .milliseconds(5)) }; return answer }
         func unsetPush() async throws -> Bool { try hear(nil); return can }
+        func leave() { stay += 1; isActive = false }
         private func hear(_ word: Data?) throws { if fails > 0 { fails -= 1; throw AccountError.offline }; heard.append(word) }
     }
     @MainActor final class System: NoticeSystem {
-        var push: PushService?, staysRunning: Bool, isInFront = true, wasAsked = false, now = Notices.Permission.neverAsked, answer = Notices.Permission.allowed
-        var asked = 0, registered = 0, shown = 0, cleared = 0, settings = 0, windows = 0
+        var push: PushService?, staysRunning: Bool, isInFront = true, wasAsked = false, rang: [Date] = [], now = Notices.Permission.neverAsked, answer = Notices.Permission.allowed
+        var asked = 0, registered = 0, unregistered = 0, shown = 0, cleared = 0, settings = 0, windows = 0
         init(_ push: PushService?, mac: Bool) { self.push = push; staysRunning = mac }
         func permission() async -> Notices.Permission { now }
         func ask() async { asked += 1; now = answer }
         func register() { registered += 1 }
+        func unregister() { unregistered += 1 }
         func show() async { shown += 1 }
         func clear() { cleared += 1 }
         func openSettings() { settings += 1 }
@@ -139,14 +144,47 @@ struct NoticesTests {
     }
 
     @Test func anotherAccountGetsTheAddressToo() async {
-        let (notices, _) = await make(.production, .allowed)
+        let (notices, system) = await make(.production, .allowed)
         notices.gotAddress(address)
         await until { account.heard == [address] }
-        account.isActive = false
+        #expect(system.unregistered == 0)
+        account.leave()
+        await until { system.unregistered == 1 }
+        // Apple's answer to an earlier question.
+        notices.gotAddress(address)
         await aMoment()
-        #expect(account.heard == [address], "The server forgets it by itself")
+        #expect(account.heard == [address] && system.unregistered == 1, "The server forgets it by itself")
         account.isActive = true
-        await until { account.heard == [address, address] }
+        await until { system.registered == 2 }
+        #expect(account.heard == [address], "Not the one from before")
+        notices.gotAddress(Data([8]))
+        await until { account.heard == [address, Data([8])] }
+    }
+
+    @Test(arguments: [true, false]) func anAnswerForTheAccountBeforeSaysNothingAboutTheNext(asLong: Bool) async {
+        let (notices, system) = await make(.production, .allowed)
+        account.isSlow = true
+        account.can = false
+        notices.gotAddress(address)
+        await until { account.heard == [address] }
+        account.leave()
+        // So fast that nobody sees it signed out, or not.
+        if asLong { await until { system.unregistered == 1 } }
+        account.isActive = true
+        account.can = true
+        if asLong { await until { system.registered == 2 }; notices.gotAddress(address) }
+        await aMoment()
+        #expect(account.heard == [address])
+        account.isSlow = false
+        await until { account.heard == [address, address] && notices.comeWhenClosed }
+    }
+
+    @Test func aDeviceThatWasSignedOutBeforeThisRunIsUnregisteredOnce() async {
+        account.isActive = false
+        let (notices, system) = await make(.production, .allowed), (_, without) = await make(nil, .allowed)
+        await until { system.unregistered == 1 }
+        await notices.refresh()
+        #expect(system.unregistered == 1 && system.registered == 0 && without.unregistered == 0)
     }
 
     @Test func theServiceIsReadFromTheProfile() {
@@ -213,6 +251,26 @@ struct NoticesTests {
         let start = Date.now
         let rang = [0, 119, 120, 240, 360, 480, 3600, 24 * 3600].map { limit.allows(start + $0) }
         #expect(rang == [true, false, true, true, true, true, false, true])
+        var wrong = NoticeLimit(rang: [start + 3600])
+        let isAllowed = wrong.allows(start)
+        #expect(isAllowed, "The clock was wrong")
+    }
+
+    @Test func aRestartDoesNotSetTheLimitBack() async {
+        let (_, system) = await make(nil, mac: true, .allowed)
+        system.isInFront = false
+        account.requestID = "one"
+        await until { system.shown == 1 }
+        let (_, next) = await make(nil, mac: true, .allowed)
+        next.isInFront = false
+        next.rang = system.rang
+        account.requestID = "two"
+        await aMoment()
+        #expect(system.rang.count == 1 && next.shown == 0)
+        next.rang = [.now - 121]
+        account.requestID = "three"
+        await until { next.shown == 1 }
+        #expect(next.rang.count == 2)
     }
 
     // MARK: A tap

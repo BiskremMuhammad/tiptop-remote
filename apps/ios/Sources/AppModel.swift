@@ -66,10 +66,10 @@ final class AppModel {
     private func search() { if UserDefaults.standard.bool(forKey: Self.hasSearched) { viewer.browse() } }
     private static let hasSearched = "hasSearched"
     func unlocked() {
+        Task { await notices?.refresh() }
         #if DEBUG
         if Demo.isOn { return }
         #endif
-        Task { await notices?.refresh() }
         guard !UserDefaults.standard.bool(forKey: Self.hasSearched) else { return }
         UserDefaults.standard.set(true, forKey: Self.hasSearched)
         viewer.browse()

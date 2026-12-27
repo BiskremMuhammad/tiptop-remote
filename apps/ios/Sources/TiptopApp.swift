@@ -47,7 +47,8 @@ struct MainView: View {
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
     }
 
-    private var isAtHome: Bool { page == .home && model.viewer.codeCheck == nil && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
+    /// Nothing is offered behind the lock, where a screen reader would say it all the same.
+    private var isAtHome: Bool { lock.isOpen && page == .home && model.viewer.codeCheck == nil && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     private var app: some View {
         ZStack {

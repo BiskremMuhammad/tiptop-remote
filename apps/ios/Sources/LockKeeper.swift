@@ -7,6 +7,8 @@ import SwiftUI
 final class LockKeeper {
     /// The app may be built: the lock already lies over it.
     private(set) var isUp = false
+    /// Unlocked, or without a lock.
+    private(set) var isOpen = false
     @ObservationIgnored private var lock = AppLock()
     @ObservationIgnored private var window: UIWindow?
     @ObservationIgnored private var page: UIHostingController<LockPage>?
@@ -126,6 +128,8 @@ final class LockKeeper {
     }
 
     private func update() {
+        let isOpen = isOff || !lock.isLocked
+        if isOpen != self.isOpen { self.isOpen = isOpen }
         model.viewer.pictures.isInUse(isOff ? lock.isActive : lock.isInUse)
         if isOff { return }
         if let ticket = lock.askByItself() { ask(ticket) }

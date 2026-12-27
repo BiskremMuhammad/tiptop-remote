@@ -1024,6 +1024,7 @@ public final class AccountService {
 extension AccountService: NoticeAccount {
     public var isActive: Bool { phase == .active }
     public var requestID: String? { request?.id }
+    public var stay: Int { era }
 }
 
 public extension AccountService.Device {

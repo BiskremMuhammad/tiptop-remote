@@ -68,6 +68,11 @@ final class SystemNotices: NSObject, NoticeSystem {
     var isInFront: Bool { isUnlocked() }
     #endif
 
+    var rang: [Date] {
+        get { UserDefaults.standard.array(forKey: "notifiedByItself") as? [Date] ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "notifiedByItself") }
+    }
+
     // MARK: What to do
 
     func permission() async -> Notices.Permission {
@@ -90,6 +95,14 @@ final class SystemNotices: NSObject, NoticeSystem {
         NSApplication.shared.registerForRemoteNotifications()
         #else
         UIApplication.shared.registerForRemoteNotifications()
+        #endif
+    }
+
+    func unregister() {
+        #if os(macOS)
+        NSApplication.shared.unregisterForRemoteNotifications()
+        #else
+        UIApplication.shared.unregisterForRemoteNotifications()
         #endif
     }
 

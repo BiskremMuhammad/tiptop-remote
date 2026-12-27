@@ -25,6 +25,8 @@ public enum PushService: Sendable {
 @MainActor public protocol NoticeAccount: AnyObject {
     var isActive: Bool { get }
     var isConnected: Bool { get }
+    /// Another number once this device has left the account, also when it comes back to the same one.
+    var stay: Int { get }
     /// Of the new device that asks.
     var requestID: String? { get }
     /// When the last look began that showed whether a device asks.
@@ -44,11 +46,15 @@ public enum PushService: Sendable {
     /// The person can see a card now: the app is active, unlocked, and its window is there.
     var isInFront: Bool { get }
     var wasAsked: Bool { get set }
+    /// When it notified by itself.
+    var rang: [Date] { get set }
     func permission() async -> Notices.Permission
     /// Shows the system's question.
     func ask() async
     /// The answer comes to `gotAddress`.
     func register()
+    /// Apple brings nothing any more, whatever anybody still sends.
+    func unregister()
     func show() async
     func clear()
     func openSettings()
@@ -72,14 +78,15 @@ public final class Notices {
     /// Nil until it is known.
     private var serverCan: Bool?
     /// What the server knows of this device since the app started.
-    private var told: Word?
+    private var told: (word: Word, stay: Int)?
     /// What Apple said. It is kept nowhere: Apple may give another one at every start.
     @ObservationIgnored private var address: Word?
     @ObservationIgnored private var isRegistering = false
+    /// Also from an earlier run.
+    @ObservationIgnored private var mayBeRegistered = true
     @ObservationIgnored private var telling: Task<Void, Never>?
     @ObservationIgnored private var tap: Task<Void, Never>?
     @ObservationIgnored private var seen: String?
-    @ObservationIgnored private var limit = NoticeLimit()
     @ObservationIgnored private let account: any NoticeAccount
     @ObservationIgnored private let system: any NoticeSystem
     @ObservationIgnored var times = Times()
@@ -150,8 +157,12 @@ public final class Notices {
     }
 
     private func update() {
-        if !account.isActive { told = nil; serverCan = nil; endTap() }
-        if account.isActive, permission == .allowed, system.push != nil, address == nil, !isRegistering { isRegistering = true; system.register() }
+        if !account.isActive {
+            told = nil; serverCan = nil; address = nil; isRegistering = false
+            endTap()
+            if mayBeRegistered, system.push != nil { mayBeRegistered = false; system.unregister() }
+        }
+        if account.isActive, permission == .allowed, system.push != nil, address == nil, !isRegistering { isRegistering = true; mayBeRegistered = true; system.register() }
         tell()
         let now = account.requestID
         if now == nil, account.lastLooked != nil || seen != nil { system.clear() }
@@ -166,6 +177,8 @@ public final class Notices {
 
     /// Nil when Apple gave none.
     public func gotAddress(_ now: Data?) {
+        // Too late: this device has left the account, and asks again on the next one.
+        guard account.isActive else { return }
         isRegistering = false
         address = now.map(Word.address) ?? .noAddress
         update()
@@ -177,25 +190,33 @@ public final class Notices {
         return permission == .allowed ? address : .noAddress
     }
 
+    /// Only what the server of this stay on the account knows: it forgets a device that leaves.
+    private var known: Word? { told?.stay == account.stay ? told?.word : nil }
+
     private func tell() {
-        guard telling == nil, account.isConnected, let first = toTell, first != told else { return }
+        guard telling == nil, account.isConnected, let first = toTell, first != known else { return }
         telling = Task {
             defer { telling = nil }
-            while account.isConnected, let word = toTell, word != told, let service = system.push {
+            while account.isConnected, let word = toTell, word != known, let service = system.push {
+                let stay = account.stay
                 do {
                     switch word {
                     case .address(let address):
                         let can = try await account.setPush(address, service)
-                        guard account.isActive else { return }
+                        guard stay == account.stay else { continue }
                         serverCan = can
                     case .noAddress:
                         // A server without Apple's key says yes to this too, so it doesn't undo a no.
                         let can = try await account.unsetPush()
-                        guard account.isActive else { return }
+                        guard stay == account.stay else { continue }
                         if !can || serverCan == nil { serverCan = can }
                     }
-                    told = word
-                } catch { try? await Task.sleep(for: .seconds(times.tellAgainAfter)) }
+                    told = (word, stay)
+                } catch {
+                    // The no was for the account before this one.
+                    guard stay == account.stay else { continue }
+                    try? await Task.sleep(for: .seconds(times.tellAgainAfter))
+                }
             }
         }
     }
@@ -203,13 +224,16 @@ public final class Notices {
     // MARK: A Mac notifies by itself
 
     /// The system shows what Apple brings, also while the app runs.
-    private var appleRings: Bool { if case .address = told { serverCan == true } else { false } }
-    private var isUndecided: Bool { permission == nil || permission == .allowed && system.push != nil && (told == nil || told != toTell) }
+    private var appleRings: Bool { if case .address = known { serverCan == true } else { false } }
+    private var isUndecided: Bool { permission == nil || permission == .allowed && system.push != nil && (known == nil || known != toTell) }
 
     private func ring(for request: String) async {
         var left = times.waitsForApple
         while isUndecided, left > 0 { try? await Task.sleep(for: .seconds(times.tick)); left -= times.tick }
-        guard account.requestID == request, permission == .allowed, !appleRings, !system.isInFront, limit.allows(.now) else { return }
+        guard account.requestID == request, permission == .allowed, !appleRings, !system.isInFront else { return }
+        var limit = NoticeLimit(rang: system.rang)
+        guard limit.allows(.now) else { return }
+        system.rang = limit.rang
         await system.show()
     }
 
@@ -253,9 +277,11 @@ public final class Notices {
 
 /// How often a Mac may notify by itself. Somebody with only the sign-in could ask again and again. The same numbers as the server's for an account.
 struct NoticeLimit {
-    private var rang: [Date] = []
+    /// Kept by the app, or a restart would set it back.
+    var rang: [Date] = []
     mutating func allows(_ now: Date) -> Bool {
-        rang.removeAll { now.timeIntervalSince($0) >= 24 * 3600 }
+        // One from the future is from a clock that was wrong.
+        rang.removeAll { !(0..<24 * 3600).contains(now.timeIntervalSince($0)) }
         guard rang.count < 5, rang.last.map({ now.timeIntervalSince($0) >= 120 }) ?? true else { return false }
         rang.append(now)
         return true
@@ -269,11 +295,12 @@ public extension Notices {
 
     private final class PretendSystem: NoticeSystem {
         let push: PushService?, staysRunning: Bool, isInFront = true
-        var wasAsked = false, answer: Permission
+        var wasAsked = false, rang: [Date] = [], answer: Permission
         init(push: PushService?, staysRunning: Bool, answer: Permission) { self.push = push; self.staysRunning = staysRunning; self.answer = answer }
         func permission() async -> Permission { answer }
         func ask() async { answer = .allowed }
         func register() {}
+        func unregister() {}
         func show() async {}
         func clear() {}
         func openSettings() {}
