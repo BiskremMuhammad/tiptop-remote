@@ -82,6 +82,19 @@ class StartOwnTest {
         assertFalse(new.isOpen)
     }
 
+    @Test fun `what is being replaced never wakes up again`() {
+        var isAwake = false
+        val old = AppModel.Turns { isAwake = false }
+        old.wake { isAwake = true }
+        old.sleep()
+        old.wake { isAwake = true }
+        assertTrue("Leaving the app and coming back", isAwake)
+        old.end()
+        assertFalse(isAwake)
+        old.wake { isAwake = true }
+        assertFalse("The same while the keys are changed", isAwake)
+    }
+
     @Test fun `nobody leaves the page while the keys are changed`() {
         own.renews()
         assertFalse(own.canLeave)

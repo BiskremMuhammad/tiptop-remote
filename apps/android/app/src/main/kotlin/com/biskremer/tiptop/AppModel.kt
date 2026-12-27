@@ -37,23 +37,31 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
     var looksAround = true
 
-    fun cameBack(context: Context) {
-        if (isRetired) return
+    fun cameBack(context: Context) = turns.wake {
         isBlocked = finder != null && !Finder.isAllowed(context)
         if (looksAround) finder?.start()
         account?.resume()
     }
 
     /** In the background nothing stays open. Opening again asks again. */
-    fun wentAway() {
+    fun wentAway() = turns.sleep()
+
+    /** Another one takes its place, with other keys and the same storage. */
+    fun retire() = turns.end()
+
+    private val turns = Turns {
         viewer.closeAll()
         finder?.stop()
         account?.pause()
     }
 
-    private var isRetired = false
-    /** Another one takes its place, with other keys and the same storage. This one never wakes up again, or its engine could still write there. */
-    fun retire() { isRetired = true; wentAway() }
+    /** Awake while the app is on the screen. After its end nothing wakes it again: its engine could still write where the next one keeps its account. */
+    internal class Turns(private val rest: () -> Unit) {
+        private var isOver = false
+        fun wake(work: () -> Unit) { if (!isOver) work() }
+        fun sleep() = rest()
+        fun end() { isOver = true; rest() }
+    }
 
     companion object {
         /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
