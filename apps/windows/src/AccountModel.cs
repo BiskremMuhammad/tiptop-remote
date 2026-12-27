@@ -253,6 +253,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
 
     public bool CanAskWays => IsActive && State.IsConnected;
     public string? ProblemWords => Words.For(State.Problem);
+    public bool IsWarned => State.Problem is AccountProblem.UntrustedList or AccountProblem.NeedsUpdate;
     public AccountTrouble? TroubleKind => State.Problem switch
     {
         null => null,

@@ -11,6 +11,8 @@ interface IWaysAccount
     /// On the account, and the server can be asked.
     bool CanAskWays { get; }
     AccountTrouble? TroubleKind { get; }
+    /// The trouble is about the list of devices. It stays until the engine finds the list right again, so nothing here may take it away.
+    bool IsWarned { get; }
     string? ProblemWords { get; }
     void ProblemSeen();
     /// Null when it can't be known now. Empty from an older server.
@@ -35,6 +37,9 @@ sealed class WaysToSignIn(IWaysAccount account, Action changed, Action<string> s
     public bool IsAsking => isReading || TakingOff != null;
     int visit;
     bool hasRead, isReading;
+    /// What this group may use the words of.
+    AccountTrouble? Trouble => account.IsWarned ? null : account.TroubleKind;
+    void Seen() { if (!account.IsWarned) account.ProblemSeen(); }
 
     void Tell() { Version++; changed(); }
 
@@ -56,7 +61,7 @@ sealed class WaysToSignIn(IWaysAccount account, Action changed, Action<string> s
     {
         if (!account.CanAskWays) { if (hasRead) { Forget(); Version++; } return; }
         // Asking would take away what the page says now, before anybody has read it.
-        if (hasRead || account.TroubleKind != null) return;
+        if (hasRead || Trouble != null) return;
         (hasRead, isReading) = (true, true);
         var mine = visit;
         var found = await Ask();
@@ -69,7 +74,7 @@ sealed class WaysToSignIn(IWaysAccount account, Action changed, Action<string> s
     {
         var found = await account.SignIns();
         // The page has its own words for being offline, and nobody asked for this.
-        if (found == null) account.ProblemSeen();
+        if (found == null) Seen();
         return found is { Length: > 0 } ? found : null;
     }
 
@@ -83,9 +88,9 @@ sealed class WaysToSignIn(IWaysAccount account, Action changed, Action<string> s
         try
         {
             if (await account.TakeOffSignIn(provider)) { IsOff(provider); return; }
-            if (account.TroubleKind is not { } trouble) return;
+            if (Trouble is not { } trouble) return;
             var words = account.ProblemWords;
-            account.ProblemSeen();
+            Seen();
             if (trouble != AccountTrouble.Known)
             {
                 var mine = visit;

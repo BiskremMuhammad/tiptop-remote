@@ -25,7 +25,7 @@ sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wal
                 Ui.Text((window.IsSigningIn ? null : problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.", 15, Theme.Soft), Ui.Primary("Sign in", () => { window.SignIn(); closed(); }).With(new Thickness(0, 12, 0, 0)));
             return Ui.Panel("", words.With(new Thickness(0, 30, 0, 30)));
         }
-        var trouble = account.Trouble ?? ways.Problem ?? (ways.IsAsking ? null : problem) ?? (state.IsConnected ? null : Offline(state.LastChecked));
+        var trouble = (account.IsWarned ? problem : null) ?? account.Trouble ?? ways.Problem ?? (ways.IsAsking ? null : problem) ?? (state.IsConnected ? null : Offline(state.LastChecked));
         var leave = Ui.Across(8, Ui.Quiet("Sign out", account.IsOnlyDevice ? AskDelete : AskSignOut), Ui.Quiet("Delete account…", AskDelete)).With(across: HorizontalAlignment.Center);
         return Ui.Column(22, Person(state), Ui.Problem(trouble), Ui.Panel("Your devices", [.. state.Devices.Select(Row)]), WaysPanel(), leave);
     }

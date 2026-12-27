@@ -272,6 +272,19 @@ await Test("Ways to sign in: never an old answer, and nobody loses words they ha
     await ways.Look();
     Same(null, ways.Ways);
 });
+await Test("Ways to sign in: a warning about the list of devices stays, whatever happens here", async () =>
+{
+    foreach (var isAway in (bool[])[false, true])
+    {
+        var account = new PretendWays { TroubleKind = AccountTrouble.Other, IsWarned = true, IsAway = isAway, IsNo = true };
+        var ways = new WaysToSignIn(account, () => { }, _ => { });
+        ways.Open();
+        await ways.Look();
+        Same(isAway, ways.Ways == null);
+        await ways.TakeOff("apple");
+        Same((null, AccountTrouble.Other), (ways.Problem, account.TroubleKind));
+    }
+});
 await Test("Ways to sign in: both are always listed, first the one that made the account", () =>
 {
     string Of(params SignInWay[] ways) => string.Join(", ", WaysToSignIn.Rows(ways).Select(row => $"{row.Provider} {row.Standing}"));
@@ -582,12 +595,14 @@ sealed class PretendWays : IWaysAccount
     public bool IsNo;
     public bool CanAskWays { get; set; } = true;
     public AccountTrouble? TroubleKind { get; set; }
+    public bool IsWarned { get; set; }
+    public bool IsAway;
     public string? ProblemWords => TroubleKind == null ? null : "Offline";
     public void ProblemSeen() => TroubleKind = null;
-    public Task<SignInWay[]?> SignIns() => Task.FromResult<SignInWay[]?>(Has);
+    public Task<SignInWay[]?> SignIns() => Task.FromResult<SignInWay[]?>(IsAway ? null : Has);
     public Task<bool> TakeOffSignIn(string provider)
     {
-        TroubleKind = Ends;
+        if (!IsWarned) TroubleKind = Ends;
         if (!IsNo) Has = [.. Has.Where(way => way.Provider != provider)];
         return Task.FromResult(!IsNo);
     }
