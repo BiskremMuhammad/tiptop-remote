@@ -199,9 +199,11 @@ An account must not be able to keep a sign-in whose owner doesn't want to be the
 | `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
 | `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
 
+A device on the list never sees `canStartOwn`, because its sign-ins answer `active`. It gets to `onList` when the account added it after the answer with `canStartOwn`, for example while its owner was reading the waiting screen. If the app finds out in another way that its owner didn't agree to the list, it does the same: takes itself off, makes new keys and signs in, and then sees `canStartOwn`.
+
 The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
 
-**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
+**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. They go on without signing in. If one of them does sign in again by it, and the address doesn't match, it lands in a new, empty account (`new`), or gets `403 noNewAccounts`: to come back, its owner signs in the other way. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
 
 ### Signing in with Apple in a browser
 
