@@ -12,6 +12,7 @@ import com.biskremer.tiptop.ui.Lit
 import com.biskremer.tiptop.ui.Page
 import com.biskremer.tiptop.ui.Theme
 import com.biskremer.tiptop.ui.back
+import com.biskremer.tiptop.ui.fitsTheme
 import com.biskremer.tiptop.ui.letters
 import com.biskremer.tiptop.ui.lettersOf
 import com.biskremer.tiptop.ui.name
@@ -20,6 +21,7 @@ import com.biskremer.tiptop.ui.with
 import java.io.File
 import java.net.InetAddress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,7 +46,16 @@ class SmallThingsTest {
         assertEquals(Page.Home, Page.Look.with(hasComputer = false))
         for (page in Page.entries) assertEquals(page, page.with(hasComputer = true))
         assertEquals(Page.Settings, Page.Settings.with(hasComputer = false))
-        for (page in Page.entries) assertEquals(if (page == Page.Licences) Page.Settings else Page.Home, page.back)
+        for (page in Page.entries) assertEquals(if (page == Page.Licences) Page.Help else Page.Home, page.back)
+    }
+
+    @Test fun `light or dark leaves the top row first, and only when there is no room`() {
+        val words = listOf(100f, 74f)
+        assertTrue("A usual phone", fitsTheme(room = 354f, words, icons = 2, icon = 48f))
+        assertTrue("To the last bit", fitsTheme(room = 318f, words, icons = 2, icon = 48f))
+        assertFalse("A narrow window", fitsTheme(room = 317f, words, icons = 2, icon = 48f))
+        assertFalse("Letters twice as large", fitsTheme(room = 387f, words.map { it * 2 - 24 }, icons = 2, icon = 48f))
+        assertTrue("The list needs no word for the look", fitsTheme(room = 317f, listOf(74f), icons = 2, icon = 48f))
     }
 
     /** The older list names none. */
