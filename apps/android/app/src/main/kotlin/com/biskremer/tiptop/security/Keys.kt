@@ -99,6 +99,7 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
             SignReason.Join -> "Add this device to your account"
             SignReason.Recover -> "Make this your only device"
             SignReason.DeleteAccount -> "Delete your account"
+            is SignReason.TakeOffSignIn -> "Take ${reason.provider.replaceFirstChar(Char::uppercase)} off your account"
             SignReason.Unattended -> "Tiptop Remote"
         },
         reason,
