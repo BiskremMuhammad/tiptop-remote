@@ -19,8 +19,10 @@ static class AccountCards
         var (state, problem) = (account.State, Words.For(account.State.Problem));
         if (state.RecoveryCode is { } groups) return new Shown(Kind.RecoveryCode, string.Join('-', groups), null, null);
         if (state.Request is { } request) return new Shown(Kind.Request, $"{request.Id}\n{request.Platform}\n{request.Name}", problem, request.Code);
+        // No other device can say yes, so asking again would only end here once more.
+        var needsCode = state is { RequestEnded: true, MayBeListed: false, EndReason: AccountProblem.NeedsRecoveryCode };
         if (state.Phase is AccountPhase.Waiting waiting)
-            return isRecovering ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, null)
+            return isRecovering || needsCode && waiting.Code == null ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, needsCode ? "only" : null)
                 : waiting.Code != null ? new Shown(Kind.Code, "", problem, waiting.Code)
                 // It says "Not added" only once the engine knows that this PC isn't on the list.
                 : new Shown(state.MayBeListed ? Kind.Unsure : state.RequestEnded ? Kind.Ended : Kind.Waiting, "", problem, null);
@@ -43,7 +45,7 @@ static class AccountCards
             Kind.Code => Code(account, window, shown.Code!, shown.Problem),
             Kind.Unsure => Unsure(account, window, shown.Problem),
             Kind.Ended => Ended(account, window, shown.Problem, () => recover(true)),
-            Kind.Recover => Recover(account, window, shown.Problem, shown.Text, () => recover(false)),
+            Kind.Recover => Recover(account, window, shown.Problem, shown.Text, shown.Code == "only" ? null : () => recover(false)),
             Kind.RecoveryCode => Saved(account, shown.Text),
             // Nobody saved the code that works now, and it can't be shown again.
             Kind.Unsaved => Ui.Card("Get a recovery code", "If you ever lose all your devices, this is the only way back in. You haven’t saved one yet.", problem,
@@ -115,23 +117,27 @@ static class AccountCards
     }
 
     /// Every other device is lost. What went wrong stays with what was typed until they try again or leave.
-    static StepPage Recover(AccountModel account, MainWindow window, string? problem, string work, Action back)
+    /// `back`: null when there is no other way, because no other device can say yes.
+    static StepPage Recover(AccountModel account, MainWindow window, string? problem, string work, Action? back)
     {
-        const string words = "Enter your recovery code", note = "This PC becomes your only device. The others are removed, and you get a new code.";
+        var (words, note) = back == null ? ("Use your recovery code", "No other device can let this one in.")
+            : ("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.");
         var (title, isWorking) = (Ui.Title(words), work != "");
         var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
         (box.FontFamily, box.TextAlignment, box.CharacterCasing, box.Width, box.Margin) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper, 360, new Thickness(0, 24, 0, 16));
         (box.Text, box.IsReadOnly) = (account.TypedCode, isWorking);
+        box.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1.5);
+        box.Resources["TextControlBorderBrushFocused"] = Theme.Accent;
         // Their own question has its own way out.
-        var leave = isWorking ? Ui.Link("Cancel", account.Cancel) : Ui.Link("Back", () => { account.TypedCode = ""; back(); });
-        leave.On(VirtualKey.Escape).With(new Thickness(0, 8, 0, 0)).IsEnabled = work != "asking";
+        var leave = back == null ? null : isWorking ? Ui.Link("Cancel", account.Cancel) : Ui.Link("Back", () => { account.TypedCode = ""; back(); });
+        if (leave != null) leave.On(VirtualKey.Escape).With(new Thickness(0, 8, 0, 0)).IsEnabled = work != "asking";
         var go = Ui.Primary("Continue", async () => await account.Recover(box.Text)).On(VirtualKey.Enter);
         void Look() => go.IsEnabled = !isWorking && EngineTools.IsRecoveryCode(box.Text);
         Look();
         box.TextChanged += (_, _) => { account.TypedCode = box.Text; Look(); };
         box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.Select(box.Text.Length, 0); };
         FrameworkElement next = isWorking ? new Grid { Height = 44, Children = { Ui.Busy().With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center) } } : go;
-        return new(window, isWorking ? "" : Spoken(words, note, problem), title, Ui.Column(0, title, Ui.Note(note), Trouble(problem), box, next, leave));
+        return new(window, isWorking ? "" : Spoken(words, note, problem), title, Ui.Column(0, title, Ui.Note(note), Trouble(problem), box, next, leave), back == null && work != "asking" ? account.Cancel : null);
     }
 
     // MARK: Cards

@@ -41,6 +41,9 @@ sealed class AccountModel : Observable, AccountEvents
         || isPretendMissing
 #endif
         ;
+    /// This PC is on the account's list with a key that it no longer has. Then none of the account's devices can open it, until it is added again.
+    /// Stays true when the message about that was seen.
+    public bool IsLeftOut { get; private set; }
     /// How often somebody left the sign-in. What was asked before that doesn't count any more.
     int left;
     /// This PC's key is being made, which asks for Windows Hello.
@@ -76,11 +79,17 @@ sealed class AccountModel : Observable, AccountEvents
         if (!pc.HasKey()) return;
         try
         {
-            service = make();
-            State = service.State();
+            Take(make());
         }
         // Such as after Windows Hello was set up again. Signing in tries once more, and says why if that fails.
         catch (EngineException) { }
+    }
+
+    void Take(AccountService made)
+    {
+        service = made;
+        State = made.State();
+        IsLeftOut = State.Problem is AccountProblem.NotOnAccount;
     }
 
     /// Whether somebody can sign in now. The first time, Windows Hello asks for this PC's key.
@@ -94,9 +103,8 @@ sealed class AccountModel : Observable, AccountEvents
         try
         {
             await pc!.Prepare();
-            service = make();
-            State = service.State();
-            service.Start();
+            Take(make());
+            service!.Start();
             return mine == left && !IsActive;
         }
         catch (EngineException.Cancelled) { return false; }
@@ -116,18 +124,19 @@ sealed class AccountModel : Observable, AccountEvents
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing) = (false, true, true, scene, Demo.IsHeld);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing, IsLeftOut) = (false, true, true, scene, Demo.IsHeld, Demo.IsLeftOut);
 
     bool isPretendMissing;
     /// For the pictures: as if the browser had the question.
     public void PretendBrowser(string who) { InBrowserWith = who; Notify(); }
-    public void PretendTo(AccountState scene) { isPretendMissing = false; Pretend(_ => scene); }
+    public void PretendTo(AccountState scene) { isPretendMissing = false; Pretend(_ => scene); IsLeftOut &= !IsActive; }
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
     {
         var before = State.Request?.Id;
         State = service!.State();
+        IsLeftOut &= !IsActive;
         // However a sign-in ends, the next one starts from its first card.
         if (State.Phase is not AccountPhase.Waiting) (TypedCode, IsRecovering) = ("", false);
         Notify();

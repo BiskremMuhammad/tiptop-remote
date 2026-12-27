@@ -41,7 +41,7 @@ sealed class AppModel
         if (Demo.IsOn)
         {
             // Past the first start, unless that is what one wants to see.
-            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", HostEnabled = Demo.IsHeld, SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
+            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", HostEnabled = Demo.IsHeld || Demo.IsLeftOut, SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
             Pc = WindowsPc.Demo(Demo.Has("--pin"));
         }
         else
@@ -64,6 +64,8 @@ sealed class AppModel
         if (Account != null)
         {
             Viewer.Account = Account;
+            // Making the account may have changed which computers can be opened.
+            Viewer.Refresh();
             Account.Changed += () => { Viewer.Refresh(); Host.Refresh(); };
         }
     }
