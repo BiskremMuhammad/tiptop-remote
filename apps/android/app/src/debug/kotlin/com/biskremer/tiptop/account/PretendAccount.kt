@@ -14,9 +14,11 @@ import kotlinx.coroutines.launch
 /**
  * `back`: after how many seconds it is connected again when the app comes back. Away from the screen it isn't, and then nobody is online. Null: it always is.
  *
+ * `ownEnds`: how "Start your own" and "Take off" end, `made`, `closed`, `failed`, `offline`, `unsure`, `once` or `pairs`. Null: well.
+ *
  * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account, `only`: no other device can say yes.
  */
-class PretendAccount(scene: Scene, private val back: Long? = null, private val scope: CoroutineScope? = null, private val changed: () -> Unit = {}) : Account {
+class PretendAccount(scene: Scene, private val back: Long? = null, private val scope: CoroutineScope? = null, private val ownEnds: String? = null, private val changed: () -> Unit = {}) : Account {
     @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, agreed, ended, unsure, request, approve, recovery, unsaved, devices, lost, only }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
@@ -42,7 +44,44 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override val lastChecked: Long? = null
     override val isOnlyDevice get() = devices.size == 1
     override var problem by mutableStateOf<String?>(null); private set
-    override fun problemSeen() { problem = null }
+    override var trouble by mutableStateOf<Trouble?>(null); private set
+    override val signedInWith = "google"
+    private var isClosed by mutableStateOf(false)
+    override val canStartOwn get() = phase is Phase.Waiting && !isClosed
+    override var own by mutableStateOf(StartingOwn()); private set
+    private var ways = listOf(Account.Way("apple", false), Account.Way("google", true))
+    private var mustRenew by mutableStateOf(false)
+    private var isFirstAsNew = true
+    override val hasLeft get() = own.asNew?.let { if (it.hadPairs) Left.PairsGone else Left.NoPairs } ?: if (!mustRenew) null else if (ownEnds == "pairs") Left.PairsStay else Left.NoPairs
+    override fun renewKeys() { own.renews(); scope?.launch { delay(1500); phase = Phase.SignedOut; mustRenew = false; own = StartingOwn(AsNew("demo", "google", hadPairs = ownEnds == "pairs")) } }
+    override fun problemSeen() { problem = null; trouble = null }
+    private fun fails(why: Trouble, words: String = "The Tiptop server had a problem. Try again in a moment.") { trouble = why; problem = words }
+
+    override suspend fun startOwn(provider: Account.Provider) = own.run({ trouble }) {
+        requestEnded = true
+        delay(2500)
+        // As if they had closed Google's page, once.
+        if (own.asNew != null && isFirstAsNew) { isFirstAsNew = false; return@run }
+        when (ownEnds.takeIf { own.asNew == null }) {
+            "made" -> fails(Trouble.MadeAccount)
+            "closed" -> { isClosed = true; fails(Trouble.NoNewAccounts) }
+            "failed" -> fails(Trouble.Other)
+            "offline" -> fails(Trouble.Known, OFFLINE)
+            "unsure" -> { mayBeListed = true; scope?.launch { delay(5000); mayBeListed = false } }
+            "once", "pairs" -> { mustRenew = true }
+            else -> {
+                phase = Phase.Working; own.phaseIs(phase); delay(1200)
+                phase = Phase.Active; own.phaseIs(phase); requestEnded = false; devices = devices.take(1); recoveryCode = RECOVERY
+            }
+        }
+    }
+    override suspend fun startOwnWithApple(browser: AppleInBrowser, open: (String) -> Unit) = startOwn(Account.Provider("apple") { "" })
+    override suspend fun signIns(): List<Account.Way>? { delay(300); return ways }
+    override suspend fun takeOffSignIn(provider: String): Boolean {
+        delay(2000)
+        when (ownEnds) { "made" -> { ways = ways.map { it.copy(made = true) }; fails(Trouble.MadeAccount) }; "failed" -> fails(Trouble.Other); "offline" -> fails(Trouble.Known, OFFLINE); else -> { ways = ways.filter { it.provider != provider }; return true } }
+        return false
+    }
 
     init {
         when (scene) {
@@ -94,5 +133,5 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override fun pause() { if (back != null) { coming?.cancel(); connect(false) } }
     private fun connect(on: Boolean) { isConnected = on; devices = devices.map { if (it.id == "a") it.copy(isOnline = on) else it }; changed() }
 
-    private companion object { const val CODE = "402917"; val RECOVERY = listOf("7K2QX", "9MDT4", "HVB3N", "CRW8Z", "PF6JA") }
+    private companion object { const val OFFLINE = "Can’t reach the Tiptop server. Check your internet connection."; const val CODE = "402917"; val RECOVERY = listOf("7K2QX", "9MDT4", "HVB3N", "CRW8Z", "PF6JA") }
 }
