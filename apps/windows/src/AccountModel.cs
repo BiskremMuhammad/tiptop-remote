@@ -150,13 +150,13 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount, INoticeAcco
 
     public void Start() => service?.Start();
     public string? RequestId => State.Request?.Id;
-    public long? LastLooked => State.LastLooked;
+    // Until the engine says when it began to look, and looks when it is told to.
+    public long? LastLooked { get => field ?? State.LastChecked; private set; }
     public void LookAgain()
     {
 #if DEMO
-        if (service == null) { if (State.IsConnected) Pretend(state => state with { LastLooked = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }); return; }
+        if (service == null && State.IsConnected) { LastLooked = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); Notify(); }
 #endif
-        service?.LookAgain();
     }
 
     /// `answered`: the browser is done, so this app can come to the front again.
