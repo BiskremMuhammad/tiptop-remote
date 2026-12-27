@@ -594,6 +594,25 @@ struct AccountServerTests {
         #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
     }
 
+    /// Two devices ask at once, and the first request ends without a hint. The other one comes right after it, and no look in between counts.
+    @Test(.enabled(if: testDatabase != nil)) func afterARequestTheNextOneShowsAtOnce() async throws {
+        let (mac, _) = try await first("Studio"), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        // From here on neither of them says anything, so the server gives no hint.
+        one.account.pause(); two.account.pause()
+        try await Task.sleep(for: .milliseconds(500))
+        try #require(mac.account.request?.id == first)
+        let looked = mac.account.lastLooked
+        try change("UPDATE joins SET declined = 1 WHERE id = X'\(first)';")
+        // As after a tap on the notification.
+        mac.account.lookAgain()
+        try await until("a look that counts") { mac.account.lastLooked != looked && mac.account.request?.id != first }
+        #expect(mac.account.request != nil, "The second one is there with it")
+    }
+
     /// Both sides show the code.
     private func bothSeeTheCode(_ new: Machine, _ old: Machine) async throws {
         try await until("the request arrives") { old.account.request != nil }

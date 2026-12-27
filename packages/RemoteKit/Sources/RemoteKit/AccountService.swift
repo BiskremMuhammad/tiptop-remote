@@ -1126,8 +1126,11 @@ public final class AccountService {
                     presence = now
                     lastChecked = .now
                     showDevices()
+                    let hadRequest = request != nil
                     try await checkRequests()
                     guard era == self.era else { continue }
+                    // It only saw that one end. Another device may be waiting behind it, so this look doesn't count and the next one follows at once.
+                    if hadRequest, request == nil { syncAgain = true; continue }
                     lastLooked = began
                 default: break
                 }
