@@ -228,6 +228,9 @@ pub trait HelloEvents: Send + Sync {
     fn asking(&self, is_asking: bool) -> Result<(), PlatformError>;
 }
 
+/// Is there while the keys are being deleted, so that the next start finishes it.
+const FORGETTING: &str = "forgetting";
+
 type Told = Arc<Mutex<Option<Arc<dyn HelloEvents>>>>;
 
 /// The key that needs a person, saying so when it does.
@@ -283,6 +286,7 @@ pub struct WindowsPc {
     /// `None` in the demo.
     key: Option<Arc<ViewerKey>>,
     device_key: Option<Arc<DeviceKey>>,
+    storage: Option<Arc<dyn Storage>>,
     told: Told,
     browser: Mutex<Option<Browser>>,
     #[cfg(feature = "demo")]
@@ -300,13 +304,24 @@ impl WindowsPc {
             &format!("{KEYS} files"),
         )?);
         let key = Arc::new(ViewerKey::new(&format!("{KEYS} viewer"), storage.clone())?);
-        let device_key = Arc::new(DeviceKey::open(&format!("{KEYS} device"))?);
+        let device_name = format!("{KEYS} device");
+        // The app was closed in the middle of `forget_keys`. Neither of the old ones may be used again.
+        let is_forgetting = storage.load(FORGETTING.into())?.is_some();
+        if is_forgetting {
+            key.forget()?;
+            DeviceKey::open(&device_name)?.forget()?;
+        }
+        let device_key = Arc::new(DeviceKey::open(&device_name)?);
         let told = Told::default();
         let asking = Arc::new(AskingKey {
             key: key.clone(),
             told: told.clone(),
         });
-        let tiptop = Tiptop::new(name, asking, device_key.clone(), storage)?;
+        let tiptop = Tiptop::new(name, asking, device_key.clone(), storage.clone())?;
+        if is_forgetting {
+            tiptop.forget_pairings()?;
+            storage.remove(FORGETTING.into())?;
+        }
         if !can_show_hevc() {
             tiptop.set_codecs(vec![H264.into()]);
         }
@@ -314,6 +329,7 @@ impl WindowsPc {
             tiptop: Arc::new(tiptop),
             key: Some(key),
             device_key: Some(device_key),
+            storage: Some(storage),
             told,
             browser: Mutex::default(),
             #[cfg(feature = "demo")]
@@ -325,16 +341,21 @@ impl WindowsPc {
         self.tiptop.clone()
     }
 
-    /// Only for `AccountState::needs_new_keys`: both keys are gone for good. Everything made from this one is of no use any more, so
-    /// close it all and make a new `WindowsPc`. Computers and devices that were paired by hand have to be paired again.
-    pub fn forget_keys(&self) -> Result<(), Error> {
-        if let Some(key) = &self.key {
-            key.forget()?;
-        }
-        if let Some(key) = &self.device_key {
-            key.forget()?;
-        }
-        Ok(())
+    /// Only for `AccountState::needs_new_keys`: both keys are gone for good, and all that was paired by hand is taken off. Asks nobody.
+    /// Everything made from this one is of no use any more, so close it all and make a new `WindowsPc`, also when this fails: that one
+    /// finishes it. Returns whether anything was paired by hand.
+    pub fn forget_keys(&self) -> Result<bool, Error> {
+        let (Some(key), Some(device_key), Some(storage)) =
+            (&self.key, &self.device_key, &self.storage)
+        else {
+            return Ok(false);
+        };
+        storage.save(FORGETTING.into(), vec![1])?;
+        let had_any = self.tiptop.forget_pairings()?;
+        key.forget()?;
+        device_key.forget()?;
+        storage.remove(FORGETTING.into())?;
+        Ok(had_any)
     }
 
     /// This PC as others see it, never proof of anything. Leave it out of the list of computers.
@@ -427,6 +448,7 @@ impl WindowsPc {
             tiptop,
             key: None,
             device_key: None,
+            storage: None,
             told,
             browser: Mutex::default(),
             demo: Some(demo),

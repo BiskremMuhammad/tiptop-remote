@@ -168,8 +168,9 @@ pub struct AccountState {
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub can_start_own: bool,
     /// After `start_own`: the other account had added this device. It is off again, or the only one left there. That account knows its
-    /// keys and could add them again, so they have to go: forget both, make new ones and a new `AccountService`, and call
-    /// `start_own_as_new` with this. Computers that were paired by hand know this device by the old ones.
+    /// keys and could add them again, so they have to go: `forget_pairings`, delete both, make new ones and a new `AccountService`, and call
+    /// `start_own_as_new` with this, never `sign_in`. The old ones must be gone for good before the new ones are used, also when the app is
+    /// closed in the middle.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub needs_new_keys: Option<String>,
 }
@@ -860,6 +861,11 @@ impl AccountService {
                     return;
                 }
                 state.is_starting_own = true;
+                // Their "no" counts from here on, before anything that takes time or can fail.
+                if !state.is_recovering {
+                    inner.let_go_for_good(&mut state);
+                    inner.publish(&state);
+                }
                 state.era
             };
             let _turn = inner.turn.lock().await;

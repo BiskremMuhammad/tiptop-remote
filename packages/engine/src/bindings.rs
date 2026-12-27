@@ -33,7 +33,7 @@
 //! account.approve()                                   // after the person compared the codes
 //! // Not their account? While state().canStartOwn:
 //! account.startOwn("google", tokens)                  // they sign in once more, and state().phase goes on as after signIn
-//! // Then state().needsNewKeys may name the other account: forget both keys, make a new Tiptop with new ones, and on its account
+//! // Then state().needsNewKeys may name the other account: tiptop.forgetPairings(), delete both keys, make a new Tiptop with new ones, and on its account
 //! account.startOwnAsNew(notMine, "google", tokens)
 //! // On the account, account.signIns() lists the ways to sign in to it. One that didn't make it can go:
 //! account.takeOffSignIn("google")                     // suspends, and asks for the biometric
@@ -332,6 +332,13 @@ impl Tiptop {
             news.was_active.store(true, Ordering::SeqCst);
         }
         Ok(account)
+    }
+
+    /// Everything that was paired by hand knows this device by its old keys, so take it off right before you delete those. If this fails, keep
+    /// the keys and try again. Returns whether there was anything: then the person has to pair it again. See `AccountState.needs_new_keys`.
+    pub fn forget_pairings(&self) -> Result<bool, Error> {
+        let (hosts, devices) = (self.hosts.remove_paired(), self.devices.remove_paired());
+        Ok(hosts? | devices?)
     }
 
     /// What this device can show, best first: `hevc`, `h264` or both, which is what it starts with. Every computer can make
