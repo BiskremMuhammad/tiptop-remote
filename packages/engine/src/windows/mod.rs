@@ -56,7 +56,7 @@ use crate::{
 };
 use discovery::Browser;
 use keyboard::{KeyboardHook, Pressed};
-use keys::{DeviceKey, SealedFiles, ViewerKey};
+use keys::{DeviceKey, SealedFiles, ViewerKey, forget_both, is_forgetting};
 use screen::{Coming, Glass, Shape};
 
 /// Media Foundation counts these, and the app needs it until it ends.
@@ -276,13 +276,17 @@ async fn unless_given_up(
     }
 }
 
+const KEYS: &str = "Tiptop Remote";
+const DEVICE_KEY: &str = "Tiptop Remote device";
+
 /// This PC, with its keys. Make one and keep it.
 #[derive(uniffi::Object)]
 pub struct WindowsPc {
     tiptop: Arc<Tiptop>,
     /// `None` in the demo.
     key: Option<Arc<ViewerKey>>,
-    device_key: Option<Arc<DeviceKey>>,
+    /// `None` in the demo.
+    storage: Option<Arc<dyn Storage>>,
     told: Told,
     browser: Mutex<Option<Browser>>,
     #[cfg(feature = "demo")]
@@ -294,26 +298,28 @@ impl WindowsPc {
     /// `folder`: for the sealed files. Fails on a PC without a security chip.
     #[uniffi::constructor]
     pub fn new(name: String, folder: String) -> Result<Self, Error> {
-        const KEYS: &str = "Tiptop Remote";
         let storage: Arc<dyn Storage> = Arc::new(SealedFiles::open(
             Path::new(&folder),
             &format!("{KEYS} files"),
         )?);
         let key = Arc::new(ViewerKey::new(&format!("{KEYS} viewer"), storage.clone())?);
-        let device_key = Arc::new(DeviceKey::open(&format!("{KEYS} device"))?);
+        if is_forgetting(&*storage)? {
+            forget_both(&*storage, || key.forget(), || DeviceKey::forget(DEVICE_KEY))?;
+        }
+        let device_key = Arc::new(DeviceKey::open(DEVICE_KEY)?);
         let told = Told::default();
         let asking = Arc::new(AskingKey {
             key: key.clone(),
             told: told.clone(),
         });
-        let tiptop = Tiptop::new(name, asking, device_key.clone(), storage)?;
+        let tiptop = Tiptop::new(name, asking, device_key, storage.clone())?;
         if !can_show_hevc() {
             tiptop.set_codecs(vec![H264.into()]);
         }
         Ok(Self {
             tiptop: Arc::new(tiptop),
             key: Some(key),
-            device_key: Some(device_key),
+            storage: Some(storage),
             told,
             browser: Mutex::default(),
             #[cfg(feature = "demo")]
@@ -327,12 +333,14 @@ impl WindowsPc {
 
     /// Only for `AccountState::needs_new_keys`: both keys are gone for good. Everything made from this one is of no use any more, so
     /// close it all and make a new `WindowsPc`. Computers and devices that were paired by hand have to be paired again.
+    /// If the app is closed in the middle, the next `WindowsPc` deletes the rest before it makes a new key. After an error, call it again.
     pub fn forget_keys(&self) -> Result<(), Error> {
-        if let Some(key) = &self.key {
-            key.forget()?;
-        }
-        if let Some(key) = &self.device_key {
-            key.forget()?;
+        if let (Some(key), Some(storage)) = (&self.key, &self.storage) {
+            forget_both(
+                &**storage,
+                || key.forget(),
+                || DeviceKey::forget(DEVICE_KEY),
+            )?;
         }
         Ok(())
     }
@@ -426,7 +434,7 @@ impl WindowsPc {
         Ok(Self {
             tiptop,
             key: None,
-            device_key: None,
+            storage: None,
             told,
             browser: Mutex::default(),
             demo: Some(demo),

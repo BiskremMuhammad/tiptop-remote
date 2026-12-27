@@ -22,11 +22,12 @@ static class AccountCards
         // No other device can say yes, so asking again would only end here once more.
         var needsCode = state is { RequestEnded: true, MayBeListed: false, EndReason: AccountProblem.NeedsRecoveryCode };
         // Before the six digits: they never come up over this page.
-        if (account.IsWaiting && account.Own.IsOpen) return account.Own.Step(state.MayBeListed) switch
+        // With new keys this PC is signed out, and the page stays.
+        if (!account.IsActive && account.Own.IsOpen) return account.Own.Step(state.MayBeListed) switch
         {
             OwnStep.Working when account.InBrowserWith is { } way => new Shown(Kind.OwnBrowser, way, null, null),
             OwnStep.Unsure => new Shown(Kind.OwnUnsure, "", null, null),
-            var step => new Shown(Kind.StartOwn, step == OwnStep.Over ? "over" : "", account.Own.Words(account.WayName, account.SignInProblem), null),
+            var step => new Shown(Kind.StartOwn, step == OwnStep.Over ? "over" : "", account.Own.Words(account.WayName, account.SignInProblem, account.HasLeft), null),
         };
         if (state.Phase is AccountPhase.Waiting waiting)
             return isRecovering || needsCode && waiting.Code == null ? new Shown(Kind.Recover, !account.IsRecovering ? "" : state.IsOwnerAsked ? "asking" : "working", problem, needsCode ? "only" : null, account.CanStartOwn)

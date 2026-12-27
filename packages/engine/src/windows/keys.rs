@@ -375,9 +375,13 @@ impl DeviceKey {
         })))
     }
 
-    /// The next `open` makes a new one.
-    pub fn forget(&self) -> Result<()> {
-        match Provider::open(self.0.provider)?.key(&self.0.name)? {
+    /// The next `open` makes a new one. Doesn't make one only to delete it.
+    pub fn forget(name: &str) -> Result<()> {
+        Self::forget_in(CHIP, name)
+    }
+
+    fn forget_in(provider: PCWSTR, name: &str) -> Result<()> {
+        match Provider::open(provider)?.key(&name.into())? {
             Some(key) => key.delete(),
             None => Ok(()),
         }
@@ -413,6 +417,25 @@ struct Guarded {
 }
 
 const VIEWER_FILE: &str = "viewer";
+/// There while both keys are being deleted. One key alone says nothing: a new PC has no viewer key until somebody needs it.
+const FORGETTING_FILE: &str = "forgetting";
+
+/// Both keys go, or the next start goes on with it: an old one never stays beside a new one.
+pub fn forget_both(
+    storage: &dyn Storage,
+    viewer: impl FnOnce() -> Result<()>,
+    device: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    storage.save(FORGETTING_FILE.into(), vec![1])?;
+    viewer()?;
+    device()?;
+    storage.remove(FORGETTING_FILE.into())
+}
+
+/// The app was closed in the middle of `forget_both`. Ask before any key is opened or made.
+pub fn is_forgetting(storage: &dyn Storage) -> Result<bool> {
+    Ok(storage.load(FORGETTING_FILE.into())?.is_some())
+}
 const NOT_EVERY_TIME: &str = "Windows Hello doesn't promise to ask every time, so it can't be used";
 
 impl ViewerKey {
@@ -762,13 +785,47 @@ mod tests {
         let again = DeviceKey::open_in(SOFTWARE, &name).unwrap();
         assert_eq!(again.public_key().unwrap(), public);
 
-        again.forget().unwrap();
-        again.forget().unwrap();
+        DeviceKey::forget_in(SOFTWARE, &name).unwrap();
+        DeviceKey::forget_in(SOFTWARE, &name).unwrap();
         let gone = key.sign(b"open".to_vec(), SignReason::Unattended).await;
         assert!(gone.is_err());
         let new = DeviceKey::open_in(SOFTWARE, &name).unwrap();
         assert_ne!(new.public_key().unwrap(), public);
-        new.forget().unwrap();
+        drop(new);
+        DeviceKey::forget_in(SOFTWARE, &name).unwrap();
+    }
+
+    #[test]
+    fn closed_while_both_keys_are_deleted_the_next_start_deletes_the_rest() {
+        let id = std::process::id();
+        let folder = std::env::temp_dir().join(format!("tiptop-forget-test-{id}"));
+        let (files_name, name) = (
+            format!("tiptop forget files {id}"),
+            format!("tiptop forget test {id}"),
+        );
+        let open = || SealedFiles::open_in(SOFTWARE, &folder, &files_name).unwrap();
+        let files = open();
+        let device = || DeviceKey::open_in(SOFTWARE, &name).unwrap();
+        let old = device().public_key().unwrap();
+        // A new PC, which has no viewer key yet, keeps its device key.
+        assert!(!is_forgetting(&files).unwrap());
+
+        files.save(VIEWER_FILE.into(), b"old".to_vec()).unwrap();
+        let viewer = || files.remove(VIEWER_FILE.into());
+        let closed = forget_both(&files, viewer, || Err(failed_because("closed")));
+        assert!(closed.is_err());
+        assert_eq!(files.load(VIEWER_FILE.into()).unwrap(), None);
+        assert_eq!(device().public_key().unwrap(), old, "it is still there");
+
+        let next = open();
+        assert!(is_forgetting(&next).unwrap());
+        let viewer = || next.remove(VIEWER_FILE.into());
+        forget_both(&next, viewer, || DeviceKey::forget_in(SOFTWARE, &name)).unwrap();
+        assert!(!is_forgetting(&open()).unwrap(), "only once");
+        assert_ne!(device().public_key().unwrap(), old);
+
+        DeviceKey::forget_in(SOFTWARE, &name).unwrap();
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

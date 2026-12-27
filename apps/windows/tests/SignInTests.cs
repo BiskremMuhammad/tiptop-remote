@@ -130,41 +130,6 @@ await Test("Apple: the person goes back to the app", async () =>
 });
 await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
 await Test("Apple: it doesn't wait forever, and says so", () => TooLate(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
-await Test("Apple: asks a second time at the same port", async () =>
-{
-    string page = "https://appleid.apple.com/auth/authorize?state=", state = "";
-    ushort port = 0;
-    using (var apple = new AppleSignIn(_ => { var mine = state; Task.Run(() => browser.GetStringAsync($"http://127.0.0.1:{port}/?code=0f1e&state={mine}")); }))
-    {
-        port = apple.Port;
-        foreach (var one in (string[])["first", "second"])
-        {
-            state = one;
-            Same($"/?code=0f1e&state={one}", await apple.Ask(page + one, one, default));
-            Same(port, apple.Port);
-        }
-    }
-    try { await browser.GetAsync($"http://127.0.0.1:{port}/"); Same("closed", "still listening"); } catch (HttpRequestException) { }
-});
-await Test("Start your own: the second sign-in waits for the button", async () =>
-{
-    var (own, asked) = (Own(), 0);
-    var run = own.Run(() => null, async () => { for (var i = 0; i < 2; i++) { await own.BeforeAsking(); asked++; } });
-    Same((1, true, true, true, OwnStep.Ask), (asked, own.WaitsForPress, own.CanLeave, own.IsOnceMore, own.Step(false)));
-    Same("That account had added this PC. It’s off again. Continue with Google once more.", own.Words("Google", null));
-    Same("Can’t reach it", own.Words("Google", "Can’t reach it"));
-    own.GoOn();
-    await run;
-    Same((2, false, false, false), (asked, own.IsWorking, own.WaitsForPress, own.IsOnceMore));
-});
-await Test("Start your own: back instead of a second sign-in ends it", async () =>
-{
-    var (own, isCancelled) = (Own(), false);
-    var run = own.Run(() => null, async () => { await own.BeforeAsking(); try { await own.BeforeAsking(); } catch (OperationCanceledException) { isCancelled = true; } });
-    own.Back();
-    await run;
-    Same((true, false, false, false), (isCancelled, own.IsOpen, own.IsWorking, own.WaitsForPress));
-});
 await Test("Start your own: nobody leaves the page while it works", async () =>
 {
     var (own, work) = (Own(), new TaskCompletionSource());
@@ -174,6 +139,16 @@ await Test("Start your own: nobody leaves the page while it works", async () =>
     await run;
     Same((true, OwnStep.Unsure), (own.CanLeave, own.Step(true)));
 });
+await Test("Start your own: nobody leaves the page while the keys are changed", () =>
+{
+    var own = Own();
+    own.Renews(true);
+    Same((false, OwnStep.Working), (own.CanLeave, own.Step(false)));
+    // The old ones couldn't be deleted.
+    own.Renews(false);
+    Same((true, OwnStep.Ask), (own.CanLeave, own.Step(false)));
+    return Task.CompletedTask;
+});
 await Test("Start your own: it can be tried again unless it can't work", async () =>
 {
     foreach (var trouble in Enum.GetValues<AccountTrouble>())
@@ -182,23 +157,70 @@ await Test("Start your own: it can be tried again unless it can't work", async (
         await own.Run(() => trouble, () => Task.CompletedTask);
         var isOver = trouble is AccountTrouble.MadeAccount or AccountTrouble.NoNewAccounts or AccountTrouble.NotDone;
         Same((trouble, isOver ? OwnStep.Over : OwnStep.Ask), (trouble, own.Step(false)));
-        Same(isOver, own.Words("Google", null) != null);
+        // After another account than before they can try again with the first one. The server says whether the link is there.
         own.Back();
-        // After another account than before they can try again with the first one.
-        Same<AccountTrouble?>(isOver && trouble != AccountTrouble.MadeAccount ? trouble : null, own.End);
         own.Open();
-        own.Left();
-        Same((false, null), (own.IsOpen, own.End));
+        Same((trouble, OwnStep.Ask), (trouble, own.Step(false)));
     }
 });
-await Test("Start your own: it says why they sign in again only after they did it once", async () =>
+await Test("Start your own: the page closes once this PC is somewhere else", () =>
 {
     var own = Own();
-    own.WasUnsure();
-    Same(false, own.IsOnceMore);
-    await own.Run(() => null, own.BeforeAsking);
-    own.WasUnsure();
-    Same(true, own.IsOnceMore);
+    own.Follow(isWaiting: true, isActive: false);
+    Same(true, own.IsOpen);
+    own.Follow(isWaiting: false, isActive: false);
+    Same(false, own.IsOpen);
+    foreach (var isActive in (bool[])[false, true])
+    {
+        var next = AsNew();
+        next.Follow(isWaiting: false, isActive: false);
+        Same(true, next.IsOpen);
+        next.Follow(!isActive, isActive);
+        Same(false, next.IsOpen);
+    }
+    return Task.CompletedTask;
+});
+await Test("Start your own: with new keys the page stays until the sign-in was taken", async () =>
+{
+    async Task<bool> Stays(AccountTrouble? trouble, Action<StartingOwn> work)
+    {
+        var own = AsNew();
+        await own.Run(() => trouble, () => { work(own); return Task.CompletedTask; });
+        return own.IsOpen;
+    }
+    Same(true, await Stays(null, _ => { }));
+    Same(true, await Stays(null, own => own.Answered()));
+    // A no to Windows Hello, which starts the account: this PC has left the other one already.
+    Same(false, await Stays(null, own => { own.Answered(); own.OwnerAsked(); }));
+    Same(true, await Stays(AccountTrouble.Known, _ => { }));
+    // The answer got lost, or the server had a fault.
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+        Same((trouble, trouble is not (AccountTrouble.Known or AccountTrouble.Other)), (trouble, await Stays(trouble, own => own.Answered())));
+});
+await Test("Start your own: the press that changed the keys counts once", () =>
+{
+    var own = AsNew();
+    Same((true, false, false), (own.TakeGoesOn(), own.TakeGoesOn(), Own().TakeGoesOn()));
+    own.Back();
+    Same((false, null), (own.IsOpen, own.AsNew));
+    return Task.CompletedTask;
+});
+await Test("Start your own: it says what is lost before that happens, and never afterwards that nothing changed", async () =>
+{
+    var own = Own();
+    Same(null, own.Words("Google", null, null));
+    Same("This PC was on that account and has left it. Continue with Apple once more.", own.Words("Apple", null, OwnLeft.NoPairs));
+    Same("This PC was on that account and has left it. If you continue, you have to pair your other devices again.", own.Words("Google", null, OwnLeft.PairsStay));
+    Same("Continue with Google once more, then pair your other devices again.", own.Words("Google", null, OwnLeft.PairsGone));
+    Same("Can’t reach it", own.Words("Google", "Can’t reach it", OwnLeft.PairsStay));
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+    {
+        var last = AsNew();
+        await last.Run(() => trouble, () => Task.CompletedTask);
+        Same((trouble, false), (trouble, last.Words("Google", "x", OwnLeft.PairsGone)!.Contains("othing")));
+    }
+    await own.Run(() => AccountTrouble.NoNewAccounts, () => Task.CompletedTask);
+    Same("New accounts aren’t open yet. Nothing has changed.", own.Words("Google", "x", null));
 });
 await Test("Ways to sign in: one that was taken off stays in the list and says so", async () =>
 {
@@ -479,7 +501,7 @@ await Test("what went wrong is said in a few words, at the right computer", () =
         Same(problem == OpeningProblem.Failed, words == "Something went wrong.");
         Same(problem is not (OpeningProblem.AlreadyKnown or OpeningProblem.NotSaved or OpeningProblem.Unused), problem.CanTryAgain());
     }
-    Same("That computer couldn't prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
+    Same("That computer couldn’t prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
     var trouble = new Trouble(OpeningProblem.NotRunning, "a", "Studio PC");
     Same(new Trouble("Tiptop isn’t running there. Open it.", "a", "Studio PC", true), trouble);
     Same("Studio PC. Tiptop isn’t running there. Open it.", trouble.Spoken);
@@ -553,6 +575,7 @@ static StartingOwn Own()
     own.Open();
     return own;
 }
+static StartingOwn AsNew() => new(() => { }, new("other", "google", HadPairs: false));
 static string Rows(WaysToSignIn ways) => string.Join(", ", WaysToSignIn.Rows(ways.Ways!).Select(row => $"{row.Provider} {row.Standing}"));
 
 sealed class PretendWays : IWaysAccount

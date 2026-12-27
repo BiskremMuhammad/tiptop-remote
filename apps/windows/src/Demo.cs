@@ -13,7 +13,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--then closed` for how the first one ends with new keys, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
@@ -198,6 +198,16 @@ static partial class Demo
                         window.AppWindow.Resize(new((int)(820 * scale), (int)(600 * scale)));
                         break;
                     case "scroll": Find<ScrollViewer>(window).First().ChangeView(null, double.Parse(value), null, true); break;
+                    case "helps": Helps(window); break;
+                    case "narrow": await Narrow(window, value); break;
+                    // As with the Tab key, so that the ring shows.
+                    case "focus": Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard); await Task.Delay(300); break;
+                    case "escape":
+                        window.ComeForward();
+                        await Task.Delay(700);
+                        await Key(window, Windows.System.VirtualKey.Escape);
+                        await Task.Delay(700);
+                        break;
                     case "full": window.ToggleFullScreen(); break;
                     case "shot": await Picture(window, value); break;
                     case "apart": Apart(window); break;
@@ -530,6 +540,51 @@ static partial class Demo
         keybd_event((byte)key, 0, 0, 0);
         keybd_event((byte)key, 0, 2, 0);
         await Task.Delay(300);
+    }
+
+    /// What the page Help leads to, and nothing is added to it.
+    static void Helps(MainWindow window)
+    {
+        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy)])
+        {
+            Web.Asked = null;
+            Press(window, name);
+            Must(Web.Asked == page, $"“{name}” opens {page} in the browser");
+            var row = Find<Button>(window).Single(button => NameOf(button) == name);
+            Must(Microsoft.UI.Xaml.Automation.AutomationProperties.GetHelpText(row).EndsWith("Opens in your browser"), "a screen reader says so");
+        }
+        var version = Find<TextBlock>(window).Single(text => text.Text.StartsWith("Version "));
+        var rows = (FrameworkElement)Find<Button>(window).Single(button => NameOf(button) == "Privacy");
+        var middle = rows.TransformToVisual(window.Content).TransformPoint(new(rows.ActualWidth / 2, 0)).X;
+        Must(Math.Abs(middle - ((FrameworkElement)window.Content).ActualWidth / 2) < 1, "the page is in the middle of the window");
+        version.SelectAll();
+        Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
+        version.Select(version.ContentStart, version.ContentStart);
+        Must(!Find<ButtonBase>(window).Any(button => NameOf(button) == "Developer") && Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there and leads nowhere");
+    }
+
+    /// Narrower and narrower, until the first button leaves the bar.
+    static async Task Narrow(MainWindow window, string name)
+    {
+        var scale = Native.GetDpiForWindow(window.Handle) / 96.0;
+        ButtonBase? Bar(string part) => Find<ButtonBase>(window).SingleOrDefault(button => NameOf(button).StartsWith(part));
+        async Task Resize(int width) { window.AppWindow.Resize(new((int)(width * scale), (int)(600 * scale))); await Task.Delay(200); }
+        var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter;
+        presenter.PreferredMinimumWidth = null;
+        var width = 820;
+        await Resize(width);
+        Must(Bar("Switch to") != null, "light or dark is in the bar");
+        while (Bar("Switch to") != null)
+        {
+            if ((width -= 20) < 300) throw new InvalidOperationException("Light or dark never leaves the bar");
+            await Resize(width);
+        }
+        Log($"light or dark leaves at {width}");
+        foreach (var part in (string[])["Change look", "Help", "Settings"])
+            Must(Bar(part) is { } button && button.TransformToVisual(window.Content).TransformPoint(new(0, 0)).X >= 0, $"“{part}” still has its place");
+        await Picture(window, name);
+        await Resize(820);
+        Must(Bar("Switch to") != null, "with room it comes back");
     }
 
     /// The card with the code in the smallest window with text at 200 %: from the top, and then to the end with the keyboard.

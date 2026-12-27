@@ -55,20 +55,16 @@ private extension SettingsView {
         }
     }
     var experience: some View {
-        VStack(spacing: 24) {
-            Panel {
-                ThemePicker()
+        Panel {
+            ThemePicker()
+            Line()
+            if pictures.hasSwitches {
+                SwitchRow("Real wallpapers", "Of each computer", Binding { pictures.isOn } set: { pictures.set($0) })
                 Line()
-                if pictures.hasSwitches {
-                    SwitchRow("Real wallpapers", "Of each computer", Binding { pictures.isOn } set: { pictures.set($0) })
-                    Line()
-                }
-                Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
-                Line()
-                Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
             }
-            Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                .font(.system(size: 12)).foregroundStyle(Theme.soft)
+            Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
+            Line()
+            Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
         }
     }
 }
@@ -98,7 +94,7 @@ private struct ThisMacPage: View {
                     Line()
                     Row("Keep this Mac awake while plugged in") { Switch("Keep this Mac awake while plugged in", $staysAwake) }
                     Line()
-                    Row("Share my wallpaper", host.sharingProblem ?? "With my own devices") { Switch("Share my wallpaper", Binding { host.sharesWallpaper } set: { host.setSharesWallpaper($0) }) }
+                    Row("Share my wallpaper", host.sharingWords) { Switch("Share my wallpaper", Binding { host.sharesWallpaper } set: { host.setSharesWallpaper($0) }) }
                 }
             }
             if host.control.isChosen, !hasAccount || !paired.isEmpty {

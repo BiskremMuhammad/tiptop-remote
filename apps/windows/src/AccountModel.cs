@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Dispatching;
 using Tiptop.Engine;
-using Core = global::Tiptop.Engine.Tiptop;
 
 namespace Tiptop;
 
@@ -34,6 +32,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     /// Null in the demo, and on a new PC until somebody signs in: the engine wants this PC's key for it, and making that asks for Windows Hello.
     AccountService? service;
     readonly Func<AccountService>? make;
+    readonly AppModel app;
     readonly WindowsPc? pc;
     /// Nobody looks after the list of the owner's devices, because this PC's key is gone or was never made.
     public bool IsMissing => make != null && service == null
@@ -59,30 +58,29 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     public string WayName => WaysToSignIn.NameOf(SignedInWith) ?? "Your sign-in";
     /// "Not your account? Start your own".
     public readonly StartingOwn Own;
-    /// Only the way they came by would free this sign-in, so it has to be known.
-    public bool CanStartOwn => State.CanStartOwn && Own.End == null && SignedInWith != null;
+    /// Only the way they came by would free this sign-in, so it has to be known. When new keys are due they may have gone back, and the page is still there for them.
+    public bool CanStartOwn => (State.CanStartOwn || State.NeedsNewKeys != null) && SignedInWith != null;
 
     static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
 
     /// The server's address is part of the build: `-p:TiptopServer=…`. Without one there are no accounts, and pairing still works.
-    public static AccountModel? Make(DispatcherQueue queue, Core core, WindowsPc pc)
+    public static AccountModel? Make(DispatcherQueue queue, AppModel app, AsNew? asNew)
     {
         var server = Built("TiptopServer");
 #if DEMO
-        if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, Demo.Account(scene)) : null;
+        if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, app, asNew, Demo.Account(asNew == null ? scene : "signin")) : null;
         server = Environment.GetEnvironmentVariable("TIPTOP_SERVER") ?? server;
 #endif
-        return string.IsNullOrEmpty(server) ? null : new(queue, core, server, pc);
+        return string.IsNullOrEmpty(server) ? null : new(queue, app, asNew, server);
     }
 
-    AccountModel(DispatcherQueue queue, Core core, string server, WindowsPc pc) : base(queue)
+    AccountModel(DispatcherQueue queue, AppModel app, AsNew? asNew, string server) : base(queue)
     {
-        Own = new(Notify);
+        (this.app, pc, Own, SignedInWith) = (app, app.Pc, new StartingOwn(Notify, asNew), asNew?.Provider);
         HasGoogle = Built("TiptopGoogleClient") != null;
         HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
-        this.pc = pc;
-        make = () => core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
+        make = () => app.Core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
         // Making the account would make the key too, and Windows Hello would ask before anybody pressed anything.
         if (!pc.HasKey()) return;
         try
@@ -132,7 +130,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (Own, SignedInWith, HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing, IsLeftOut) = (new StartingOwn(Notify), Demo.Option("--way") ?? "google", false, true, true, scene, Demo.IsHeld, Demo.IsLeftOut);
+    AccountModel(DispatcherQueue queue, AppModel app, AsNew? asNew, AccountState scene) : base(queue) => (this.app, Own, SignedInWith, HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing, IsLeftOut) = (app, new StartingOwn(Notify, asNew), asNew?.Provider ?? Demo.Option("--way") ?? "google", false, true, true, scene, Demo.IsHeld, Demo.IsLeftOut);
 
     bool isPretendMissing;
     /// For the pictures: as if the browser had the question.
@@ -144,8 +142,9 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
 
     void Read()
     {
+        if (service == null) return;
         var before = State.Request?.Id;
-        State = service!.State();
+        State = service.State();
         IsLeftOut &= !IsActive;
         // However a sign-in ends, the next one starts from its first card.
         if (State.Phase is not AccountPhase.Waiting) (TypedCode, IsRecovering) = ("", false);
@@ -157,22 +156,22 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     public void Start() => service?.Start();
 
     /// `answered`: the browser is done, so this app can come to the front again.
-    public Task SignInWithGoogle(Action answered) => Google(answered, null, tokens => SignIn("google", () => service?.SignIn("google", tokens)));
-    public Task SignInWithApple(Action answered) => Apple(answered, null, (way, tokens) => SignIn("apple", () => service?.SignInWithApple(way, tokens)));
+    public Task SignInWithGoogle(Action answered) => Google(answered, tokens => SignIn("google", () => service?.SignIn("google", tokens)));
+    public Task SignInWithApple(Action answered) => Apple(answered, (way, tokens) => SignIn("apple", () => service?.SignInWithApple(way, tokens)));
     public async Task SignInForTesting() { if (await IsReady()) await Do(() => SignIn("test", () => service?.SignIn("test", new TestTokens(null)))); }
     Task? SignIn(string way, Func<Task?> start) { SignedInWith = way; return start(); }
 
-    async Task Google(Action answered, Func<Task>? before, Func<IdTokens, Task?> start)
+    async Task Google(Action answered, Func<IdTokens, Task?> start)
     {
         if (Built("TiptopGoogleClient") is not { } client) return;
-        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Open);
-        await InBrowser("Google", answered, asking => start(new GoogleTokens(google, asking)), before);
+        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Web.Open);
+        await InBrowser("Google", answered, asking => start(new GoogleTokens(google, asking)));
     }
 
-    async Task Apple(Action answered, Func<Task>? before, Func<AppleWay, AppleBrowser, Task?> start)
+    async Task Apple(Action answered, Func<AppleWay, AppleBrowser, Task?> start)
     {
-        using var apple = new AppleSignIn(Open);
-        await InBrowser("Apple", answered, asking => start(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, asking)), before);
+        using var apple = new AppleSignIn(Web.Open);
+        await InBrowser("Apple", answered, asking => start(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, asking)));
     }
 
     // MARK: Start your own
@@ -192,21 +191,25 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         ProblemSeen();
     }
 
-    /// The button: they sign in once more, in the way they came with. Also for the second time, when the server wants that.
+    /// The button: they sign in once more, in the way they came with. With keys that the other account knows, those go first.
     public async Task StartOwn(Action answered)
     {
-        if (Own.WaitsForPress) { Own.GoOn(); return; }
+        if (!Own.CanLeave) return;
+        if (State.NeedsNewKeys is { } notMine) { await Renew(notMine); return; }
         await Own.Run(() => TroubleKind, async () =>
         {
-            Task Before() => OnScreen(Own.BeforeAsking);
+            var next = Own.AsNew;
 #if DEMO
-            if (service == null) { await InBrowser(WayName, answered, PretendOwn, Before); return; }
+            if (service == null) { await InBrowser(WayName, answered, PretendOwn); return; }
 #endif
             switch (SignedInWith)
             {
-                case "google": await Google(answered, Before, tokens => service?.StartOwn("google", tokens)); break;
-                case "apple": await Apple(answered, Before, (way, tokens) => service?.StartOwnWithApple(way, tokens)); break;
-                case "test": await Do(() => service?.StartOwn("test", new TestTokens(Before))); break;
+                case "google": await Google(answered, tokens => next == null ? service?.StartOwn("google", tokens) : service?.StartOwnAsNew(next.NotMine, "google", tokens)); break;
+                case "apple": await Apple(answered, (way, tokens) => next == null ? service?.StartOwnWithApple(way, tokens) : service?.StartOwnAsNewWithApple(next.NotMine, way, tokens)); break;
+                case "test":
+                    var test = new TestTokens(() => Queue.TryEnqueue(Own.Answered));
+                    if (await IsReady()) await Do(() => next == null ? service?.StartOwn("test", test) : service?.StartOwnAsNew(next.NotMine, "test", test));
+                    break;
             }
             // Its last news may still be on the way here.
             if (service != null) Read();
@@ -214,29 +217,38 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         FollowOwn();
     }
 
-    void FollowOwn()
+    /// Also when the last try to take them off the lists failed halfway.
+    bool hadPairs;
+    public OwnLeft? HasLeft => Own.AsNew is { } next ? next.HadPairs ? OwnLeft.PairsGone : OwnLeft.NoPairs
+        : State.NeedsNewKeys == null ? null : hadPairs || app.HasPairs ? OwnLeft.PairsStay : OwnLeft.NoPairs;
+
+    /// Both keys and everything that was paired by hand go for good, and another `AccountModel` goes on. This one stays only when that failed.
+    async Task Renew(string notMine)
     {
-        if (!IsWaiting) Own.Left();
-        else if (Own.IsOpen && Own.Step(State.MayBeListed) == OwnStep.Unsure)
-        {
-            // What went wrong before that has nothing to say afterwards.
-            Own.WasUnsure();
-            if (State.Problem != null) ProblemSeen();
-        }
+        if (!Own.IsOpen || SignedInWith is not { } provider) return;
+        (IsLate, Trouble) = (false, null);
+        hadPairs |= app.HasPairs;
+        Own.Renews(true);
+        if (await app.Renew(new(notMine, provider, hadPairs)) is not { } why) return;
+        Trouble = why;
+        Own.Renews(false);
     }
 
-    /// The engine asks from anywhere.
-    Task OnScreen(Func<Task> work)
+    void FollowOwn()
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var isOpen = Queue.TryEnqueue(async () =>
-        {
-            try { await work(); done.TrySetResult(); }
-            catch (OperationCanceledException) { done.TrySetCanceled(); }
-            catch (Exception error) { done.TrySetException(error); }
-        });
-        if (!isOpen) done.TrySetCanceled();
-        return done.Task;
+        Own.Follow(IsWaiting, IsActive);
+        if (State.IsOwnerAsked) Own.OwnerAsked();
+        // What went wrong before that has nothing to say afterwards.
+        if (Own.IsOpen && Own.Step(State.MayBeListed) == OwnStep.Unsure && State.Problem != null) ProblemSeen();
+    }
+
+    /// While the keys are being deleted, it does nothing with them.
+    public void Rest(bool now) { if (now) service?.Pause(); else service?.Resume(); }
+    /// For good. Its news may still be on the way.
+    public void End()
+    {
+        service?.Dispose();
+        service = null;
     }
 
     // MARK: Ways to sign in
@@ -249,7 +261,8 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         AccountProblem.MadeAccount => AccountTrouble.MadeAccount,
         AccountProblem.NoAccountHere => AccountTrouble.NoNewAccounts,
         AccountProblem.SameAccount => AccountTrouble.NotDone,
-        AccountProblem.Offline or AccountProblem.Busy or AccountProblem.Device => AccountTrouble.Known,
+        AccountProblem.Busy or AccountProblem.SignInFailed => AccountTrouble.Refused,
+        AccountProblem.Offline or AccountProblem.Device => AccountTrouble.Known,
         _ => AccountTrouble.Other,
     };
 
@@ -286,23 +299,26 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
             try { await Answered(asking, async () => { await Task.Delay(3000, asking.Stop); return ""; }); return true; }
             catch (PlatformException) { return false; }
         }
-        var how = Demo.Option("--own");
-        await Pretend(state => state with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, Problem = null });
+        // `--then`: how it ends with new keys.
+        var isNew = Own.AsNew != null;
+        var how = Demo.Option(isNew ? "--then" : "--own");
+        if (!isNew) await Pretend(state => state with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, Problem = null });
+        else await Pretend(state => state with { Problem = null });
         if (!await Asks()) return;
         await Task.Delay(3500);
         AccountProblem? problem = how switch
         {
             "made" => new AccountProblem.MadeAccount(), "closed" => new AccountProblem.NoAccountHere(), "same" => new AccountProblem.SameAccount(),
-            "refused" => new AccountProblem.SignInFailed(), "offline" or "unsure" => new AccountProblem.Offline(), _ => null,
+            "refused" => new AccountProblem.SignInFailed(), "offline" or "lost" => new AccountProblem.Offline(), _ => null,
         };
-        if (how == "lost") { await Pretend(_ => Demo.Account("signin") with { Problem = new AccountProblem.Offline() }); return; }
-        if (problem != null)
+        if (!isNew && how == "lost") { await Pretend(_ => Demo.Account("signin") with { Problem = problem }); return; }
+        if (problem != null) { await Pretend(state => state with { Problem = problem, CanStartOwn = how is not ("closed" or "same") }); return; }
+        if (!isNew && how is "once" or "pairs" or "unsure")
         {
-            await Pretend(state => state with { Problem = problem, MayBeListed = how == "unsure", CanStartOwn = how is not ("closed" or "same") });
+            await Pretend(state => state with { MayBeListed = how == "unsure", CanStartOwn = false, NeedsNewKeys = how == "unsure" ? null : "other" });
             if (how == "unsure") _ = Later();
             return;
         }
-        if (how == "once" && !await Asks()) return;
         await Pretend(_ => Demo.Account("working"));
         await Task.Delay(1200);
         await Pretend(_ => Demo.Account("recovery") with { Devices = [.. Demo.Account("recovery").Devices.Take(1)] });
@@ -310,7 +326,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         async Task Later()
         {
             await Task.Delay(6000);
-            await Pretend(state => state with { MayBeListed = false });
+            await Pretend(state => state with { MayBeListed = false, NeedsNewKeys = "other" });
         }
     }
 
@@ -326,17 +342,10 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     }
 #endif
 
-    /// Windows would start any program for another kind of address.
-    static void Open(Uri page)
-    {
-        if (page.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("Only web pages.");
-        Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
-    }
+    /// One question in the browser. `Show`: it is open now, or not any more. `Late`: nobody answered in time. `Got`: the browser has brought an answer.
+    sealed record Asking(Action<bool> Show, Action Late, CancellationToken Stop, Action Got);
 
-    /// One question in the browser. `Show`: it is open now, or not any more. `Late`: nobody answered in time. `Before`: what it waits for first.
-    sealed record Asking(Action<bool> Show, Action Late, CancellationToken Stop, Func<Task>? Before);
-
-    async Task InBrowser(string who, Action answered, Func<Asking, Task?> signIn, Func<Task>? before)
+    async Task InBrowser(string who, Action answered, Func<Asking, Task?> signIn)
     {
         // Not `IsInBrowser`, which comes a moment later: a second press in between would take the first one's cancel away.
         if (browser != null) return;
@@ -344,7 +353,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
         (IsLate, Trouble) = (false, null);
         void Show(bool now) => Queue.TryEnqueue(() => { InBrowserWith = now ? who : null; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
         void Late() => Queue.TryEnqueue(() => { IsLate = browser == stop; Notify(); });
-        try { if (await IsReady() && !stop.IsCancellationRequested) await Do(() => signIn(new(Show, Late, stop.Token, before))); }
+        try { if (await IsReady() && !stop.IsCancellationRequested) await Do(() => signIn(new(Show, Late, stop.Token, () => Queue.TryEnqueue(Own.Answered)))); }
         finally { if (browser == stop) browser = null; }
     }
 
@@ -470,28 +479,25 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     /// In the words of the engine.
     static async Task<string> Answered(Asking asking, Func<Task<string>> ask)
     {
-        await Pass(asking.Before);
         asking.Show(true);
-        try { return await ask(); }
+        try
+        {
+            var answer = await ask();
+            asking.Got();
+            return answer;
+        }
         catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
         catch (TimeoutException) { asking.Late(); throw new PlatformException.Cancelled(); }
         catch (Exception) { throw new PlatformException.Failed(Words.SignInFailed); }
         finally { asking.Show(false); }
     }
 
-    static async Task Pass(Func<Task>? before)
+    sealed class TestTokens(Action? got) : IdTokens
     {
-        if (before == null) return;
-        try { await before(); }
-        catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
-    }
-
-    sealed class TestTokens(Func<Task>? before) : IdTokens
-    {
-        public async Task<string> Ask(string nonce)
+        public Task<string> Ask(string nonce)
         {
-            await Pass(before);
-            return EngineTools.TestIdToken("test@example.com", nonce);
+            got?.Invoke();
+            return Task.FromResult(EngineTools.TestIdToken("test@example.com", nonce));
         }
     }
 }

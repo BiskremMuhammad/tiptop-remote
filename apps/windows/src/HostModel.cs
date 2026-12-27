@@ -32,6 +32,8 @@ sealed class HostModel : Observable, HostEvents
     KeepAwake? awake;
     /// The owner wants it on, and it waits for the account.
     bool isHeld;
+    /// The keys are being deleted. What the owner chose stays, and another `HostModel` goes on with it.
+    bool rests;
     /// Without the account, nobody would hear that one of its devices was removed. And when this PC has to be added again, only those that were
     /// paired without an account can still open it.
     bool NeedsAccount
@@ -64,6 +66,7 @@ sealed class HostModel : Observable, HostEvents
         }
 #endif
         host = new(app.Core, DeviceLook.ThisPc, this);
+        if (!app.Settings.IsSaved) saving.Start();
     }
 
     void HostEvents.Changed() => Queue.TryEnqueue(Refresh);
@@ -97,8 +100,9 @@ sealed class HostModel : Observable, HostEvents
     /// Also while nothing reaches it, because it keeps trying.
     public void StayAwake()
     {
-        if (power.IsRunning != IsChosen) { if (IsChosen) power.Start(); else power.Stop(); }
-        var wanted = host != null && IsChosen && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
+        var isChosen = IsChosen && !rests;
+        if (power.IsRunning != isChosen) { if (isChosen) power.Start(); else power.Stop(); }
+        var wanted = host != null && isChosen && app.Settings.StaysAwake && EngineTools.IsPluggedIn();
         if (wanted) awake ??= new();
         else { awake?.Dispose(); awake = null; }
     }
@@ -107,6 +111,7 @@ sealed class HostModel : Observable, HostEvents
 
     void TurnOn()
     {
+        if (rests) return;
         if (NeedsAccount)
         {
             isHeld = true;
@@ -204,6 +209,30 @@ sealed class HostModel : Observable, HostEvents
     {
         try { host?.Remove(device.Key); }
         catch (EngineException) { Note = OpeningProblem.NotSaved.Words(); Notify(); }
+    }
+
+    public bool HasPairs => (host?.State() ?? State).Devices.Any(device => !device.FromAccount);
+
+    /// Every device that was paired by hand.
+    public void RemovePairs()
+    {
+        foreach (var device in (host?.State() ?? State).Devices.Where(device => !device.FromAccount)) host?.Remove(device.Key);
+    }
+
+    /// Nobody can open this PC meanwhile.
+    public void Rest(bool now)
+    {
+        rests = now;
+        if (!now)
+        {
+            if (!app.Settings.IsSaved) saving.Start();
+            StartIfEnabled();
+            StayAwake();
+            return;
+        }
+        saving.Stop();
+        host?.Stop();
+        StayAwake();
     }
 
     public void Disconnect() => host?.Disconnect();

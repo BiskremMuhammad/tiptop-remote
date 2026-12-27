@@ -90,7 +90,7 @@ sealed partial class Home : Grid
         // In the list they go up and down, wherever the keyboard is in the window.
         window.Content.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key is not (VirtualKey.Up or VirtualKey.Down) || !CanPress || Ui.InFront != null) return;
+            if (!IsLoaded || e.Key is not (VirtualKey.Up or VirtualKey.Down) || !CanPress || Ui.InFront != null) return;
             e.Handled = true;
             list.Step(e.Key == VirtualKey.Up ? -1 : 1);
         };
@@ -409,7 +409,7 @@ sealed partial class Home : Grid
         // Leave the name alone while they type it.
         if (NameField.IsOpen && page == Page.Home && !IsBusy && device != null && device.Id == named) return;
         if (waits && session is { } own) info.Show((own, waits), () => Waiting(own), from: 0);
-        else if (inside || page == Page.Settings || rows) info.Show(null, () => null);
+        else if (inside || page is Page.Settings or Page.Help or Page.Licences || rows) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
         else if (device != null)
