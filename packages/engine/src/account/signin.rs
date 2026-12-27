@@ -285,20 +285,28 @@ impl Inner {
     /// The server has this device on a list that this device doesn't hold, for example because its files were lost.
     pub(super) async fn take_up(self: &Arc<Self>, era: u64, account: Id) -> Result<(), Fault> {
         let list = self.read_list(era, account).await?;
-        if self.take_own_list(era, list.as_ref()).await? {
+        // Nobody here agreed to that list, so it may not be the person's account.
+        // The server says `canStartOwn` only to a device that waits, but now it can be asked.
+        let made = self.made_account(era).await;
+        let is_theirs = made == Ok(true) || self.made_code_of(era, list.as_ref())?;
+        if is_theirs && self.take_own_list(era, list.as_ref()).await? {
             return Ok(());
         }
-        // Nobody here agreed to that list. The server says `canStartOwn` only to a device that waits, but now it can be asked.
-        let can_start_own = self.can_leave(era).await;
+        let is_alone = (list.as_ref())
+            .is_some_and(|log| matches!(log.devices(), [only] if only.id == self.id));
+        let can_start_own = match made {
+            Ok(made) => !made,
+            // A lost answer says nothing about whose list it is, so they try again. An older server never knows.
+            Err(fault) if is_alone && !fault.is_refusal(404) => return Err(fault),
+            Err(_) => false,
+        };
         self.change(era, |state| {
             (state.can_start_own, state.was_listed) = (can_start_own, true);
             Ok(())
         })?;
-        if let Some(log) = &list
-            && matches!(log.devices(), [only] if only.id == self.id)
-        {
-            // Listed with a viewer key that it no longer has, and nobody is left who could add it. Only the recovery code helps, so
-            // the list stays as it is until that code was typed.
+        if is_alone {
+            // Not known to be theirs, or listed with a viewer key that it no longer has, and nobody is left who could add it. Only the
+            // recovery code helps, so the list stays as it is until that code was typed.
             return self.change(era, |state| {
                 state.nothing_to_take_back();
                 state.request_ended = true;
@@ -323,16 +331,23 @@ impl Inner {
         }
     }
 
-    /// Whether the person signed in in a way that didn't make this account. Then it can leave. False when the server doesn't say.
-    async fn can_leave(&self, era: u64) -> bool {
-        let Ok(provider) = self.change(era, |state| Ok(state.provider.clone())) else {
-            return false;
+    /// Whether the way the person signed in made this account. If not, it can leave.
+    async fn made_account(&self, era: u64) -> Result<bool, Fault> {
+        let provider = self.change(era, |state| Ok(state.provider.clone()))?;
+        let SignIns { sign_ins } = self.ask(era, Method::GET, "signins", None).await?;
+        // One that only waits here by its address isn't among them.
+        let mut ways = sign_ins.iter();
+        Ok(ways.any(|way| way.made && Some(&way.provider) == provider.as_ref()))
+    }
+
+    /// Whether the recovery code of this list was made here, and nobody said they saved it.
+    fn made_code_of(&self, era: u64, list: Option<&AccountLog>) -> Result<bool, Fault> {
+        let Some(key) = list.and_then(AccountLog::recovery_key) else {
+            return Ok(false);
         };
-        let ways = self.ask::<SignIns>(era, Method::GET, "signins", None).await;
-        ways.is_ok_and(|SignIns { sign_ins }| {
-            // One that only waits here by its address isn't among them.
-            let mut ways = sign_ins.iter();
-            !ways.any(|way| way.made && Some(&way.provider) == provider.as_ref())
+        self.change(era, |state| {
+            let mut held = state.held.iter().map(|held| held.code.key().public());
+            Ok(held.any(|own| own == *key) || state.unsaved.iter().any(|own| own[..] == key[..]))
         })
     }
 
@@ -347,7 +362,7 @@ impl Inner {
         }
     }
 
-    /// Whether this is the only device on the list, and is signed in with it now.
+    /// Whether this is the only device on the list, and is signed in with it now. Only for a list that is known to be the person's.
     async fn take_own_list(
         self: &Arc<Self>,
         era: u64,
@@ -525,7 +540,7 @@ impl Inner {
             })?;
             let is_other = |list: &AccountLog| list.devices().iter().any(|one| one.id != self.id);
             if !list.as_ref().is_none_or(is_other) {
-                // All the others have left meanwhile. An empty list helps nobody, and `ask_again` takes this one.
+                // All the others have left meanwhile. An empty list helps nobody, and `take_up` knows whether this one is theirs.
                 return Err(Fault::Problem(AccountProblem::OnlyDevice));
             }
             self.leave_unverified(era, account, list).await
@@ -730,12 +745,15 @@ impl Inner {
         let mut list = None;
         if is_listed {
             list = self.read_list(era, account).await?;
-            if self.take_own_list(era, list.as_ref()).await? {
+            let is_wrong = |log: &AccountLog| log.recovery_key() != Some(&code.key().public());
+            let is_wrong = list.as_ref().is_some_and(is_wrong);
+            // An earlier try may have worked without our knowing, and then the typed code isn't the current one any more.
+            let is_theirs = !is_wrong || self.made_code_of(era, list.as_ref())?;
+            if is_theirs && self.take_own_list(era, list.as_ref()).await? {
                 return Ok(true);
             }
             // Before it leaves for nothing.
-            let is_wrong = |log: &AccountLog| log.recovery_key() != Some(&code.key().public());
-            if list.as_ref().is_some_and(is_wrong) {
+            if is_wrong {
                 return Ok(false);
             }
         }
@@ -792,7 +810,8 @@ impl Inner {
             return Ok(false);
         };
         let log = match self.read_on(era, AccountLog::new(account)).await {
-            Err(fault) if fault.is_refusal(403) => return Ok(false),
+            // Only in the server's own words, as in `take_back_once`. Any other 403 says nothing about the recovery.
+            Err(Fault::Refused { status: 403, code }) if code == "notOnList" => return Ok(false),
             log => log?,
         };
         self.change(era, |state| {

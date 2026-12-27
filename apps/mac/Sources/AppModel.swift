@@ -10,6 +10,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without an account server.
+    private(set) var notices: Notices?
     /// Something was removed or turned off, and a restart now could undo it. It is tried again until it holds.
     private(set) var isUnsaved = false
     @ObservationIgnored var showWindow: (() -> Void)?
@@ -31,6 +33,7 @@ final class AppModel {
         #if DEBUG
         if let demo = try Demo.ifAsked() {
             (host, viewer, pin, account, firstStart) = (demo.host, demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
+            notices = SystemNotices.demo(demo.account)
             askForWallpapersInFront()
             return
         }
@@ -121,17 +124,17 @@ final class AppModel {
         account.called = { [host] stream in Task { await host.welcome(stream, from: "relay") } }
         host.hostingChanged = { [weak account] on in account?.setHosting(on) }
         watch(account)
+        notices = SystemNotices.start(account)
+        SystemNotices.current?.showWindow = { [weak self] in self?.showWindow?() }
         account.start()
     }
 
-    /// Online or not, and requests that need an answer even when the window is closed.
+    /// Online or not. A request never brings the window to the front: `notices` tells its owner, and only a click opens it.
     private func watch(_ account: AccountService) {
         host.control.relay(isConnected: account.isConnected)
-        let asked = account.request?.id
-        withObservationTracking { _ = (account.devices, account.request, account.isConnected) } onChange: { [weak self] in
+        withObservationTracking { _ = (account.devices, account.isConnected) } onChange: { [weak self] in
             Task { @MainActor in
                 self?.viewer.accountChanged()
-                if let now = account.request?.id, now != asked { NSApp.requestUserAttention(.criticalRequest); self?.showWindow?() }
                 self?.watch(account)
             }
         }
