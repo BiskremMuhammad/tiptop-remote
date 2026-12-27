@@ -6,7 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -54,7 +57,7 @@ class PagesTest {
     }
 
     @Test fun aKeyboardSelectsBelowTheFadeInSettings() = shown(1f) { choose("Settings"); until("No settings") { "Done" in names() }; selectsBelowTheFade() }
-    @Test fun aKeyboardSelectsBelowTheFadeInHelp() = shown(2f) { choose("Help"); until("No Help") { "Done" in names() }; selectsBelowTheFade(2f) }
+    @Test fun aKeyboardSelectsBelowTheFadeInHelp() = shown(3f) { choose("Help"); until("No Help") { "Done" in names() }; selectsBelowTheFade(3f) }
     @Test fun aKeyboardSelectsBelowTheFadeInTheList() = shown(1f, isList = true) { until("No list") { "Show as carousel" in names() }; selectsBelowTheFade() }
 
     /** Down to the end with Tab, then up again. */
@@ -73,33 +76,50 @@ class PagesTest {
                 if (!isScrolled || generateSequence(selected.parent) { it.parent }.none { it == page }) return@repeat
                 seen++
                 val edge = Rect().also(page::getBoundsInScreen).top + fade
-                assertTrue("\"${name(selected)}\" is selected in the fade", Rect().also(selected::getBoundsInScreen).top >= edge - 1)
+                // What shows: the element itself may be larger, up to what a finger needs.
+                val shows = (0 until selected.childCount).mapNotNull(selected::getChild).firstOrNull { name(it) != null } ?: selected
+                assertTrue("\"${name(shows)}\" is selected in the fade", listOf(shows, selected).maxOf { Rect().also(it::getBoundsInScreen).top } >= edge - 1)
             }
         } finally { test.setInTouchMode(true) }
         assertTrue("Nothing was selected on a page that is scrolled", seen > 1)
     }
 
-    /** As TalkBack does it: a line above comes only just to the edge. */
-    @Test fun withTalkBackALineAtTheEdgeCanBeRead() {
-        val automation = test.uiAutomation
-        val before = automation.serviceInfo.flags
-        automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
-        try {
-            shown(1f) {
-                choose("Settings")
-                val lines = listOf("This phone", "Your devices")
-                until("No settings") { names().containsAll(lines) }
-                val atRest = lines.associateWith(::darkest)
-                for (line in lines) {
-                    val node = nodes().first { name(it) == line }
-                    assertTrue("Settings has to scroll", scroll())
-                    node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
-                    settle()
-                    assertEquals("\"$line\" can't be read at the edge", atRest.getValue(line).toFloat(), darkest(line).toFloat(), 12f)
-                    while (all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true) settle()
-                }
-            }
-        } finally { automation.serviceInfo = automation.serviceInfo.apply { flags = before } }
+    /** As TalkBack does it: a line that is half gone comes only just to the edge. */
+    @Test fun withTalkBackALineAtTheEdgeCanBeRead() = shown(1f) {
+        choose("Settings")
+        for (line in listOf("Your devices", "This phone")) {
+            until("No $line") { line in names() }
+            val atRest = darkest(line)
+            val top = Rect().also(all().first { it.isScrollable }::getBoundsInScreen).top
+            // The first bit only tells Android that this is no tap.
+            val way = place(line).centerY() - top + ViewConfiguration.get(test.targetContext).scaledTouchSlop
+            drag(way)
+            val automation = test.uiAutomation
+            val before = automation.serviceInfo.flags
+            automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+            try {
+                settle()
+                val half = nodes().firstOrNull { name(it) == line }
+                assertTrue("The test didn't bring \"$line\" to the edge", half != null && place(line).top == top)
+                half!!.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                settle()
+                assertEquals("\"$line\" can't be read at the edge", atRest.toFloat(), darkest(line).toFloat(), 12f)
+            } finally { automation.serviceInfo = automation.serviceInfo.apply { flags = before } }
+            settle()
+            while (all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true) settle()
+        }
+    }
+
+    /** Up by so much, and it stops where the finger does. */
+    private fun drag(way: Int) {
+        val (x, y) = test.targetContext.resources.displayMetrics.run { widthPixels / 2f to heightPixels * 0.7f }
+        val down = SystemClock.uptimeMillis()
+        fun touch(action: Int, moved: Float) { MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y - moved, 0).run { source = InputDevice.SOURCE_TOUCHSCREEN; test.uiAutomation.injectInputEvent(this, true); recycle() } }
+        touch(MotionEvent.ACTION_DOWN, 0f)
+        for (step in 1..20) { SystemClock.sleep(20); touch(MotionEvent.ACTION_MOVE, way * step / 20f) }
+        for (rest in 1..5) { SystemClock.sleep(60); touch(MotionEvent.ACTION_MOVE, way.toFloat()) }
+        touch(MotionEvent.ACTION_UP, way.toFloat())
+        settle()
     }
 
     /** How dark its letters are, from 0 to 255. */
