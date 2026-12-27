@@ -94,7 +94,7 @@ interface Account {
 
     suspend fun look(request: Request)
     suspend fun approve()
-    fun decline()
+    fun decline(request: Request)
 
     /** An empty name takes it away. */
     suspend fun rename(name: String)

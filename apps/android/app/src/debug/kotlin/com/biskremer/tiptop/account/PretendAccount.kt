@@ -120,7 +120,7 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     fun requestArrives() { request = Request("demo", "ios", null, null) }
     override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
     override suspend fun approve() { isAdding = true; delay(1000); request = null; isAdding = false }
-    override fun decline() { request = null }
+    override fun decline(request: Account.Request) { if (this.request?.id == request.id) this.request = null }
     override suspend fun rename(name: String) { this.name = name.trim().ifEmpty { null } }
     override suspend fun setPhoto(photo: ByteArray?) { this.photo = photo }
     override suspend fun rename(device: String, name: String) { devices = devices.map { if (it.id == device) it.copy(name = name.trim().ifEmpty { it.ownName }) else it } }
