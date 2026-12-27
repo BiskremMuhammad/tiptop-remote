@@ -222,9 +222,9 @@ fun Question(title: String, note: String, yes: String, cancel: () -> Unit, actio
 /** Settings that belong together. */
 @Composable
 fun Panel(title: String = "", content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-    val shape = RoundedCornerShape(18.dp)
-    if (title.isNotEmpty()) Text(title, Modifier.padding(start = 18.dp).semantics { heading() }, size = Theme.small, weight = FontWeight.Medium, color = Theme.colors.soft)
-    Column(Modifier.fillMaxWidth().background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape).padding(horizontal = 18.dp), content = content)
+    val shape = RoundedCornerShape(20.dp)
+    if (title.isNotEmpty()) Text(title, Modifier.padding(start = 16.dp).semantics { heading() }, size = Theme.small, weight = FontWeight.Medium, color = Theme.colors.soft)
+    Column(Modifier.fillMaxWidth().background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape).padding(horizontal = 16.dp), content = content)
 }
 
 @Composable
