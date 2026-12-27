@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Inside a computer: its picture, a way out, and a keyboard.
 struct SessionView: View {
-    let session: RemoteSession
+    let session: RemoteSession, isCovered: Bool
     @State private var isTyping = false
     @State private var full = CGRect.zero
     @State private var free = CGRect.zero
@@ -14,7 +14,7 @@ struct SessionView: View {
             let onSide = space.size.height < 500 && space.size.width > space.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session).ignoresSafeArea()
+                RemoteScreen(session: session, isCovered: isCovered).ignoresSafeArea()
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }

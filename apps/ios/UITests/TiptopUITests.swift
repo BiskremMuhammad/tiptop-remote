@@ -91,6 +91,34 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(app.staticTexts["Not added"].waitForExistence(timeout: 10))
     }
 
+    /// While a computer is open, what is pressed for a question of this device doesn't reach it, nothing stays down there, and afterwards the keys are its own again.
+    func testKeysBehindAPage() throws {
+        let heard = URL(filePath: "/tmp/tiptop-heard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: heard) }
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices", "TIPTOP_HEARD": heard.path])
+        press("Open")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        press("Keyboard")
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
+        XCTAssert(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: [])
+        app.typeKey("p", modifierFlags: [])
+        XCTAssert(app.staticTexts["Is this new iPhone yours?"].waitForExistence(timeout: 10))
+        sleep(1)
+        picture("page-while-open")
+        for key in ["a", "\r", XCUIKeyboardKey.escape.rawValue] { app.typeKey(key, modifierFlags: []) }
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Nothing can be typed")
+        press("No")
+        XCTAssert(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("after-the-page")
+        app.typeKey("a", modifierFlags: [])
+        sleep(1)
+        let all = try String(contentsOf: heard, encoding: .utf8).split(separator: "\n").map(String.init)
+        // 4 is A and 19 is P, which may be let go just before the page is there.
+        XCTAssertEqual(all.filter { $0 != "19 up" }, ["4 down", "4 up", "19 down", "all up", "4 down", "4 up"])
+    }
+
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
     func testNoAnswer() {
         start(["TIPTOP_DEMO": "silent"])
@@ -464,7 +492,19 @@ final class TiptopUITests: XCTestCase {
     }
 
     /// Its words belong to the switch, so the middle of it isn't where one can press.
-    private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+    /// Pressed as long as a finger does, and once more if that didn't move it. Measured: on a busy Mac touches reach the simulator late, and then
+    /// the system's switch gets one now and then and doesn't move, before PR 77 too. Only for switches: nothing else here gets a second try.
+    private func flip(_ one: XCUIElement) {
+        let before = one.value as? String
+        func moves() -> Bool {
+            one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).press(forDuration: 0.1)
+            for _ in 0..<20 where one.value as? String == before { usleep(100_000) }
+            return one.value as? String != before
+        }
+        if moves() { return }
+        print("switch: first touch lost")
+        XCTAssert(moves(), "The switch moves")
+    }
 
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
     func testRealWallpapers() {
@@ -1032,14 +1072,16 @@ final class TiptopUITests: XCTestCase {
     func testPairingAgainSignedOut() {
         start(["TIPTOP_DEMO": "forgotten", "TIPTOP_ACCOUNT": "signin"])
         press("Open")
-        let why = noLongerPaired("MacBook Air"), pair = app.buttons["Pair without an account"]
+        let why = noLongerPaired("MacBook Air"), signIn = app.buttons["Sign in"], pair = app.buttons["Pair without an account"]
         XCTAssert(why.waitForExistence(timeout: 30))
         XCTAssert(pair.waitForExistence(timeout: 10))
         sleep(2)
         picture("signed-out")
-        XCTAssertGreaterThanOrEqual(why.frame.minY, pair.frame.maxY)
+        XCTAssertGreaterThanOrEqual(why.frame.minY, app.staticTexts["MacBook Air"].frame.maxY, "Below the name")
         XCTAssertLessThan(why.frame.height, 48, "Two lines at most")
-        XCTAssertLessThan(why.frame.maxY, app.frame.maxY - 16)
+        XCTAssertGreaterThanOrEqual(signIn.frame.minY, why.frame.maxY)
+        XCTAssertGreaterThanOrEqual(pair.frame.minY, signIn.frame.maxY)
+        XCTAssertLessThan(pair.frame.maxY, app.frame.maxY - 16)
     }
 
     /// Leaving the app closes the computer, and coming back asks again.

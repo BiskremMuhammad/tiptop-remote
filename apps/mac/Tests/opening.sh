@@ -41,4 +41,19 @@ for list in 0 1; do for page in request approve code agreed ended recovery; do
     if [ "$(grep -c '^open nothing' "$out")" = 2 ] && [ "$(grep '^says' "$out" | sort -u | wc -l)" -eq 1 ]; then echo "ok     Return behind $page, list $list"
     else echo "FAILED Return behind $page, list $list:"; cat "$out"; result=1; fi
 done; done
+# While a computer is open: what is pressed for a question of this Mac doesn't reach it, nothing stays down there, and afterwards the keys are its own again.
+# Return is let go only after the question went. 4, 18, 19 and 225 are A, O, P and shift.
+for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
+    set -- $ask; heard=$folder/heard$1; out=$folder/keys$1; [ "$1" = p ] && usage=19 || usage=18
+    open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_ACCOUNT=devices --env "TIPTOP_HEARD=$heard" --env "TIPTOP_STEPS=wait:2500 return says:Leave wait:2500 key:a key:shift,down key:$1,down says:$3 wait:500 key:a key:return key:shift,up key:$1,up key:shift,down key:return,down says:$3 key:esc,down wait:1000 key:esc,again key:esc,up press:No press:Don’t_allow wait:1000 key:return,again key:return,up key:shift,up key:a says:Leave" "$app" --args -homeIsList 0
+    if [ "$(tr '\n' ',' < "$heard")" = "4 down,4 up,225 down,$usage down,all up,4 down,4 up," ] && ! grep -q '^never said' "$out"; then echo "ok     keys behind a $2"
+    else echo "FAILED keys behind a $2:"; cat "$out" "$heard"; result=1; fi
+done
+# A page or a card covers the strip at the top of the window too: a click there doesn't reach "Leave" behind it. Once it is gone, the same click does.
+for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
+    set -- $ask; out=$folder/strip$1
+    open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_ACCOUNT=devices --env "TIPTOP_HEARD=$folder/heard" --env "TIPTOP_STEPS=wait:2500 size:1000,700 return says:Leave wait:2500 key:$1 says:$3 wait:1000 click:965,20 wait:1500 open press:No press:Don’t_allow wait:1500 open click:965,20 wait:1500 open" "$app" --args -homeIsList 0
+    if [ "$(grep '^open' "$out" | sed 's/^open nothing$/closed/;s/^open .*/open/' | tr '\n' ',')" = "open,open,closed," ] && ! grep -q '^never said' "$out"; then echo "ok     a click at the top behind a $2"
+    else echo "FAILED a click at the top behind a $2:"; cat "$out"; result=1; fi
+done
 exit $result

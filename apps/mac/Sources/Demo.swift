@@ -31,6 +31,9 @@ struct Demo {
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 
+        DemoComputers.account = account
+        DemoComputers.asksHere = { [weak host] in host?.pretendRequest() }
+
         if let scene = FirstStartMemory.scene, ["permissions", "last", "ready"].contains(scene) { host.pretend(canCapture: scene != "permissions", canControl: scene == "ready") }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
@@ -97,6 +100,15 @@ struct Demo {
             // What is open or opens, also behind a page.
             case "open": print("open", viewer.flatMap { viewer in viewer.devices.first { $0.id == viewer.pressed }?.name } ?? "nothing"); fflush(stdout)
             case "return": key("\r", 36, in: window)
+            // As a keyboard does it, while a computer is open: "key:a", "key:a,down", "key:a,again" and "key:a,up". What isn't for the computer goes to the window.
+            case "key":
+                let n = part[1].split(separator: ",").map(String.init), known: [String: (String, UInt16)] = ["a": ("a", 0), "o": ("o", 31), "p": ("p", 35), "return": ("\r", 36), "esc": ("\u{1B}", 53), "shift": ("", 56)]
+                guard let (sign, code) = known[n[0]], let screen = screen(in: window.contentView), let clipboard = viewer?.session?.clipboard else { print("no key \(part[1])"); continue }
+                for how in n.count > 1 ? [n[1]] : ["down", "up"] {
+                    let event = NSEvent.keyEvent(with: n[0] == "shift" ? .flagsChanged : how == "up" ? .keyUp : .keyDown, location: .zero, modifierFlags: n[0] == "shift" && how == "down" ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: sign, charactersIgnoringModifiers: sign, isARepeat: how == "again", keyCode: code)!
+                    if !screen.take(event, clipboard) { NSApp.sendEvent(event) }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
             case "says":
                 let wanted = part.count > 1 ? part[1].replacingOccurrences(of: "_", with: " ") : "", end = Date.now + 20
                 var all = await words(in: window).map(\.text)

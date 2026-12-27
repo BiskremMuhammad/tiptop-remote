@@ -28,6 +28,24 @@ enum DemoComputers {
     private static let shapes: [(String, String, Bool, HostSystem)]? = ProcessInfo.processInfo.environment["TIPTOP_LOOKS"].map { list in
         zip(list.split(separator: ",").map(String.init), 0...).map { look, i in (look.split(separator: "-").last!.capitalized, look, true, [.mac, .windows, .linux][i % 3]) }
     }
+    /// TIPTOP_HEARD=<file>: the keys that reach the open computer, one in a line. On P there, somebody new asks for the account, and on O `asksHere` is called.
+    private nonisolated static let heard = ProcessInfo.processInfo.environment["TIPTOP_HEARD"].map { URL(filePath: $0) }
+    static weak var account: AccountService?
+    static var asksHere: (() -> Void)?
+    private nonisolated static func hear(_ type: MessageType, _ payload: Data) {
+        guard let heard else { return }
+        var line: String?
+        if type == .releaseAll { line = "all up" }
+        if type == .text { line = "text" }
+        if type == .key, let key = try? JSONDecoder().decode(Key.self, from: payload) {
+            line = "\(key.usage) \(key.down ? "down" : "up")"
+            if key.down, key.usage == 0x13 { Task { @MainActor in account?.show(.request, name: "This one", platform: .mac) } }
+            if key.down, key.usage == 0x12 { Task { @MainActor in asksHere?() } }
+        }
+        guard let line else { return }
+        let before = (try? Data(contentsOf: heard)) ?? Data()
+        try? (before + Data((line + "\n").utf8)).write(to: heard)
+    }
     private static let away = ["Studio Mac", "Travel laptop"]
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
@@ -50,7 +68,7 @@ enum DemoComputers {
                     try await stream.start()
                     let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in ProcessInfo.processInfo.environment["TIPTOP_DEMO"] != "leaves" }
                     let (channel, _) = try await authenticator.authenticate(stream)
-                    try await play(on: channel)
+                    try await play(on: channel, heard: hear)
                 }
             }
             listener.start(queue: .main)
