@@ -205,7 +205,7 @@ Pairings by hand end with the old keys, so the device takes them off in the same
 
 A device on the list never sees `canStartOwn`, because its sign-ins answer `active`. It gets to `onList` when the account added it after the answer with `canStartOwn`, for example while its owner was reading the waiting screen.
 
-When a sign-in finds the device on a list that its owner never agreed to (`active`, "The device list"), it asks `GET /signins` before it leaves. Unless the sign-in it came with is there as the one that made the account, the app offers "Start your own" too, and then goes straight on with new keys: the old ones were on that list already.
+When a sign-in finds the device on a list that its owner never agreed to (`active`, "The device list"), it asks `GET /signins` before it leaves. When the server answers, and the sign-in it came with isn't there as the one that made the account, the app offers "Start your own" too, and then goes straight on with new keys: the old ones were on that list already.
 
 The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
 

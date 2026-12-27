@@ -810,7 +810,8 @@ impl Inner {
             return Ok(false);
         };
         let log = match self.read_on(era, AccountLog::new(account)).await {
-            Err(fault) if fault.is_refusal(403) => return Ok(false),
+            // Only in the server's own words, as in `take_back_once`. Any other 403 says nothing about the recovery.
+            Err(Fault::Refused { status: 403, code }) if code == "notOnList" => return Ok(false),
             log => log?,
         };
         self.change(era, |state| {
