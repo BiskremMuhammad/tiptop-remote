@@ -178,6 +178,11 @@ pub struct AccountState {
     /// be gone for good before the new ones are used, also when the app is closed in the middle.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub needs_new_keys: Option<String>,
+    /// On the account: when the last look at the server began that got all the way through, in milliseconds since 1970, also over the
+    /// requests. `last_checked` says that only of the list. After a tap on a notification, call `look_again` and decide once, at the first
+    /// look that counts: at or after the tap. Not again later, because after a "no" `request` is empty for a moment although another one waits.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub last_looked: Option<i64>,
 }
 
 /// One way to sign in to the account. Only the server's word.
@@ -437,6 +442,12 @@ impl AccountService {
         self.0.publish(&state);
     }
 
+    /// Looks at the server now, on the connection there is, or tries to when there is none. A look that runs already is followed by another
+    /// one. `last_looked` says when it got through, also when nothing is new. Nothing happens while paused or signed out.
+    pub fn look_again(&self) {
+        self.0.wake.notify_one();
+    }
+
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
     pub async fn sign_in(&self, provider: String, tokens: Arc<dyn IdTokens>) {
         self.sign_in_with(Asking::Tokens { provider, tokens }, None)
@@ -649,17 +660,20 @@ impl AccountService {
         .await;
     }
 
-    /// Does nothing once the yes to this request is on its way. See `is_adding`.
-    pub fn decline(&self) {
+    /// No to the request that the person saw, by its id. Does nothing when that one is over, or once the yes to it is on its way: see
+    /// `is_adding`. The next one that waits comes by itself.
+    pub fn decline(&self, request: String) {
         let mut state = self.0.lock();
-        if state.is_sending {
+        let shown = state.request.as_ref().map(|request| request.id);
+        let Some(id) = shown.filter(|id| id.to_string() == request && !state.is_sending) else {
             return;
-        }
-        if let Some(request) = state.request.take() {
-            state.dismissed.insert(request.id);
-            self.0.decline_later(request.id);
-            self.0.publish(&state);
-        }
+        };
+        state.request = None;
+        state.dismissed.insert(id);
+        self.0.decline_later(id);
+        // Another one may wait, and the no may not get through.
+        self.0.wake.notify_one();
+        self.0.publish(&state);
     }
 
     /// Takes a device off the account, and signs out when it is this one. Asks for the biometric for another one.
