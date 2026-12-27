@@ -42,6 +42,7 @@ final class Updates: NSObject {
     /// Nobody is at this Mac, so nobody sees the app go and come back.
     @ObservationIgnored private let isAway: () -> Bool
     @ObservationIgnored private let wait: TimeInterval
+    @ObservationIgnored private let check: UpdateCheck
     @ObservationIgnored private var updater: SPUUpdater?
     /// Answers Sparkle: load the one that was found.
     @ObservationIgnored private var begin: ((SPUUserUpdateChoice) -> Void)?
@@ -58,6 +59,8 @@ final class Updates: NSObject {
     @ObservationIgnored private var missedLook = false
     /// The row already says what went wrong, and Sparkle ends that look only afterwards.
     @ObservationIgnored private var wasTold = false
+    /// Our own check said no to what was loaded, so whatever Sparkle says about it afterwards, that is the reason.
+    @ObservationIgnored private var wasRefused = false
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
@@ -66,12 +69,16 @@ final class Updates: NSObject {
     @ObservationIgnored private var aDay: Timer?
 
     /// Nil in a copy that wasn't made for people: it has no update key, and nothing may replace it.
-    init?(wait: TimeInterval = 30, isBusy: @escaping () -> Bool, isAway: @escaping () -> Bool = Updates.nobodyIsHere) {
+    init?(wait: TimeInterval = 30, check: UpdateCheck = .ours, isBusy: @escaping () -> Bool, isAway: @escaping () -> Bool = Updates.nobodyIsHere) {
         guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
-        (self.wait, self.isBusy, self.isAway) = (wait, isBusy, isAway)
+        (self.wait, self.check, self.isBusy, self.isAway) = (wait, check, isBusy, isAway)
         super.init()
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
+        // Our website and GitHub see the internet address, because there is no other way, and nothing else: not which version this is, nor the
+        // languages of this Mac, which the system would add. The privacy page says so.
+        updater.userAgentString = "Tiptop"
+        updater.httpHeaders = ["Accept-Language": "en"]
         isAutomatic = updater.automaticallyDownloadsUpdates
         self.updater = updater
         do { try updater.start() } catch { NSLog("Updates can't start: %@", error.localizedDescription); return nil }
@@ -81,7 +88,7 @@ final class Updates: NSObject {
     #if DEBUG
     /// For looking at a state: nothing is fetched, and no button does anything.
     init(showing state: State, isWaiting: Bool = false, isBusy: @escaping () -> Bool = { false }) {
-        (self.wait, self.isBusy, self.isAway) = (0, isBusy, { false })
+        (self.wait, self.check, self.isBusy, self.isAway) = (0, .ours, isBusy, { false })
         super.init()
         (self.state, self.isWaiting) = (state, isWaiting)
     }
@@ -180,7 +187,8 @@ final class Updates: NSObject {
     private var isAnswering: Bool { soon != nil || state == .checking }
 
     /// What went wrong, in the row's words. Sparkle wraps one error in another.
-    private static func problem(_ error: any Error) -> State {
+    private func problem(_ error: any Error) -> State {
+        if wasRefused { return .unsafe }
         var next: NSError? = error as NSError
         var all: [NSError] = []
         while let one = next, all.count < 8 { all.append(one); next = one.userInfo[NSUnderlyingErrorKey] as? NSError }
@@ -216,6 +224,25 @@ extension Updates: SPUUpdaterDelegate {
         throw CocoaError(.userCancelled)
     }
 
+    /// So that afterwards nothing but the new file is there.
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        try? FileManager.default.removeItem(at: UpdateCheck.downloads)
+    }
+
+    /// The last moment for our own check. As soon as Sparkle's helper has the file, it puts it in when the app ends, whatever the reason.
+    /// Without the file Sparkle gives up.
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        let signature = (item.propertiesDictionary["enclosure"] as? [String: Any])?["sparkle:edSignature"] as? String
+        guard let refusal = check.refusal(length: item.contentLength, signature: signature, key: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else { return }
+        NSLog("The update was refused: %@", refusal)
+        wasRefused = true
+        do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch {
+            // It must not go on with it.
+            NSLog("The refused update can't be removed: %@", error.localizedDescription)
+            if FileManager.default.fileExists(atPath: UpdateCheck.downloads.path) { exit(1) }
+        }
+    }
+
     /// One was loaded by itself and checked. When the app is quit first, Sparkle puts it in then.
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         (install, wasAsked) = (immediateInstallHandler, false)
@@ -228,11 +255,12 @@ extension Updates: SPUUpdaterDelegate {
 
     /// Also at the end of each look that found nothing. A failure that nobody waited for shows nothing: it looks again the next day.
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        defer { wasRefused = false }
         gaveUp()
         if case .ready(let version) = state { show(.found(version)) }
         if wasTold { return wasTold = false }
         guard isAnswering, (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
-        show(Self.problem(error))
+        show(problem(error))
     }
 }
 
@@ -284,7 +312,7 @@ extension Updates: SPUUserDriver {
         case .downloading, .preparing: brokeOff = true
         default: break
         }
-        show(Self.problem(error))
+        show(problem(error))
         wasTold = true
         acknowledgement()
     }

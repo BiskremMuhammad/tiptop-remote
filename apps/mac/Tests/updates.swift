@@ -3,7 +3,7 @@ import CryptoKit
 
 // For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
 // and files in the folder it lies in say what goes on: `busy`, `away`, `manual` (the switch is off), and `late`: somebody comes in while the app
-// is already quitting. `press` presses the button once. It writes down which build started, and in `state` what the row would say.
+// is already quitting. With `strict` the new version must be signed by us as in the real app, and otherwise only be this test app. `press` presses the button once. It writes down which build started, and in `state` what the row would say.
 
 let arguments = CommandLine.arguments
 if arguments.count == 3, arguments[1] == "keys" {
@@ -11,6 +11,13 @@ if arguments.count == 3, arguments[1] == "keys" {
     FileManager.default.createFile(atPath: file.path, contents: Data(key.rawRepresentation.base64EncodedString().utf8), attributes: [.posixPermissions: 0o600])
     print(key.publicKey.rawRepresentation.base64EncodedString())
     exit(0)
+}
+
+// "signed" and an app: whether the real check takes it as ours, and how long that takes.
+if arguments.count == 3, arguments[1] == "signed" {
+    let start = Date(), isOurs = UpdateCheck.ours.isSigned(URL(filePath: arguments[2]))
+    print(isOurs ? "ours" : "not ours", String(format: "%.2f s", Date().timeIntervalSince(start)))
+    exit(isOurs ? 0 : 1)
 }
 
 let folder = Bundle.main.bundleURL.deletingLastPathComponent()
@@ -35,7 +42,8 @@ MainActor.assumeIsolated {
     setvbuf(stdout, nil, _IOLBF, 0)
     let app = NSApplication.shared, delegate = Delegate()
     app.delegate = delegate
-    guard let updates = Updates(wait: 0.5, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
+    let check = UpdateCheck(app: "Try.app", requirement: has("strict") ? UpdateCheck.ours.requirement : "identifier \"\(Bundle.main.bundleIdentifier!)\"")
+    guard let updates = Updates(wait: 0.5, check: check, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
     if has("manual") { updates.isAutomatic = false }
     var last = ""
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
