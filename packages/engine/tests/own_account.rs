@@ -31,7 +31,7 @@ const APPLE: (&str, &str) = ("apple", "a-1");
 const WAITING: AccountPhase = AccountPhase::Waiting { code: None };
 
 /// What happens on the way to the server.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Road {
     Clear,
     /// The server is one from before all this: it doesn't know the field or the addresses.
@@ -40,6 +40,8 @@ enum Road {
     LosesAnswer,
     /// The request with `insteadOf` doesn't arrive.
     LosesRequest,
+    /// No list can be read or changed.
+    KeepsLists,
     /// This refusal answers `insteadOf`.
     Says(&'static str),
 }
@@ -100,14 +102,14 @@ impl World {
         let storage = Arc::new(Memory::default());
         let hosts = Arc::new(PeerStore::hosts(storage.clone()).unwrap());
         let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
-        let key = SoftwareKey::new();
+        let (key, device_key) = (SoftwareKey::new(), SoftwareKey::new());
         let account = AccountService::new(AccountSetup {
             server: self.url.clone(),
             name: name.into(),
             platform: DevicePlatform::Windows,
             look: None,
             key: key.clone(),
-            device_key: SoftwareKey::new(),
+            device_key: device_key.clone(),
             storage,
             hosts: hosts.clone(),
             devices: trusted.clone(),
@@ -118,6 +120,7 @@ impl World {
         Arc::new(Device {
             account,
             key,
+            device_key,
             hosts,
             trusted,
         })
@@ -144,6 +147,26 @@ impl World {
         assert_eq!((state.phase, state.problem), (WAITING, None));
         assert!(state.can_start_own);
         (mac, phone)
+    }
+
+    /// What the app does when `needs_new_keys` says so. `old` is the device until now.
+    async fn with_new_keys(&self, old: &Device, other: &Device) -> Arc<Device> {
+        let theirs = old.state().needs_new_keys.unwrap();
+        assert_eq!(theirs, self.first_account());
+        old.account.pause();
+        let new = self.device("Phone");
+        new.start_own_as_new(&theirs, self.person(APPLE)).await;
+        new.is_on_its_own();
+        assert!(other.state().request.is_none(), "nobody is asked there");
+        assert_eq!(self.count("accounts"), 2);
+        new
+    }
+
+    /// The one that isn't theirs.
+    fn first_account(&self) -> String {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let sql = "SELECT lower(hex(id)) FROM accounts WHERE provider = 'google'";
+        database.query_row(sql, [], |row| row.get(0)).unwrap()
     }
 
     fn count(&self, what: &str) -> i64 {
@@ -178,6 +201,7 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                     Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
                     Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
                     Road::LosesRequest if is_own => return,
+                    Road::KeepsLists if text.contains(" /v1/entries") => return,
                     Road::Says(code) if is_own => {
                         let body = format!("{{\"error\":\"{code}\"}}");
                         let page = format!("HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
@@ -208,6 +232,7 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 struct Device {
     account: AccountService,
     key: Arc<SoftwareKey>,
+    device_key: Arc<SoftwareKey>,
     hosts: Arc<PeerStore>,
     trusted: Arc<PeerStore>,
 }
@@ -225,6 +250,10 @@ impl Device {
     }
     async fn start_own(&self, person: Arc<Signs>) {
         self.account.start_own(person.who.0.into(), person).await;
+    }
+    async fn start_own_as_new(&self, not_mine: &str, person: Arc<Signs>) {
+        let (not_mine, provider) = (not_mine.into(), person.who.0.into());
+        (self.account.start_own_as_new(not_mine, provider, person)).await;
     }
     fn trusts_nobody(&self) -> bool {
         self.hosts.all().is_empty() && self.trusted.all().is_empty()
@@ -374,24 +403,130 @@ async fn after_a_yes_there_it_leaves_that_list_first() {
     assert_eq!(world.count("sign_ins"), 0);
 }
 
-/// The yes lands while they sign in once more: the device there hasn't heard of the no.
+/// The yes lands while they sign in once more: the device there hasn't heard of the no. The old keys go, so it can't come again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_yes_in_the_middle_is_taken_back_and_they_sign_in_again() {
+async fn a_yes_in_the_middle_is_taken_back_and_new_keys_start_the_account() {
     let world = World::start().await;
     let (mac, phone) = world.two().await;
     compare(&phone, &mac).await;
     let person = world.person(APPLE);
-    let old = mac.clone();
+    let (old, road) = (mac.clone(), world.road.clone());
     mac.account.pause();
     *person.meanwhile.lock().unwrap() = Some(Box::pin(async move {
         old.account.approve().await;
         assert_eq!(old.names().len(), 2);
+        *road.lock().unwrap() = Road::KeepsLists;
     }));
     phone.start_own(person.clone()).await;
-    phone.is_on_its_own();
-    assert_eq!(person.asked.load(Ordering::SeqCst), 2);
+    // It never says that it is off before it is, and goes on trying by itself.
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.may_be_listed && state.needs_new_keys.is_none());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(phone.state().may_be_listed && phone.state().needs_new_keys.is_none());
+    world.road(Road::Clear);
+    until("it is off", || phone.state().needs_new_keys.is_some()).await;
+    phone.has_only_refused(None);
+    assert!(!phone.state().can_start_own, "not with these keys");
+    phone.start_own(person.clone()).await;
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
     mac.account.resume();
     until("it is off the list", || mac.names() == ["Studio"]).await;
+
+    let new = world.with_new_keys(&phone, &mac).await;
+    assert!(new.key.public() != phone.key.public());
+    assert_eq!(mac.names(), ["Studio"]);
+}
+
+/// All others have left the refused account after their yes. An empty list would lock its owner out, so the device leaves it as it is, and
+/// goes without its old keys. It neither waits without end nor takes that account.
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_the_refused_list_it_goes_with_new_keys() {
+    for is_in_the_middle in [false, true] {
+        let world = World::start().await;
+        let (mac, phone) = world.two().await;
+        compare(&phone, &mac).await;
+        let person = world.person(APPLE);
+        let old = mac.clone();
+        let leaves = async move {
+            old.account.approve().await;
+            assert_eq!(old.names().len(), 2);
+            old.account.sign_out().await;
+            assert_eq!(old.state().phase, AccountPhase::SignedOut);
+        };
+        if is_in_the_middle {
+            mac.account.pause();
+            *person.meanwhile.lock().unwrap() = Some(Box::pin(leaves));
+        } else {
+            leaves.await;
+        }
+        phone.start_own(person.clone()).await;
+        until("new keys are due", || {
+            phone.state().needs_new_keys.is_some()
+        })
+        .await;
+        phone.has_only_refused(None);
+        let asked = person.asked.load(Ordering::SeqCst);
+        assert_eq!(asked, u32::from(is_in_the_middle), "never for nothing");
+        let entries = world.count("entries");
+        world.with_new_keys(&phone, &mac).await;
+        assert_eq!(world.count("entries"), entries + 1, "only its own start");
+    }
+}
+
+/// With new keys nothing leads back either, whatever the server says.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_keys_never_wait_at_the_refused_account() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    phone.account.refuse();
+    until("the question goes away", || mac.state().request.is_none()).await;
+    let theirs = world.first_account();
+    let new = world.device("Phone");
+    for (road, problem) in [
+        (Road::Old, AccountProblem::SameAccount),
+        (Road::LosesRequest, AccountProblem::Offline),
+        (Road::Says("noNewAccounts"), AccountProblem::NoAccountHere),
+        (Road::LosesAnswer, AccountProblem::Offline),
+    ] {
+        world.road(road);
+        new.start_own_as_new(&theirs, world.person(APPLE)).await;
+        let state = new.state();
+        assert_eq!(
+            (state.phase, state.problem),
+            (AccountPhase::SignedOut, Some(problem))
+        );
+        assert!(!state.can_start_own && state.needs_new_keys.is_none());
+        let own = format!(
+            "joins WHERE device = X'{}'",
+            id_of(&new.device_key.public())
+        );
+        assert_eq!(
+            world.count(&own),
+            0,
+            "{road:?}: nobody there sees the new keys"
+        );
+    }
+    world.road(Road::Clear);
+    new.start_own_as_new(&theirs, world.person(APPLE)).await;
+    new.is_on_its_own();
+}
+
+/// The device there hasn't heard of the no, and says yes when this one has its own account already. That changes nothing here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_comes_after_it_left_counts_for_nothing_here() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    mac.account.pause();
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
+    mac.account.approve().await;
+    phone.account.pause();
+    phone.account.resume();
+    until("it connects", || phone.state().is_connected).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    phone.is_on_its_own();
 }
 
 /// Nobody knows then where the server has this device. It holds on to nothing of the account they refused, and signing in tells.
@@ -409,8 +544,9 @@ async fn a_lost_answer_never_leaves_it_at_the_other_account() {
         assert_eq!(state.problem, Some(AccountProblem::Offline));
         assert!(!state.can_start_own && phone.trusts_nobody());
         world.road(Road::Clear);
+        until("the question goes away", || mac.state().request.is_none()).await;
         mac.account.approve().await;
-        assert_eq!(mac.names(), ["Studio"], "the request is gone");
+        assert_eq!(mac.names(), ["Studio"]);
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(phone.state().phase, AccountPhase::SignedOut);
 
@@ -435,6 +571,7 @@ async fn an_older_server_changes_nothing() {
     assert!(!phone.state().can_start_own);
     assert_eq!((world.count("accounts"), world.count("entries")), (1, 1));
     // They can still ask to be added after all.
+    until("the question goes away", || mac.state().request.is_none()).await;
     phone.account.ask_again().await;
     compare(&phone, &mac).await;
 
@@ -454,7 +591,13 @@ async fn a_refusal_changes_nothing() {
     phone.has_only_refused(Some(AccountProblem::MadeAccount));
     assert!(phone.state().can_start_own, "with the other one it works");
     for (code, problem, can_try) in [
-        ("onList", AccountProblem::SameAccount, true),
+        (
+            "nonce",
+            AccountProblem::Server {
+                code: "nonce".into(),
+            },
+            true,
+        ),
         ("noNewAccounts", AccountProblem::NoAccountHere, false),
     ] {
         world.road(Road::Says(code));

@@ -241,6 +241,8 @@ struct State {
     /// The server said so when the person signed in.
     can_start_own: bool,
     is_starting_own: bool,
+    /// Its keys were on the list of the account that isn't the person's, so they could be put there again without end.
+    wants_new_keys: bool,
     is_owner_asked: bool,
     /// While the account is being recovered it doesn't matter what others say to the request to join.
     is_recovering: bool,
@@ -287,6 +289,7 @@ impl Default for State {
             is_asking_again: false,
             can_start_own: false,
             is_starting_own: false,
+            wants_new_keys: false,
             is_owner_asked: false,
             is_recovering: false,
             held: vec![],
@@ -441,7 +444,11 @@ impl Inner {
             may_be_listed: state.may_be_listed,
             is_adding: state.is_adding,
             can_start_own: state.can_start_own
+                && !state.wants_new_keys
                 && matches!(state.phase, AccountPhase::Waiting { .. }),
+            needs_new_keys: (state.account)
+                .filter(|_| state.wants_new_keys && !state.may_be_listed)
+                .map(|account| account.to_string()),
         }
     }
 
@@ -1155,7 +1162,7 @@ impl State {
 
     /// This device is on the list, or no longer signed in.
     fn nothing_to_take_back(&mut self) {
-        (self.refused, self.may_be_listed) = (None, false);
+        (self.refused, self.may_be_listed, self.wants_new_keys) = (None, false, false);
         if let Some(going_on) = self.taking_back.take() {
             going_on.abort();
         }

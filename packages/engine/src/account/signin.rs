@@ -37,12 +37,22 @@ fn unanswered(error: PlatformError) -> Fault {
 }
 
 impl Inner {
-    pub(super) async fn sign_in(self: &Arc<Self>, era: u64, asking: &Asking) -> Result<(), Fault> {
-        let (body, person) = self.identify(era, asking, None).await?;
+    /// `instead_of`: with new keys, after `start_own` found the old ones on that account's list.
+    pub(super) async fn sign_in(
+        self: &Arc<Self>,
+        era: u64,
+        asking: &Asking,
+        instead_of: Option<Id>,
+    ) -> Result<(), Fault> {
+        let (body, person) = self.identify(era, asking, instead_of).await?;
         let reply: SignedIn = (self.server)
             .call(Method::POST, "signin", Some(&body), None)
             .await?;
         let (account, standing) = (reply.account, reply.state);
+        if Some(account) == instead_of {
+            // An older server. Nobody there gets to see these keys.
+            return Err(Fault::Problem(AccountProblem::SameAccount));
+        }
         self.change(era, |state| {
             self.enter(state, reply, person);
             Ok(())
@@ -94,7 +104,7 @@ impl Inner {
     fn enter(&self, state: &mut State, reply: SignedIn, person: Person) {
         self.server.use_token(Some(reply.token));
         state.account = Some(reply.account);
-        state.can_start_own = reply.can_start_own && reply.state == Standing::Pending;
+        state.can_start_own = reply.can_start_own;
         state.person = person.name;
         state.introduction = Some(person.introduction);
     }
@@ -140,47 +150,48 @@ impl Inner {
         let Some(account) = account else {
             return Ok(());
         };
-        let mut is_second = false;
-        let (reply, person) = loop {
-            // Before the person signs in once more, or that would be for nothing.
-            let refused = self.change(era, |state| {
-                Ok(state.refused.filter(|_| state.may_be_listed))
+        // Before the person signs in once more, or that would be for nothing.
+        let may_be_listed = self.change(era, |state| Ok(state.may_be_listed))?;
+        if may_be_listed {
+            let is_alone = match self.take_back_once(era, account).await {
+                Err(Fault::Problem(AccountProblem::OnlyDevice)) => true,
+                result => result.map(|()| false)?,
+            };
+            self.change(era, |state| {
+                state.may_be_listed = false;
+                state.wants_new_keys = is_alone;
+                Ok(())
             })?;
-            if let Some(join) = refused {
-                self.take_back_once(era, account, join).await?;
+            if is_alone {
+                return Ok(());
+            }
+        }
+        let (body, person) = self.identify(era, asking, Some(account)).await?;
+        let reply = (self.server)
+            .call::<SignedIn>(Method::POST, "signin", Some(&body), None)
+            .await;
+        let reply = match reply {
+            Ok(reply) => reply,
+            // Their yes there came just now, and could come again and again for these keys. `take_back` goes on from here.
+            Err(Fault::Refused { status: 403, code }) if code == "onList" => {
+                return self.change(era, |state| {
+                    (state.may_be_listed, state.wants_new_keys) = (true, true);
+                    Ok(())
+                });
+            }
+            // Nobody knows which account this device waits at now. The next sign-in finds out.
+            Err(fault) if fault.is_unsure() || fault == Fault::server("reply") => {
+                self.fail(era, fault);
+                return Ok(());
+            }
+            Err(fault) => {
+                // After `madeAccount` they can still do it with the sign-in that they came with.
+                let is_final = matches!(&fault, Fault::Refused { status: 403, code } if code == "noNewAccounts");
                 self.change(era, |state| {
-                    state.may_be_listed = false;
+                    state.can_start_own &= !is_final;
                     Ok(())
                 })?;
-            }
-            let (body, person) = self.identify(era, asking, Some(account)).await?;
-            let reply = (self.server)
-                .call::<SignedIn>(Method::POST, "signin", Some(&body), None)
-                .await;
-            match reply {
-                Ok(reply) => break (reply, person),
-                // Their yes there came just now.
-                Err(Fault::Refused { status: 403, code }) if code == "onList" && !is_second => {
-                    is_second = true;
-                    self.change(era, |state| {
-                        state.may_be_listed = true;
-                        Ok(())
-                    })?;
-                }
-                // Nobody knows which account this device waits at now. The next sign-in finds out.
-                Err(fault) if fault.is_unsure() || fault == Fault::server("reply") => {
-                    self.fail(era, fault);
-                    return Ok(());
-                }
-                Err(fault) => {
-                    // After `madeAccount` they can still do it with the sign-in that they came with.
-                    let is_final = matches!(&fault, Fault::Refused { status: 403, code } if code == "noNewAccounts");
-                    self.change(era, |state| {
-                        state.can_start_own &= !is_final;
-                        Ok(())
-                    })?;
-                    return Err(fault);
-                }
+                return Err(fault);
             }
         };
         let (new, standing) = (reply.account, reply.state);
@@ -392,24 +403,35 @@ impl Inner {
     /// The other device may have said yes already, or says it at this very moment. Then this one is on the list, and takes itself off
     /// again, and nobody else. Without a network it goes on trying, and until it knows, `may_be_listed` says so.
     pub(super) fn take_back(self: &Arc<Self>, state: &mut State) {
-        let (Some(join), Some(account)) = (state.refused, state.account) else {
+        let Some(account) = state.account else {
             return;
         };
+        // Once new keys are due, it doesn't matter any more what happens to the old ones.
+        let is_due = match state.wants_new_keys {
+            true => state.may_be_listed,
+            false => state.refused.is_some(),
+        };
+        if !is_due {
+            return;
+        }
         if state.can_ask_again() && !state.is_asking_again && state.taking_back.is_none() {
-            let work = self.clone().go_on_taking_back(state.era, account, join);
+            let work = self.clone().go_on_taking_back(state.era, account);
             state.taking_back = Some(self.runtime.spawn(work));
         }
     }
 
-    async fn go_on_taking_back(self: Arc<Self>, era: u64, account: Id, join: Id) {
+    async fn go_on_taking_back(self: Arc<Self>, era: u64, account: Id) {
         let mut pause = Duration::from_secs(1);
         loop {
-            let result = self.take_back_once(era, account, join).await;
+            let result = self.take_back_once(era, account).await;
             if result == Err(Fault::NOT_ON_ACCOUNT) {
                 return self.fail(era, Fault::NOT_ON_ACCOUNT);
             }
             let goes_on = self.change(era, |state| {
-                if result.is_ok() && state.may_be_listed {
+                // Alone on the list, and it leaves with its old keys instead.
+                let is_alone = result == Err(Fault::Problem(AccountProblem::OnlyDevice));
+                let is_done = result.is_ok() || is_alone && state.wants_new_keys;
+                if is_done && state.may_be_listed {
                     state.may_be_listed = false;
                     // From asking again in between. That a recovery code was wrong stays true.
                     state.problem.take_if(|problem| {
@@ -437,14 +459,16 @@ impl Inner {
     }
 
     /// Ok only when the server has said that this device isn't on the list, or took its removal.
-    async fn take_back_once(&self, era: u64, account: Id, join: Id) -> Result<(), Fault> {
-        let path = format!("joins/{join}/decline");
-        // Heard there before anything else is asked.
-        match self.ask::<Nothing>(era, Method::POST, &path, None).await {
-            // It has ended there too.
-            Err(fault) if fault.is_refusal(404) || fault.is_refusal(409) => {}
-            reply => {
-                reply?;
+    async fn take_back_once(&self, era: u64, account: Id) -> Result<(), Fault> {
+        if let Some(join) = self.change(era, |state| Ok(state.refused))? {
+            let path = format!("joins/{join}/decline");
+            // Heard there before anything else is asked.
+            match self.ask::<Nothing>(era, Method::POST, &path, None).await {
+                // It has ended there too.
+                Err(fault) if fault.is_refusal(404) || fault.is_refusal(409) => {}
+                reply => {
+                    reply?;
+                }
             }
         }
         let leave = async {
