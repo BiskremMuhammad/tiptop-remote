@@ -64,7 +64,7 @@ class OnDeviceTest {
 
     @Test fun theViewerKeyNeverSignsWithoutThePerson() {
         assumeTrue("Set a screen lock first", Asker.hasScreenLock(context))
-        val watcher = object : ViewerKey.Watcher { override fun asks(isAsking: Boolean) {}; override fun refused(why: com.biskremer.tiptop.OpeningProblem) {}; override fun lost() {}; override val other = "" }
+        val watcher = object : ViewerKey.Watcher { override fun asks(isAsking: Boolean, reason: com.biskremer.tiptop.engine.SignReason?) {}; override fun refused(why: com.biskremer.tiptop.OpeningProblem, reason: com.biskremer.tiptop.engine.SignReason?) {}; override fun lost() {}; override val other = "" }
         assertEquals(65, ViewerKey(Asker(), watcher).publicKey().size)
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("viewer", null) as PrivateKey
         val info = KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)

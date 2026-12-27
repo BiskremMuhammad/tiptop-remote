@@ -103,6 +103,7 @@ import com.biskremer.tiptop.biometricTitle
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
 import com.biskremer.tiptop.isolated
+import com.biskremer.tiptop.turnOnHint
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -564,7 +565,7 @@ internal fun HomeView(viewer: ViewerService, settings: Settings, account: Accoun
                             }
                         }
                         if (plan.isPhone) Dots(devices.size, index, Modifier.padding(bottom = DOTS.dp))
-                    } else Box(words()) { if (welcome != null) WelcomeWords(welcome) else if (isSignedIn && !isBlocked) NoComputer(sendLink) else Empty(account, isBlocked, askForNetwork, signIn) }
+                    } else Box(words()) { if (welcome != null) WelcomeWords(welcome) else if (isSignedIn && !isBlocked) NoComputer(turnOnHint(account.devices), sendLink) else Empty(account, isBlocked, askForNetwork, signIn) }
                 }
             }
         }
@@ -658,12 +659,12 @@ private fun Bitmap.has(at: Offset): Boolean {
     return x in 0 until width && y in 0 until height && this[x, y] ushr 24 > 127
 }
 
-/** Signed in, and no computer has Tiptop yet. */
+/** Signed in, and there is nothing to open yet. `hint`: a computer is there, and only its switch is off. */
 @Composable
-private fun NoComputer(sendLink: () -> Unit) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun NoComputer(hint: String?, sendLink: () -> Unit) = Column(Modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     PageTitle("Now your computer")
-    PageNote("Get Tiptop there and sign in.\n${TiptopLink.SHOWN}")
-    MainButton("Send link", Modifier.padding(top = 24.dp), action = sendLink)
+    PageNote(hint ?: "Get Tiptop there and sign in.\n${TiptopLink.SHOWN}")
+    if (hint == null) MainButton("Send link", Modifier.padding(top = 24.dp), action = sendLink)
 }
 
 @Composable
@@ -721,7 +722,7 @@ private fun OpeningPanel(viewer: ViewerService, name: String, words: PinWords, r
 /** What happens right now, and the way out. The words are at the same place in every step. */
 @Composable
 private fun OpeningStep(words: @Composable (Modifier) -> Unit, sign: @Composable () -> Unit, way: @Composable () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    Box(Modifier.height(52.dp), Alignment.Center) { sign() }
+    Box(Modifier.padding(bottom = 12.dp).height(52.dp), Alignment.Center) { sign() }
     words(Modifier.widthIn(max = 420.dp))
     Box(Modifier.padding(top = 8.dp)) { way() }
 }

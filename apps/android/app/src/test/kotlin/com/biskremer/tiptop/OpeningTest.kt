@@ -8,6 +8,7 @@ import com.biskremer.tiptop.engine.DenialReason
 import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
+import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.screen.Computer
@@ -101,6 +102,7 @@ class OpeningTest {
         coroutineContext.cancelChildren()
     }
     private suspend fun settle() = delay(20)
+    private val opens = SignReason.Open("a")
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun `the screen hears that it closes while it is still there, whatever ends it`() = test { viewer, asking, a, _ ->
@@ -203,17 +205,17 @@ class OpeningTest {
     @Test fun `it says that the system asks only while it does, and then who has to say yes`() = test { viewer, asking, a, _ ->
         viewer.open(a); settle()
         assertEquals(ViewerService.Stage.Reaching, viewer.stage)
-        viewer.asks(true); settle(); assertEquals(ViewerService.Stage.Biometric, viewer.stage)
-        viewer.asks(false); settle(); assertEquals(ViewerService.Stage.Reaching, viewer.stage)
+        viewer.asks(true, opens); settle(); assertEquals(ViewerService.Stage.Biometric, viewer.stage)
+        viewer.asks(false, opens); settle(); assertEquals(ViewerService.Stage.Reaching, viewer.stage)
         viewer.cancel(); settle()
         asking.calls = "c"
         viewer.found(listOf(Nearby("c", "c", "", 3, "laptop-slim")))
         viewer.open(viewer.devices.first { it.id == "c" }); settle(); viewer.answerCode(true); settle()
-        viewer.asks(true); settle(); assertEquals(ViewerService.Stage.Biometric, viewer.stage)
-        viewer.asks(false); settle(); assertEquals(ViewerService.Stage.TheirYes, viewer.stage)
+        viewer.asks(true, opens); settle(); assertEquals(ViewerService.Stage.Biometric, viewer.stage)
+        viewer.asks(false, opens); settle(); assertEquals(ViewerService.Stage.TheirYes, viewer.stage)
         viewer.cancel(); settle()
         viewer.found(listOf(Nearby("a", "a", "", 1, "laptop-slim")))
-        viewer.open(a); viewer.asks(false); settle()
+        viewer.open(a); viewer.asks(false, opens); settle()
         assertEquals("The next one begins anew", ViewerService.Stage.Reaching, viewer.stage)
     }
 
@@ -225,12 +227,26 @@ class OpeningTest {
         assertEquals(ViewerService.Stage.Reaching, viewer.stage)
     }
 
+    @Test fun `adding a device meanwhile leaves the PIN page alone, and a no to it is not about this computer`() = test { viewer, asking, a, _ ->
+        viewer.open(a); settle()
+        val typed = async { asking.prompts!!.askPin("a", PinQuestion.First) }; settle()
+        for (other in listOf(SignReason.AddDevice("b"), null)) {
+            viewer.asks(true, other); settle(); assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)
+            viewer.refused(OpeningProblem.TooManyTries, other)
+            viewer.asks(false, other); settle(); assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)
+        }
+        viewer.answerPin(PinAnswer.Pin("246810"))
+        assertEquals("The page still takes the PIN", PinAnswer.Pin("246810"), typed.await())
+        asking.refusal = EngineException.Cancelled(); asking.yes.complete(Unit); settle()
+        assertNull(viewer.problem)
+    }
+
     @Test fun `who changed their mind hears nothing, unless this device couldn't ask`() = test { viewer, asking, a, _ ->
         asking.refusal = EngineException.Cancelled(); asking.yes.complete(Unit)
         viewer.open(a); settle()
         assertNull(viewer.opening); assertNull(viewer.problem)
         asking.yes = CompletableDeferred()
-        viewer.open(a); viewer.refused(OpeningProblem.TooManyTries); settle(); asking.yes.complete(Unit); settle()
+        viewer.open(a); viewer.refused(OpeningProblem.TooManyTries, opens); settle(); asking.yes.complete(Unit); settle()
         assertEquals(OpeningProblem.TooManyTries.words, viewer.problemOf(a)?.words)
         viewer.open(a); settle()
         assertNull("Not again", viewer.problem)

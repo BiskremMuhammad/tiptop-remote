@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -210,6 +213,7 @@ private fun RecoverPage(account: Account, back: (() -> Unit)?) {
     // Not in saved state: the code opens the whole account.
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var hasKeyboard by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     // Their own question has its own way out.
@@ -222,12 +226,14 @@ private fun RecoverPage(account: Account, back: (() -> Unit)?) {
         Trouble(account)
         BasicTextField(
             typed, { typed = it.take(60) },
-            Modifier.padding(top = 24.dp).widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
+            Modifier.padding(top = 24.dp).widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.onFocusChanged { hasKeyboard = it.isFocused }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).border(1.5.dp, if (hasKeyboard) Theme.colors.accent else Color.Transparent, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
             enabled = !busy, textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center, textDirection = ownDirection), cursorBrush = SolidColor(Theme.colors.accent),
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             decorationBox = { field ->
-                if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)
-                field()
+                Box(contentAlignment = Alignment.Center) {
+                    if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)
+                    field()
+                }
             },
         )
         if (busy) {
