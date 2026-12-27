@@ -412,7 +412,12 @@ sealed partial class Home : Grid
         else if (inside || page == Page.Settings || rows) info.Show(null, () => null);
         else if (IsBusy) info.Show((device?.Name, Viewer.Stage, Viewer.Question, Viewer.CodeCheck, Viewer.Session == null), () => Panel(device?.Name ?? ""));
         else if (page != Page.Home) info.Show(null, () => null);
-        else if (device != null) info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive, IsHelloBusy), () => Label(device), from: -8);
+        else if (device != null)
+        {
+            // The button that was pressed there goes away, and Windows would give the keyboard to a computer at the side.
+            var isAnswered = info.Children.FirstOrDefault() is OpenThisPcWords;
+            info.Show((device, Viewer.ProblemOf(device), model.Account?.IsActive, IsHelloBusy), () => Label(device, isAnswered), from: -8);
+        }
         else if (First is { } first)
         {
             info.Show(first, () => first == FirstPage.Welcome ? new WelcomeWords(model.Account!, window.ComeForward) : new OpenThisPcWords(model.Host, () => { model.SkipQuestion(); Update(); }), from: -8);
@@ -431,7 +436,8 @@ sealed partial class Home : Grid
         else picker.Show(null, () => null);
     }
 
-    UIElement Label(Device device)
+    /// `takesKeyboard`: its main button has the keyboard from the start.
+    UIElement Label(Device device, bool takesKeyboard)
     {
         var problem = Viewer.ProblemOf(device);
         // "Ready", or in its place what went wrong.
@@ -440,6 +446,7 @@ sealed partial class Home : Grid
         if (problem != null) state.Loaded += (_, _) => { if (!ReferenceEquals(said, problem)) Ui.Say(state, (said = problem).Spoken); };
         var open = Ui.Primary(problem?.CanTryAgain == true ? "Try again" : device.IsPaired ? "Open" : "Pair", () => Open(device)).On(VirtualKey.Enter);
         open.IsEnabled = device.IsReachable && !IsHelloBusy;
+        if (takesKeyboard) open.Loaded += (_, _) => open.Focus(FocusState.Programmatic);
         named = device.Id;
         FrameworkElement name = device.IsPaired ? new NameField(device.Name, $"Rename {device.Name}", 28, typed => Rename(device, typed), Update)
             : Ui.Line(device.Name, 28, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);

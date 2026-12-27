@@ -59,7 +59,7 @@ foreach ($look in 'light', 'dark') {
     See "first-working-$look" @('--look', $look, '--first', '--alone', '--account', 'working') "says:Your_computers,_anywhere shot:first-working-$look browser:Google says:Finish_in_your_browser shot:first-browser-$look"
     See "first-failed-$look" @('--look', $look, '--first', '--alone', '--account', 'failed') "says:Your_computers,_anywhere shot:first-failed-$look"
     See "first-question-$look" @('--look', $look, '--first', '--alone', '--account', 'devices') "says:Open_this_PC_from_your_devices? shot:first-question-$look turnon:$look shot:first-ready-$look press:Settings wait:900"
-    See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look press:Open open press:Leave wait:1500"
+    See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look return:Open open press:Leave wait:1500"
 }
 # The key is gone, and the account with it. No device of the account can open this PC until somebody signs in.
 foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--account', 'held') "press:Settings wait:700 press:This_PC wait:700 shot:held-$look held shot:held-over-$look" }

@@ -97,7 +97,7 @@ sealed class AppModel
         Theme.Apply(look);
     }
 
-    public const string SetUpHello = "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
+    public const string SetUpHello = "First set up Windows Hello in Windows Settings.";
     public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
 
     /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.

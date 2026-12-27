@@ -144,6 +144,16 @@ static partial class Demo
                         await Key(window, Windows.System.VirtualKey.Enter);
                         Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage && model.Viewer.Opening == null, "the keyboard stays on the page, on none of its buttons, and nothing behind it was pressed");
                         break;
+                    // The keyboard is on this button already. Return presses it, and like every opening that asks first.
+                    case "return":
+                        var holder = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot);
+                        Must(holder is Button here && NameOf(here) == value, $"the keyboard is on “{value}” ({(holder is ButtonBase other ? NameOf(other) : holder?.GetType().Name)})");
+                        window.ComeForward();
+                        await Task.Delay(700);
+                        await Key(window, Windows.System.VirtualKey.Enter);
+                        await Until(model.Viewer, () => model.Viewer.Stage == OpeningStep.Hello, "It never asked");
+                        Must(model.Viewer.Opening != null && model.Viewer.Session == null, "Return asks for Windows Hello, and nothing is open yet");
+                        break;
                     case "browser": model.Account!.PretendBrowser(value); break;
                     case "turnon": await TurnOn(window, model, value); break;
                     // From now on, computers take that many milliseconds to answer.
