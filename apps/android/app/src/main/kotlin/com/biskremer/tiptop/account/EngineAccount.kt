@@ -164,7 +164,9 @@ class EngineAccount(
     override fun recoveryCodeSaved() = service.recoveryCodeSaved()
     override suspend fun signIns() = service.signIns()?.map { Account.Way(it.provider, it.made) }.also { read() }
     override suspend fun takeOffSignIn(provider: String) = service.takeOffSignIn(provider).also { read() }
-    override suspend fun signOut() = service.signOut()
+    override suspend fun signOut() = leaving { service.signOut() }
+    /** What has to be done first, while this device is still on the account. */
+    var leaving: suspend (goes: suspend () -> Unit) -> Unit = { it() }
     override suspend fun deleteAccount() = service.deleteAccount()
 
     // MARK: Notifications

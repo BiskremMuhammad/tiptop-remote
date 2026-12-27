@@ -6,8 +6,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What notifications need to know of the account. */
 interface NoticeAccount {
@@ -79,7 +81,7 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
     private var isReached by mutableStateOf(false)
     var card by mutableStateOf<Card?>(null); internal set
 
-    /** What the server knows of this device since the app started. */
+    /** What the server knows of this device since the app started. Null while that isn't sure, such as after a call that failed: it may have worked all the same. */
     private var told: Told? = null
     private var serverCan = false
     /** From Google, and kept nowhere: it may be another one at every start. */
@@ -93,6 +95,10 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
     private var working: Job? = null
     private var worksAgain = false
     private var telling: Job? = null
+    /** What didn't work the last time. Anything else is told without waiting. */
+    private var failed: Word? = null
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+    private var isLeaving = false
     private var tap: Job? = null
 
     fun start() {
@@ -212,25 +218,50 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
     // MARK: The address at our server
 
     /** Null as long as there is nothing to say. */
-    private val toTell: Word? get() = if (!account.isActive || !system.canCome) null else if (memory.isOn) address else Word.None
+    private val toTell: Word? get() = if (!account.isActive || !system.canCome) null else if (memory.isOn && !isLeaving) address else Word.None
     /** Only what the server of this stay on the account knows: it forgets a device that leaves. */
     private val known get() = told?.takeIf { it.stay == account.stay }?.word
 
     private fun tell() {
         isReached = known.let { it is Word.Address && it == toTell } && serverCan
-        if (telling?.isActive == true || !account.isConnected || toTell.let { it == null || it == known }) return
+        // One call at a time. Two at once could reach the server the wrong way round, and leave the address there after it was turned off.
+        if (telling?.isActive == true) { if (toTell != failed || isLeaving) hurry.trySend(Unit); return }
+        if (!account.isConnected || toTell.let { it == null || it == known }) return
         telling = scope.launch {
             while (account.isConnected) {
                 val word = toTell?.takeIf { it != known } ?: break
                 val stay = account.stay
+                told = null
+                failed = null
+                hurry.tryReceive()
                 val answer = when (word) { is Word.Address -> account.setAddress(word.text); Word.None -> account.dropAddress() }
                 // The answer was for the account before this one.
                 if (stay != account.stay) continue
-                if (answer == NoticeAccount.Answer.Failed) { delay(TELLS_AGAIN_AFTER); continue }
+                if (answer == NoticeAccount.Answer.Failed) {
+                    if (isLeaving && word == Word.None) break
+                    failed = word
+                    // It may have changed during the call.
+                    if (toTell == word) withTimeoutOrNull(TELLS_AGAIN_AFTER) { hurry.receive() }
+                    continue
+                }
                 if (word is Word.Address) serverCan = answer == NoticeAccount.Answer.Yes
                 told = Told(word, stay)
             }
             isReached = known.let { it is Word.Address && it == toTell } && serverCan
+        }
+    }
+
+    /** Signing out with `goes`. The server hears first that the address goes, because afterwards this device can't tell it any more. Offline that waits for nobody. */
+    suspend fun leave(goes: suspend () -> Unit) {
+        isLeaving = true
+        try {
+            tell()
+            withTimeoutOrNull(LEAVES_AFTER) { telling?.join() }
+            goes()
+        } finally {
+            isLeaving = false
+            // Still there: the person or the server said no.
+            update()
         }
     }
 
@@ -266,6 +297,7 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
 
     internal companion object {
         const val TELLS_AGAIN_AFTER = 60_000L
+        const val LEAVES_AFTER = 5_000L
         const val MOMENT_AFTER = 500L
         const val OFFLINE_AFTER = 10_000L
         const val TICK = 100L

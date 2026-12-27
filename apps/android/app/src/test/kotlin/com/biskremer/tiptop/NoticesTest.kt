@@ -9,6 +9,7 @@ import com.biskremer.tiptop.notices.NoticeSystem.Permission
 import com.biskremer.tiptop.notices.Notices
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -33,8 +34,11 @@ class NoticesTest {
         val told = mutableListOf<String>()
         var looks = 0
         override fun lookAgain() { looks++ }
-        override suspend fun setAddress(address: String): Answer { told += address; return answer }
-        override suspend fun dropAddress(): Answer { told += "none"; return Answer.Yes }
+        var holds: CompletableDeferred<Unit>? = null
+        private var isCalled = false
+        override suspend fun setAddress(address: String): Answer { call(address); return answer }
+        override suspend fun dropAddress(): Answer { call("none"); return Answer.Yes }
+        private suspend fun call(what: String) { check(!isCalled) { "Two calls at once" }; isCalled = true; told += what; holds?.await(); isCalled = false }
     }
     private class Memory : NoticeMemory {
         override var isOn = false
@@ -205,6 +209,60 @@ class NoticesTest {
         assertFalse(notices.worksHere)
         account.answer = Answer.Yes; scope.advanceTimeBy(Notices.TELLS_AGAIN_AFTER + 1); scope.runCurrent()
         assertTrue(notices.worksHere)
+    }
+
+    @Test fun `a failed call may have worked, so turning it off still takes the address back, at once`() = test {
+        start(); account.told.clear()
+        account.answer = Answer.Failed; turnOn()
+        phone.permission = Permission.Refused; notices.refresh(); scope.runCurrent()
+        assertEquals(listOf(phone.address, "none"), account.told)
+    }
+
+    @Test fun `on and straight off again never leaves the address there`() = test {
+        for (answer in listOf(Answer.Yes, Answer.Failed)) {
+            phone.permission = Permission.Allowed; start(); account.told.clear()
+            val holds = CompletableDeferred<Unit>(); account.holds = holds; account.answer = answer
+            turnOn()
+            phone.permission = Permission.Refused; notices.refresh(); scope.runCurrent()
+            assertEquals("The first one hasn't ended", listOf(phone.address), account.told)
+            account.holds = null; holds.complete(Unit); scope.runCurrent()
+            assertEquals(listOf(phone.address, "none"), account.told)
+            notices.stop()
+        }
+    }
+
+    @Test fun `signing out takes the address back first, also after a failed call`() = test {
+        for (answer in listOf(Answer.Yes, Answer.Failed)) {
+            account.isActive = true; account.stay++; account.answer = answer
+            start(); turnOn(); account.told.clear()
+            scope.backgroundScope.launch { notices.leave { account.told += "signed out"; account.isActive = false } }
+            scope.runCurrent()
+            assertEquals(listOf("none", "signed out"), account.told)
+            assertFalse(memory.isOn)
+            notices.stop()
+        }
+    }
+
+    @Test fun `signing out while the address is on its way, and that call fails`() = test {
+        start(); account.told.clear()
+        val holds = CompletableDeferred<Unit>(); account.holds = holds; account.answer = Answer.Failed
+        turnOn()
+        scope.backgroundScope.launch { notices.leave { account.told += "signed out"; account.isActive = false } }
+        scope.runCurrent()
+        assertEquals(listOf(phone.address), account.told)
+        account.holds = null; holds.complete(Unit); scope.runCurrent()
+        assertEquals(listOf(phone.address, "none", "signed out"), account.told)
+    }
+
+    @Test fun `signing out that didn't happen gives the address back, and a slow server doesn't stop it`() = test {
+        start(); turnOn(); account.told.clear()
+        scope.backgroundScope.launch { notices.leave { account.told += "no" } }
+        scope.runCurrent()
+        assertEquals(listOf("none", "no", phone.address), account.told); assertTrue(notices.worksHere)
+        account.told.clear(); account.holds = CompletableDeferred()
+        scope.backgroundScope.launch { notices.leave { account.told += "signed out"; account.isActive = false } }
+        scope.advanceTimeBy(Notices.LEAVES_AFTER + 1); scope.runCurrent()
+        assertEquals(listOf("none", "signed out"), account.told)
     }
 
     @Test fun `after a tap it says what there is, but not behind the lock`() = test {

@@ -101,7 +101,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             wallpapers.whenChanged = service::refresh
             return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }) { title ->
                 try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
-            }.also { model -> account?.let { model.notices = SystemNotices.start(context.applicationContext as TiptopApp, it, scope) } }
+            }.also { model -> account?.let { SystemNotices.start(context.applicationContext as TiptopApp, it, scope).let { notices -> model.notices = notices; it.leaving = notices::leave } } }
         }
 
         /** What the person called this device, such as "My Pixel". */
