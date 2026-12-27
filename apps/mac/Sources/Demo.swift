@@ -15,6 +15,13 @@ struct Demo {
     private static let mode = ProcessInfo.processInfo.environment["TIPTOP_DEMO"]
     /// Where the demo saves files.
     nonisolated static let folder: URL? = ProcessInfo.processInfo.environment["TIPTOP_DEMO"].map { _ in .temporaryDirectory.appending(path: "tiptop-demo-files") }
+    /// TIPTOP_UPDATE shows a state of the updates, without any: found, ready, waiting, offline … It says 0.27.105.
+    static func updates(_ isBusy: @escaping () -> Bool) -> Updates? {
+        let new = "0.27.105", states: [String: Updates.State] = ["quiet": .quiet, "checking": .checking, "fine": .upToDate, "found": .found(new), "loading": .downloading(new, percent: 40), "preparing": .preparing(new),
+                                                                 "ready": .ready(new), "waiting": .ready(new), "old": .tooOld(new), "offline": .offline, "failed": .failed, "unsafe": .unsafe, "misplaced": .misplaced]
+        guard let asked = ProcessInfo.processInfo.environment["TIPTOP_UPDATE"], let state = states[asked] else { return nil }
+        return Updates(showing: state, isWaiting: asked == "waiting", isBusy: isBusy)
+    }
     static func ifAsked() throws -> Demo? { try mode == nil ? nil : Demo() }
 
     private init() throws {
@@ -27,7 +34,8 @@ struct Demo {
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
         if Self.mode != "forgotten", Self.mode != "leaves" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
-        host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)))
+        host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)),
+                           wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: secret))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
 

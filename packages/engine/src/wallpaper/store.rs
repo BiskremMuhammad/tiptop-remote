@@ -259,18 +259,27 @@ impl WallpaperStore {
     /// down already now, in case the app ends before. `offers`: whether it said that it has a wallpaper to ask for.
     pub fn opened(&self, id: &str, offers: bool) {
         let mut state = self.lock();
-        // Without a picture here it is asked soon anyway, or it was refused and has to wait a day. Under the same lock, because
-        // a visit that just ended may still be refusing one.
-        let has_picture = self.kept(&state, id).is_some();
+        // Under the same lock, because a visit that just ended may still be refusing a picture.
         let Some(note) = self.note(&state, id) else {
             return;
         };
         let is_older = note.is_older && !offers;
-        let is_due = note.is_due || has_picture && !is_older;
-        if (is_older, is_due) != (note.is_older, note.is_due) {
-            self.change(&mut state, id, |note| {
-                (note.is_older, note.is_due) = (is_older, is_due);
-            });
+        // One that was refused has to wait a day.
+        let is_refused = note.fingerprint.is_some() && self.kept(&state, id).is_none();
+        let is_due = note.is_due || !is_refused && !is_older;
+        // It may have made its picture during this session, so the visit after it doesn't wait. The next one does again.
+        let is_soon = is_due && !is_refused;
+        if !is_soon && (is_older, is_due) == (note.is_older, note.is_due) {
+            return;
+        }
+        let is_noted = self.change(&mut state, id, |note| {
+            (note.is_older, note.is_due) = (is_older, is_due);
+            if is_soon {
+                note.asked = None;
+            }
+        });
+        if is_noted && is_soon {
+            state.asked.remove(id);
         }
     }
 
@@ -914,7 +923,7 @@ mod tests {
         store.opened(id, false);
         assert!(!is_due(DAILY - 1), "still the older one");
         store.opened(id, true);
-        assert!(!is_due(SOON - 1) && is_due(SOON));
+        assert!(is_due(1));
         // A refused picture still waits.
         let store = phone.store_with(|_| None);
         store.take(good(), id, START);
@@ -943,19 +952,29 @@ mod tests {
             store.take(good(), id, START);
             assert!(!is_due(&store, DAILY - 1));
             store.opened(id, true);
-            // Also when the app ended meanwhile.
+            // At once, also when it was asked a moment ago, and when the app ended meanwhile.
             for store in [&store, &phone.store()] {
-                assert!(!is_due(store, SOON - 1) && is_due(store, SOON));
+                assert!(is_due(store, 1));
             }
-            // It couldn't be reached: it stays due.
+            // It couldn't be reached: it stays due, and waits as always.
             store.is_asking(id, START + SOON);
             assert!(!is_due(&store, 2 * SOON - 1) && is_due(&store, 2 * SOON));
             store.is_asking(id, START + 2 * SOON);
             store.take(news, id, START + 2 * SOON);
             assert!(!is_due(&store, 2 * SOON + DAILY - 1), "once is enough");
         }
-        // It has an older version now, and says so.
+        // It had none to show, and may have one now.
         let store = phone.store();
+        store.is_asking(id, START);
+        store.take(WallpaperNews::Nothing, id, START);
+        assert!(!is_due(&store, SOON - 1));
+        store.opened(id, true);
+        assert!(is_due(&store, 1));
+        store.is_asking(id, START + 1);
+        store.take(WallpaperNews::Nothing, id, START + 1);
+        assert!(!is_due(&store, SOON) && is_due(&store, SOON + 1));
+        // It has an older version now, and says so.
+        store.take(WallpaperNews::NotOffered, id, START);
         store.opened(id, false);
         assert!(!is_due(&store, DAILY - 1));
 

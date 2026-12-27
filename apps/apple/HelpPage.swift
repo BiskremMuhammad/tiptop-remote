@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// Where the app leads to in the browser. Nothing is ever added to these: no version, no device, no account.
+enum Web {
+    static let support = URL(string: "https://wa.me/201550799688")!
+    static let privacy = URL(string: "https://tiptop.biskremer.com/privacy")!
+}
+
+/// Which version this is, and where to turn.
+struct HelpPage<Version: View>: View {
+    let done: () -> Void
+    /// What others wrote that is inside the app. Nil where there is nothing.
+    var licences: URL?
+    @ViewBuilder let version: Version
+    @State private var showsLicences = false
+    @Environment(\.openURL) private var open
+    #if os(macOS)
+    private let edge: CGFloat = 24
+    #else
+    private let edge: CGFloat = 16
+    #endif
+
+    var body: some View {
+        ZStack {
+            page.opacity(showsLicences ? 0 : 1).disabled(showsLicences).accessibilityHidden(showsLicences)
+            if showsLicences, let licences { LicencesPage(file: licences) { showsLicences = false }.transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.25), value: showsLicences)
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 4) {
+                    Image("Icon").resizable().interpolation(.high).frame(width: 72, height: 72).padding(.bottom, 4).accessibilityHidden(true)
+                    Text("Tiptop Remote").font(.system(size: Theme.heading, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text("Your desktops at your fingertips").font(.system(size: Theme.small)).foregroundStyle(Theme.soft)
+                }
+                .multilineTextAlignment(.center)
+                Panel { version }
+                Panel {
+                    WayRow("Contact support", "WhatsApp", says: "Opens WhatsApp") { open(Web.support) }
+                    Line()
+                    WayRow("Privacy", says: "Opens in your browser") { open(Web.privacy) }
+                    Line()
+                    if licences != nil {
+                        WayRow("Licences", staysHere: true) { showsLicences = true }
+                        Line()
+                    }
+                    Row("Developer") { Text("biskremer").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }.accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: 560).padding(.horizontal, edge).padding(.top, 56).padding(.bottom, 32).frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Backdrop())
+        .overlay(alignment: .topTrailing) { DoneButton(action: done) }
+        .accessibilityAction(.escape, done)
+    }
+}
+
+/// The way back from a page, at the end of the top row.
+struct DoneButton: View {
+    let action: () -> Void
+    var body: some View {
+        #if os(macOS)
+        Button("Done", action: action).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+        #else
+        Button("Done", action: action).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
+        #endif
+    }
+}
+
+struct VersionRow: View {
+    static let words = "Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")"
+
+    var body: some View {
+        let row = Row(Self.words) { EmptyView() }.frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        // To copy it into a message to support.
+        row.textSelection(.enabled)
+        #else
+        row
+        #endif
+    }
+}
+
+/// A row that leads somewhere. All of it can be pressed.
+private struct WayRow: View {
+    let title: String, end: String, says: String, staysHere: Bool, action: () -> Void
+    init(_ title: String, _ end: String = "", says: String = "", staysHere: Bool = false, action: @escaping () -> Void) { self.title = title; self.end = end; self.says = says; self.staysHere = staysHere; self.action = action }
+
+    var body: some View {
+        Button(action: action) {
+            Row(title) {
+                HStack(spacing: 12) {
+                    if !end.isEmpty { Text(end).font(.system(size: Theme.small)) }
+                    // Out of the app, or to a page in it. Both turn round from right to left.
+                    Image(systemName: staysHere ? "chevron.forward" : "arrow.up.forward").font(.system(size: Theme.small))
+                }
+                .foregroundStyle(Theme.soft)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(RowButton()).accessibilityLabel(title).accessibilityValue(end).accessibilityHint(says)
+    }
+}
+
+private struct RowButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }
+}
+
+/// The way there, in the top row.
+struct HelpButton: View {
+    /// An update can be pressed there.
+    var hasDot = false
+    let action: () -> Void
+    #if os(macOS)
+    private static let size: CGFloat = 18
+    #else
+    private static let size: CGFloat = 20
+    #endif
+
+    var body: some View {
+        Button(action: action) {
+            // As wide as the buttons beside it.
+            Image(systemName: "questionmark.circle").resizable().aspectRatio(contentMode: .fit).fontWeight(.regular).frame(width: Self.size, height: Self.size)
+                .overlay(alignment: .topTrailing) {
+                    if hasDot { Circle().fill(Theme.accent).frame(width: 8, height: 8).padding(2).background(Theme.base, in: .circle).offset(x: 5, y: -5).transition(.opacity) }
+                }
+                .animation(.easeOut(duration: 0.25), value: hasDot).padding(.horizontal, (18 - Self.size) / 2)
+        }
+        .help("Help").accessibilityLabel(hasDot ? "Help, update waiting" : "Help")
+    }
+}

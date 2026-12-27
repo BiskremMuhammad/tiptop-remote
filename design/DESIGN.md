@@ -78,7 +78,7 @@ With reduced motion, all of it is one crossfade of 0.2 s.
 
 **Link button.** `accent`, `small`, no ground. At most two under a main button: the other way, then the way out.
 
-**Quiet button.** `soft`, `small`. Only in the top row: Change look, Settings, Done, Leave.
+**Quiet button.** `soft`, `small`. Only in the top row: Change look, Help, Settings, Done, Leave. Help is the system's question mark in a circle, and screen readers and the mouse say "Help".
 
 Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside.
 
@@ -87,6 +87,12 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 **Card.** Asks something while the rest waits. Width 400, 32 inside (phones 24), 12 between parts, corner 26, `lift`, over `base` at 70 %. From top to bottom: heading, note, content, main button, links. The words scroll when they are long, the buttons stay visible.
 
 **Row.** Name in `body`, note in `small` with `soft`, one control at the end. At least 56 high, 64 with a note, 12 above and below. A note is one line; it says what the name doesn't.
+
+**Row that leads somewhere.** All of it can be pressed. An arrow out at its end means the browser, a chevron a page in the app; both turn round from right to left. What stands at the end is in `small`, `soft`, before the arrow. A screen reader adds "Opens in your browser".
+
+**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. Only while an update can be pressed there, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting".
+
+**Help.** The app's icon, 72, its name in `heading`, "Your desktops at your fingertips" in `small`, `soft`. Then a group with the version, and one with Contact support, Privacy, Licences (where there are any) and Developer, "biskremer", always lowercase. Nothing is added to the links: no version, no device, no account. Not on the first pages, never in an open session.
 
 **Group.** Rows on `panel`, corner 20, 16 inside at each side, a `line` between them and around them. Its name above in `small`, medium, `soft`.
 
@@ -142,7 +148,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 | Settings | pages side by side | one long page | one long page | pages side by side |
 | Menu | the system's | the system's | the system's | ours, corner 14 |
 
-The top row is the same everywhere, from start to end: Change look, list or carousel, light or dark, Settings. On Windows it ends before the window's buttons.
+The top row is the same everywhere, from start to end: Change look, list or carousel, light or dark, Help, Settings. On Windows it ends before the window's buttons. Without room for all of them, light or dark leaves the row first; Settings has it too.
 
 ## What it is called in the code
 

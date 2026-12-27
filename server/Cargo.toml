@@ -14,7 +14,7 @@ base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 getrandom = "0.4"
 hmac = "0.13"
-hyper = { version = "1", features = ["http1", "server"] }
+hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -24,15 +24,20 @@ sha2 = "0.11"
 subtle = "2"
 tiptop-account = { path = "../packages/account" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# With the same parts that ureq brings.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 # Only fetches Apple's and Google's keys.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 aws-lc-rs = "1"
-hyper = { version = "1", features = ["client"] }
 http-body-util = "0.1"
 p256 = { version = "0.14", default-features = false, features = ["std", "ecdsa"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+# With a clock that tests can move.
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.29"

@@ -45,10 +45,13 @@ import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
 import kotlinx.coroutines.delay
 
-enum class Page { Home, Look, Settings, Licences }
+enum class Page { Home, Look, Settings, Help, Licences }
+
+/** Over the page with the computers, which rests behind it. */
+internal val Page.isInFront get() = this == Page.Settings || this == Page.Help || this == Page.Licences
 
 /** Where "Done" and the back gesture lead. */
-internal val Page.back get() = if (this == Page.Licences) Page.Settings else Page.Home
+internal val Page.back get() = if (this == Page.Licences) Page.Help else Page.Home
 
 /** Without a computer there is no look to pick, and no "Done" to leave that page. */
 internal fun Page.with(hasComputer: Boolean) = if (this == Page.Look && !hasComputer) Page.Home else this
@@ -93,8 +96,8 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
         // In front of the picture until the camera is inside the screen, because the picture itself can't fade.
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
-        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page == Page.Settings || page == Page.Licences || asks) hidden else Modifier)) {
-            CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && page != Page.Settings && page != Page.Licences)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
+        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page.isInFront || asks) hidden else Modifier)) {
+            CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && !page.isInFront)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }
@@ -110,9 +113,12 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
                 CompositionLocalProvider(LocalReachable provides !asks) { LinkButton("Leave") { waiting.leave() } }
             }
         }
-        // Settings stay behind the licences, at the same place.
-        AnimatedVisibility(page == Page.Settings || page == Page.Licences, Modifier.zIndex(2f).then(if (asks || page == Page.Licences) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
-            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }, { page = Page.Licences }) { page = Page.Home; typesPin = false } }
+        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+            CompositionLocalProvider(LocalReachable provides !asks) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false } }
+        }
+        // It stays behind the licences, at the same place.
+        AnimatedVisibility(page == Page.Help || page == Page.Licences, Modifier.zIndex(2f).then(if (asks || page == Page.Licences) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+            CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { HelpView({ page = Page.Licences }) { page = Page.Home } }
         }
         AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
         AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).then(if (accountAsks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {

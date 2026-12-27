@@ -380,7 +380,8 @@ import Testing
         }
         #if os(macOS)
             // The owner stops sharing the wallpaper, and the computer can still be opened.
-            let sharing = await WallpaperSharing(visits) { .sameAsBefore }
+            let sharing = await WallpaperSharing(visits, saved: OwnWallpaperStore(file: keyFolder().appending(path: "OwnWallpaper"), sealingKey: SymmetricKey(size: .bits256)),
+                                       window: .init(mayTake: { false }) { _, _ in .failed }) { .sameAsBefore }
             await MainActor.run { sharing.isOn = true }
             visits.show(wallpaper)
             let (phone, door) = try await connectedPair()

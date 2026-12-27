@@ -64,7 +64,8 @@ final class AppModel {
         }
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)
-        host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists), port: port)
+        host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists),
+                           wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: sealingKey), port: port)
         let hosts = try PeerStore(ListName.hosts, in: lists)
         viewer = ViewerService(key: viewerKey, deviceKey: hostKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: hostKey.publicKey),
                                wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
@@ -91,6 +92,14 @@ final class AppModel {
         #endif
     }
 
+    /// Quitting now would cut somebody off, or undo something: this Mac is open, it has another one open, or somebody is adding a device.
+    var isBusy: Bool {
+        if host.viewerName != nil || host.isPairing || host.request != nil { return true }
+        if viewer.session != nil || viewer.opening != nil || viewer.codeCheck != nil || isUnsaved { return true }
+        guard let account else { return false }
+        return account.request != nil || account.recoveryCode != nil || ![.active, .signedOut].contains(account.phase)
+    }
+
     private func askForWallpapersInFront() {
         viewer.pictures.isInUse(NSApp?.isActive == true)
         for (name, isInUse) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
@@ -103,6 +112,8 @@ final class AppModel {
     /// The account says which devices are the owner's. Opening one still asks, every time.
     private func join(_ account: AccountService) {
         viewer.account = account
+        let left = account.left
+        account.left = { [host] in left?(); host.signedOut() }
         account.trust = { [host, viewer] records in
             host.trust(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
             viewer.trust(records.compactMap(\.computer))
