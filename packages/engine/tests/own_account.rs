@@ -394,6 +394,23 @@ async fn a_yes_in_the_middle_is_taken_back_and_they_sign_in_again() {
     until("it is off the list", || mac.names() == ["Studio"]).await;
 }
 
+/// The device there hasn't heard of the no, and says yes when this one has its own account already. That changes nothing here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_comes_after_it_left_counts_for_nothing_here() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    mac.account.pause();
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
+    mac.account.approve().await;
+    phone.account.pause();
+    phone.account.resume();
+    until("it connects", || phone.state().is_connected).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    phone.is_on_its_own();
+}
+
 /// Nobody knows then where the server has this device. It holds on to nothing of the account they refused, and signing in tells.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_answer_never_leaves_it_at_the_other_account() {
@@ -409,8 +426,9 @@ async fn a_lost_answer_never_leaves_it_at_the_other_account() {
         assert_eq!(state.problem, Some(AccountProblem::Offline));
         assert!(!state.can_start_own && phone.trusts_nobody());
         world.road(Road::Clear);
+        until("the question goes away", || mac.state().request.is_none()).await;
         mac.account.approve().await;
-        assert_eq!(mac.names(), ["Studio"], "the request is gone");
+        assert_eq!(mac.names(), ["Studio"]);
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(phone.state().phase, AccountPhase::SignedOut);
 
@@ -435,6 +453,7 @@ async fn an_older_server_changes_nothing() {
     assert!(!phone.state().can_start_own);
     assert_eq!((world.count("accounts"), world.count("entries")), (1, 1));
     // They can still ask to be added after all.
+    until("the question goes away", || mac.state().request.is_none()).await;
     phone.account.ask_again().await;
     compare(&phone, &mac).await;
 
