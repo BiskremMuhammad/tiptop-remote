@@ -19,6 +19,7 @@ struct OwnAccountTests {
         private(set) var trusted: [DeviceRecord]?
         private(set) var account: AccountService!
         private let server: PretendServer
+        private var disk: Disk?
 
         init(_ server: PretendServer) throws { self.server = server; hosts = try temporaryStore(); devices = try temporaryStore(); try open() }
         var id: String { Peer.id(of: deviceKey.publicKey) }
@@ -27,6 +28,9 @@ struct OwnAccountTests {
         /// As if the app was quit and opened again.
         func open() throws {
             account?.pause()
+            disk?.quit()
+            let disk = Disk(folder)
+            self.disk = disk
             trusted = nil
             let keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
                 let new = (viewer: SoftwareKey(), device: SoftwareKey())
@@ -36,7 +40,7 @@ struct OwnAccountTests {
                     if self.lateFailures > 0 { self.lateFailures -= 1; throw IdentityError.keychain(-1) }
                 }
             }
-            account = try #require(try AccountService(server: server.url, lists: PlainLists(folder), viewerKey: keys.viewer, deviceKey: keys.device, name: "Mine", platform: .mac, look: nil))
+            account = try #require(try AccountService(server: server.url, lists: disk, viewerKey: keys.viewer, deviceKey: keys.device, name: "Mine", platform: .mac, look: nil))
             account.makeNewKeys = { [unowned self] in
                 try keys.renew {
                     try hosts.removeAll(); try devices.removeAll()
@@ -47,6 +51,18 @@ struct OwnAccountTests {
             account.trust = { [weak self] in self?.trusted = $0 }
             account.start()
         }
+    }
+
+    /// What one run of the app can save. An answer that comes after it was quit changes nothing any more.
+    private final class Disk: Lists, @unchecked Sendable {
+        private let lists: PlainLists, lock = NSLock()
+        private var isOver = false
+        init(_ folder: URL) { lists = PlainLists(folder) }
+        func quit() { lock.withLock { isOver = true } }
+        var isUnsaved: Bool { lists.isUnsaved }
+        func read(_ name: String) throws -> Data? { try lists.read(name) }
+        func write(_ name: String, _ data: Data, takesAway: Bool) throws { try lock.withLock { if !isOver { try lists.write(name, data, takesAway: takesAway) } } }
+        func remove(_ name: String) throws { try lock.withLock { if !isOver { try lists.remove(name) } } }
     }
 
     let server: PretendServer
