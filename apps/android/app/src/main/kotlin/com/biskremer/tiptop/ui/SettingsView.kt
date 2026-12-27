@@ -44,13 +44,14 @@ import kotlinx.coroutines.launch
 fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
+    val signIns = remember(model.account) { model.account?.let(::WaysToSignIn) }
     val focus = LocalFocusManager.current
     LaunchedEffect(asking) { if (asking != null) focus.clearFocus() }
     CompositionLocalProvider(LocalReachable provides (LocalReachable.current && asking == null)) {
         Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
                 Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-                model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
+                model.account?.let { AccountPage(it, signIns!!, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
                 Panel("Security") {
                     PinRow(model, typesPin)
                     model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
@@ -75,7 +76,7 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
     }
     val account = model.account
     val question = asking
-    if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }
+    if (account != null && signIns != null && question != null) AccountConfirmation(account, signIns, question, model.scope) { asking = null }
 }
 
 /** The way out of a page that scrolls. What scrolls fades away under the clock and the button. */

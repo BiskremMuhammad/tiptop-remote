@@ -79,6 +79,8 @@ static class Words
         AccountProblem.Offline => "Can’t reach the Tiptop server. Check your internet connection.",
         AccountProblem.NoAppleHere => "Signing in with Apple doesn’t work here yet. Try another way.",
         AccountProblem.NoAccountHere => "New accounts aren’t open yet. Have one? Sign in as you did before.",
+        AccountProblem.MadeAccount => "This account was made with that sign-in, so the two stay together.",
+        AccountProblem.SameAccount => "That didn’t work. Nothing was changed.",
         // Anything else it carries comes from Windows.
         AccountProblem.Device { Why: SignInFailed } => For(new AccountProblem.SignInFailed()),
         AccountProblem.Device => OpeningProblem.Failed.Words(),
