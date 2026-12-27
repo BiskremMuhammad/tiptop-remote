@@ -15,19 +15,21 @@ sealed record Device(string Id, string Name, string? Address, ushort Port, bool 
 /// Finds other computers and opens them. Every open asks for Windows Hello; nothing here remembers that you unlocked.
 sealed class Viewer : Observable, NearbyEvents, HelloEvents
 {
-    public enum Step { Reaching, Hello, Pin, CheckingPin }
-
     public Device[] Devices { get; private set; } = [];
     /// The id of the computer being opened.
     public string? Opening { get; private set; }
     /// The one that is being opened or is open, as it was when it was pressed. It stays among `Devices` for that long, under that name.
     /// Only a new one changes its name, to the one it is saved under, once the person has said yes to that.
     public Device? Pressed { get; private set; }
-    public Step Stage { get; private set; }
+    public OpeningStep Stage { get; private set; }
     public PinQuestion? Question { get; private set; }
     /// `Picked`: the name it was pressed under. `Host`: the one it gives itself, which it is saved under.
     public (string Picked, string Host, string Code)? CodeCheck { get; private set; }
-    public string? Problem { get; private set; }
+    /// What went wrong last. It stays with its computer until something is opened again.
+    public Trouble? Problem { get; private set; }
+    public Trouble? ProblemOf(Device device) => Problem?.Id == device.Id ? Problem : null;
+    /// One that has no computer on the screen to stand with.
+    public Trouble? LooseProblem => Problem is { } problem && problem.IsLoose(Devices.Select(device => device.Id)) ? problem : null;
     public RemoteSession? Session { get; private set; }
     public AccountModel? Account;
     /// Every computer on this network, each time that changed.
@@ -41,11 +43,15 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     Attempt? attempt;
     TaskCompletionSource<PinAnswer>? pin;
     TaskCompletionSource<bool>? code;
+    /// The person said that the codes are the same.
+    bool saidYes;
     /// The person pressed Cancel. Also counts when the engine is done already and only this doesn't know yet.
     bool isGivenUp;
 #if DEMO
     /// For the demo's checks: while the key is being made, and when the engine is done but nothing is shown yet.
     public Action? Preparing;
+    /// So many milliseconds until the computer answers.
+    public int Slow;
     public Action<Peer>? Finished;
     /// Just before a question is shown.
     public Action? Asking;
@@ -67,8 +73,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 
     void HelloEvents.Asking(bool isAsking) => Queue.TryEnqueue(() =>
     {
-        if (Opening == null || !isAsking) return;
-        Stage = Step.Hello;
+        if (Opening == null) return;
+        Stage = OpeningSteps.After(isAsking, saidYes);
         Notify();
     });
 
@@ -89,6 +95,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             all.Add(new(id, peer.Name, here?.Address, here?.Port ?? 0, true, Look(id, here?.Look ?? peer.Look), peer.System, now is { IsOnline: true, IsHosting: true }, !peer.FromAccount));
         }
         all.AddRange(near.Values.Where(one => !known.Contains(one.Id)).Select(one => new Device(one.Id, one.Name, one.Address, one.Port, false, Look(one.Id, one.Look), null, false)));
+#if DEMO
+        if (Demo.Has("--alone")) all.Clear();
+#endif
         Device Named(Device one) => Pressed is { } pressed && pressed.Id == one.Id ? one with { Name = pressed.Name } : one;
         Device[] sorted = [.. Row.With(all, Pressed, Devices, one => one.Id).Select(Named).OrderBy(one => !one.IsPaired).ThenBy(one => one.Name, StringComparer.CurrentCulture).ThenBy(one => one.Id, StringComparer.Ordinal)];
         if (sorted.SequenceEqual(Devices)) return;
@@ -108,9 +117,9 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         try
         {
             if (device.IsOwnPair) { if (Peer(device) is { } peer) core.RenameHost(peer.Key, name); }
-            else if (Account != null) { await Account.RenameDevice(device.Id, name); Problem = Words.For(Account.State.Problem); }
+            else if (Account != null) { await Account.RenameDevice(device.Id, name); if (Words.For(Account.State.Problem) is { } words) Problem = new(words); }
         }
-        catch (EngineException error) { Problem = Words.For(error); }
+        catch (EngineException) { Problem = new(OpeningProblem.NotSaved.Words()); }
         Refresh();
         Notify();
     }
@@ -125,29 +134,33 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void Remove(Device device)
     {
         try { if (Peer(device) is { } peer) core.Forget(peer.Key); }
-        catch (EngineException error) { Problem = Words.For(error); }
+        catch (EngineException) { Problem = new(OpeningProblem.NotSaved.Words()); }
         settings.Looks.Remove(device.Id);
         settings.Save();
         Refresh();
         Notify();
     }
 
+    public void ProblemSeen() { Problem = null; Notify(); }
+
+    static Trouble Gone(Device device) => new(NameWords.Gone(device.Name), device.Id);
+
     Peer? Peer(Device device) => core.Hosts().FirstOrDefault(peer => peer.Id() == device.Id);
 
     public async void Open(Device device)
     {
-        if (Opening != null || Session != null || !device.IsReachable) return;
+        if (Opening != null || Session != null || !device.IsReachable || Account?.IsPreparing == true) return;
         // Settled now. Without its key, a paired computer isn't opened at all.
         var key = device.IsPaired ? Peer(device)?.Key : null;
         if (device.IsPaired && key == null)
         {
-            Problem = NameWords.Gone(device.Name);
+            Problem = Gone(device);
             Refresh();
             Notify();
             return;
         }
-        (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, Step.Reaching, null, new Attempt());
-        isGivenUp = false;
+        (Opening, Pressed, Stage, Problem, attempt) = (device.Id, device, OpeningStep.Reaching, null, new Attempt());
+        (isGivenUp, saidYes) = (false, false);
         Refresh();
         Notify();
         var events = new Listener(Queue);
@@ -157,6 +170,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             await pc.Prepare();
 #if DEMO
             Preparing?.Invoke();
+            await Task.Delay(Slow);
 #endif
             // By what was pressed. The engine never pairs with a known computer, and never opens a new one.
             var opened = device.IsPaired
@@ -169,31 +183,36 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
             else
             {
                 var session = new RemoteSession(Queue, opened, device.IsPaired ? device.Name : opened.Host().Name, settings, events);
-                session.Ended += reason => { if (Session == session) { (Session, Pressed, Problem) = (null, null, reason); Refresh(); Notify(); } };
+                session.Ended += reason =>
+                {
+                    if (Session != session) return;
+                    (Session, Pressed, Problem) = (null, null, reason is { } why ? new Trouble(why, device.Id, session.Name) : null);
+                    Refresh();
+                    Notify();
+                };
                 Session = session;
             }
         }
         // The person changed their mind; nothing to explain.
         catch (Exception error) when (isGivenUp || error is EngineException.Cancelled or EngineException.CodeRejected) { }
         // Removed after it was pressed.
-        catch (EngineException.HostChanged) when (device.IsPaired && Peer(device) == null) { Problem = NameWords.Gone(device.Name); }
+        catch (EngineException.HostChanged) when (device.IsPaired && Peer(device) == null) { Problem = Gone(device); }
+        // Without Windows Hello there is no key to open anything with.
         catch (EngineException.Platform error)
         {
-            // Without Windows Hello there is no key to open anything with. Windows itself only says a number.
-            try { Problem = await AppModel.HasHello() ? Words.For(error) : AppModel.SetUpHello; }
-            catch (Exception) { Problem = Words.For(error); }
+            var isMissing = false;
+            try { isMissing = !await AppModel.HasHello(); }
+            catch (Exception) { }
+            Problem = isMissing ? new Trouble(AppModel.SetUpHello, device.Id, device.Name, CanTryAgain: true) : new Trouble(Words.Why(error), device.Id, device.Name);
         }
         // It proved who it is and said it doesn't know this PC. Then pairing again is the only way in, so it shows up as new.
-        catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice && device.IsPaired && !device.IsOwnPair)
-        {
-            Problem = "That computer doesn't know this PC yet. Check that Tiptop is signed in there, then try again.";
-        }
-        catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice)
+        // One on the account only has to hear of this PC.
+        catch (EngineException.Denied error) when (error.reason == DenialReason.UnknownDevice && (!device.IsPaired || device.IsOwnPair))
         {
             Remove(device);
-            Problem = Words.For(error, device.Name);
+            Problem = Gone(device);
         }
-        catch (Exception error) { Problem = Words.For(error); }
+        catch (Exception error) { Problem = new(Words.Why(error), device.Id, device.Name); }
         (Opening, Question, CodeCheck, pin, code) = (null, null, null, null, null);
         attempt.Dispose();
         attempt = null;
@@ -213,7 +232,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     public void AnswerPin(PinAnswer answer)
     {
         if (pin == null) return;
-        Stage = answer is PinAnswer.Pin ? Step.CheckingPin : Step.Reaching;
+        Stage = answer is PinAnswer.Pin ? OpeningStep.CheckingPin : OpeningStep.Reaching;
         Question = null;
         pin.TrySetResult(answer);
         pin = null;
@@ -224,6 +243,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
     {
         if (code == null) return;
         if (matches && CodeCheck is { } check && Pressed is { } pressed) Pressed = pressed with { Name = check.Host };
+        saidYes = matches;
         CodeCheck = null;
         code.TrySetResult(matches);
         code = null;
@@ -253,7 +273,7 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
         }
 
         public Task<PinAnswer> AskPin(string host, PinQuestion question) =>
-            Ask<PinAnswer>(new PinAnswer.Cancel(), answer => (viewer.pin, viewer.Question, viewer.Stage) = (answer, question, Step.Pin));
+            Ask<PinAnswer>(new PinAnswer.Cancel(), answer => (viewer.pin, viewer.Question, viewer.Stage) = (answer, question, OpeningStep.Pin));
 
         public Task<bool> ConfirmCode(string host, string code)
         {

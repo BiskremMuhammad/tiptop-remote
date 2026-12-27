@@ -339,6 +339,12 @@ impl WindowsPc {
         *self.told.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
     }
 
+    /// Whether this PC has the key that opens other computers, so `prepare` has nothing to make. Asks nobody, and is quick.
+    pub fn has_key(&self) -> bool {
+        // The demo has its own.
+        self.key.as_ref().is_none_or(|key| key.is_there())
+    }
+
     /// Makes the key that opens other computers if there is none yet, which asks for Windows Hello.
     /// Call it before the first `open`, `pair` or sign-in.
     pub async fn prepare(&self) -> Result<(), Error> {
@@ -512,6 +518,16 @@ impl RemoteScreen {
     pub fn release_all(&self) {
         KeyboardHook::forget_held();
         self.session.release_all();
+    }
+
+    /// Off while the app asks something over the screen, so that it can be answered with the keyboard. Keys are Windows' own then, and
+    /// nothing stays pressed there. A key that is down while this changes does nothing on the other side of the change. On at first.
+    pub fn take_keys(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        // After `close` there may be another screen, and this one has no say about its keys.
+        if hook.is_some() {
+            KeyboardHook::take_keys(on);
+        }
     }
 
     /// What is held for the other computer, for clicks. Windows doesn't know, because those keys never reach it.

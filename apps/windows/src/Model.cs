@@ -40,7 +40,8 @@ sealed class AppModel
 #if DEMO
         if (Demo.IsOn)
         {
-            Settings = new() { Appearance = Demo.Option("--look") ?? "auto" };
+            // Past the first start, unless that is what one wants to see.
+            Settings = new() { Appearance = Demo.Option("--look") ?? "auto", HostEnabled = Demo.IsHeld, SkippedWelcome = !Demo.Has("--first"), WasAsked = !Demo.Has("--first") };
             Pc = WindowsPc.Demo(Demo.Has("--pin"));
         }
         else
@@ -57,13 +58,30 @@ sealed class AppModel
         Viewer = new(queue, Pc, Core, Settings);
         Wallpapers = new(queue, Core, Viewer);
         Host = new(queue, this);
-        Account = AccountModel.Make(queue, Core);
+        // Whoever turned it on somewhere else was asked already, and turning it off is an answer too.
+        Host.Changed += () => { if (Host.IsChosen && !Settings.WasAsked) { Settings.WasAsked = true; Settings.Save(); } };
+        Account = AccountModel.Make(queue, Core, Pc);
         if (Account != null)
         {
             Viewer.Account = Account;
             Account.Changed += () => { Viewer.Refresh(); Host.Refresh(); };
         }
     }
+
+    /// The page of the first start that is due. Null: none, so the home screen.
+    public FirstPage? First => new FirstStart(HasServer: Account != null, IsSignedOut: Account?.State.Phase is AccountPhase.SignedOut or AccountPhase.Working, IsOnAccount: Account?.IsActive == true,
+        HasComputers: Viewer.Devices.Any(device => device.IsPaired), IsOn: Host.IsChosen, Settings.SkippedWelcome, Settings.WasAsked).Page;
+
+    /// "Not now" on the first page, also while the browser is open.
+    public void SkipWelcome()
+    {
+        Account?.LeaveSignIn();
+        Account?.ProblemSeen();
+        Settings.SkippedWelcome = true;
+        Settings.Save();
+    }
+
+    public void SkipQuestion() { Settings.WasAsked = true; Settings.Save(); }
 
     public void Start()
     {
@@ -79,7 +97,7 @@ sealed class AppModel
         Theme.Apply(look);
     }
 
-    public const string SetUpHello = "First set up Windows Hello, or its PIN: Windows Settings, Accounts, Sign-in options.";
+    public const string SetUpHello = "First set up Windows Hello in Windows Settings.";
     public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
 
     /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.

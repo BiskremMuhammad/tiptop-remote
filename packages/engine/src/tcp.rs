@@ -19,7 +19,10 @@ pub async fn connect(address: &str, port: u16) -> std::result::Result<TcpStream,
     let stream = timeout(Duration::from_secs(10), TcpStream::connect((address, port)))
         .await
         .map_err(|_| unreachable("it didn't answer".into()))?
-        .map_err(|error| unreachable(error.to_string()))?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::ConnectionRefused => Error::NotRunning,
+            _ => unreachable(error.to_string()),
+        })?;
     prepare(&stream).map_err(|error| unreachable(error.to_string()))?;
     Ok(stream)
 }

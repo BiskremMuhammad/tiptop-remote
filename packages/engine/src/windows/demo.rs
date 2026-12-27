@@ -210,7 +210,9 @@ impl HostInput for Listening {
     fn text(&mut self, text: String) {
         heard().push(format!("text {text}"));
     }
-    fn release_all(&mut self) {}
+    fn release_all(&mut self) {
+        heard().push("release all".into());
+    }
     fn clipboard(&mut self, _: String) {}
 }
 

@@ -65,7 +65,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         try { model = new AppModel(queue, window.Handle); }
         catch (Exception error)
         {
-            Native.MessageBox(0, Words.For(error), "Tiptop can’t start", 0x10);
+            Native.MessageBox(0, Words.CannotStart(error), "Tiptop can’t start", 0x10);
             Environment.Exit(1);
         }
 

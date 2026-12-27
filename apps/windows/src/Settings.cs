@@ -16,6 +16,9 @@ sealed class Settings
     public int IdleMinutes { get; set; } = 15;
     public bool StaysAwake { get; set; } = true;
     public bool HostEnabled { get; set; }
+    /// What was answered on the pages of the first start. Only about which one to show: they turn nothing on. See `FirstStart`.
+    public bool SkippedWelcome { get; set; }
+    public bool WasAsked { get; set; }
     /// For this PC's picture on the owner's other devices.
     public bool ShareWallpaper { get; set; } = true;
     /// The style the person chose for a computer, by its id.
