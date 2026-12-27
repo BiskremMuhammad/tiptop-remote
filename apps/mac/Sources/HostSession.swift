@@ -12,7 +12,10 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     private let ended = OSAllocatedUnfairLock(initialState: false)
 
-    init(channel: SecureChannel) { self.channel = channel }
+    /// True once the screen is being sent, and false before that ends.
+    private let isSending: @MainActor (Bool) -> Void
+
+    init(channel: SecureChannel, isSending: @escaping @MainActor (Bool) -> Void) { self.channel = channel; self.isSending = isSending }
 
     /// Takes effect at once: closing lets the last bytes out first, and nothing more may be shown or typed meanwhile.
     func end() { ended.withLock { $0 = true }; channel.close() }
@@ -42,6 +45,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                 throw error
             }
             capture = started
+            await isSending(true)
             let silence = Task { [channel] in await channel.closeWhenSilent() }
             defer { silence.cancel() }
             let input = InputInjector(display: started.display)
@@ -67,6 +71,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         } catch {
             log.info("Session ended: \(error.forLog, privacy: .public)")
         }
+        await isSending(false)
         channel.close()
         await clipboard.stop()
         // Nor does it always answer to this.
