@@ -69,7 +69,7 @@ class TiptopApp : Application() {
                         if (asNew != null) ViewerKey.forget()
                         AppModel.real(
                             this@TiptopApp, asker, scope, asNew,
-                            { hadAccount -> scope.launch { start = Start.Waiting; begin(intent, ViewerKey.lostWords(hadAccount)) } },
+                            { hadAccount -> scope.launch { model?.retire(); start = Start.Waiting; begin(intent, ViewerKey.lostWords(hadAccount)) } },
                             { next -> scope.launch { make(intent, asNew = next) } },
                         )
                     }
