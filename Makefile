@@ -108,6 +108,7 @@ sparkle:
 
 # A changed, foreign or older version is refused, and a good one waits until nobody is busy. With keys that are thrown away. Takes two minutes.
 test-updates: sparkle
+	apps/mac/Tests/release-number.sh
 	apps/mac/Tests/updates.sh $(SPARKLE) $(CACHE)/test-updates
 
 # Once, by the owner: makes the key that signs updates, takes it over the clipboard into the password manager, and shows its public half for
@@ -154,21 +155,21 @@ trial: profile
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
 # The copy for people: signed with the Developer ID and scanned by Apple, so it opens without a warning. Needs SERVER, Xcode signed in to the team, and its Developer ID profile in Signing.local.xcconfig.
-# Only from main exactly as it is at GitHub, so that everyone can see what they got. Its zip has a name of its own, because the one of "make package" isn't scanned.
+# Only from main exactly as it is at GitHub, so that everyone can see what they got. Or from BRANCH=release/…, when it must not take along what is new in main.
+# Its zip has a name of its own, because the one of "make package" isn't scanned.
 RELEASE := $(CACHE)/mac-release
 UPDATES := https://tiptop.biskremer.com/updates/mac.xml
+BRANCH := main
 release: profile
-	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
-	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
+	@apps/mac/Scripts/release-number.sh source "$(BRANCH)"
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test "$(call signing,TIPTOP_IDENTITY)" = "Developer ID Application" || { echo "A release needs TIPTOP_IDENTITY = Developer ID Application, and a profile of that kind. See apps/mac/Config/Signing.example.xcconfig."; exit 1; }
-	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
-	@grep -qE '^TIPTOP_UPDATE_KEY = .+' apps/mac/Config/App.xcconfig || echo "This copy will never update itself, because there is no update key yet: make update-key. Don't give it to anybody else."
 	cd apps/mac && xcodegen generate --quiet
 	rm -rf $(RELEASE) && mkdir -p $(RELEASE) dist
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
 		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES \
 		'TIPTOP_UPDATES=$(subst //,/$$()/,$(UPDATES))' CURRENT_PROJECT_VERSION=$$(git rev-list --count HEAD) -quiet archive
+	@apps/mac/Scripts/release-number.sh made "$(RELEASE)/Tiptop.xcarchive/Products/Applications/Tiptop Remote.app" "$$(git rev-list --count HEAD)"
 	plutil -create xml1 $(RELEASE)/export.plist
 	plutil -insert method -string developer-id $(RELEASE)/export.plist
 	plutil -insert destination -string upload $(RELEASE)/export.plist
@@ -197,7 +198,7 @@ feed: sparkle
 	codesign --verify --deep --strict -R='anchor apple generic and identifier "com.biskremer.tiptop" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "28ZZZUC7C5"' "$(RELEASE)/feed/Tiptop Remote.app"
 	xcrun stapler validate -q "$(RELEASE)/feed/Tiptop Remote.app"
 	@apps/mac/Scripts/feed.sh dist/Tiptop-mac-release.zip "$(RELEASE)/feed/Tiptop Remote.app" $(FEED) $(UPDATES) \
-		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE)
+		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE) origin
 
 # The same for your own iPhone or iPad, connected by cable and unlocked: builds it, signed by your team, and installs it.
 phone:
