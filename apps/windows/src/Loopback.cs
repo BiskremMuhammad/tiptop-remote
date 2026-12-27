@@ -13,7 +13,7 @@ sealed class Loopback : IDisposable
     public ushort Port => (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
     public void Dispose() => listener.Dispose();
 
-    /// What came with the right `state`: nobody else gets listened to, and nobody can keep the browser waiting.
+    /// What came with the right `state`: nobody else gets listened to, and nobody can keep the browser waiting. Can be asked again, at the same port.
     public async Task<Dictionary<string, string>> Answer(string state, CancellationToken stop)
     {
         var answer = new TaskCompletionSource<Dictionary<string, string>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,7 +52,6 @@ sealed class Loopback : IDisposable
         finally
         {
             done.Cancel();
-            listener.Stop();
             try { await accepting; } catch (Exception error) when (error is OperationCanceledException or SocketException or ObjectDisposedException) { }
             await Task.WhenAll(hearing);
         }

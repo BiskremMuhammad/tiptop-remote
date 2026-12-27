@@ -13,7 +13,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
@@ -37,6 +37,8 @@ static partial class Demo
         ];
         var active = new AccountState(new AccountPhase.Active(), devices, null, false, null, false, null, false, "you@example.com", "Alex Morgan", null, true, ago(0), null);
         var outside = new AccountState(new AccountPhase.SignedOut(), [], null, false, null, false, null, false, null, null, null, false, null, null);
+        // `--own`: the server lets a new device start an account of its own.
+        outside = outside with { CanStartOwn = Has("--own") };
         return scene switch
         {
             "waiting" => outside with { Phase = new AccountPhase.Waiting(null) },
@@ -158,6 +160,7 @@ static partial class Demo
                         await Until(model.Viewer, () => model.Viewer.Stage == OpeningStep.Hello, "It never asked");
                         Must(model.Viewer.Opening != null && model.Viewer.Session == null, "Return asks for Windows Hello, and nothing is open yet");
                         break;
+                    case "off": Must(Find<ButtonBase>(window).Any(button => NameOf(button) == value && !button.IsEnabled), $"“{value}” is off"); break;
                     case "browser": model.Account!.PretendBrowser(value); break;
                     case "turnon": await TurnOn(window, model, value); break;
                     // From now on, computers take that many milliseconds to answer.

@@ -130,6 +130,138 @@ await Test("Apple: the person goes back to the app", async () =>
 });
 await Test("Apple: no page opens after a no in the app", () => Cancelled(Apple(_ => throw new Exception("It opened"), new CancellationToken(true))));
 await Test("Apple: it doesn't wait forever, and says so", () => TooLate(Apple(_ => Task.CompletedTask, patience: TimeSpan.FromMilliseconds(200))));
+await Test("Apple: asks a second time at the same port", async () =>
+{
+    string page = "https://appleid.apple.com/auth/authorize?state=", state = "";
+    ushort port = 0;
+    using (var apple = new AppleSignIn(_ => { var mine = state; Task.Run(() => browser.GetStringAsync($"http://127.0.0.1:{port}/?code=0f1e&state={mine}")); }))
+    {
+        port = apple.Port;
+        foreach (var one in (string[])["first", "second"])
+        {
+            state = one;
+            Same($"/?code=0f1e&state={one}", await apple.Ask(page + one, one, default));
+            Same(port, apple.Port);
+        }
+    }
+    try { await browser.GetAsync($"http://127.0.0.1:{port}/"); Same("closed", "still listening"); } catch (HttpRequestException) { }
+});
+await Test("Start your own: the second sign-in waits for the button", async () =>
+{
+    var (own, asked) = (Own(), 0);
+    var run = own.Run(() => null, async () => { for (var i = 0; i < 2; i++) { await own.BeforeAsking(); asked++; } });
+    Same((1, true, true, true, OwnStep.Ask), (asked, own.WaitsForPress, own.CanLeave, own.IsOnceMore, own.Step(false)));
+    Same("That account had added this PC. It’s off again. Continue with Google once more.", own.Words("Google", null));
+    Same("Can’t reach it", own.Words("Google", "Can’t reach it"));
+    own.GoOn();
+    await run;
+    Same((2, false, false, false), (asked, own.IsWorking, own.WaitsForPress, own.IsOnceMore));
+});
+await Test("Start your own: back instead of a second sign-in ends it", async () =>
+{
+    var (own, isCancelled) = (Own(), false);
+    var run = own.Run(() => null, async () => { await own.BeforeAsking(); try { await own.BeforeAsking(); } catch (OperationCanceledException) { isCancelled = true; } });
+    own.Back();
+    await run;
+    Same((true, false, false, false), (isCancelled, own.IsOpen, own.IsWorking, own.WaitsForPress));
+});
+await Test("Start your own: nobody leaves the page while it works", async () =>
+{
+    var (own, work) = (Own(), new TaskCompletionSource());
+    var run = own.Run(() => null, () => work.Task);
+    Same((false, OwnStep.Working), (own.CanLeave, own.Step(true)));
+    work.SetResult();
+    await run;
+    Same((true, OwnStep.Unsure), (own.CanLeave, own.Step(true)));
+});
+await Test("Start your own: it can be tried again unless it can't work", async () =>
+{
+    foreach (var trouble in Enum.GetValues<AccountTrouble>())
+    {
+        var own = Own();
+        await own.Run(() => trouble, () => Task.CompletedTask);
+        var isOver = trouble is AccountTrouble.MadeAccount or AccountTrouble.NoNewAccounts or AccountTrouble.NotDone;
+        Same((trouble, isOver ? OwnStep.Over : OwnStep.Ask), (trouble, own.Step(false)));
+        Same(isOver, own.Words("Google", null) != null);
+        own.Back();
+        // After another account than before they can try again with the first one.
+        Same<AccountTrouble?>(isOver && trouble != AccountTrouble.MadeAccount ? trouble : null, own.End);
+        own.Open();
+        own.Left();
+        Same((false, null), (own.IsOpen, own.End));
+    }
+});
+await Test("Start your own: it says why they sign in again only after they did it once", async () =>
+{
+    var own = Own();
+    own.WasUnsure();
+    Same(false, own.IsOnceMore);
+    await own.Run(() => null, own.BeforeAsking);
+    own.WasUnsure();
+    Same(true, own.IsOnceMore);
+});
+await Test("Ways to sign in: one that was taken off stays in the list and says so", async () =>
+{
+    var (account, said) = (new PretendWays(), "");
+    var ways = new WaysToSignIn(account, () => { }, words => said = words);
+    Same(null, ways.Ways);
+    await ways.Look();
+    Same("google Made, apple On", Rows(ways));
+    await ways.TakeOff("apple");
+    Same("google Made, apple Off / Apple is off your account", $"{Rows(ways)} / {said}");
+    account.CanAskWays = false;
+    await ways.Look();
+    Same(null, ways.Ways);
+    account.CanAskWays = true;
+    await ways.Look();
+    Same("google Made, apple Off", Rows(ways));
+});
+await Test("Ways to sign in: one that can't be taken off stays, with the reason", async () =>
+{
+    foreach (var (ends, words) in ((AccountTrouble?, string?)[])[(AccountTrouble.MadeAccount, "Apple made this account, so it stays."), (AccountTrouble.Other, "That didn’t work. Try again."), (AccountTrouble.Known, "Offline"), (null, null)])
+    {
+        var account = new PretendWays { Ends = ends, IsNo = true };
+        var ways = new WaysToSignIn(account, () => { }, _ => { });
+        await ways.Look();
+        await ways.TakeOff("apple");
+        Same(words, ways.Problem);
+        Same("google Made, apple On", Rows(ways));
+        Same((null, null), (account.TroubleKind, ways.TakingOff));
+    }
+    // The answer got lost, and it is off.
+    var lost = new PretendWays { Ends = AccountTrouble.Other };
+    var there = new WaysToSignIn(lost, () => { }, _ => { });
+    await there.Look();
+    lost.Has = [new("google", true)];
+    lost.IsNo = true;
+    await there.TakeOff("apple");
+    Same("google Made, apple Off", Rows(there));
+    Same(null, there.Problem);
+});
+await Test("Ways to sign in: never an old answer, and nobody loses words they haven't read", async () =>
+{
+    var account = new PretendWays { TroubleKind = AccountTrouble.Other };
+    var ways = new WaysToSignIn(account, () => { }, _ => { });
+    await ways.Look();
+    Same((null, AccountTrouble.Other), (ways.Ways, account.TroubleKind));
+    account.ProblemSeen();
+    await ways.Look();
+    Same(2, ways.Ways?.Length);
+    ways.Open();
+    Same(null, ways.Ways);
+    account.Has = [];
+    await ways.Look();
+    Same(null, ways.Ways);
+});
+await Test("Ways to sign in: both are always listed, first the one that made the account", () =>
+{
+    string Of(params SignInWay[] ways) => string.Join(", ", WaysToSignIn.Rows(ways).Select(row => $"{row.Provider} {row.Standing}"));
+    Same("google Made, apple On", Of(new("apple", false), new("other", false), new("google", true)));
+    Same("apple Made, google Off", Of(new SignInWay("apple", true)));
+    Same("Devices added with it stay. Remove any you don’t know. Sign in with Google from now on.", WaysToSignIn.Note([new("google", true)]));
+    Same("Devices added with it stay. Remove any you don’t know.", WaysToSignIn.Note([]));
+    return Task.CompletedTask;
+});
 await Test("Licences: names, licences and paragraphs, with either line ends", () =>
 {
     foreach (var end in (string[])["\n", "\r\n"])
@@ -415,3 +547,28 @@ static async Task TooLate(Task<string> work)
     throw new Exception("It should have taken too long");
 }
 static void Same<T>(T wanted, T got) { if (!Equals(wanted, got)) throw new Exception($"wanted {wanted}, got {got}"); }
+static StartingOwn Own()
+{
+    var own = new StartingOwn(() => { });
+    own.Open();
+    return own;
+}
+static string Rows(WaysToSignIn ways) => string.Join(", ", WaysToSignIn.Rows(ways.Ways!).Select(row => $"{row.Provider} {row.Standing}"));
+
+sealed class PretendWays : IWaysAccount
+{
+    public SignInWay[] Has = [new("apple", false), new("google", true)];
+    public AccountTrouble? Ends;
+    public bool IsNo;
+    public bool CanAskWays { get; set; } = true;
+    public AccountTrouble? TroubleKind { get; set; }
+    public string? ProblemWords => TroubleKind == null ? null : "Offline";
+    public void ProblemSeen() => TroubleKind = null;
+    public Task<SignInWay[]?> SignIns() => Task.FromResult<SignInWay[]?>(Has);
+    public Task<bool> TakeOffSignIn(string provider)
+    {
+        TroubleKind = Ends;
+        if (!IsNo) Has = [.. Has.Where(way => way.Provider != provider)];
+        return Task.FromResult(!IsNo);
+    }
+}

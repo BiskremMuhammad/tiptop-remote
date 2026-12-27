@@ -14,6 +14,7 @@ sealed partial class SettingsView : UserControl
     readonly MainWindow window;
     readonly Slot content = new();
     readonly AccountPage? account;
+    readonly WaysToSignIn? ways;
     Tab tab;
     PinStep step;
     string first = "", note = "";
@@ -24,7 +25,11 @@ sealed partial class SettingsView : UserControl
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
-        if (model.Account is { } mine) account = new(mine, model.Viewer, model.Wallpapers, window, Fill);
+        if (model.Account is { } mine)
+        {
+            ways = new(mine, Fill, words => { if (IsLoaded) Ui.Say(this, words); });
+            account = new(mine, model.Viewer, model.Wallpapers, window, ways, Fill);
+        }
         tab = account == null ? Tab.ThisPc : Tab.Account;
         (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
         var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; unsaved.Row = ""; Fill(); }).With(across: HorizontalAlignment.Center);
@@ -52,7 +57,12 @@ sealed partial class SettingsView : UserControl
         var (host, mine) = (model.Host, model.Account);
         switch (tab)
         {
-            case Tab.Account: content.Show((tab, mine!.State, mine.Trouble, window.IsSigningIn), account!.Make, isStill: isStill); break;
+            case Tab.Account:
+                // Each time this page opens.
+                if (!isStill) ways!.Open();
+                _ = ways!.Look();
+                content.Show((tab, mine!.State, mine.Trouble, window.IsSigningIn, ways.Version), account!.Make, isStill: isStill);
+                break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
                 content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
