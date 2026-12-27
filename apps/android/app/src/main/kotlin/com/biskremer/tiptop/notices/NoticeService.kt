@@ -13,7 +13,7 @@ import com.google.firebase.messaging.RemoteMessage
  */
 @SuppressLint("MissingFirebaseInstanceTokenRefresh")   // We use the installation ID, not the older token.
 open class NoticeService : FirebaseMessagingService() {
-    /** Google calls this one internal, so look before an update of firebase-messaging whether its messages still come this way. `NoticeServiceTest` calls it itself, and wouldn't notice. */
+    /** Google calls this one internal. An update that goes another way fails `NoticeServiceTest`, which sends its messages through Google's own code. */
     override fun handleIntent(intent: Intent) {
         if (!SavedNotices(this).isOn) return
         passedOn(intent)?.let { super.handleIntent(it) }

@@ -273,8 +273,9 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
         if (!account.isActive) return
         val since = now()
         tap = scope.launch {
-            // Behind the lock nobody waits for a card.
+            // Behind the lock nobody waits for a card, and after a minute nobody remembers the tap. What waits shows by itself then.
             var waited = 0L
+            var locked = 0L
             var nextLook = 0L
             account.lookAgain()
             while (true) {
@@ -286,7 +287,7 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
                     if (waited >= MOMENT_AFTER && !isShown) card = Card.Moment
                     if (waited >= nextLook) { nextLook += 2000; account.lookAgain() }
                     waited += TICK
-                }
+                } else if (locked >= FORGETS_AFTER) return@launch else locked += TICK
                 delay(TICK)
             }
         }
@@ -300,6 +301,7 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
         const val LEAVES_AFTER = 5_000L
         const val MOMENT_AFTER = 500L
         const val OFFLINE_AFTER = 10_000L
+        const val FORGETS_AFTER = 60_000L
         const val TICK = 100L
 
         /** Google's installation ID. An old registration token, which has a ":", isn't one. */

@@ -278,6 +278,14 @@ class NoticesTest {
         notices.tapped(); scope.advanceTimeBy(20_000); assertNull(notices.card)
     }
 
+    @Test fun `a tap is forgotten after a minute behind the lock`() = test {
+        start()
+        phone.isInFront = false
+        notices.tapped(); scope.advanceTimeBy(59_000); phone.isInFront = true; scope.advanceTimeBy(700); assertEquals(Notices.Card.Moment, notices.card)
+        phone.isInFront = false
+        notices.tapped(); scope.advanceTimeBy(61_000); phone.isInFront = true; scope.advanceTimeBy(20_000); assertNull(notices.card)
+    }
+
     @Test fun `five sounds a day, two minutes apart, and a wrong clock doesn't silence it for long`() {
         val minute = 60_000L
         var rang = emptyList<Long>()

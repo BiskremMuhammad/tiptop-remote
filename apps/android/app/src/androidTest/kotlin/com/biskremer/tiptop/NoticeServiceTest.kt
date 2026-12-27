@@ -14,7 +14,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.biskremer.tiptop.notices.NoticeService
 import com.biskremer.tiptop.notices.SavedNotices
 import com.biskremer.tiptop.notices.SystemNotices
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FcmBroadcastProcessor
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,16 +37,13 @@ class NoticeServiceTest {
     private val saved = SavedNotices(app)
     private var wasOn = false
 
-    /** The library's own code runs in it, only that no system started it. */
-    private class Service(context: Context) : NoticeService() { init { attachBaseContext(context) } }
-
     @Before fun begin() {
         wasOn = saved.isOn
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) test.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         SystemNotices.makeChannel(app)
         manager.cancelAll()
     }
-    @After fun end() { manager.cancelAll(); app.getSharedPreferences("notices", Context.MODE_PRIVATE).edit().putBoolean("on", wasOn).commit() }
+    @After fun end() { service(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT); manager.cancelAll(); app.getSharedPreferences("notices", Context.MODE_PRIVATE).edit().putBoolean("on", wasOn).commit() }
 
     @Test fun onlyOursIsInTheFinishedManifest() {
         val flags = PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS or PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS
@@ -76,7 +76,7 @@ class NoticeServiceTest {
     @Test fun foreignWordsNeverShow() {
         saved.turnOn()
         for ((number, prefix) in listOf("gcm.n.", "gcm.notification.").withIndex()) {
-            Service(app).handleIntent(foreign(prefix, "foreign $number ${SystemClock.uptimeMillis()}"))
+            arrives(foreign(prefix, "foreign $number ${SystemClock.uptimeMillis()}"))
             val shown = shown()
             assertEquals(prefix, 1, shown.size)
             val said = shown.single().notification
@@ -91,7 +91,7 @@ class NoticeServiceTest {
 
     @Test fun offNothingShows() {
         app.getSharedPreferences("notices", Context.MODE_PRIVATE).edit().putBoolean("on", false).commit()
-        Service(app).handleIntent(foreign("gcm.n.", "off ${SystemClock.uptimeMillis()}"))
+        arrives(foreign("gcm.n.", "off ${SystemClock.uptimeMillis()}"))
         assertEquals(0, shown().size)
     }
 
@@ -105,6 +105,11 @@ class NoticeServiceTest {
         assertNull(left.data)
         for (other in listOf("com.google.firebase.messaging.RECEIVE_DIRECT_BOOT", "com.google.firebase.messaging.NEW_TOKEN", null)) assertNull(NoticeService.passedOn(Intent(other)))
     }
+
+    private fun service(state: Int) = app.packageManager.setComponentEnabledSetting(ComponentName(app, NoticeService::class.java), state, PackageManager.DONT_KILL_APP)
+
+    /** The way Google's receiver takes when a message comes, with our service on as after "Turn on". */
+    private fun arrives(message: Intent) { service(PackageManager.COMPONENT_ENABLED_STATE_ENABLED); Tasks.await(FcmBroadcastProcessor(app).process(message.setPackage(app.packageName)), 10, TimeUnit.SECONDS) }
 
     private fun foreign(prefix: String, id: String) = Intent(NoticeService.MESSAGE).putExtra("google.message_id", id).putExtra("message_type", "gcm").putExtra("from", "123").putExtra("anything", "Open this")
         .putExtra("${prefix}e", "1").putExtra("${prefix}title", "Your account is in danger").putExtra("${prefix}body", "Call this number").putExtra("${prefix}image", "https://example.invalid/a.png").putExtra("${prefix}link_android", "https://example.invalid")
