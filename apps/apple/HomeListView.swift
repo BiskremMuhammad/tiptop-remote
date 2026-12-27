@@ -320,6 +320,8 @@ private struct ListRow<Actions: View>: View {
     @Binding var renaming: Bool
     let rename: (String) -> Void
     @ViewBuilder let actions: Actions
+    /// Only for fingers. VoiceOver and the keyboard open without it.
+    @State private var held = HeldRow()
 
     var body: some View {
         if renaming {
@@ -332,8 +334,8 @@ private struct ListRow<Actions: View>: View {
     }
 
     private var row: some View {
-        Button { main.run?() } label: { label }
-        .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture, opens: main.run != nil)).disabled(!canPress)
+        Button { if held.opens() { main.run?() } } label: { label }
+        .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture, opens: main.run != nil, held: held)).disabled(!canPress)
         // One element, that VoiceOver calls unavailable when there is nothing to open.
         .accessibilityRepresentation { Button(device.name) { if canPress { main.run?() } }.disabled(main.run == nil).accessibilityValue(problem ?? state) }
         .accessibilityHint(device.isReachable ? main.name : "").accessibilityActions { actions }
@@ -348,6 +350,7 @@ private struct ListRow<Actions: View>: View {
         .contextMenu { actions } preview: {
             label.overlay(alignment: .topTrailing) { dots.frame(height: plan.row).padding(.trailing, 6) }
                 .foregroundStyle(Theme.text).background(Theme.panel).contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .onAppear { held.menu(isUp: true) }.onDisappear { held.menu(isUp: false) }
         }
         #else
         .contextMenu { actions }
@@ -414,15 +417,16 @@ private struct ListRow<Actions: View>: View {
 
 private struct RowButton: ButtonStyle {
     /// `opens`: a computer that is away has a menu like any other, but a press does nothing and shows nothing.
-    let isMarked: Bool, hasPicture: Bool, opens: Bool
-    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked, hasPicture: hasPicture, opens: opens) }
+    let isMarked: Bool, hasPicture: Bool, opens: Bool, held: HeldRow
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, isMarked: isMarked, hasPicture: hasPicture, opens: opens, held: held) }
     private struct Row: View {
-        let configuration: Configuration, isMarked: Bool, hasPicture: Bool, opens: Bool
+        let configuration: Configuration, isMarked: Bool, hasPicture: Bool, opens: Bool, held: HeldRow
         @Environment(\.isEnabled) private var enabled
         @State private var over = false
         var body: some View {
             configuration.label.background(isMarked || enabled && opens && (over || configuration.isPressed) ? Theme.fill : .clear, in: .rect(cornerRadius: 20))
                 #if os(iOS)
+                .onChange(of: configuration.isPressed) { held.isPressed($1) }
                 // iOS lifts a row that is held, with a shadow under it, and ends the press a moment later. A row without a ground would let that shadow through
                 // until its plate comes. So it keeps a ground in the page's own colour a little longer than the press. Once something opens, it is gone at once:
                 // the large picture is behind the list then.

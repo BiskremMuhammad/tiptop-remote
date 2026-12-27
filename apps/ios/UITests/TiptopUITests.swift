@@ -489,6 +489,11 @@ final class TiptopUITests: XCTestCase {
             place(0.5, 0.95).tap()
             sleep(2)
         }
+        near.tap()
+        XCTAssert(screen.waitForExistence(timeout: 30), "A tap after the menu opens as before")
+        press("Leave")
+        XCTAssert(away.waitForExistence(timeout: 20))
+        sleep(2)
         away.tap()
         sleep(2)
         XCTAssert(away.exists && app.buttons["Settings"].exists, "Nothing opens")
