@@ -4,8 +4,8 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-// This Mac's own wallpaper, for its picture on the owner's other devices. It comes from the picture file that macOS names, never from the
-// screen. The Rust version is `keeper.rs` and `windows/wallpaper.rs`.
+// This Mac's own wallpaper, for its picture on the owner's other devices. It comes from the picture file that macOS names. Only when that can't
+// be read, it comes from the wallpaper's own window, see `ShownWallpaper.swift`. The Rust version is `keeper.rs` and `windows/wallpaper.rs`.
 
 /// Goes from one look at the wallpaper to the next, and says when the picture is made again. `Look`: everything that it depends on.
 struct WallpaperKeeper<Look: Equatable> {
@@ -40,6 +40,12 @@ struct WallpaperKeeper<Look: Equatable> {
         shown = nil
         return .some(nil)
     }
+
+    /// Whether the picture of this one is what others get.
+    func shows(_ look: Look?) -> Bool { look != nil && shown == look }
+    var hasGivenUp: Bool { failures >= Self.patience }
+    /// Something else is shown instead. What couldn't be read is still remembered.
+    mutating func hide() { shown = nil }
 }
 extension WallpaperKeeper: Sendable where Look: Sendable {}
 
@@ -206,57 +212,198 @@ public struct WallpaperSharingSetting {
 
 /// Keeps what the owner's devices get up to date, while it is on. While it is off nothing is looked at, and they hear that there is none.
 /// Turning it off also ends the visits that are going on.
+///
+/// The file goes first. When it can't be read, a picture of the wallpaper's own window is taken, but only while one of the owner's devices has
+/// this Mac open: once each time, and again when something about the wallpaper changes meanwhile.
 @MainActor public final class WallpaperSharing {
-    /// What the app found out. `sameAsBefore`: nobody can tell right now, for example without a screen.
-    public enum Answer: Sendable { case sameAsBefore, unknown, found(OwnWallpaper) }
+    /// What the app found out. `sameAsBefore`: nobody can tell right now, for example without a screen. `isDark`: whether macOS is, because
+    /// some wallpapers look different then.
+    public enum Answer: Sendable { case sameAsBefore, unknown, found(OwnWallpaper, isDark: Bool = false) }
+    /// `noWindow`: it wasn't certain which one it is, so nothing was taken.
+    public enum Taken: @unchecked Sendable { case picture(CGImage), noWindow, failed }
+    /// For the owner of this Mac.
+    public enum Hint: Sendable, Equatable { case none, afterOpening, impossible }
 
-    private let visits: WallpaperVisits, pause: Duration, home: String
-    private let find: @MainActor () -> Answer
-    private var going: Task<Void, Never>?
+    /// Takes the picture of the wallpaper's window, and of nothing else.
+    public struct Window {
+        let mayTake: @MainActor () -> Bool, take: @MainActor (OwnWallpaper, _ mayGoOn: @MainActor () -> Bool) async -> Taken
+        /// `mayTake`: whether macOS allows it already. It must never ask because of a wallpaper. `mayGoOn` is false as soon as the session is over,
+        /// and then nothing may be taken any more.
+        public init(mayTake: @escaping @MainActor () -> Bool, take: @escaping @MainActor (OwnWallpaper, @MainActor () -> Bool) async -> Taken) { self.mayTake = mayTake; self.take = take }
+    }
+    /// What a picture was taken of, and in which session. The same one isn't taken twice.
+    private struct Occasion: Equatable { let session: UUID, wallpaper: OwnWallpaper, isDark: Bool }
+
+    private let visits: WallpaperVisits, saved: OwnWallpaperStore, pause: Duration, untilSign: Duration, home: String
+    private let find: @MainActor () -> Answer, window: Window
+    private var going: Task<Void, Never>?, nap: Task<Void, Never>?
+    private var session: (id: UUID, began: ContinuousClock.Instant, isOwners: @MainActor () -> Bool)?
+    private var taken: Occasion?
+    /// The wallpaper that no picture came of.
+    private var couldNot: Data?
+    /// What is shown when the file can't be read.
+    private enum FromWindow: Equatable { case notUsed, nothing, picture(of: Data) }
+    private var fromWindow = FromWindow.notUsed
+    /// Somebody woke it while it was looking.
+    private var isAwake = false
+    public private(set) var hint = Hint.none { didSet { if hint != oldValue { hinted?(hint) } } }
+    public var hinted: ((Hint) -> Void)?
 
     /// One look every 30 seconds also sees another space, another screen and a changed file, and costs next to nothing.
-    public convenience init(_ visits: WallpaperVisits, find: @escaping @MainActor () -> Answer) {
-        self.init(visits, pause: .seconds(30), home: NSHomeDirectory(), find: find)
+    public convenience init(_ visits: WallpaperVisits, saved: OwnWallpaperStore, window: Window, find: @escaping @MainActor () -> Answer) {
+        self.init(visits, saved: saved, pause: .seconds(30), untilSign: .seconds(2), home: NSHomeDirectory(), window: window, find: find)
     }
-    init(_ visits: WallpaperVisits, pause: Duration, home: String, find: @escaping @MainActor () -> Answer) {
-        self.visits = visits; self.pause = pause; self.home = home; self.find = find
+    init(_ visits: WallpaperVisits, saved: OwnWallpaperStore, pause: Duration, untilSign: Duration, home: String, window: Window, find: @escaping @MainActor () -> Answer) {
+        self.visits = visits; self.saved = saved; self.pause = pause; self.untilSign = untilSign; self.home = home; self.window = window; self.find = find
         visits.show(nil)
     }
-    deinit { going?.cancel() }
+    deinit { going?.cancel(); nap?.cancel() }
 
     public var isOn = false {
         didSet {
+            // Also when it was off already: something may be left from before.
+            if !isOn { forget() }
             guard isOn != oldValue else { return }
-            going?.cancel()
-            going = nil
-            guard isOn else {
-                visits.show(nil)
-                // Somebody may have half of it.
-                return visits.endAll()
-            }
-            // Whoever asks before the first picture is made waits a little for it.
-            visits.prepare()
-            going = Task { [visits, pause, home, find] in
-                var keeper = WallpaperKeeper<OwnWallpaper.Look>()
-                while !Task.isCancelled {
-                    let answer = find()
-                    let found: OwnWallpaper? = if case .found(let wallpaper) = answer { wallpaper } else { nil }
-                    if case .sameAsBefore = answer {} else {
-                        // Files are read elsewhere, so that a slow disk never holds up the screen.
-                        let (next, news) = await Task.detached(priority: .utility) { [keeper] in
-                            var keeper = keeper
-                            let news = keeper.look(found?.look(home: home), at: .now) { $0.wallpaper.make(home: home) }
-                            return (keeper, news)
-                        }.value
-                        // Turned off meanwhile. That happens on this same thread, so nothing is shown afterwards.
-                        guard !Task.isCancelled else { return }
-                        keeper = next
-                        if let news { visits.show(news) }
-                    }
-                    try? await Task.sleep(for: pause)
-                }
+            // Somebody may have half of it.
+            guard isOn else { return visits.endAll() }
+            start()
+        }
+    }
+
+    /// Off, or this Mac left the account: nothing of it stays. While it is on, the next session brings a new one.
+    public func forget() {
+        stop()
+        saved.delete()
+        visits.show(nil)
+        (taken, couldNot, fromWindow, hint) = (nil, nil, .notUsed, .none)
+        if isOn { start() }
+    }
+
+    // MARK: While somebody has this Mac open
+
+    /// Its screen is being sent now, so macOS shows its sign already. `isOwners`: whether that device is one of the owner's own. Nothing is taken
+    /// for anybody else, such as somebody who helps.
+    public func sessionBegan(_ id: UUID, isOwners: @escaping @MainActor () -> Bool) {
+        session = (id, .now, isOwners)
+        wake()
+    }
+    /// Before the sending ends.
+    public func sessionEnds(_ id: UUID) { if session?.id == id { session = nil } }
+
+    private var mayTake: Bool { session.map { $0.isOwners() } == true && window.mayTake() }
+
+    // MARK: Looking
+
+    private func start() {
+        // Whoever asks before the first picture is made waits a little for it.
+        visits.prepare()
+        going = Task { [weak self, pause] in
+            var keeper = WallpaperKeeper<OwnWallpaper.Look>()
+            while !Task.isCancelled {
+                guard let next = await self?.look(keeper) else { return }
+                keeper = next
+                guard self?.isAwake == false else { continue }
+                let nap = Task { _ = try? await Task.sleep(for: pause) }
+                self?.nap = nap
+                await nap.value
             }
         }
+    }
+    private func stop() {
+        going?.cancel()
+        going = nil
+        wake()
+    }
+    private func wake() { isAwake = true; nap?.cancel() }
+
+    /// Nil when it was turned off meanwhile. That happens on this same thread, so nothing is shown afterwards.
+    private func look(_ keeper: WallpaperKeeper<OwnWallpaper.Look>) async -> WallpaperKeeper<OwnWallpaper.Look>? {
+        isAwake = false
+        let answer = find()
+        let found: OwnWallpaper?, isDark: Bool
+        switch answer {
+        case .sameAsBefore: return keeper
+        case .unknown: (found, isDark) = (nil, false)
+        case .found(let wallpaper, let dark): (found, isDark) = (wallpaper, dark)
+        }
+        // Files are read elsewhere, so that a slow disk never holds up the screen.
+        var (keeper, news, isFile) = await Task.detached(priority: .utility) { [keeper, home] in
+            var keeper = keeper
+            let look = found?.look(home: home)
+            let news = keeper.look(look, at: .now) { $0.wallpaper.make(home: home) }
+            return (keeper, news, keeper.shows(look))
+        }.value
+        guard !Task.isCancelled else { return nil }
+
+        if isFile {
+            if let news { visits.show(news) }
+            if fromWindow != .notUsed || news != nil { saved.delete() }
+            (fromWindow, hint) = (.notUsed, .none)
+            return keeper
+        }
+        guard let found else {
+            if fromWindow != .notUsed { (fromWindow, hint) = (.notUsed, .none); visits.show(nil) } else if let news { visits.show(news) }
+            return keeper
+        }
+        // A file that may be read gets its time: another program may only be writing it.
+        if fromWindow == .notUsed, OwnWallpaper.folder(of: found.path, home: home) != nil, !keeper.hasGivenUp { return keeper }
+        keeper.hide()
+        await lookAtWindow(found, isDark)
+        return Task.isCancelled ? nil : keeper
+    }
+
+    private func lookAtWindow(_ found: OwnWallpaper, _ isDark: Bool) async {
+        let identity = found.identity
+        guard found.namesOnePicture else {
+            if fromWindow != .nothing { saved.delete(); visits.show(nil) }
+            (fromWindow, hint) = (.nothing, .impossible)
+            return
+        }
+        if fromWindow != .picture(of: identity) {
+            // Reading it deletes the one of another wallpaper.
+            let picture = saved.picture(of: identity)
+            if picture != nil || fromWindow != .nothing { visits.show(picture) }
+            fromWindow = picture == nil ? .nothing : .picture(of: identity)
+        }
+        defer {
+            if !Task.isCancelled {
+                hint = fromWindow == .picture(of: identity) ? .none : couldNot == identity || !window.mayTake() ? .impossible : .afterOpening
+            }
+        }
+        guard let session, mayTake else { return }
+        let occasion = Occasion(session: session.id, wallpaper: found, isDark: isDark)
+        guard occasion != taken else { return }
+        func mayGoOn() -> Bool { !Task.isCancelled && self.session?.id == session.id && mayTake }
+        // The sign comes a moment after the sending begins. By then it is there for sure, so it doesn't come and go because of this.
+        let left = session.began + untilSign - .now
+        if left > .zero { try? await Task.sleep(for: left) }
+        guard mayGoOn() else { return }
+
+        // Whoever asks right after this session waits for it.
+        let hadNone = fromWindow == .nothing
+        if hadNone { visits.prepare() }
+        let result = await window.take(found, mayGoOn)
+        var picture: WallpaperFile?
+        if case .picture(let image) = result { picture = await Task.detached(priority: .utility) { WallpaperFile(image) }.value }
+        // Turned off meanwhile: it is thrown away.
+        guard !Task.isCancelled else { return }
+        // Another wallpaper by now: nobody knows which of the two it shows. The next look is for that one.
+        guard case .found(found, isDark) = find() else {
+            if hadNone { visits.show(nil) }
+            return wake()
+        }
+        // Without a window nothing was taken, so it is tried again at the next look.
+        if case .noWindow = result {} else { taken = occasion }
+        guard let picture else {
+            if hadNone { visits.show(nil) }
+            if mayGoOn() { couldNot = identity }
+            return
+        }
+        couldNot = nil
+        // When it can't be saved, it is gone after a restart, and the next session brings it again.
+        try? saved.save(picture, of: identity)
+        visits.show(picture)
+        fromWindow = .picture(of: identity)
     }
 }
 #endif
