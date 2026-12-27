@@ -15,7 +15,7 @@ struct MainView: View {
         ZStack {
             Backdrop()
             HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, page: $page) { signingIn = true }
-                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther)
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).accessibilityHidden(isOther)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
