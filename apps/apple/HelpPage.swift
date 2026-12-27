@@ -89,21 +89,36 @@ struct VersionRow: View {
 private struct WayRow: View {
     let title: String, end: String, says: String, staysHere: Bool, action: () -> Void
     init(_ title: String, _ end: String = "", says: String = "", staysHere: Bool = false, action: @escaping () -> Void) { self.title = title; self.end = end; self.says = says; self.staysHere = staysHere; self.action = action }
+    #if os(macOS)
+    @FocusState private var focused: Bool
+    #endif
 
     var body: some View {
-        Button(action: action) {
-            Row(title) {
-                HStack(spacing: 12) {
-                    if !end.isEmpty { Text(end).font(.system(size: Theme.small)) }
-                    // Out of the app, or to a page in it. Both turn round from right to left.
-                    Image(systemName: staysHere ? "chevron.forward" : "arrow.up.forward").font(.system(size: Theme.small))
-                }
-                .foregroundStyle(Theme.soft)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(RowButton()).accessibilityLabel(title).accessibilityValue(end).accessibilityHint(says)
+        let button = Button(action: action) { words.contentShape(.rect) }
+            .buttonStyle(RowButton()).accessibilityLabel(title).accessibilityValue(end).accessibilityHint(says)
+        #if os(macOS)
+        // Inside the row, so that the group doesn't cut it off.
+        button.focused($focused).focusEffectDisabled()
+            .overlay { if focused { RoundedRectangle(cornerRadius: Theme.corner.inner).strokeBorder(Theme.accent, lineWidth: 2).padding(.horizontal, -8).padding(.vertical, 4) } }
+        #else
+        button
+        #endif
     }
+
+    /// With the largest text the arrow goes below the words. Alone it stays beside them if there is room.
+    @ViewBuilder private var words: some View {
+        if Theme.isHuge, end.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { Text(title).fontWeight(.medium).lineLimit(1); arrow }.padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                row
+            }
+        } else { row }
+    }
+    private var row: some View {
+        Row(title) { HStack(spacing: 8) { if !end.isEmpty { Text(end).font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }; arrow } }
+    }
+    /// Out of the app, or to a page in it. Both turn round from right to left.
+    private var arrow: some View { Image(systemName: staysHere ? "chevron.forward" : "arrow.up.forward").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }
 }
 
 private struct RowButton: ButtonStyle {
