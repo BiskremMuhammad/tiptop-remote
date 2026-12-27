@@ -5,7 +5,8 @@ use tokio::{net::TcpListener, signal::ctrl_c};
 const HELP: &str = "\
 tiptop-server                   run, with settings from TIPTOP_* (see README.md)
 tiptop-server --test-provider   also let anyone sign in as anyone, for development
-tiptop-server --backup <file>   copy the database to a new file, also while the server runs";
+tiptop-server --backup <file>   copy the database to a new file, also while the server runs
+tiptop-server --forget-addresses   clear the fingerprints of addresses, when TIPTOP_ADDRESS_KEY is lost";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -20,6 +21,9 @@ async fn main() -> ExitCode {
         ["--test-provider"] => run(true).await,
         ["--backup", file] => {
             Store::backup(&database(), Path::new(file)).map_err(|error| error.to_string())
+        }
+        ["--forget-addresses"] => {
+            Store::forget_addresses(&database()).map_err(|error| error.to_string())
         }
         _ => Err(HELP.into()),
     };

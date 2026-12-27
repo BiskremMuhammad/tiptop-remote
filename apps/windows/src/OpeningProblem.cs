@@ -26,7 +26,7 @@ static class OpeningWords
         OpeningProblem.NoInternet => "No internet. Your network still works.",
         OpeningProblem.TooManyTries => "Too many tries. Wait a minute.",
         // Longer than the others, and it stays word for word.
-        OpeningProblem.NotProved => "That computer couldn't prove who it is, so it was not opened.",
+        OpeningProblem.NotProved => "That computer couldn’t prove who it is, so it was not opened.",
         OpeningProblem.OtherOne => "This isn’t the computer you paired with. Not opened.",
         OpeningProblem.OtherAnswered => "A different computer answered. Nothing was paired.",
         OpeningProblem.AlreadyKnown => "Already on your list. Open it there.",
