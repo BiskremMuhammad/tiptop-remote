@@ -63,6 +63,8 @@ final class Updates: NSObject {
     @ObservationIgnored private var wasRefused = false
     /// Somebody was connected when it had loaded. It is loaded and checked again afterwards.
     @ObservationIgnored private var wasPutOff = false
+    /// Something from an earlier update is still there and can't be removed. Until it is gone, no new one is loaded.
+    @ObservationIgnored private var isBlocked = false
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
@@ -83,6 +85,8 @@ final class Updates: NSObject {
         updater.httpHeaders = ["Accept-Language": "en"]
         isAutomatic = updater.automaticallyDownloadsUpdates
         self.updater = updater
+        // Now, because nothing that was loaded is still needed.
+        clear()
         do { try updater.start() } catch { NSLog("Updates can't start: %@", error.localizedDescription); return nil }
         Self.current = self
     }
@@ -125,6 +129,14 @@ final class Updates: NSObject {
         isWaiting = wasAsked
         waitForTheMoment()
         return false
+    }
+
+    private func clear() {
+        isBlocked = false
+        do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch CocoaError.fileNoSuchFile {} catch {
+            NSLog("An earlier update is still there, so no new one is loaded: %@", error.localizedDescription)
+            isBlocked = true
+        }
     }
 
     private func waitForTheMoment() {
@@ -222,6 +234,8 @@ final class Updates: NSObject {
 extension Updates: SPUUpdaterDelegate {
     /// It doesn't look by itself while somebody is busy. It does so afterwards.
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if isBlocked { clear() }
+        if isBlocked { throw CocoaError(.fileWriteNoPermission) }
         guard updateCheck != .updates, isBusy() else { return }
         missedLook = true
         waitForTheMoment()
