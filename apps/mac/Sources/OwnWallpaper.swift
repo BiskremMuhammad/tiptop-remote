@@ -39,6 +39,8 @@ extension WallpaperSharing.Window {
             configuration.width = max(1, Int((screen.width * small).rounded()))
             configuration.height = max(1, Int((screen.height * small).rounded()))
             configuration.showsCursor = false
+            // The wallpaper's own window and nothing that hangs on it.
+            if #available(macOS 14.2, *) { configuration.includeChildWindows = false }
             configuration.colorSpaceName = CGColorSpace.sRGB
             let filter = Listed(content: SCContentFilter(desktopIndependentWindow: window)), setup = Listed(content: configuration)
             return .picture(try await giveUp(after: .seconds(10)) {

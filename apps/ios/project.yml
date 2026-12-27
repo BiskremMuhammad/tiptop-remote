@@ -28,7 +28,7 @@ targets:
       configs:
         Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.debug }
         # Sign in with Apple belongs to the real identifier only.
-        Release: { CODE_SIGN_ENTITLEMENTS: Config/App.entitlements }
+        Release: { CODE_SIGN_ENTITLEMENTS: "$(TIPTOP_ENTITLEMENTS_$(TIPTOP_PUSH))" }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist
@@ -54,6 +54,7 @@ targets:
         TiptopGoogleClient: "$(TIPTOP_GOOGLE_CLIENT)"
         TiptopAppleSignIn: "$(TIPTOP_APPLE_SIGN_IN)"
         TiptopTestSignIn: "$(TIPTOP_TEST_SIGN_IN)"
+        TiptopPush: "$(TIPTOP_PUSH)"
         # A development server on this network may use plain HTTP. Nothing else may.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
   # Real touches and keys against the demo, or against a computer given in TIPTOP_HOST.
