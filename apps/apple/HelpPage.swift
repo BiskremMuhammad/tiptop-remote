@@ -82,12 +82,22 @@ struct ScrollingPage<Content: View>: View {
     }
 
     private func scroll(_ above: CGFloat) -> some View {
-        ScrollView {
-            content.padding(.top, above).padding(.bottom, 32).frame(maxWidth: .infinity)
+        #if os(iOS)
+        // A row that VoiceOver or a keyboard brings into view stops at the margin, so that is as high as the fade. The page itself begins higher
+        // than the margin by what is too much, or everything would stand lower at rest.
+        let line = Fade.line, start = above - line
+        #else
+        let start = above
+        #endif
+        return ScrollView {
+            content.padding(.top, start).padding(.bottom, 32).frame(maxWidth: .infinity)
                 #if os(iOS)
-                .onGeometryChange(for: CGFloat.self) { [line = Fade.line] in Fade.gone($0.frame(in: .named("page")).minY, line) } action: { gone = $0 }
+                .onGeometryChange(for: CGFloat.self) { Fade.gone($0.frame(in: .named("page")).minY - line, line) } action: { gone = $0 }
                 #endif
         }
+        #if os(iOS)
+        .contentMargins(.top, line, for: .scrollContent)
+        #endif
         .scrollBounceBehavior(.basedOnSize)
     }
 }
