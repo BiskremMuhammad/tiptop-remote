@@ -809,11 +809,14 @@ public final class AccountService {
         } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
-    public func decline() {
-        guard let request else { return }
-        dismissed.insert(request.id)
-        self.request = nil
-        Task { try? await server.decline(request.id) }
+    /// The person here says no to this request, the one they saw. It may have ended just then, and a no is never for the next one.
+    public func decline(_ id: String) {
+        guard request?.id == id else { return }
+        dismissed.insert(id)
+        request = nil
+        Task { try? await server.decline(id) }
+        // Another device may be waiting behind it.
+        Task { await sync() }
     }
 
     private func checkRequests() async throws {
@@ -824,7 +827,7 @@ public final class AccountService {
             guard let join = joins.first(where: { $0.id == current.id }), join.declined != true else { request = nil; return }
             if let answer = join.answer, current.nonce != answer.nonce { request = nil; return }
             if let reveal = join.reveal, !current.nonce.isEmpty, current.code == nil {
-                guard JoinCode.commitment(nonce: reveal.nonce, record: reveal.device) == current.commit, let device = try? DeviceRecord.read(reveal.device) else { decline(); return }
+                guard JoinCode.commitment(nonce: reveal.nonce, record: reveal.device) == current.commit, let device = try? DeviceRecord.read(reveal.device) else { decline(current.id); return }
                 current.record = reveal.device
                 current.name = device.name.asDeviceName
                 current.code = try JoinCode.digits(account: account, commitment: current.commit, answer: current.nonce, head: current.head, nonce: reveal.nonce, record: reveal.device)

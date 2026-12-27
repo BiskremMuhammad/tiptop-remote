@@ -45,6 +45,8 @@ struct AccountServerTests {
             wire()
             if starts { account.start() }
         }
+        /// To what is on the screen.
+        func sayNo() { if let request = account.request { account.decline(request.id) } }
         /// Everything but its keys is gone.
         func wipe() throws {
             account.pause()
@@ -425,7 +427,7 @@ struct AccountServerTests {
         let (lost, code) = try await first("Lost Mac")
         var key = SoftwareKey()
         key.meanwhile = {
-            await lost.account.decline()
+            await lost.sayNo()
             try? await Task.sleep(for: .seconds(1))
         }
         let new = try Machine("New Mac", viewerKey: key)
@@ -442,7 +444,7 @@ struct AccountServerTests {
         let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
         await new.account.signIn(SignIn.test(name: person))
         try await until("the request arrives") { lost.account.request != nil }
-        lost.account.decline()
+        lost.sayNo()
         try await until("the new Mac hears it") { new.account.requestEnded }
         #expect(new.account.problem == nil)
         await new.account.recover(with: RecoveryCode())
@@ -458,7 +460,7 @@ struct AccountServerTests {
     @Test func sayingNoDoesNotHideThatTheCodeWasWrong() async throws {
         let (lost, _) = try await first("Lost Mac"), asked = Asked()
         var key = SoftwareKey()
-        key.meanwhile = { await lost.account.decline(); await asked.look() }
+        key.meanwhile = { await lost.sayNo(); await asked.look() }
         let new = try Machine("New Mac", viewerKey: key)
         asked.account = new.account
         await new.account.signIn(SignIn.test(name: person))
@@ -587,7 +589,7 @@ struct AccountServerTests {
         let (mac, _) = try await first("Studio"), stranger = try Machine("Stranger")
         await stranger.account.signIn(SignIn.test(name: person))
         try await until("the request arrives") { mac.account.request != nil }
-        mac.account.decline()
+        mac.sayNo()
         try await until("the stranger is told") { stranger.account.requestEnded }
         #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == nil && stranger.account.endReason == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
         stranger.account.cancelJoining()
@@ -611,6 +613,27 @@ struct AccountServerTests {
         mac.account.lookAgain()
         try await until("a look that counts") { mac.account.lastLooked != looked && mac.account.request?.id != first }
         #expect(mac.account.request != nil, "The second one is there with it")
+    }
+
+    /// The next request is there at once, and a no that was meant for the one before doesn't touch it.
+    @Test func aNoIsOnlyForTheRequestOnTheScreen() async throws {
+        let (mac, _) = try await first("Studio"), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        try await Task.sleep(for: .milliseconds(500))
+        try #require(mac.account.request?.id == first)
+        mac.account.decline(first)
+        #expect(mac.account.request == nil)
+        try await until("the second one") { mac.account.request != nil }
+        let second = try #require(mac.account.request?.id)
+        #expect(second != first)
+        mac.account.decline(first)
+        #expect(mac.account.request?.id == second)
+        try await until("the first device is told") { one.account.requestEnded }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(mac.account.request?.id == second && !two.account.requestEnded)
     }
 
     /// Both sides show the code.
