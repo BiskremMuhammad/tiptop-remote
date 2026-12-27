@@ -16,6 +16,7 @@ esac
 rm -f "$out/live.xml"
 
 if [ -t 0 ]; then
+    echo "Close any computer that is open in Tiptop before you copy the key, because the clipboard goes along."
     read -rsp "Paste the Tiptop update key from the password manager, then press Return. It isn't shown. " key; echo
     [ "$(pbpaste)" != "$key" ] || pbcopy </dev/null
 else read -r key || [ -n "$key" ]; fi

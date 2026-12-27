@@ -53,6 +53,9 @@ struct UpdateCheck {
             guard unpack(file, to: folder, by: way) else { continue }
             wasUnpacked = true
             guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == [app] else { return "there is something else in it" }
+            // The app itself and not a link to one: Apple's check follows a link.
+            let kind = try? folder.appending(path: app).resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            guard kind?.isSymbolicLink == false, kind?.isDirectory == true else { return "there is something else in it" }
             guard isSigned(folder.appending(path: app)) else { return "it isn't signed by us" }
         }
         return wasUnpacked ? nil : "it can't be unpacked"

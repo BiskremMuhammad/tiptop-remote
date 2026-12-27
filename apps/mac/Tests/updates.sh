@@ -178,7 +178,10 @@ mkdir two && cp -R build-6/Try.app two/ && cp -R build-6/Try.app two/Other.app &
 feed 6 Try-two.zip ours.key ours.key; refuses "a second app beside ours" "refused: there is something else in it"
 cp -R build-6/Try.app build-6/Changed.app && echo changed >>build-6/Changed.app/Contents/Info.plist && mkdir changed && mv build-6/Changed.app changed/Try.app && ditto -c -k --sequesterRsrc --keepParent changed/Try.app site/Try-changed.zip
 feed 6 Try-changed.zip ours.key ours.key; refuses "an app that was changed after signing" "refused: it isn't signed by us"
-rm site/Try-two.zip site/Try-changed.zip
+mkdir link && ln -s "$work/build-6/Try.app" link/Try.app && ditto -c -k --sequesterRsrc link site/Try-link.zip
+zipinfo site/Try-link.zip | grep '^l.* Try\.app$' >/dev/null || say no "the zip for the next check holds a link"
+feed 6 Try-link.zip ours.key ours.key; refuses "a link to a good app" "refused: there is something else in it"
+rm site/Try-two.zip site/Try-changed.zip site/Try-link.zip
 feed 6 Try-6.zip ours.key theirs.key; refuses "a list signed with another key" 'feed is improperly signed'
 feed 6 Try-6.zip ours.key ours.key; sed -i '' 's/0\.0\.6/0.0.7/' site/mac.xml; refuses "a changed list" 'feed is improperly signed'
 feed 6 Try-6.zip ours.key ours.key; sed -i '' '/sparkle-signatures/,$d' site/mac.xml; refuses "a list without a signature" 'feed is improperly signed'
