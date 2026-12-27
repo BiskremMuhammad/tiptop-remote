@@ -35,7 +35,7 @@ enum AfterClick { Moment, Nothing, Offline }
 sealed class Notices(INoticeAccount account, INoticeSystem system, Action changed)
 {
     /// In milliseconds. Tests wait for less.
-    public (int MomentAfter, int OfflineAfter, int LookEvery, int Tick) Times = (500, 10_000, 2000, 100);
+    public (int MomentAfter, int OfflineAfter, int LookEvery, int Tick, int AwayAfter) Times = (500, 10_000, 2000, 100, 60_000);
     public AfterClick? Card { get; private set; }
     public bool IsAllowed => system.IsAllowed;
     string? seen;
@@ -73,12 +73,16 @@ sealed class Notices(INoticeAccount account, INoticeSystem system, Action change
     async Task Wait(int mine)
     {
         var since = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var (waited, nextLook) = (0, Times.LookEvery);
+        var (waited, nextLook, away) = (0, Times.LookEvery, 0);
         account.LookAgain();
         while (mine == click)
         {
-            // Behind the lock screen nobody waits for a card.
-            if (system.IsInFront)
+            // Behind the lock screen nobody waits for a card, and after a while nobody comes for one.
+            if (!system.IsInFront)
+            {
+                if ((away += Times.Tick) >= Times.AwayAfter) { EndClick(); return; }
+            }
+            else
             {
                 // One from before the click may have been answered meanwhile.
                 if (account.LastLooked >= since) { Turn(account.RequestId == null ? AfterClick.Nothing : null); return; }

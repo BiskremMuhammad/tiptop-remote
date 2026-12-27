@@ -577,7 +577,7 @@ await Test("why this PC can't be opened is said without the words of Windows", (
 (PretendAsking, PretendWindows, Notices) Noticed()
 {
     var (account, windows) = (new PretendAsking(), new PretendWindows());
-    return (account, windows, new(account, windows, () => { }) { Times = (30, 200, 40, 5) });
+    return (account, windows, new(account, windows, () => { }) { Times = (30, 200, 40, 5, 60_000) });
 }
 await Test("a request notifies once, and the notification goes with it", () =>
 {
@@ -693,6 +693,21 @@ await Test("behind the lock screen nobody waits for a card, and one who cancelle
     await Until(() => notices.Card == AfterClick.Moment);
     notices.EndClick();
     account.Answers = true;
+    account.LookAgain();
+    await Task.Delay(300);
+    Same<AfterClick?>(null, notices.Card);
+}));
+await Test("whoever doesn't come after a click isn't waited for", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    account.Answers = false;
+    notices.Times.AwayAfter = 200;
+    notices.Clicked();
+    await Until(() => notices.Card == AfterClick.Moment);
+    windows.IsInFront = false;
+    // The card goes too, or it would wait there for ever.
+    await Until(() => notices.Card == null);
+    (account.Answers, windows.IsInFront) = (true, true);
     account.LookAgain();
     await Task.Delay(300);
     Same<AfterClick?>(null, notices.Card);

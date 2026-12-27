@@ -132,10 +132,11 @@ sealed partial class App : Application, IXamlMetadataProvider
         var viewer = host.State.Viewer;
         var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : host.IsChosen ? "Your devices may not reach this PC right now" : "This PC can’t be opened";
         (string, Action?)?[] asks = model.Account?.RequestId != null ? [("Something needs you…", window!.ComeForward), null] : [];
+        (string, Action?)?[] ends = viewer != null ? [($"Disconnect {viewer}", host.Disconnect)] : [];
         return ($"Tiptop Remote\n{state}",
         [
             .. asks,
-            (state, null), viewer == null ? null : ($"Disconnect {viewer}", host.Disconnect), null,
+            (state, null), .. ends, null,
             ("Open Tiptop Remote", window!.ComeForward), ("Quit Tiptop Remote", Quit),
         ]);
     }
