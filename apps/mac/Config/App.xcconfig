@@ -14,6 +14,13 @@ TIPTOP_PROFILE =
 CODE_SIGN_IDENTITY[config=Release] = $(TIPTOP_IDENTITY)
 PROVISIONING_PROFILE_SPECIFIER[config=Release] = $(TIPTOP_PROFILE)
 
+// Notifications from Apple. YES only once the profile has Push Notifications, or signing fails. Set it in Signing.local.xcconfig.
+TIPTOP_PUSH = NO
+// "development" with a development profile.
+TIPTOP_PUSH_SERVICE = production
+TIPTOP_ENTITLEMENTS_NO = Config/App.entitlements
+TIPTOP_ENTITLEMENTS_YES = Config/AppWithPush.entitlements
+
 // DEVELOPMENT_TEAM lives in Signing.local.xcconfig, which git ignores. Copy Signing.example.xcconfig to create it.
 // Always sign with the same team: macOS ties the keys, and the screen and keyboard permissions, to the signature.
 #include? "Signing.local.xcconfig"
@@ -28,4 +35,9 @@ TIPTOP_GOOGLE_CLIENT =
 TIPTOP_APPLE_SIGN_IN = NO
 // Only works with a development server on this Mac or this network.
 TIPTOP_TEST_SIGN_IN = NO
+
+// Updates. The key is the public half, which isn't secret: `make update-key` shows it. Without it no copy updates itself.
+// Only `make release` turns updates on. A copy that somebody built for themselves must not be replaced.
+TIPTOP_UPDATE_KEY =
+TIPTOP_UPDATES =
 #include? "Account.local.xcconfig"

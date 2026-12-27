@@ -2417,6 +2417,23 @@ async fn a_dishonest_server_cant_add_its_own_device() {
     .await;
     assert_eq!(mac.names(), ["Studio"]);
     assert!(mac.trusted.all().is_empty() && mac.hosts.all().is_empty());
+
+    // Nothing the person does makes the warning go before its cause is gone.
+    let warning = Some(AccountProblem::UntrustedList);
+    assert!(mac.account.sign_ins().await.is_some());
+    assert_eq!(mac.state().problem, warning);
+    let _ = mac.account.take_off_sign_in("nobody".into()).await;
+    assert_eq!(mac.state().problem, warning);
+    server.sql("ALTER TABLE sign_ins RENAME TO away");
+    assert!(mac.account.sign_ins().await.is_none());
+    assert_eq!(mac.state().problem, warning);
+    server.sql("ALTER TABLE away RENAME TO sign_ins");
+    assert!(mac.account.sign_ins().await.is_some());
+    server.shows(&kept);
+    mac.account.pause();
+    mac.account.start();
+    until("it adds up again", || mac.state().problem.is_none()).await;
+    assert_eq!(mac.names(), ["Studio"]);
 }
 
 /// Being taken off ends the account here, whatever comes after it.

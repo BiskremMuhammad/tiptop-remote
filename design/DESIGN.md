@@ -90,6 +90,8 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Row that leads somewhere.** All of it can be pressed. An arrow out at its end means the browser, a chevron a page in the app; both turn round from right to left. What stands at the end is in `small`, `soft`, before the arrow. A screen reader adds "Opens in your browser".
 
+**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. Only while an update can be pressed there, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting".
+
 **Help.** The app's icon, 72, its name in `heading`, "Your desktops at your fingertips" in `small`, `soft`. Then a group with the version, and one with Contact support, Privacy, Licences (where there are any) and Developer, "biskremer", always lowercase. Nothing is added to the links: no version, no device, no account. Not on the first pages, never in an open session.
 
 **Group.** Rows on `panel`, corner 20, 16 inside at each side, a `line` between them and around them. Its name above in `small`, medium, `soft`.
@@ -106,7 +108,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Message.** One thing went wrong or right. On the stage it takes the place of the state below the name, and in the list the place of the state in the row. Elsewhere it floats: `panel`, corner 20, `float`, away after 10 seconds or a press. With a screen reader only after a press.
 
-**Dialog that asks "Are you sure?"** The system's own on Apple devices, our card on Android and Windows. The button repeats the deed: "Remove", never "OK".
+**Dialog that asks "Are you sure?"** The system's own on Apple devices, our card on Android and Windows. On iPhone and iPad as an alert in the middle, never as a bubble. The button repeats the deed: "Remove", never "OK".
 
 **Icons.** The system's own set, one weight: 18 with a mouse, 20 to touch. Devices are always rendered pictures, never drawn.
 

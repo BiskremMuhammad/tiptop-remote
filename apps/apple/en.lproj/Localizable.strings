@@ -1,0 +1,2 @@
+/* The whole notification. The server sends only this name, the same for everybody. */
+"SOMETHING_NEEDS_YOU" = "Something needs you in Tiptop";

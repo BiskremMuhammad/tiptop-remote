@@ -91,6 +91,11 @@ public struct EnclaveKey: SigningKey {
         blob = try storage.blob(name) { try chip.newSigningKey(protection) }
         publicKey = try chip.publicKey(of: blob)
     }
+    /// `blob` is one that this chip has just made.
+    init(_ blob: Data, protection: Protection, chip: any Chip) throws {
+        self.protection = protection; self.chip = chip; self.blob = blob
+        publicKey = try chip.publicKey(of: blob)
+    }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {
         // A new context every time: reusing one would let a second signature skip the prompt.

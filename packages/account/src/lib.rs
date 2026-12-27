@@ -28,7 +28,7 @@ pub use log::{
 pub use name::clean_name;
 pub use record::{BadRecord, Platform, Record};
 pub use recovery::{RecoveryCode, RecoveryKey};
-pub use signin::{delete_message, signin_message, token_message};
+pub use signin::{delete_message, signin_message, take_off_message, token_message};
 
 use p256::ecdsa::{self, VerifyingKey, signature::Verifier};
 use sha2::{Digest, Sha256};

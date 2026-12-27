@@ -579,7 +579,15 @@ internal fun HomeView(viewer: ViewerService, settings: Settings, account: Accoun
         if (!busy && page != Page.Look) Row(Modifier.align(Alignment.TopEnd).padding(insets).padding(end = 6.dp)) {
             // In a list each row has it. With large letters it takes two lines before anything else gives way.
             AnimatedVisibility(device != null && !isList, Modifier.weight(1f, fill = false), enter = fadeIn(tween(250, 200)), exit = fadeOut(tween(150))) { QuietButton("Change look") { go(Page.Look) } }
-            if (page == Page.Home) { if (devices.size > 1) HomeStyleButton(settings); ThemeSwitch(settings) }
+            if (page == Page.Home) {
+                val direction = LocalLayoutDirection.current
+                val rowRoom = (this@BoxWithConstraints.maxWidth - insets.calculateStartPadding(direction) - insets.calculateEndPadding(direction)).value - 6
+                val hasList = devices.size > 1
+                val words = listOfNotNull("Change look".takeIf { device != null && !isList }, "Settings")
+                if (hasList) HomeStyleButton(settings)
+                if (welcome != null || themeFits(rowRoom, words, if (hasList) 2 else 1)) ThemeSwitch(settings)
+                if (welcome == null) HelpButton { go(Page.Help) }
+            }
             if (welcome != null) QuietButton("Not now") { welcome.stop(); settings.skippedWelcome = true } else QuietButton("Settings") { go(Page.Settings) }
         }
     }

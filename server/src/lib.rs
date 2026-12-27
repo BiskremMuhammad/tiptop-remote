@@ -12,12 +12,13 @@ mod idtoken;
 mod limits;
 mod live;
 mod patience;
+mod push;
 mod relay;
 mod store;
 mod traffic;
 
 pub use address::AddressKey;
-pub use config::{Config, ProviderConfig, database, is_private};
+pub use config::{Config, ProviderConfig, PushService, PushServices, database, is_private};
 pub use store::Store;
 
 use axum::{
@@ -31,7 +32,7 @@ use axum::{
     },
     middleware::{Next, from_fn_with_state},
     response::Response,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use error::{Fail, Result};
@@ -66,6 +67,8 @@ struct App {
     challenges: challenge::Challenges,
     limits: limits::Limits,
     hub: hub::Hub,
+    /// Only with a key from Apple in the settings.
+    bell: Option<push::Bell>,
     traffic: traffic::Traffic,
     live_slots: Arc<Semaphore>,
     relay_slots: Arc<Semaphore>,
@@ -119,6 +122,13 @@ pub async fn serve(
             }
         }
     }
+    let push = config.push.clone();
+    let (bell, rings) = push::Bell::new(&push).unzip();
+    if bell.is_none() {
+        tracing::info!("Without a key from Apple nobody is notified when a new device asks");
+    }
+    let sending = (bell.as_ref().zip(rings))
+        .map(|(bell, rings)| tokio::spawn(push::send(store.clone(), push, bell.reaches, rings)));
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
@@ -137,6 +147,7 @@ pub async fn serve(
         store,
         challenges: challenge::Challenges::new(),
         hub: Default::default(),
+        bell,
         live_slots: Arc::new(Semaphore::new(LIVE_SOCKETS)),
         relay_slots: Arc::new(Semaphore::new(relays as usize)),
     });
@@ -174,6 +185,9 @@ pub async fn serve(
 
     tracing::info!("stopping");
     cleaning.abort();
+    if let Some(sending) = sending {
+        sending.abort();
+    }
     app.hub.close_all();
     let sockets = async {
         let _ = app.live_slots.acquire_many(LIVE_SOCKETS as u32).await;
@@ -220,11 +234,14 @@ fn router(app: Arc<App>) -> Router {
                 .put(api::set_profile)
                 .layer(DefaultBodyLimit::max(LARGEST_PROFILE)),
         )
+        .route("/push", put(api::set_push).delete(api::unset_push))
         .route("/joins", get(api::joins).post(api::ask))
         .route("/joins/{id}/answer", post(api::answer))
         .route("/joins/{id}/reveal", post(api::reveal))
         .route("/joins/{id}/decline", post(api::decline))
         .route("/account", delete(api::delete_account))
+        .route("/signins", get(api::sign_ins))
+        .route("/signins/{provider}", delete(api::take_off))
         .route("/live", get(live::open))
         .route("/relay", get(relay::open));
     // Without the setting these addresses don't exist, whatever is asked of them.
@@ -259,7 +276,7 @@ async fn front_door(
     app.limits.check(Rule::Request, who)?;
     request.extensions_mut().insert(who);
     // WebSockets are answered at once and carry on outside of this.
-    let answer = timeout(Duration::from_secs(20), next.run(request)).await;
+    let answer = timeout(app.config.answer_within, next.run(request)).await;
     let mut answer = answer.map_err(|_| Fail(StatusCode::REQUEST_TIMEOUT, "timeout"))?;
     answer
         .headers_mut()
@@ -310,19 +327,25 @@ impl App {
 
     /// Who this person is, according to the provider.
     async fn person(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<store::Person> {
-        if provider == "test" && self.config.test_provider {
+        // The second one and the addresses are for trying how sign-ins are joined, and never in a release build.
+        let is_test = provider == "test" || cfg!(debug_assertions) && provider == "test2";
+        if is_test && self.config.test_provider {
             #[derive(Deserialize)]
             struct TestToken {
                 sub: String,
                 #[serde(with = "base64_bytes")]
                 nonce: Nonce,
+                #[serde(flatten)]
+                claims: address::Claims,
             }
             let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
             return if token.nonce == *nonce {
                 Ok(store::Person {
                     provider: provider.into(),
                     subject: token.sub,
-                    address: None,
+                    address: self.fingerprint(
+                        (token.claims.address("google")).filter(|_| cfg!(debug_assertions)),
+                    ),
                 })
             } else {
                 Err(Fail::SIGN_IN)
@@ -333,13 +356,17 @@ impl App {
             .ok_or(Fail::bad("provider"))?
             .person(id_token, &BASE64_STANDARD.encode(nonce))
             .await?;
-        let key = self.config.address_key.as_ref();
         Ok(store::Person {
             provider: provider.into(),
             subject: person.subject,
-            address: (person.address.zip(key))
-                .map(|(address, key)| (key.fingerprint(&address), key.check_value())),
+            address: self.fingerprint(person.address),
         })
+    }
+
+    /// With the check value of the key it is made with.
+    fn fingerprint(&self, address: Option<String>) -> Option<(Hash, Hash)> {
+        let key = self.config.address_key.as_ref()?;
+        Some((key.fingerprint(&address?), key.check_value()))
     }
 }
 

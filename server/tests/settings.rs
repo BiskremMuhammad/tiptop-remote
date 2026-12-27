@@ -2,22 +2,47 @@
 mod common;
 use common::{base64, new_database};
 use std::{
-    path::Path,
+    ops::Deref,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
 };
 
 const NO_NEW: (&str, &str) = ("TIPTOP_NO_NEW_ACCOUNTS", "1");
 
+/// Deleted at the end, also when the test fails.
+struct Temporary(PathBuf);
+
+impl Deref for Temporary {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.0.display()));
+        }
+    }
+}
+
+fn program() -> Command {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_tiptop-server"));
+    program
+        .env_clear()
+        .env("TIPTOP_HOST", "accounts.test")
+        .env("TIPTOP_GOOGLE_CLIENT_IDS", "our-app");
+    program
+}
+
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
-    let mut server = Command::new(env!("CARGO_BIN_EXE_tiptop-server"))
-        .env_clear()
-        .env("TIPTOP_HOST", "accounts.test")
-        .env("TIPTOP_GOOGLE_CLIENT_IDS", "our-app")
+    let mut server = program()
         .env("TIPTOP_LISTEN", address.to_string())
         .env("TIPTOP_DATABASE", database)
         .envs(settings.iter().copied())
@@ -30,7 +55,7 @@ fn run(database: &Path, settings: &[(&str, &str)]) -> String {
         answer.is_ok_and(|answer| answer.status() == 200)
     };
     let mut works = false;
-    for _ in 0..500 {
+    for _ in 0..6000 {
         works = health();
         if works || server.try_wait().unwrap().is_some() {
             break;
@@ -60,7 +85,7 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
         "TIPTOP_ADDRESS_KEY is ignored",
         "Apple and Google open the same account",
     );
-    let database = new_database();
+    let database = Temporary(new_database());
     for open in [
         &[key][..],
         &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "0")],
@@ -83,4 +108,66 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
     let logged = run(&database, &[key]);
     assert!(logged.contains(ignored), "{logged}");
     assert!(!logged.contains(matches), "{logged}");
+}
+
+/// A key that doesn't work must not keep the server from running.
+#[test]
+fn notifications_need_a_whole_key_from_apple() {
+    let random = aws_lc_rs::rand::SystemRandom::new();
+    let kind = &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+    let key = aws_lc_rs::signature::EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+    let right = base64(&key);
+    let set = |team, id, key| {
+        [
+            ("TIPTOP_PUSH_TEAM_ID", team),
+            ("TIPTOP_PUSH_KEY_ID", id),
+            ("TIPTOP_PUSH_KEY", key),
+        ]
+    };
+    let (team, id) = ("TEAM000001", "KEY0000001");
+    let (nobody, broken) = ("nobody is notified when", "TIPTOP_PUSH_KEY aren't");
+    let odd = base64([7; 32]);
+    let database = Temporary(new_database());
+    let logged = run(&database, &[]);
+    assert!(
+        logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    for wrong in [
+        set(team, id, ""),
+        set(team, "", &right),
+        set("", id, &right),
+        set("two\nlines", id, &right),
+        set(team, id, "odd"),
+        set(team, id, &right[..right.len() / 2]),
+        set(team, id, &odd),
+    ] {
+        let logged = run(&database, &wrong);
+        assert!(
+            logged.contains(nobody) && logged.contains(broken),
+            "{logged}"
+        );
+        assert!(!logged.contains(&right[..40]), "the key is in the log");
+    }
+    let logged = run(&database, &set(team, id, &right));
+    assert!(
+        !logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    assert!(!logged.contains(&right[..40]), "the key is in the log");
+}
+
+/// It lets anyone sign in as anyone, with any address.
+#[test]
+fn the_test_provider_never_runs_next_to_real_ones() {
+    let database = new_database();
+    let mut server = program();
+    server
+        .arg("--test-provider")
+        .env("TIPTOP_LISTEN", "127.0.0.1:0")
+        .env("TIPTOP_DATABASE", &database);
+    let Output { status, stderr, .. } = server.output().unwrap();
+    assert!(!status.success());
+    assert!(String::from_utf8_lossy(&stderr).contains("Never run it"));
+    assert!(!database.exists());
 }

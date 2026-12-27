@@ -4,8 +4,8 @@
 The texts come from the packages on this computer. Nothing is fetched and nothing is sent. A package without a licence text, or with
 a licence that nobody here has said yes to, stops it with the package's name.
 
-    make licences                                   on a Mac: android.txt, and that Mac and iPhone still have nothing to show
-    licences.py apple                               only the second
+    make licences                                   on a Mac: android.txt and mac.txt, and that iPhone still has nothing to show
+    licences.py apple [folder]                      without Android
     licences.py android <folder>                    after the Android app is built, which brings its libraries here
     licences.py windows <published app> [folder]    on Windows, after build.ps1: windows.txt
 
@@ -360,16 +360,23 @@ def given(text):
     return [(kinds[0] if len(kinds) == 1 else "Notice", text)]
 
 
+# The Mac app's updates. Its own text also has those of what is inside it. A new version: look at its LICENSE, and take it over to texts/.
+SPARKLE = ("2.11.1", "7653e0fd5fedeac1951de8059ca891396f8b808c")
+
+
 def swift():
-    """The Apple apps use only what belongs to the system. Whoever adds a package has to add it here too."""
+    """What the Mac app has. Besides that, the Apple apps use only what belongs to the system. Whoever adds a package has to add it here too."""
     package = (ROOT / "packages/RemoteKit/Package.swift").read_text(encoding="utf-8")
     if ".package(" in package:
         raise Missing("packages/RemoteKit/Package.swift: it uses another package now, and this script doesn't read those yet.")
     for app in ("mac", "ios"):
         block = re.search(r"^packages:\n((?:  .*\n)+)", (ROOT / f"apps/{app}/project.yml").read_text(encoding="utf-8"), re.M)
-        others = [line.strip() for line in block[1].splitlines() if not line.strip().startswith("RemoteKit:")]
+        lines = [line.strip() for line in block[1].splitlines() if not line.strip().startswith(("RemoteKit:", "#"))]
+        others = [line for line in lines if app != "mac" or not line.startswith("Sparkle:") or SPARKLE[1] not in line]
         if others:
-            raise Missing(f"apps/{app}/project.yml: {others[0]}: this script doesn't read Swift packages yet.")
+            raise Missing(f"apps/{app}/project.yml: {others[0]}: this script doesn't know this package, or not this version.")
+    text = (TEXTS / "Sparkle.txt").read_text(encoding="utf-8")
+    return [(f"Sparkle {SPARKLE[0]}", [("MIT, with parts under BSD-2-Clause and Zlib", text)], "https://github.com/sparkle-project/Sparkle")]
 
 
 AUTHOR = re.compile(r"^\W*(Portions )?Copyright\b|\([cC]\)|©|All rights reserved")
@@ -465,7 +472,7 @@ def main(platform="", *folders):
         app, *out = folders
         write("windows", [engine(["x86_64-pc-windows-msvc"]), csharp_generator(), nuget(app)], *out)
         return
-    swift()
+    write("mac", [swift()], *folders)
     if platform != "apple":
         write("android", [engine(["aarch64-linux-android", "x86_64-linux-android"]), libraries()], *folders)
 

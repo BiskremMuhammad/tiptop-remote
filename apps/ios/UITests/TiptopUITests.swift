@@ -1055,7 +1055,7 @@ final class TiptopUITests: XCTestCase {
         picture("signin")
         // The demo has no server.
         press("Continue with Google")
-        let trouble = app.staticTexts["Can't reach the Tiptop server. Check your internet connection."]
+        let trouble = app.staticTexts["Can’t reach the Tiptop server. Check your internet connection."]
         XCTAssert(trouble.waitForExistence(timeout: 30))
         XCTAssertEqual(app.staticTexts.matching(identifier: trouble.label).count, 1, "Only on the card, not on the page behind it too")
         picture("signin-trouble")
@@ -1170,7 +1170,7 @@ final class TiptopUITests: XCTestCase {
         guard let server = ProcessInfo.processInfo.environment["TIPTOP_SERVER"] else { throw XCTSkip("needs TIPTOP_SERVER") }
         let phone = ["TIPTOP_COPY": UUID().uuidString, "TIPTOP_SERVER": server]
         start(phone)
-        press("Sign in")
+        // The first start opens the page for it by itself.
         press("Continue with a test account")
         XCTAssert(app.buttons["I saved it"].waitForExistence(timeout: 30))
         picture("saved")

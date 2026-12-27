@@ -8,6 +8,8 @@ import Testing
 final class PretendKeychain: Keychain {
     var items: [String: Data] = [:]
     var refusesToRead = false, refusesToAdd = false, refusesToReplace = false, replacesLeft = Int.max, forgets = false, damages = false
+    /// Only this one comes back damaged.
+    var damaged: String?
     /// Another copy of the app puts this in just before our own add.
     var faster: Data?
     /// The next adds that still work, and the next changes of any kind.
@@ -18,7 +20,7 @@ final class PretendKeychain: Keychain {
 
     func read(_ name: String) throws -> Data? {
         if refusesToRead { throw IdentityError.keychain(errSecInteractionNotAllowed) }
-        return damages ? items[name].map { $0 + [0] } : items[name]
+        return damages || damaged == name ? items[name].map { $0 + [0] } : items[name]
     }
     func add(_ name: String, _ data: Data) throws -> Bool {
         if refusesToAdd || addsLeft == 0 { throw IdentityError.keychain(errSecMissingEntitlement) }

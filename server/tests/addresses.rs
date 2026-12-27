@@ -96,6 +96,22 @@ impl World {
 
     /// With whatever else the provider says in `more`.
     async fn try_with(&self, app: &mut App, who: (&str, &str), more: Value) -> (u16, Value) {
+        self.send(app, who, more, None).await
+    }
+
+    /// "Not your account? Start your own", from a device that was led to `not_mine`.
+    async fn start_own(&self, app: &mut App, who: (&str, &str), not_mine: Id) -> (u16, Value) {
+        let sam = json!({ "email": SAM, "email_verified": true });
+        self.send(app, who, sam, Some(not_mine)).await
+    }
+
+    async fn send(
+        &self,
+        app: &mut App,
+        who: (&str, &str),
+        more: Value,
+        instead_of: Option<Id>,
+    ) -> (u16, Value) {
         let (provider, subject) = who;
         let nonce = self.server.challenge().await;
         let mut claims = json!({
@@ -115,6 +131,9 @@ impl World {
         request["provider"] = json!(provider);
         let token = encode(&header(Algorithm::RS256, "a"), &claims, &self.key).unwrap();
         request["idToken"] = json!(token);
+        if let Some(account) = instead_of {
+            request["insteadOf"] = json!(account);
+        }
         let sent = self.server.send("POST", "signin", "", Some(request));
         let (status, answer) = sent.await;
         if status == OK {
@@ -137,6 +156,11 @@ impl World {
     async fn account(&self, who: (&str, &str), address: &str) -> (App, RecoveryCode) {
         let mut app = new();
         assert_eq!(self.sign_in(&mut app, who, address).await, "new");
+        let code = self.start_list(&mut app).await;
+        (app, code)
+    }
+
+    async fn start_list(&self, app: &mut App) -> RecoveryCode {
         let code = RecoveryCode::new(&random());
         let record = app.record.clone();
         let start = Change::Start {
@@ -145,7 +169,16 @@ impl World {
         };
         app.change(&self.server, start).await;
         app.state = "active".into();
-        (app, code)
+        code
+    }
+
+    async fn take_off(&self, by: &App, provider: &str, key: &Pair) -> (u16, Value) {
+        let nonce = self.server.challenge().await;
+        let message = take_off_message(HOST, &nonce, by.log.account(), provider);
+        let request = json!({ "nonce": base64(nonce), "signature": base64(key.sign(&message)) });
+        let path = format!("signins/{provider}");
+        let sent = self.server.send("DELETE", &path, &by.token, Some(request));
+        sent.await
     }
 
     async fn say_yes(&self, owner: &mut App, new: &App) {
@@ -386,6 +419,304 @@ async fn a_yes_joins_nothing_of_a_device_that_waits_elsewhere_by_now() {
     assert_eq!(world.count("members"), 2, "the yes itself counts");
     assert_eq!(world.noted_and_joined(), (1, 0));
     assert_eq!(world.count("devices WHERE subject = 'g-9'"), 1);
+}
+
+// MARK: Starting an own account, and taking a sign-in off
+
+fn refused(code: &str) -> (u16, Value) {
+    (403, json!({ "error": code }))
+}
+
+/// Somebody made the first account with an Apple id on Sam's address, and said yes to Sam's device there.
+/// Whether Sam said no or nothing, Sam's Google starts an account of its own and stays there.
+#[tokio::test]
+async fn whoever_was_kept_at_another_account_starts_their_own() {
+    for says_no in [true, false] {
+        let world = World::start().await;
+        let server = &world.server;
+        let (mut other, _) = world.account(APPLE, SAM).await;
+        let theirs = other.log.account();
+        let mut phone = new();
+        assert_eq!(world.sign_in(&mut phone, GOOGLE, SAM).await, "pending");
+        assert!(is_same(&other, &phone));
+        let (answer, mine) = (random(), random());
+        let join = phone.ask_to_join(server, &mine).await;
+        assert_eq!(other.answer(server, &join, &answer).await.0, OK);
+        assert_eq!(phone.reveal(server, &join, &mine).await.0, OK);
+        if says_no {
+            let path = format!("joins/{join}/decline");
+            assert_eq!(phone.post(server, &path, json!({})).await.0, OK);
+        }
+        world.say_yes(&mut other, &phone).await;
+        assert_eq!(world.noted_and_joined(), (1, 1));
+        let mut tablet = new();
+        assert_eq!(world.sign_in(&mut tablet, GOOGLE, SAM).await, "pending");
+        assert!(is_same(&other, &tablet));
+
+        // The phone is on that list now, so it can't, and nothing changes. The tablet isn't.
+        let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
+        assert_eq!(answer, refused("onList"));
+        assert_eq!(phone.get(server, "devices").await.0, OK);
+        let id = phone.id();
+        other.change(server, Change::Remove { device: id }).await;
+        assert_eq!(world.sign_in(&mut new(), GOOGLE, "").await, "pending");
+        assert_eq!(world.noted_and_joined(), (1, 1));
+
+        let list = other.get(server, "entries").await;
+        let (status, answer) = world.start_own(&mut tablet, GOOGLE, theirs).await;
+        assert_eq!((status, &answer["state"]), (OK, &json!("new")), "{answer}");
+        assert!(!is_same(&other, &tablet));
+        assert_eq!(world.noted_and_joined(), (1, 0));
+        let at_theirs = format!("devices WHERE account = x'{theirs}' AND subject IS NOT NULL");
+        assert_eq!(world.count(&at_theirs), 0, "none of Sam's waits there");
+        world.start_list(&mut tablet).await;
+        assert_eq!(
+            world.noted_and_joined(),
+            (1, 0),
+            "no address at the new one"
+        );
+
+        // From now on it stays there, with the address too, and whatever the other account does.
+        world.say_yes(&mut other, &phone).await;
+        let phone_id = phone.id();
+        other
+            .change(server, Change::Remove { device: phone_id })
+            .await;
+        for address in [SAM, ""] {
+            let mut later = new();
+            assert_eq!(world.sign_in(&mut later, GOOGLE, address).await, "pending");
+            assert!(is_same(&tablet, &later));
+        }
+        assert_eq!(world.sign_in(&mut phone, GOOGLE, SAM).await, "pending");
+        assert!(is_same(&tablet, &phone));
+        world.say_yes(&mut tablet, &phone).await;
+        assert_eq!(world.noted_and_joined(), (1, 0));
+        let (_, all) = other.get(server, "entries").await;
+        let before = list.1["entries"].as_array().unwrap();
+        assert_eq!(
+            all["entries"].as_array().unwrap()[..before.len()],
+            before[..]
+        );
+        assert_eq!(world.sign_in(&mut new(), APPLE, SAM).await, "pending");
+    }
+}
+
+/// The app does this when it finds itself on a list that its owner didn't agree to: it takes itself off, and goes on with
+/// new keys, because that account can add the old ones again.
+#[tokio::test]
+async fn a_device_on_the_list_starts_its_own_with_new_keys() {
+    let world = World::start().await;
+    let server = &world.server;
+    let (mut other, _) = world.account(APPLE, SAM).await;
+    let theirs = other.log.account();
+    let mut phone = new();
+    world.sign_in(&mut phone, GOOGLE, SAM).await;
+    world.say_yes(&mut other, &phone).await;
+    phone.read(server).await;
+    let mut entry = phone.entry(Change::Remove { device: phone.id() });
+    entry.signature = phone.key.sign(&entry_message(&entry.body));
+    entry.signer = phone.key.public();
+    assert_eq!(phone.post(server, "entries", json!(entry)).await.0, OK);
+    world.say_yes(&mut other, &phone).await;
+    let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!(answer, refused("onList"));
+
+    let mut phone = new();
+    let (status, answer) = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!((status, &answer["state"]), (OK, &json!("new")), "{answer}");
+    world.start_list(&mut phone).await;
+    assert_eq!(world.noted_and_joined(), (1, 0));
+}
+
+/// It was led there by its address only, and nobody has said anything yet.
+#[tokio::test]
+async fn whoever_only_waits_by_address_starts_their_own() {
+    let world = World::start().await;
+    let server = &world.server;
+    let (mut other, _) = world.account(APPLE, SAM).await;
+    let theirs = other.log.account();
+    let list = other.get(server, "entries").await;
+    let mut phone = new();
+    let sam = json!({ "email": SAM, "email_verified": true });
+    let (_, answer) = world.try_with(&mut phone, GOOGLE, sam).await;
+    assert_eq!(answer["canStartOwn"], json!(true));
+    phone.ask_to_join(server, &random()).await;
+    let mut socket = phone.live(server).await;
+
+    let (_, answer) = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!(answer["state"], json!("new"), "{answer}");
+    assert_eq!(answer["canStartOwn"], Value::Null);
+    assert_eq!(socket.closed().await.1, 1008);
+    assert_eq!(world.count("joins"), 0);
+    let mine = phone.log.account();
+    // An answer that got lost: asking again leads to the same new account.
+    let (_, answer) = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!(answer["account"], json!(mine));
+    world.start_list(&mut phone).await;
+    let (status, answer) = world.start_own(&mut new(), GOOGLE, theirs).await;
+    assert_eq!((status, &answer["state"]), (OK, &json!("pending")));
+    assert_eq!(answer["account"], json!(mine));
+    assert_eq!(world.count("accounts"), 2);
+
+    // A yes that comes too late changes only their list.
+    assert_eq!(other.get(server, "entries").await, list);
+    world.say_yes(&mut other, &phone).await;
+    assert_eq!(world.noted_and_joined(), (1, 0));
+    let mut later = new();
+    world.sign_in(&mut later, GOOGLE, SAM).await;
+    assert_eq!(later.log.account(), mine);
+}
+
+/// What the apps can try against `make server`.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn the_test_providers_have_addresses_too() {
+    let server = Server::start_with(|config| config.address_key = Some(AddressKey(KEY))).await;
+    let sign_in = async |app: &mut App, provider: &str, email: &str, not_mine: Option<Id>| {
+        let nonce = server.challenge().await;
+        let mut request = app.sign_in_request(HOST, "", &nonce);
+        let token =
+            json!({ "sub": "sam", "nonce": base64(nonce), "email": email, "email_verified": true });
+        request["provider"] = json!(provider);
+        request["idToken"] = json!(token.to_string());
+        request["insteadOf"] = json!(not_mine);
+        let (status, answer) = server.send("POST", "signin", "", Some(request)).await;
+        assert_eq!(status, OK, "{answer}");
+        app.token = answer["token"].as_str().unwrap().into();
+        app.state = answer["state"].as_str().unwrap().into();
+        app.log = AccountLog::new(answer["account"].as_str().unwrap().parse().unwrap());
+        app.state.clone()
+    };
+    let mut mac = new();
+    assert_eq!(sign_in(&mut mac, "test", SAM, None).await, "new");
+    let record = mac.record.clone();
+    let start = Change::Start {
+        record: &record,
+        recovery_key: &RecoveryCode::new(&random()).key().public(),
+    };
+    mac.change(&server, start).await;
+    let mut phone = new();
+    assert_eq!(sign_in(&mut phone, "test2", SAM, None).await, "pending");
+    assert!(is_same(&mac, &phone));
+    let theirs = Some(mac.log.account());
+    assert_eq!(sign_in(&mut phone, "test2", SAM, theirs).await, "new");
+    assert!(!is_same(&mac, &phone));
+}
+
+#[tokio::test]
+async fn the_sign_in_that_made_an_account_cant_leave_it() {
+    let world = World::start().await;
+    let (mut mac, _) = world.account(GOOGLE, SAM).await;
+    let home = mac.log.account();
+    let mut phone = new();
+    let sam = json!({ "email": SAM, "email_verified": true });
+    let (_, answer) = world.try_with(&mut phone, GOOGLE, sam).await;
+    assert_eq!(answer["canStartOwn"], Value::Null);
+    for app in [&mut phone, &mut mac, &mut new()] {
+        let answer = world.start_own(app, GOOGLE, home).await;
+        assert_eq!(answer, refused("madeAccount"));
+    }
+    assert_eq!(phone.get(&world.server, "head").await.0, OK);
+    assert_eq!(mac.get(&world.server, "devices").await.0, OK);
+    assert_eq!((world.count("accounts"), world.count("devices")), (1, 2));
+    assert_eq!(world.noted_and_joined(), (1, 0));
+}
+
+#[tokio::test]
+async fn without_new_accounts_nobody_starts_their_own_and_nothing_changes() {
+    let world = World::start().await;
+    let (mut mac, _) = world.account(APPLE, SAM).await;
+    let home = mac.log.account();
+    let mut phone = new();
+    world.sign_in(&mut phone, GOOGLE, SAM).await;
+    world.say_yes(&mut mac, &phone).await;
+    let world = world.again(|config| config.new_accounts = false).await;
+    let mut waiting = new();
+    let sam = json!({ "email": SAM, "email_verified": true });
+    let (_, answer) = world.try_with(&mut waiting, GOOGLE, sam).await;
+    assert_eq!(answer["canStartOwn"], Value::Null);
+    // Also from the device on the list: it must not leave the list for nothing.
+    for app in [&mut waiting, &mut phone] {
+        let answer = world.start_own(app, GOOGLE, home).await;
+        assert_eq!(answer, refused("noNewAccounts"));
+        assert_eq!(app.get(&world.server, "head").await.0, OK);
+    }
+    assert_eq!((world.count("accounts"), world.count("devices")), (1, 3));
+    assert_eq!(world.noted_and_joined(), (1, 1));
+}
+
+#[tokio::test]
+async fn a_device_on_the_list_takes_a_joined_sign_in_off() {
+    let world = World::start().await;
+    let server = &world.server;
+    let (mut mac, _) = world.account(GOOGLE, SAM).await;
+    let mut phone = new();
+    world.sign_in(&mut phone, APPLE, SAM).await;
+    world.say_yes(&mut mac, &phone).await;
+    let mut waiting = new();
+    assert_eq!(world.sign_in(&mut waiting, APPLE, "").await, "pending");
+    let both = json!({ "signIns": [
+        { "provider": "google", "made": true },
+        { "provider": "apple", "made": false },
+    ] });
+    assert_eq!(mac.get(server, "signins").await, (OK, both.clone()));
+
+    // Not by a device that waits, not without the owner, and not the one that made the account.
+    assert_eq!(waiting.get(server, "signins").await, refused("notOnList"));
+    let answer = world.take_off(&waiting, "apple", &waiting.viewer).await;
+    assert_eq!(answer, refused("notOnList"));
+    let wrong = (400, json!({ "error": "signature" }));
+    assert_eq!(world.take_off(&mac, "apple", &mac.key).await, wrong);
+    let answer = world.take_off(&mac, "google", &mac.viewer).await;
+    assert_eq!(answer, refused("madeAccount"));
+    let none = (404, json!({ "error": "noSignIn" }));
+    assert_eq!(world.take_off(&mac, "test", &mac.viewer).await, none);
+    assert_eq!(mac.get(server, "signins").await, (OK, both));
+
+    let list = mac.get(server, "entries").await;
+    let answer = world.take_off(&mac, "apple", &mac.viewer).await;
+    assert_eq!(answer, (OK, json!({})));
+    assert_eq!(world.noted_and_joined(), (1, 0));
+    assert_eq!(mac.get(server, "entries").await, list);
+    assert_eq!(phone.get(server, "devices").await.0, OK, "it stays");
+    assert_eq!(waiting.get(server, "head").await.0, 401);
+    assert_eq!(world.take_off(&mac, "apple", &mac.viewer).await, none);
+
+    // With the address it waits again, as the first time. Without it, it leads nowhere here.
+    assert_eq!(world.sign_in(&mut waiting, APPLE, SAM).await, "pending");
+    assert!(is_same(&mac, &waiting));
+    assert_eq!(world.sign_in(&mut waiting, APPLE, "").await, "new");
+}
+
+/// Nobody ever signed `start` there, so nothing keeps it.
+#[tokio::test]
+async fn an_empty_account_goes_with_its_last_device() {
+    let world = World::start().await;
+    let (mut mac, _) = world.account(GOOGLE, SAM).await;
+    let mut phone = new();
+    world.sign_in(&mut phone, APPLE, SAM).await;
+    world.say_yes(&mut mac, &phone).await;
+    let answer = world.take_off(&mac, "apple", &mac.viewer).await;
+    assert_eq!(answer, (OK, json!({})));
+    // The phone is still on the list, but this way leads elsewhere now. The other way it is back at once.
+    assert_eq!(world.sign_in(&mut phone, APPLE, "").await, "new");
+    assert!(!is_same(&mac, &phone));
+    assert_eq!(world.count("accounts"), 2);
+    assert_eq!(world.sign_in(&mut phone, GOOGLE, "").await, "active");
+    assert!(is_same(&mac, &phone));
+
+    let world = world.again(|_| {}).await;
+    for _ in 0..200 {
+        if world.count("accounts") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(world.count("accounts"), 1);
+    // As if it had never been there.
+    let mut later = new();
+    assert_eq!(world.sign_in(&mut later, APPLE, SAM).await, "pending");
+    assert!(is_same(&mac, &later));
 }
 
 // MARK: More than one account

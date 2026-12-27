@@ -224,9 +224,9 @@ struct HomeListView: View {
         .allowsHitTesting(shows).accessibilityHidden(!shows)
         .onChange(of: shows) { renaming = nil; marked = nil }
         .onChange(of: heard) { if let device = viewer.devices.first(where: { $0.id == heard }) { looksAt(device) } }
-        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { device in
+        .asksIfSure("Remove \(removing?.name ?? "")?", $removing) { device in
             Button("Remove", role: .destructive) { viewer.remove(device) }
-        } message: { _ in Text("To open it again, pair with it again.") }
+        } note: { _ in Text("To open it again, pair with it again.") }
     }
 
     private var start: CGFloat { plan.first - top + Self.above }
