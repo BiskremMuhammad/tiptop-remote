@@ -165,6 +165,10 @@ fn messages_for_the_server() {
         ),
         ("token", token_message(host, &nonce)),
         ("delete", delete_message(host, &nonce, account(&file))),
+        (
+            "takeOffGoogle",
+            take_off_message(host, &nonce, account(&file), "google"),
+        ),
     ] {
         let expected = &messages[name];
         assert_eq!(message, bytes(&expected["message"]), "{name}");

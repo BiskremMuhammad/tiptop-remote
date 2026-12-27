@@ -326,8 +326,10 @@ pub struct SignedIn {
     pub left: Option<Id>,
     /// Whether this account hadn't seen this device before.
     pub is_new: bool,
-    /// Waiting devices that made room for this one.
-    pub forgotten: Vec<Id>,
+    /// Waiting devices that made room for this one, or went with a sign-in that left. With the account they waited at.
+    pub forgotten: Vec<(Id, Id)>,
+    /// Whether this sign-in may leave the account it leads to and start one of its own.
+    pub can_start_own: bool,
 }
 
 /// Who signs in, as Apple or Google say. Never log this.
@@ -347,6 +349,53 @@ fn account_of(db: &Transaction, provider: &str, subject: &str) -> Result<Option<
         |row| Ok(Id(row.get(0)?)),
     );
     Ok(found.optional()?)
+}
+
+fn made_account(db: &Transaction, account: Id, person: &Person) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND provider = ?2 AND subject = ?3)",
+        params![account.0, person.provider, person.subject],
+        |row| row.get(0),
+    )?)
+}
+
+/// The ways to sign in to the account, and whether each is the one that made it.
+pub fn sign_ins(db: &Transaction, account: Id) -> Result<Vec<(String, bool)>> {
+    let mut query = db.prepare_cached(
+        "SELECT provider, 1 FROM accounts WHERE id = ?1
+         UNION ALL SELECT provider, 0 FROM sign_ins WHERE account = ?1",
+    )?;
+    let rows = query.query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Takes the sign-in of this provider off the account it was joined to. Returns the waiting devices that went with it.
+pub fn take_off_provider(db: &Transaction, account: Id, provider: &str) -> Result<Vec<Id>> {
+    let joined = db.query_row(
+        "SELECT subject FROM sign_ins WHERE account = ?1 AND provider = ?2",
+        params![account.0, provider],
+        |row| row.get::<_, String>(0),
+    );
+    match joined.optional()? {
+        Some(subject) => take_off(db, account, provider, &subject),
+        None if is_free(db, account, provider)? => Err(Fail::missing("noSignIn")),
+        None => Err(Fail::MADE_ACCOUNT),
+    }
+}
+
+/// Devices that wait there by this sign-in go too, or a yes to one of them would join it again. The list stays as it is.
+fn take_off(db: &Transaction, account: Id, provider: &str, subject: &str) -> Result<Vec<Id>> {
+    db.execute(
+        "DELETE FROM sign_ins WHERE provider = ?1 AND subject = ?2 AND account = ?3",
+        params![provider, subject, account.0],
+    )?;
+    let mut waiting = db.prepare_cached(
+        "DELETE FROM devices WHERE provider = ?1 AND subject = ?2 AND account = ?3 RETURNING id",
+    )?;
+    let rows = waiting.query_map(params![provider, subject, account.0], |row| {
+        Ok(Id(row.get(0)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Whether nobody signs in to the account by way of this provider. Two people of one provider never share an account.
@@ -414,6 +463,10 @@ fn join_sign_in(db: &Transaction, account: Id, device: Id) -> Result<()> {
 /// `new_account`: the id for someone who has no account yet. Without it they are refused.
 ///
 /// Whoever is led to an account by their address only waits there, like any new device.
+///
+/// `instead_of`: an account that the person says isn't theirs. If the sign-in leads there, it leaves and starts a new one.
+/// Nobody there has to agree, so that no account can keep somebody's sign-in. If it leads elsewhere, this changes nothing,
+/// and so asking twice does no harm.
 pub fn sign_in(
     db: &Transaction,
     person: &Person,
@@ -421,6 +474,7 @@ pub fn sign_in(
     key: &Key,
     platform: &str,
     new_account: Option<Id>,
+    instead_of: Option<Id>,
 ) -> Result<SignedIn> {
     let (provider, subject) = (&person.provider, &person.subject);
     // With another key than the database knows, the fingerprint means nothing.
@@ -433,7 +487,29 @@ pub fn sign_in(
         (None, Some(address)) => account_by_address(db, provider, address)?,
         _ => None,
     };
-    let account = match known.or(by_address) {
+    let home = device(db, id)?.map(|(home, _)| home);
+    let mut forgotten = vec![];
+    let leaves = known.or(by_address).filter(|led| Some(*led) == instead_of);
+    if let Some(other) = leaves {
+        // What can't change comes first, so that no device leaves a list for nothing.
+        if made_account(db, other, person)? {
+            return Err(Fail::MADE_ACCOUNT);
+        }
+        if new_account.is_none() {
+            return Err(Fail::NO_NEW_ACCOUNTS);
+        }
+        if standing(db, other, id)? == Standing::Active {
+            return Err(Fail::ON_LIST);
+        }
+        let gone = take_off(db, other, provider, subject)?;
+        forgotten.extend(gone.into_iter().map(|device| (other, device)));
+    }
+    // The address led to the account that isn't theirs, so it doesn't count this time.
+    let (address, by_address) = match leaves {
+        Some(_) => (None, None),
+        None => (address, by_address),
+    };
+    let account = match known.or(by_address).filter(|_| leaves.is_none()) {
         Some(account) => account,
         None => {
             let new = new_account.ok_or(Fail::NO_NEW_ACCOUNTS)?;
@@ -444,7 +520,6 @@ pub fn sign_in(
             new
         }
     };
-    let home = device(db, id)?.map(|(home, _)| home);
     let left = home.filter(|old| *old != account);
     if left.is_some() {
         // Its tokens and joins there go with it.
@@ -486,12 +561,13 @@ pub fn sign_in(
         Some(_) => WAITING_BY_ADDRESS,
         None => WAITING_PER_ACCOUNT,
     };
-    let forgotten = too_many
+    let pushed_out = too_many
         .query_map(
             params![account.0, id.0, most - 1, by_address.is_some()],
-            |row| Ok(Id(row.get(0)?)),
+            |row| Ok((account, Id(row.get(0)?))),
         )?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    forgotten.extend(pushed_out);
     Ok(SignedIn {
         caller: Caller {
             account,
@@ -501,6 +577,9 @@ pub fn sign_in(
         left,
         is_new: home != Some(account),
         forgotten,
+        can_start_own: standing == Standing::Pending
+            && new_account.is_some()
+            && !made_account(db, account, person)?,
     })
 }
 

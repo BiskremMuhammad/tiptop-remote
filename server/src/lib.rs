@@ -225,6 +225,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/joins/{id}/reveal", post(api::reveal))
         .route("/joins/{id}/decline", post(api::decline))
         .route("/account", delete(api::delete_account))
+        .route("/signins", get(api::sign_ins))
+        .route("/signins/{provider}", delete(api::take_off))
         .route("/live", get(live::open))
         .route("/relay", get(relay::open));
     // Without the setting these addresses don't exist, whatever is asked of them.

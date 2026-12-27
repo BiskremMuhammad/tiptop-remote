@@ -841,6 +841,7 @@ fn make() -> Value {
     let signin = signin_message(host, &challenge, &phone.record);
     let token = token_message(host, &challenge);
     let delete = delete_message(host, &challenge, account);
+    let take_off = take_off_message(host, &challenge, account, "google");
 
     json!({
         "about": ABOUT,
@@ -875,6 +876,7 @@ fn make() -> Value {
             "signin": { "key": base64(phone.device.public()), "message": base64(&signin), "signature": base64(phone.device.sign(&signin)) },
             "token": { "key": base64(phone.device.public()), "message": base64(&token), "signature": base64(phone.device.sign(&token)) },
             "delete": { "key": base64(phone.viewer.public()), "message": base64(&delete), "signature": base64(phone.viewer.sign(&delete)) },
+            "takeOffGoogle": { "key": base64(phone.viewer.public()), "message": base64(&take_off), "signature": base64(phone.viewer.sign(&take_off)) },
         },
     })
 }
