@@ -229,6 +229,61 @@ struct OwnAccountTests {
         #expect(mine.account.phase == .active)
     }
 
+    /// The app is closed, and the account puts the old keys on its list, again and again. They can still say that it isn't theirs.
+    @Test(arguments: [true, false]) func addedWhileTheAppWasClosed(againAndAgain: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, old = mine.id
+        mine.account.pause()
+        try await sayYes(theirs, to: mine)
+        try mine.open()
+        // Google leads there, but Apple made it.
+        server.set { $0.ways = [("apple", true), ("google", false)]; if againAndAgain { $0.holds = "POST token" } }
+        async let signedIn: Void = mine.account.signIn(google)
+        if againAndAgain {
+            try await until("it is off that list") { server.list(theirs)?.devices.count == 1 }
+            try await sayYes(theirs, to: mine)
+            server.release()
+        }
+        await signedIn
+        #expect(mine.account.phase == .waiting(code: nil) && mine.account.problem == nil && mine.account.canStartOwn)
+        #expect(mine.account.requestEnded == againAndAgain && !mine.account.onlyCodeHelps)
+        let list = server.list(theirs), asked = server.joins
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .onceMore && mine.id == old, "Told first, and nothing has happened yet")
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && mine.id != old && server.leadsTo != theirs && server.joins == asked)
+        #expect(server.list(theirs) == list && server.list(server.leadsTo)?.devices.map(\.id) == [mine.id])
+    }
+
+    /// Also when the server doesn't say who made it.
+    @Test(arguments: [[("google", true), ("apple", false)], nil] as [[(String, Bool)]?]) func whoMadeTheAccountGetsNoOffer(ways: [(String, Bool)]?) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo
+        try await sayYes(theirs, to: mine)
+        try mine.open()
+        server.set { $0.ways = ways }
+        await mine.account.signIn(google)
+        #expect(mine.account.phase == .waiting(code: nil) && !mine.account.requestEnded && !mine.account.canStartOwn)
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart == nil && server.list(theirs)?.devices.count == 1)
+    }
+
+    /// Alone on that list with a viewer key that is gone. The recovery code there isn't theirs, so the link is the only way on.
+    @Test func whereOnlyTheCodeHelpsTheLinkIsThereToo() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, old = mine.id
+        try await sayYes(theirs, to: mine)
+        var list = try #require(server.list(theirs))
+        try list.append(try await list.entry(.remove, deviceID: Peer.id(of: other.deviceKey.publicKey), signedBy: other.deviceKey))
+        server.put(list)
+        server.set { $0.ways = [("apple", true)] }
+        mine.viewerKey = SoftwareKey()
+        try mine.open()
+        await mine.account.signIn(google)
+        #expect(mine.account.onlyCodeHelps && mine.account.canStartOwn)
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .onceMore)
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && !mine.account.onlyCodeHelps && mine.id != old && server.leadsTo != theirs && server.list(theirs) == list)
+    }
+
     @Test func backWithNewKeysSignsOut() async throws {
         let mine = try await waiting()
         try await addedMeanwhile(mine)
@@ -514,7 +569,9 @@ final class PretendServer: @unchecked Sendable {
             do { try next.append(entry) } catch { return no("400 refused") }
             state.lists[state.home] = next
             return (200, [:])
-        case "POST joins": let id = UUID().uuidString; state.joins.insert(id); return (200, ["id": id])
+        case "POST joins":
+            if isListed { return no("403 onList") }
+            let id = UUID().uuidString; state.joins.insert(id); return (200, ["id": id])
         case "DELETE account": state.lists[state.home] = nil; state.device = ""; return (200, [:])
         case "GET signins":
             guard let ways = state.ways else { return no("404 notFound") }

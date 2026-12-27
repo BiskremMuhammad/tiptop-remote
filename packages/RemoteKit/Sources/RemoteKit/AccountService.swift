@@ -155,6 +155,8 @@ public final class AccountService {
     @ObservationIgnored private var introduction: (name: String?, picture: URL?)?
     /// The account that the last sign-in led to, and by which provider, while the server says that it can leave it.
     private var notMine: (provider: String, account: String)?
+    /// The one of the last sign-in.
+    @ObservationIgnored private var provider: String?
     @ObservationIgnored private var joining: Joining? { didSet { if hasAgreed != joining?.agreed { hasAgreed = joining?.agreed ?? false } } }
     /// The last request that ended without this device on the account, whoever ended it. See `takeBack`.
     @ObservationIgnored private var refused: String?
@@ -277,17 +279,16 @@ public final class AccountService {
         isUnknownThere = false
         server.use(signedIn.token)
         account = signedIn.account
+        self.provider = provider
         notMine = signedIn.canStartOwn == true ? (provider, signedIn.account) : nil
         let claims = Claims(idToken: identity.idToken)
         person = claims?.email ?? (provider == "test" ? claims?.sub : nil)
         introduction = (identity.name ?? claims?.name, claims?.picture.flatMap(URL.init))
-        var state = signedIn.state
-        if state == .active {
+        if signedIn.state == .active {
             // The server has this device on a list that this device doesn't hold. Its word isn't enough, so start over as a new device.
-            if try await takeUp(signedIn.account, era) { return }
-            state = .pending
+            return try await takeUp(signedIn.account, era)
         }
-        if state == .new {
+        if signedIn.state == .new {
             // Another device of the same person was a moment faster.
             do { return try await startAccount(signedIn.account) } catch let refusal as AccountServer.Refusal where refusal.status == 409 {
                 guard era == self.era else { throw CancellationError() }
@@ -469,21 +470,35 @@ public final class AccountService {
         return true
     }
 
-    /// The server has this device on a list that this device doesn't hold. True when that settles it. Otherwise it is off the list now, and has to ask.
-    private func takeUp(_ account: String, _ era: Int) async throws -> Bool {
+    /// The server has this device on a list that this device doesn't hold. Unless it is their own, it leaves that list and has to ask.
+    private func takeUp(_ account: String, _ era: Int) async throws {
         let list = try await readList(account)
-        if try await takeOwnList(list, era) { return true }
+        if try await takeOwnList(list, era) { return }
+        // Nobody here agreed to that list, so it may not be their account. Only a device on a list can ask this, and in a moment it isn't on it.
+        let ways = try? await authorized { try await server.signIns() }
+        guard era == self.era else { throw CancellationError() }
+        notMine = ways.flatMap { ways in ways.contains { $0.made && $0.provider == provider } ? nil : provider.map { ($0, account) } }
+        // Whoever put these keys there can do it again.
+        needsNewKeys = true
         if let list, list.devices.count == 1, list.devices[0].id == id {
             // Listed with a viewer key that it no longer has, and nobody is left who could add it. The list stays as it is until the code was typed.
             guard era == self.era else { throw CancellationError() }
-            joining = nil; refused = nil; mayBeListed = false
-            requestEnded = true; endReason = nil; onlyCodeHelps = true
-            phase = .waiting(code: nil)
-            connect()
-            return true
+            waitWithoutRequest()
+            onlyCodeHelps = true
+            return
         }
         try await leaveUnverified(account, list, era)
-        return false
+        do { try await askToJoin() } catch let refusal as AccountServer.Refusal where refusal.status == 403 && notMine != nil {
+            // On the list again already. Whoever does that can't keep the person from saying that it isn't their account.
+            guard era == self.era else { throw CancellationError() }
+            waitWithoutRequest()
+        }
+    }
+    private func waitWithoutRequest() {
+        joining = nil; refused = nil; mayBeListed = false
+        requestEnded = true; endReason = nil
+        phase = .waiting(code: nil)
+        connect()
     }
 
     /// `list`: the one that was just read. This goes right behind it, and the server refuses it when anything changed meanwhile: the others may have left,
@@ -703,8 +718,7 @@ public final class AccountService {
             await stopTakingBack()
             guard era == self.era else { return }
             // As when signing in: a yes that came too late counts for nothing.
-            if try await renew() == .active, try await takeUp(account, era) { return }
-            try await askToJoin()
+            if try await renew() == .active { try await takeUp(account, era) } else { try await askToJoin() }
         } catch let refusal as AccountServer.Refusal where refusal == .init(status: 401, code: "signIn") { if era == self.era { fail(AccountError.notOnAccount) }
         } catch { if era == self.era, !Self.isCancel(error) { askingFailed = Self.text(error); problem = askingFailed } }
     }
@@ -1246,7 +1260,7 @@ public final class AccountService {
         server.use(nil)
         // The one with the old key stays until another takes its place, also when a sign-in is broken off.
         if !hasOldKey { try? lists.remove(ListName.account) }
-        log = nil; account = nil; person = nil; joining = nil; requestEnded = false; endReason = nil; isRecovering = false; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
+        log = nil; account = nil; provider = nil; person = nil; joining = nil; requestEnded = false; endReason = nil; isRecovering = false; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()

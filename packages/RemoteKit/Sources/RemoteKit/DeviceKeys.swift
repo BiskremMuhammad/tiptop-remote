@@ -13,7 +13,8 @@ public final class RenewableKey: SigningKey {
 /// The two keys by which others know this device.
 ///
 /// They stay the same for as long as the device is in use, but for one case: somebody else's account had this device on its list. That account
-/// can put it back there for as long as it is the same device, so it becomes a new one.
+/// can put it back there for as long as it is the same device, so it becomes a new one. `renew` is the only exception to the rule that a key that was
+/// there is never replaced by a new one, and it only runs after the person pressed the button. See ACCOUNT.md, "The new keys on a Mac or iPhone".
 @MainActor public final class DeviceKeys {
     /// Two keys that nobody knows yet, and what keeps both of them. That calls `counts` as soon as the old ones will never be used again.
     public struct Fresh {
