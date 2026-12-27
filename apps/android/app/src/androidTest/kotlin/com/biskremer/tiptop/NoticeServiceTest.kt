@@ -98,6 +98,9 @@ class NoticeServiceTest {
     @Test fun onlyAShortListGoesOn() {
         val left = NoticeService.passedOn(foreign("gcm.n.", "1").putExtra("some.new.name", "x"))!!
         assertEquals(setOf("google.message_id", "message_type"), left.extras!!.keySet())
+        val numbered = NoticeService.passedOn(foreign("gcm.n.", "2").putExtra("google.product_id", 7))!!
+        assertEquals(setOf("google.message_id", "message_type", "google.product_id"), numbered.extras!!.keySet())
+        assertEquals(7, numbered.getIntExtra("google.product_id", 0))
         assertEquals(NoticeService.MESSAGE, left.action)
         assertNull(left.data)
         for (other in listOf("com.google.firebase.messaging.RECEIVE_DIRECT_BOOT", "com.google.firebase.messaging.NEW_TOKEN", null)) assertNull(NoticeService.passedOn(Intent(other)))

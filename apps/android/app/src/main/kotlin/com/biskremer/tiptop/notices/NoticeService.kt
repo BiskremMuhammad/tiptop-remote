@@ -13,7 +13,7 @@ import com.google.firebase.messaging.RemoteMessage
  */
 @SuppressLint("MissingFirebaseInstanceTokenRefresh")   // We use the installation ID, not the older token.
 open class NoticeService : FirebaseMessagingService() {
-    /** Google calls this one internal. An update that goes another way fails `NoticeServiceTest`. */
+    /** Google calls this one internal, so look before an update of firebase-messaging whether its messages still come this way. `NoticeServiceTest` calls it itself, and wouldn't notice. */
     override fun handleIntent(intent: Intent) {
         if (!SavedNotices(this).isOn) return
         passedOn(intent)?.let { super.handleIntent(it) }
@@ -27,11 +27,16 @@ open class NoticeService : FirebaseMessagingService() {
         const val MESSAGE = "com.google.android.c2dm.intent.RECEIVE"
         private val ABOUT_THE_ADDRESS = setOf("com.google.firebase.messaging.FCM_REGISTERED", "com.google.firebase.messaging.FCM_UNREGISTERED")
         /** What the library needs to know a message again, and to tell Google that it came. */
-        private val KEPT = listOf("google.message_id", "google.product_id", "message_type")
+        private val KEPT = listOf("google.message_id", "message_type")
+        /** The same, but a number. */
+        private const val PRODUCT = "google.product_id"
 
         /** A short list of what may go on, not one of what may not: Google can add new names. Null: ignore it. */
         fun passedOn(intent: Intent): Intent? = when (intent.action) {
-            MESSAGE -> Intent(MESSAGE).apply { for (name in KEPT) intent.getStringExtra(name)?.let { putExtra(name, it) } }
+            MESSAGE -> Intent(MESSAGE).apply {
+                for (name in KEPT) intent.getStringExtra(name)?.let { putExtra(name, it) }
+                if (intent.hasExtra(PRODUCT)) putExtra(PRODUCT, intent.getIntExtra(PRODUCT, 0))
+            }
             in ABOUT_THE_ADDRESS -> intent
             else -> null
         }
