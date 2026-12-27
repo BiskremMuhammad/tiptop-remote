@@ -676,7 +676,6 @@ async fn alone_on_a_list_it_takes_only_what_is_known_to_be_theirs() {
         let (entries, asked) = (world.count("entries"), phone.key.used());
         let phone = if asks_again {
             phone.account.refuse();
-            until("it tries to leave", || phone.state().may_be_listed).await;
             phone.account.ask_again().await;
             phone.needs_code(None, true);
             // Nor does it try again later: there is nothing to take off.
@@ -706,6 +705,38 @@ async fn alone_on_a_list_it_takes_only_what_is_known_to_be_theirs() {
         assert_eq!(back.state().phase, AccountPhase::Active);
         assert_eq!(back.names(), ["Studio"]);
     }
+}
+
+/// A plain "no", and nobody else is on that list. It can't leave it, so it doesn't go on trying for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_alone_on_a_list_ends() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    left_alone(&world, &mac, &phone).await;
+    let (entries, asked) = (world.count("entries"), phone.key.used());
+    // Not as long as nobody has seen the list.
+    world.road(Road::NoList);
+    phone.account.refuse();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(phone.state().may_be_listed);
+    world.road(Road::Clear);
+    until("it stops", || !phone.state().may_be_listed).await;
+    // News don't start it again.
+    phone.account.pause();
+    phone.account.resume();
+    until("it is connected", || phone.state().is_connected).await;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        phone.has_only_refused(None);
+    }
+    let state = phone.state();
+    assert!(state.end_reason.is_none() && state.needs_new_keys.is_none());
+    assert_eq!(world.count("entries"), entries);
+    assert_eq!(phone.key.used(), asked);
+
+    phone.account.ask_again().await;
+    phone.needs_code(None, true);
+    assert_eq!(world.count("entries"), entries);
 }
 
 /// Without an answer nobody knows whose account it is, also when it is their own. An older server never knows.

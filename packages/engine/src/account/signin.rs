@@ -489,10 +489,12 @@ impl Inner {
                 return self.fail(era, Fault::NOT_ON_ACCOUNT);
             }
             let goes_on = self.change(era, |state| {
-                // Alone on the list, and it leaves with its old keys instead.
+                // Alone on the list, which stays as it is. Then there is nothing left to do, also not at the next news.
                 let is_alone = result == Err(Fault::Problem(AccountProblem::OnlyDevice));
-                let is_done = result.is_ok() || is_alone && state.wants_new_keys;
-                if is_done && state.may_be_listed {
+                if is_alone {
+                    state.refused = None;
+                }
+                if (result.is_ok() || is_alone) && state.may_be_listed {
                     state.may_be_listed = false;
                     // From asking again in between. That a recovery code was wrong stays true.
                     state.problem.take_if(|problem| {
