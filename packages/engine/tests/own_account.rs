@@ -739,6 +739,50 @@ async fn a_no_alone_on_a_list_ends() {
     assert_eq!(world.count("entries"), entries);
 }
 
+/// The same "no", and then an account of their own. The server says that these keys are on that list, so it starts with new ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_no_alone_on_a_list_new_keys_start_the_account() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    left_alone(&world, &mac, &phone).await;
+    let (entries, asked) = (world.count("entries"), phone.key.used());
+    phone.account.refuse();
+    until("it stops", || {
+        phone.state().request_ended && !phone.state().may_be_listed
+    })
+    .await;
+    phone.start_own(world.person(APPLE)).await;
+    until("it knows", || phone.state().needs_new_keys.is_some()).await;
+    assert_eq!(world.count("entries"), entries);
+    world.with_new_keys(&phone).await;
+    assert_eq!(phone.key.used(), asked, "nobody was asked");
+    assert_eq!(world.count("entries"), entries + 1, "only its own start");
+}
+
+/// The list has a code made here that nobody saw. A "no" changes nothing there: at the next look the account is theirs, with the same keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_after_a_lost_recovery_keeps_the_account() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let code = mac.state().recovery_code.unwrap().join("-");
+    world.road(Road::HidesLists);
+    phone.account.recover(code).await;
+    assert_eq!(phone.state().phase, WAITING);
+    let (entries, asked) = (world.count("entries"), phone.key.used());
+    phone.account.refuse();
+    assert!(phone.state().request_ended);
+    world.road(Road::Clear);
+    until("it is theirs", || {
+        phone.state().phase == AccountPhase::Active
+    })
+    .await;
+    // Also not taken back later.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    phone.is_on_its_own();
+    assert_eq!((world.count("entries"), phone.key.used()), (entries, asked));
+    assert_eq!(world.count("accounts"), 1);
+}
+
 /// Without an answer nobody knows whose account it is, also when it is their own. An older server never knows.
 #[tokio::test(flavor = "multi_thread")]
 async fn alone_on_a_list_and_without_an_answer_it_takes_nothing() {
