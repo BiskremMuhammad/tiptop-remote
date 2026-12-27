@@ -31,33 +31,97 @@ sealed class AccountModel : Observable, AccountEvents
     /// Another device wants to be added.
     public event Action? Asked;
 
-    readonly AccountService? service;
+    /// Null in the demo, and on a new PC until somebody signs in: the engine wants this PC's key for it, and making that asks for Windows Hello.
+    AccountService? service;
+    readonly Func<AccountService>? make;
+    readonly WindowsPc? pc;
+    /// Nobody looks after the list of the owner's devices, because this PC's key is gone or was never made.
+    public bool IsMissing => make != null && service == null
+#if DEMO
+        || isPretendMissing
+#endif
+        ;
+    /// How often somebody left the sign-in. What was asked before that doesn't count any more.
+    int left;
+    /// This PC's key is being made, which asks for Windows Hello.
+    bool isPreparing;
+    /// While Windows Hello asks for it, nothing else that needs the key can be started. Its question can't be taken back.
+    public bool IsPreparing => isPreparing;
+    public bool IsWorking => isPreparing || State.Phase is AccountPhase.Working;
+    /// What to say where one signs in.
+    public string? SignInProblem => IsLate ? Words.For(new AccountProblem.Expired()) : Trouble ?? Words.For(State.Problem);
     CancellationTokenSource? browser;
 
     static string? Built(string key) => Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(one => one.Key == key)?.Value is { Length: > 0 } value ? value : null;
 
     /// The server's address is part of the build: `-p:TiptopServer=…`. Without one there are no accounts, and pairing still works.
-    public static AccountModel? Make(DispatcherQueue queue, Core core)
+    public static AccountModel? Make(DispatcherQueue queue, Core core, WindowsPc pc)
     {
         var server = Built("TiptopServer");
 #if DEMO
         if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, Demo.Account(scene)) : null;
         server = Environment.GetEnvironmentVariable("TIPTOP_SERVER") ?? server;
 #endif
-        return string.IsNullOrEmpty(server) ? null : new(queue, core, server);
+        return string.IsNullOrEmpty(server) ? null : new(queue, core, server, pc);
     }
 
-    AccountModel(DispatcherQueue queue, Core core, string server) : base(queue)
+    AccountModel(DispatcherQueue queue, Core core, string server, WindowsPc pc) : base(queue)
     {
         HasGoogle = Built("TiptopGoogleClient") != null;
         HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
-        service = core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
-        State = service.State();
+        this.pc = pc;
+        make = () => core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
+        // Making the account would make the key too, and Windows Hello would ask before anybody pressed anything.
+        if (!pc.HasKey()) return;
+        try
+        {
+            service = make();
+            State = service.State();
+        }
+        // Such as after Windows Hello was set up again. Signing in tries once more, and says why if that fails.
+        catch (EngineException) { }
+    }
+
+    /// Whether somebody can sign in now. The first time, Windows Hello asks for this PC's key.
+    async Task<bool> IsReady()
+    {
+        if (service != null || make == null) return true;
+        if (isPreparing) return false;
+        var mine = left;
+        (isPreparing, Trouble) = (true, null);
+        Notify();
+        try
+        {
+            await pc!.Prepare();
+            service = make();
+            State = service.State();
+            service.Start();
+            return mine == left && !IsActive;
+        }
+        catch (EngineException.Cancelled) { return false; }
+        catch (EngineException error)
+        {
+            var isMissing = false;
+            try { isMissing = !await AppModel.HasHello(); }
+            catch (Exception) { }
+            if (mine == left) Trouble = isMissing ? AppModel.SetUpHello : Words.Why(error).Words();
+            return false;
+        }
+        finally
+        {
+            isPreparing = false;
+            Notify();
+        }
     }
 
 #if DEMO
-    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State) = (false, true, true, scene);
+    AccountModel(DispatcherQueue queue, AccountState scene) : base(queue) => (HasTestSignIn, HasGoogle, HasApple, State, isPretendMissing) = (false, true, true, scene, Demo.IsHeld);
+
+    bool isPretendMissing;
+    /// For the pictures: as if the browser had the question.
+    public void PretendBrowser(string who) { InBrowserWith = who; Notify(); }
+    public void PretendTo(AccountState scene) { isPretendMissing = false; Pretend(_ => scene); }
 #endif
 
     void AccountEvents.Changed() => Queue.TryEnqueue(() =>
@@ -65,7 +129,7 @@ sealed class AccountModel : Observable, AccountEvents
         var before = State.Request?.Id;
         State = service!.State();
         // However a sign-in ends, the next one starts from its first card.
-        if (State.Phase is not AccountPhase.Waiting) (TypedCode, MatchedCode, IsRecovering) = ("", null, false);
+        if (State.Phase is not AccountPhase.Waiting) (TypedCode, IsRecovering) = ("", false);
         Notify();
         if (State.Request is { } request && request.Id != before) Asked?.Invoke();
     });
@@ -101,10 +165,10 @@ sealed class AccountModel : Observable, AccountEvents
         // Not `IsInBrowser`, which comes a moment later: a second press in between would take the first one's cancel away.
         if (browser != null) return;
         using var stop = browser = new CancellationTokenSource();
-        IsLate = false;
+        (IsLate, Trouble) = (false, null);
         void Show(bool now) => Queue.TryEnqueue(() => { InBrowserWith = now ? who : null; Notify(); if (!now && !stop.IsCancellationRequested) answered(); });
         void Late() => Queue.TryEnqueue(() => { IsLate = browser == stop; Notify(); });
-        try { await Do(() => signIn(new(Show, Late, stop.Token))); }
+        try { if (await IsReady() && !stop.IsCancellationRequested) await Do(() => signIn(new(Show, Late, stop.Token))); }
         finally { if (browser == stop) browser = null; }
     }
 
@@ -114,11 +178,12 @@ sealed class AccountModel : Observable, AccountEvents
     public void LeaveSignIn()
     {
         LeaveBrowser();
-        IsLate = false;
+        left++;
+        (IsLate, Trouble) = (false, null);
         if (State.Phase is AccountPhase.Working) service?.CancelJoining();
     }
 
-    public Task SignInForTesting() => Do(() => service?.SignIn("test", new TestTokens()));
+    public async Task SignInForTesting() { if (await IsReady()) await Do(() => service?.SignIn("test", new TestTokens())); }
     /// What was typed so far. A new problem makes a new card, and it must not take the code away.
     public string TypedCode { get; set; } = "";
     public bool IsRecovering { get; private set; }
@@ -140,8 +205,32 @@ sealed class AccountModel : Observable, AccountEvents
             }
         }
     }
-    public Task Look(string request) => Do(() => service?.Look(request));
-    public Task Approve() => Do(() => service?.Approve());
+    /// An answer is on its way, or Windows Hello asks for it. Until then there is no other one.
+    public bool IsAnswering { get; private set; }
+    async Task Answer(Func<Task?> work)
+    {
+        if (IsAnswering) return;
+        IsAnswering = true;
+        Notify();
+        try { await Do(work); }
+        finally
+        {
+            IsAnswering = false;
+            Notify();
+        }
+    }
+    public Task Look(string request) => Answer(() => service?.Look(request));
+    public Task Approve() => Answer(() => service?.Approve());
+    /// The person says that the codes are the same, which asks for Windows Hello. Then `State.HasAgreed`, and the other device has to say yes.
+    public Task CodesMatch() => Answer(() => service?.CodesMatch() ?? Pretend(state => state with { HasAgreed = true }));
+    /// A no to this request only. This PC stays signed in.
+    public void Refuse()
+    {
+        if (service != null) service.Refuse();
+        else Pretend(state => state with { Phase = new AccountPhase.Waiting(null), RequestEnded = true });
+    }
+    /// A new request with a new code, after the last one ended.
+    public Task AskAgain() => Answer(() => service?.AskAgain() ?? Pretend(state => state with { RequestEnded = false, MayBeListed = false }));
     /// An empty name takes it away.
     public Task SetName(string name) => Do(() => service?.SetName(name) ?? Pretend(state => state with { Name = name == "" ? null : name }));
     /// On all the owner's devices. An empty name gives it back its own.
@@ -174,16 +263,10 @@ sealed class AccountModel : Observable, AccountEvents
     public Task NewRecoveryCode() => Do(() => service?.NewRecoveryCode());
     public Task SignOut() => Do(() => service?.SignOut());
     public Task Delete() => Do(() => service?.DeleteAccount());
-    public void Decline() => service?.Decline();
-    /// Asks for Windows Hello. False when it didn't come to that, so that they can try again.
-    /// The code that the person said is the same on both. A new request has another one.
-    public string? MatchedCode { get; private set; }
-    public async Task<bool> CodesMatch(string code)
+    public void Decline()
     {
-        if (service != null && !await service.CodesMatch()) return false;
-        MatchedCode = code;
-        Notify();
-        return true;
+        if (service != null) service.Decline();
+        else Pretend(state => state with { Request = null });
     }
     public void Cancel() => service?.CancelJoining();
     public void CodeSaved() => service?.RecoveryCodeSaved();
@@ -209,7 +292,7 @@ sealed class AccountModel : Observable, AccountEvents
         try { return await ask(); }
         catch (OperationCanceledException) { throw new PlatformException.Cancelled(); }
         catch (TimeoutException) { asking.Late(); throw new PlatformException.Cancelled(); }
-        catch (Exception error) { throw new PlatformException.Failed(error.Message); }
+        catch (Exception) { throw new PlatformException.Failed(Words.SignInFailed); }
         finally { asking.Show(false); }
     }
 

@@ -13,11 +13,13 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
     public static bool IsOn => Has("--demo");
+    /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.
+    public static bool IsHeld => Option("--account") == "held";
     public static bool Has(string name) => arguments.Contains(name);
     public static string? Option(string name) => Array.IndexOf(arguments, name) is >= 0 and var i && i + 1 < arguments.Length ? arguments[i + 1] : null;
     static string Folder => Option("--shots") ?? Path.GetTempPath();
@@ -39,11 +41,18 @@ static partial class Demo
             "code" => outside with { Phase = new AccountPhase.Waiting("482913") },
             "request" => active with { Request = new("1", "android", null, null) },
             "approve" => active with { Request = new("1", "android", "Pixel", "482913") },
+            "adding" => active with { Request = new("1", "android", "Pixel", "482913"), IsAdding = true },
+            "agreed" => outside with { Phase = new AccountPhase.Waiting("482913"), HasAgreed = true },
+            "unsure" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, MayBeListed = true },
+            "ended" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true },
+            "wrongcode" => outside with { Phase = new AccountPhase.Waiting(null), Problem = new AccountProblem.WrongRecoveryCode() },
             "recovery" => active with { RecoveryCode = ["K7Q2M", "9XTRA", "4HWPD", "ZC81N", "VB36E"] },
             "unsaved" => active with { IsRecoveryCodeUnsaved = true },
             "lost" => outside with { Problem = new AccountProblem.NotOnAccount() },
             "offline" => active with { IsConnected = false, LastChecked = ago(26) },
             "devices" => active,
+            "working" => outside with { Phase = new AccountPhase.Working() },
+            "failed" => outside with { Problem = new AccountProblem.SignInFailed() },
             _ => outside,
         };
     }
@@ -105,7 +114,7 @@ static partial class Demo
                     case "open":
                         for (var i = 0; model.Viewer.Session is not { HasPicture: true }; i++)
                         {
-                            if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem}");
+                            if (i > 200) throw new TimeoutException($"No picture. {model.Viewer.Problem?.Spoken}");
                             await Task.Delay(100);
                         }
                         await Task.Delay(2500);
@@ -117,6 +126,38 @@ static partial class Demo
                         await Task.Delay(5000);
                         Must(model.Viewer.Session is { IsSlow: true }, "a slow connection is noticed");
                         break;
+                    // Until these words are on the screen, or are gone from it.
+                    case "says": await Until(model.Viewer, () => Says(window, value), $"It never said “{value}”"); await Task.Delay(500); break;
+                    case "silent": Must(!Says(window, value), $"it doesn't say “{value}”"); break;
+                    // What the account says now is another scene.
+                    case "scene": model.Account!.PretendTo(Account(value)); await Task.Delay(900); break;
+                    case "enter": Find<TextBox>(window).Single().Text = value; break;
+                    case "kept": Must(Find<TextBox>(window).Single() is { FocusState: not FocusState.Unfocused } box && box.Text == value, "what was typed is still there, and so is the keyboard"); break;
+                    case "held": await Held(window, model); break;
+                    case "overopen": await OverOpen(window, model); break;
+                    case "covered": await Covered(window, model); break;
+                    // Presses it with the keyboard. It goes off, and the keyboard mustn't end on another button.
+                    case "pressonce":
+                        window.ComeForward();
+                        await Task.Delay(700);
+                        Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard);
+                        await Key(window, Windows.System.VirtualKey.Enter);
+                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage && model.Viewer.Opening == null, "the keyboard stays on the page, on none of its buttons, and nothing behind it was pressed");
+                        break;
+                    // The keyboard is on this button already. Return presses it, and like every opening that asks first.
+                    case "return":
+                        var holder = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot);
+                        Must(holder is Button here && NameOf(here) == value, $"the keyboard is on “{value}” ({(holder is ButtonBase other ? NameOf(other) : holder?.GetType().Name)})");
+                        window.ComeForward();
+                        await Task.Delay(700);
+                        await Key(window, Windows.System.VirtualKey.Enter);
+                        await Until(model.Viewer, () => model.Viewer.Stage == OpeningStep.Hello, "It never asked");
+                        Must(model.Viewer.Opening != null && model.Viewer.Session == null, "Return asks for Windows Hello, and nothing is open yet");
+                        break;
+                    case "browser": model.Account!.PretendBrowser(value); break;
+                    case "turnon": await TurnOn(window, model, value); break;
+                    // From now on, computers take that many milliseconds to answer.
+                    case "slow": model.Viewer.Slow = int.Parse(value); break;
                     case "check": await Check(model); break;
                     case "send": await Send(model); break;
                     case "copy": EngineTools.DemoCopy([Sample("Notes from there.txt", 3)]); await Task.Delay(700); break;
@@ -186,6 +227,9 @@ static partial class Demo
         else if (peer.GetPattern(PatternInterface.SelectionItem) is Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider choice) choice.Select();
         else ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
     }
+
+    /// Where one can read it, and not where it is still see-through.
+    static bool Says(MainWindow window, string words) => Find<TextBlock>(window).Any(text => text.Text == words);
 
     static async Task Write(MainWindow window, string text)
     {
@@ -312,7 +356,7 @@ static partial class Demo
     {
         for (var i = 0; !isSo(); i++)
         {
-            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem}");
+            if (i > 200) throw new TimeoutException($"{what}. {viewer.Problem?.Spoken}");
             await Task.Delay(50);
         }
     }
@@ -546,7 +590,7 @@ static partial class Demo
             await Asked(one, "removed and still nearby, it is still the one in front");
             await Type();
             await Ready(one, one.Name, "Pair");
-            Must(viewer.Session == null && viewer.Problem == NameWords.Gone(one.Name), "it doesn't open, and is back as a new one");
+            Must(viewer.Session == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "it doesn't open, and is back as a new one");
             Press(window, "Pair");
             await Until(() => viewer.CodeCheck != null, "No code");
             Must(viewer.Opening == one.Id && viewer.Session == null, "from there it is only paired by comparing the code");
@@ -616,10 +660,10 @@ static partial class Demo
         await Asked(other, "gone from the list, it is still the one in front");
         await Type();
         await Until(() => !home.IsBusy && home.Device?.Id == one.Id, "Never given up");
-        Must(viewer.Session == null && viewer.Problem == NameWords.Gone(paired.Name), "and as it was removed, it doesn't open");
+        Must(viewer.Session == null && viewer.Problem?.Words == NameWords.Gone(paired.Name), "and as it was removed, it doesn't open");
         Must(viewer.Devices.All(device => device.Id != other.Id) && home.Device?.Id == one.Id, "then it is gone");
         viewer.Open(paired);
-        Must(viewer.Opening == null && viewer.Problem == NameWords.Gone(paired.Name), "a computer that isn't paired any more doesn't open");
+        Must(viewer.Opening == null && viewer.Problem?.Words == NameWords.Gone(paired.Name), "a computer that isn't paired any more doesn't open");
 
         ((NearbyEvents)viewer).Found([.. around.Where(computer => computer.Id == one.Id)]);
         await Until(() => home.Device is { IsReachable: true }, "Never there again");
@@ -628,7 +672,122 @@ static partial class Demo
         viewer.Open(home.Device!);
         await Until(() => prepared && !home.IsBusy, "Never given up");
         viewer.Preparing = null;
-        Must(viewer.Session == null && viewer.Question == null && viewer.Problem == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
+        Must(viewer.Session == null && viewer.Question == null && viewer.Problem?.Words == NameWords.Gone(one.Name), "removed while the key is being made, it doesn't open either, and the page says why");
+    }
+
+    /// On the page that asks for a yes to a new device: no key answers, and nothing reaches what is behind.
+    static async Task Covered(MainWindow window, AppModel model)
+    {
+        var (home, behind) = (Find<Home>(window).Single(), Find<Cover>(window).Single());
+        bool IsOnPage() => Ui.InFront is { } front && Ui.IsInside(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as DependencyObject, front);
+        int Read() => FrameworkElementAutomationPeer.CreatePeerForElement(behind).GetChildren()?.Count ?? 0;
+        window.ComeForward();
+        await Task.Delay(700);
+        var before = (model.Account!.State, window.Page, home.Device?.Id, Theme.IsDark);
+        Must(IsOnPage(), "the keyboard is on the page");
+        foreach (var key in (Windows.System.VirtualKey[])[Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Escape, Windows.System.VirtualKey.Left, Windows.System.VirtualKey.Right, Windows.System.VirtualKey.Up, Windows.System.VirtualKey.Down])
+        {
+            await Key(window, key);
+            Must(IsOnPage() && before == (model.Account.State, window.Page, home.Device?.Id, Theme.IsDark) && model.Viewer.Opening == null, $"{key} changes nothing (on the page: {IsOnPage()}, {window.Page}, {home.Device?.Id}, opening: {model.Viewer.Opening})");
+        }
+        for (var i = 0; i < 8; i++)
+        {
+            await Key(window, Windows.System.VirtualKey.Tab);
+            Must(IsOnPage(), "Tab stays on the page");
+        }
+        Must(behind.IsCovered && Read() == 0, "a screen reader finds nothing behind it");
+        Press(window, "No");
+        await Task.Delay(900);
+        Must(!behind.IsCovered && Read() > 0 && Ui.InFront == null, "and everything again after the answer");
+    }
+
+    /// A page comes while a computer is open and a key is held there.
+    static async Task OverOpen(MainWindow window, AppModel model)
+    {
+        // With their scan codes, or they mean nothing to the other computer.
+        void Send(byte key, byte code, bool down)
+        {
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            keybd_event(key, code, down ? 0u : 2u, 0);
+        }
+        async Task Tap(byte key, byte code) { Send(key, code, true); Send(key, code, false); await Task.Delay(300); }
+        string Heard() => string.Join(", ", EngineTools.DemoHeard());
+        window.ComeForward();
+        await Task.Delay(700);
+        Heard();
+        Send(0x11, 0x1D, true);
+        await Task.Delay(500);
+        var heard = Heard();
+        Must(heard.Contains("key E0 down"), $"Control goes to the open computer: {heard}");
+        model.Account!.PretendTo(Account("approve"));
+        await Task.Delay(1000);
+        heard = Heard();
+        Must(heard.Contains("release all"), $"when a page asks, nothing stays pressed there: {heard}");
+        Send(0x11, 0x1D, false);
+        await Tap(0x41, 0x1E);
+        await Tap(0x0D, 0x1C);
+        heard = Heard();
+        Must(heard == "" && model.Account.State.Request != null && model.Viewer.Session != null, $"no key goes there, and none answers by itself: {heard}");
+        bool IsOnNo() => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is Button button && NameOf(button) == "No";
+        for (var i = 0; i < 4 && !IsOnNo(); i++) await Tap(0x09, 0x0F);
+        Must(IsOnNo(), "Tab reaches the answers");
+        await Tap(0x20, 0x39);
+        await Task.Delay(900);
+        Must(model.Account.State.Request == null && Ui.InFront == null && Heard() == "", "and the space bar gives one");
+        await Tap(0x41, 0x1E);
+        heard = Heard();
+        Must(heard.Contains("key 04 down") && heard.Contains("key 04 up"), $"after that the keys go to the open computer again: {heard}");
+    }
+
+    static async Task Held(MainWindow window, AppModel model)
+    {
+        var host = model.Host;
+        Must(host.IsChosen && !host.IsOn && host.Trouble == HostWords.SignIn, "without the account this PC can't be opened, and says why");
+        // Windows Hello would wait for an answer now.
+        Owner = new TaskCompletionSource<string?>().Task;
+        await host.SetOn(false);
+        Must(!host.IsChosen && host.Trouble == null, "it can be turned off");
+        await host.SetOn(true);
+        Must(!host.IsAsking && !host.IsChosen && !host.IsOn && host.Note == HostWords.SignIn, "but not on: it says the same, and Windows Hello doesn't ask");
+        await Task.Delay(500);
+        Must(Says(window, HostWords.SignIn), "that is on the screen");
+        // As it was, and then the account is there.
+        model.Settings.HostEnabled = true;
+        host.StartIfEnabled();
+        Must(!host.IsOn && host.Trouble == HostWords.SignIn, "a start changes nothing");
+        model.Account!.PretendTo(Account("devices"));
+        await Task.Delay(700);
+        Must(host.IsChosen && host.IsOn && host.Trouble == null && host.Note == null, "signed in, it can be opened again");
+        Owner = null;
+    }
+
+    /// "Turn on" of the first start: while Windows Hello asks, and after a no, nothing is on and nothing is kept.
+    static async Task TurnOn(MainWindow window, AppModel model, string look)
+    {
+        var (host, settings) = (model.Host, model.Settings);
+        bool IsOff() => !host.IsChosen && !host.IsOn && !settings.HostEnabled && !settings.WasAsked && model.First == FirstPage.Question;
+        bool CanPress(string name) => Find<ButtonBase>(window).Any(button => button.IsEnabled && NameOf(button) == name);
+        Must(IsOff() && CanPress("Turn on") && CanPress("Not now"), "it asks, and this PC can't be opened");
+        var answer = new TaskCompletionSource<string?>();
+        Owner = answer.Task;
+        Press(window, "Turn on");
+        await Task.Delay(700);
+        Must(host.IsAsking && IsOff(), "while Windows Hello asks, nothing is on and nothing is saved");
+        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is OpenThisPcWords, "the keyboard stays on the page");
+        Must(!CanPress("Turn on") && !CanPress("Not now"), "and neither button can be pressed");
+        await Picture(window, $"first-asking-{look}");
+        answer.SetResult("");
+        await Task.Delay(700);
+        Must(!host.IsAsking && IsOff() && CanPress("Turn on") && CanPress("Not now"), "after a no everything is as before");
+        Owner = Task.FromResult<string?>(AppModel.SetUpHello);
+        Press(window, "Turn on");
+        await Task.Delay(700);
+        Must(IsOff() && Says(window, AppModel.SetUpHello) && CanPress("Not now"), "without Windows Hello it says what to do, and one can still go on");
+        await Picture(window, $"first-no-hello-{look}");
+        Owner = null;
+        Press(window, "Turn on");
+        await Task.Delay(1000);
+        Must(host.IsChosen && host.IsOn && settings.WasAsked && model.First == null && Says(window, "This PC is ready"), "after the yes this PC is ready, and it never asks again");
     }
 
     /// The parts without a screen of their own.

@@ -61,6 +61,38 @@ static class Ui
     public static FontIcon Glyph(string glyph, double size, Brush? color = null) => new() { Glyph = glyph, FontSize = size, Foreground = color ?? Theme.Soft };
     public static ProgressRing Busy() => new() { Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Foreground = Theme.Soft, IsActive = true };
 
+    // MARK: Pages with one question
+
+    /// So high at least, and from the top: then the title is at the same place on all of them.
+    public const double PageHeight = 152;
+
+    public static TextBlock Title(string words)
+    {
+        var title = Text(words, Theme.Title, null, FontWeights.SemiBold);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        return title;
+    }
+
+    public static TextBlock Note(string words, bool isProblem = false) => Text(words, Theme.Body, isProblem ? Theme.Accent : Theme.Soft, maxWidth: 420).With(new Thickness(0, 4, 0, 0));
+
+    /// For what is mostly over before anybody has to read anything: nothing shows for a second, and then it comes in softly. Its keys work at once.
+    public static Grid Later(FrameworkElement all, TextBlock title, string spoken, Button button)
+    {
+        (all.Opacity, all.IsHitTestVisible, button.IsTabStop) = (0, false, false);
+        AutomationProperties.SetAccessibilityView(title, AccessibilityView.Raw);
+        all.Loaded += async (_, _) =>
+        {
+            await Task.Delay(1000);
+            if (!all.IsLoaded) return;
+            (all.IsHitTestVisible, button.IsTabStop) = (true, true);
+            AutomationProperties.SetAccessibilityView(title, AccessibilityView.Content);
+            Motion.To(all, "Opacity", 1, Motion.Soon, start: 0);
+            Say(title, spoken);
+        };
+        // The way content comes in belongs to what is around it.
+        return new Grid { Children = { all } };
+    }
+
     // MARK: Buttons
 
     const string Namespaces = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
@@ -192,8 +224,12 @@ static class Ui
         var button = Bare(text, pressed, 6);
         (button.Foreground, button.FontSize, button.Padding, button.HorizontalAlignment) = (Theme.Accent, 13, new Thickness(10, 5, 10, 5), HorizontalAlignment.Center);
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => button.Opacity = 0.6), true);
-        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => button.Opacity = 1), true);
-        button.PointerCaptureLost += (_, _) => button.Opacity = 1;
+        // Pressing it may have turned it off.
+        void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Dim()), true);
+        button.PointerCaptureLost += (_, _) => Dim();
+        button.IsEnabledChanged += (_, _) => Dim();
+        button.Loaded += (_, _) => Dim();
         return button;
     }
 
@@ -206,30 +242,53 @@ static class Ui
         return button;
     }
 
-    /// Presses the button when this key is pressed anywhere on the same screen.
     /// The question that is open. Until it is answered, no key presses anything behind it.
     public static UIElement? InFront;
 
-    static bool IsInside(DependencyObject? element, UIElement place)
+    public static bool IsInside(DependencyObject? element, UIElement place)
     {
         while (element != null && element != place) element = VisualTreeHelper.GetParent(element);
         return element != null;
     }
 
+    /// Those on the screen that have a key.
+    static readonly List<(Button Button, VirtualKey Key)> keyed = [];
+
+    /// Presses the button when this key is pressed anywhere on the same screen.
     public static Button On(this Button button, VirtualKey key)
     {
+        // One that is off, hidden or behind a question takes nothing.
+        static bool Takes(Button one) => one.IsEnabled && one.IsLoaded && one.IsHitTestVisible && (InFront is not { } front || IsInside(one, front));
+        button.Loaded += (_, _) => { keyed.Remove((button, key)); keyed.Add((button, key)); };
+        button.Unloaded += (_, _) => { if (!button.IsLoaded) keyed.Remove((button, key)); };
         var shortcut = new KeyboardAccelerator { Key = key };
         shortcut.Invoked += (_, e) =>
         {
-            // Another button that is focused takes Enter itself, and a hidden one takes nothing.
-            if (NameField.IsOpen || !button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
-            if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
+            // Always, or Windows itself presses the button that it asked, whether that is behind something or not. It asks only one of them,
+            // so this finds the right one.
             e.Handled = true;
-            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+            if (NameField.IsOpen) return;
+            // Enter belongs to the button that has the keyboard. Windows may ask here before that one hears of it, and then it no longer does.
+            var focused = key == VirtualKey.Enter ? FocusManager.GetFocusedElement(button.XamlRoot) as ButtonBase : null;
+            var right = focused != null ? focused is Button own && Takes(own) ? own : null : Takes(button) ? button : keyed.LastOrDefault(one => one.Key == key && Takes(one.Button)).Button;
+            if (right != null) new ButtonAutomationPeer(right).Invoke();
         };
         button.KeyboardAccelerators.Add(shortcut);
         button.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         return button;
+    }
+
+    /// `change` turns the buttons of this page off while something works, and on again. Meanwhile the page keeps the keyboard, which Windows would
+    /// take to any other button.
+    public static void Hold(UIElement page, bool isBusy, Button first, Action change)
+    {
+        var wasBusy = page.IsTabStop;
+        var isHere = page.XamlRoot is { } root && IsInside(FocusManager.GetFocusedElement(root) as DependencyObject, page);
+        if (isBusy) (page.IsTabStop, page.UseSystemFocusVisuals) = (true, false);
+        change();
+        if (isHere && isBusy && !wasBusy) page.Focus(FocusState.Programmatic);
+        if (isHere && wasBusy && !isBusy) first.Focus(FocusState.Programmatic);
+        if (!isBusy) page.IsTabStop = false;
     }
 
     // MARK: Choices

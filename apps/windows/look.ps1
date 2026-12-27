@@ -44,7 +44,25 @@ foreach ($look in 'light', 'dark') {
     See "list-small-$look" @('--look', $look) "over small wait:700 around:5 wait:700 press:Show_as_list wait:1500 shot:list-small-$look press:More_for_Studio_Mac wait:700 press:Rename wait:700 shot:list-rename-$look write:Studio wait:700 press:More_for_Studio"
 }
 See 'list-message' @('--look', 'light') 'over press:Show_as_list wait:1500 forget press:MacBook_Air wait:4000 shot:list-message'
+# Nobody answers at the pretend computers. For the first second it says nothing. The message stays with its computer, and floats when that one is gone.
+$quiet = 'The_quiet_Windows_PC_on_the_desk_in_the_big_hall'
+# PowerShell takes ’ for the end of a text in single quotes.
+$notRunning = "Tiptop_isn’t_running_there._Open_it."
+foreach ($look in 'light', 'dark') {
+    See "opening-$look" @('--look', $look) "slow:4000 around:1 wait:700 press:Studio_Mac wait:900 press:$quiet wait:900 press:Pair wait:500 silent:Connecting… says:Connecting… shot:connecting-$look says:$notRunning shot:failed-$look press:Try_again wait:500 silent:$notRunning says:$notRunning away:$quiet wait:700 shot:failed-gone-$look wait:10500 silent:$notRunning"
+    See "opening-list-$look" @('--look', $look) "over around:1 wait:700 press:Show_as_list wait:1500 press:$quiet says:$notRunning wait:1500 shot:list-failed-$look away:$quiet wait:700 says:$notRunning shot:list-failed-gone-$look"
+}
 See 'list-asks' @('--look', 'light', '--pin') 'over listed'
+# The first start, on a PC that knows no other computer yet. The last one knows some.
+foreach ($look in 'light', 'dark') {
+    See "first-welcome-$look" @('--look', $look, '--first', '--alone', '--account', 'signin') "says:Your_computers,_anywhere shot:first-welcome-$look press:Not_now says:No_computers_yet shot:first-skipped-$look press:Settings wait:900"
+    See "first-working-$look" @('--look', $look, '--first', '--alone', '--account', 'working') "says:Your_computers,_anywhere shot:first-working-$look browser:Google says:Finish_in_your_browser shot:first-browser-$look"
+    See "first-failed-$look" @('--look', $look, '--first', '--alone', '--account', 'failed') "says:Your_computers,_anywhere shot:first-failed-$look"
+    See "first-question-$look" @('--look', $look, '--first', '--alone', '--account', 'devices') "says:Open_this_PC_from_your_devices? shot:first-question-$look turnon:$look shot:first-ready-$look press:Settings wait:900"
+    See "first-later-$look" @('--look', $look, '--first', '--account', 'devices') "small says:Open_this_PC_from_your_devices? shot:first-question-small-$look press:Not_now wait:900 silent:Open_this_PC_from_your_devices? shot:first-later-$look return:Open open press:Leave wait:1500"
+}
+# The key is gone, and the account with it. No device of the account can open this PC until somebody signs in.
+foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--account', 'held') "press:Settings wait:700 press:This_PC wait:700 shot:held-$look held shot:held-over-$look" }
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
@@ -100,11 +118,20 @@ finally {
 }
 See 'pairing-again' @('--look', 'light') 'forget press:Open wait:3000 shot:forgotten press:Pair wait:1500 press:Yes,_pair open press:Leave wait:1500'
 See 'new-signed-out' @('--look', 'light', '--account', 'signin') 'press:Studio_Mac wait:900 press:Tower_PC wait:900 shot:new-signed-out'
-foreach ($scene in 'signin', 'waiting', 'code', 'request', 'approve', 'recovery', 'unsaved') {
+foreach ($scene in 'signin', 'recovery', 'unsaved') {
     $first = if ($scene -eq 'signin') { 'shot:account-outside press:Settings wait:600 press:Sign_in wait:900' } else { 'wait:300' }
     See "account-$scene" @('--look', 'light', '--account', $scene) "$first shot:account-$scene"
 }
-See 'account-recover' @('--look', 'light', '--account', 'waiting') "press:I_don’t_have_my_other_devices wait:900 shot:account-recover"
+# Adding a device, one step after the other. What the engine says about each is pretended.
+foreach ($look in 'light', 'dark') {
+    See "adding-new-$look" @('--look', $look, '--account', 'waiting') "says:Open_Tiptop_on_your_other_device shot:adding-waiting-$look scene:code says:Same_code_there? shot:adding-code-$look press:Yes,_same_code says:Now_say_yes_there shot:adding-agreed-$look press:No says:Not_added shot:adding-ended-$look press:Ask_again says:Open_Tiptop_on_your_other_device scene:unsure silent:Not_added says:Not_finished_yet shot:adding-unsure-$look"
+    See "adding-recover-$look" @('--look', $look, '--account', 'ended') "press:I_don’t_have_my_other_devices wait:900 enter:K7Q2M-9XTRA shot:adding-recover-$look scene:wrongcode says:That_recovery_code_isn’t_right._Check_it_and_try_again. kept:K7Q2M-9XTRA shot:adding-wrong-code-$look press:Back wait:900"
+    See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
+}
+See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
+See 'adding-open' @('--look', 'light', '--account', 'devices') 'press:Open open overopen press:Leave wait:1500'
+See 'adding-once' @('--look', 'light', '--account', 'code') 'wait:900 pressonce:Yes,_same_code says:Now_say_yes_there'
+See 'adding-small' @('--look', 'light', '--account', 'approve') 'small wait:900 shot:adding-approve-small scene:code wait:500 shot:adding-code-small'
 See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:900 shot:account-offline'
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'

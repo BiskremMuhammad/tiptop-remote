@@ -338,6 +338,63 @@ await Test("Home list: the same sums as on the Mac", () =>
     Same("121 89 190", FormattableString.Invariant($"{new HomeList(1100, 760, 3).Picture(device).X:0.##} {new HomeList(1100, 760, 3).Picture(device).Y:0.##} {new HomeList(1100, 760, 3).Picture(device).Width:0.##}"));
     return Task.CompletedTask;
 });
+await Test("what went wrong is said in a few words, at the right computer", () =>
+{
+    foreach (var problem in Enum.GetValues<OpeningProblem>())
+    {
+        var words = problem.Words();
+        if (problem != OpeningProblem.NotProved && words.Split(' ').Length > 10) throw new Exception($"too long: {words}");
+        Same(problem == OpeningProblem.Failed, words == "Something went wrong.");
+        Same(problem is not (OpeningProblem.AlreadyKnown or OpeningProblem.NotSaved or OpeningProblem.Unused), problem.CanTryAgain());
+    }
+    Same("That computer couldn't prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
+    var trouble = new Trouble(OpeningProblem.NotRunning, "a", "Studio PC");
+    Same(new Trouble("Tiptop isn’t running there. Open it.", "a", "Studio PC", true), trouble);
+    Same("Studio PC. Tiptop isn’t running there. Open it.", trouble.Spoken);
+    Same(false, trouble.IsLoose(["b", "a"]));
+    Same(true, trouble.IsLoose(["b"]));
+    Same(true, new Trouble("Couldn’t save this. Try again.").IsLoose(["a"]));
+    return Task.CompletedTask;
+});
+await Test("the words about Windows Hello are there exactly as long as it asks", () =>
+{
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: false));
+    Same(OpeningStep.Reaching, OpeningSteps.After(isAsking: false, saidYes: false));
+    Same(OpeningStep.Hello, OpeningSteps.After(isAsking: true, saidYes: true));
+    // A new computer: now somebody there has to say yes.
+    Same(OpeningStep.TheirYes, OpeningSteps.After(isAsking: false, saidYes: true));
+    Same("Now say yes there", OpeningSteps.Waiting(OpeningStep.TheirYes));
+    Same("Connecting…", OpeningSteps.Waiting(OpeningStep.Reaching));
+    return Task.CompletedTask;
+});
+await Test("the first start asks one thing after the other, and each only once", () =>
+{
+    var pc = new FirstStart(HasServer: true, IsSignedOut: true, IsOnAccount: false, HasComputers: false, IsOn: false, SkippedWelcome: false, WasAsked: false);
+    Same<FirstPage?>(FirstPage.Welcome, pc.Page);
+    // The other device still has to say yes.
+    pc = pc with { IsSignedOut = false };
+    Same<FirstPage?>(null, pc.Page);
+    pc = pc with { IsOnAccount = true };
+    Same<FirstPage?>(FirstPage.Question, pc.Page);
+    Same<FirstPage?>(FirstPage.Question, (pc with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (pc with { IsOn = true }).Page);
+    // Every no counts, also after it was on and is off again.
+    Same<FirstPage?>(null, (pc with { WasAsked = true }).Page);
+    var outside = new FirstStart(true, true, false, false, false, false, false);
+    Same<FirstPage?>(null, (outside with { SkippedWelcome = true }).Page);
+    // Whoever uses it without an account sees nothing new.
+    Same<FirstPage?>(null, (outside with { HasComputers = true }).Page);
+    Same<FirstPage?>(null, (outside with { IsOn = true }).Page);
+    Same<FirstPage?>(null, (outside with { HasServer = false }).Page);
+    return Task.CompletedTask;
+});
+await Test("why this PC can't be opened is said without the words of Windows", () =>
+{
+    Same<string?>("Couldn’t start.", HostWords.Short("Couldn't start: Only one usage of each socket address: 10048"));
+    Same<string?>("Only over the internet right now.", HostWords.Short("Only over the internet right now: address in use"));
+    Same<string?>(null, HostWords.Short(null));
+    return Task.CompletedTask;
+});
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;

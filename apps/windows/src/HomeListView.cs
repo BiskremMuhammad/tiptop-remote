@@ -73,12 +73,11 @@ sealed partial class HomeListView : Grid
     readonly ScrollViewer scroll;
     readonly Rectangle top = new() { Height = TopFade, VerticalAlignment = VerticalAlignment.Top, Fill = Theme.FadeAbove, IsHitTestVisible = false, Opacity = 0 };
     readonly Rectangle bottom = new() { Height = HomeList.Fade, VerticalAlignment = VerticalAlignment.Bottom, Fill = Theme.FadeBelow, IsHitTestVisible = false };
-    readonly TextBlock lostWords = Ui.Text("", HomeList.StateSize, Theme.Accent);
-    readonly Grid lost;
+    readonly LooseMessage lost;
     readonly Dictionary<string, ListRow> rows = [];
     HomeList plan = new(0, 0, 0);
 
-    public HomeListView(Action<Device> press, Func<Device, (string, Action, bool)[]> actions)
+    public HomeListView(Action<Device> press, Func<Device, (string, Action, bool)[]> actions, Action forget)
     {
         (this.press, this.actions) = (press, actions);
         Margin = new Thickness(0, HomeList.Top - Above, 0, 0);
@@ -88,9 +87,7 @@ sealed partial class HomeListView : Grid
             // The fades say that there is more. A row that has the keyboard is brought clear of them, which Windows by itself wouldn't do.
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, BringIntoViewOnFocusChange = false,
         };
-        lost = Ui.Lift(new Border { Background = Theme.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(20, 12, 20, 12), Child = lostWords }, down: 8, blur: 36);
-        (lost.MaxWidth, lost.Margin, lost.HorizontalAlignment, lost.VerticalAlignment, lost.Visibility) =
-            (420, new Thickness(16, 0, 16, HomeList.Least), HorizontalAlignment.Center, VerticalAlignment.Bottom, Visibility.Collapsed);
+        lost = new LooseMessage(HomeList.StateSize, forget).With(new Thickness(16, 0, 16, HomeList.Least), down: VerticalAlignment.Bottom);
         foreach (var part in (UIElement[])[scroll, top, bottom, lost]) Children.Add(part);
         // There is no fade at rest. It comes with the first 24 pixels of scrolling.
         scroll.ViewChanged += (_, _) => top.Opacity = Math.Min(1, scroll.VerticalOffset / 24);
@@ -107,8 +104,8 @@ sealed partial class HomeListView : Grid
     public bool HasPictures { set { foreach (var row in rows.Values) row.HasPicture = value; hasPictures = value; } }
     bool hasPictures;
 
-    /// `asked`: the computer that a message belongs to. When that one is gone from the list, the message stands at the bottom, and every row can still be scrolled clear of it.
-    public void Show(Device[] devices, Func<Device, RowWords> words, Func<Device, Lit?> lit, string? problem, string? asked)
+    /// `loose`: a message about a computer that isn't in the list. It stands at the bottom, and every row can still be scrolled clear of it.
+    public void Show(Device[] devices, Func<Device, RowWords> words, Func<Device, Lit?> lit, Trouble? loose)
     {
         foreach (var gone in rows.Keys.Except(devices.Select(one => one.Id)).ToArray())
         {
@@ -130,9 +127,7 @@ sealed partial class HomeListView : Grid
             AutomationProperties.SetSizeOfSet(row.Main, devices.Length);
             row.Show(device, words(device), lit(device));
         }
-        var isLost = problem != null && !rows.ContainsKey(asked ?? "");
-        lostWords.Text = isLost ? problem ?? "" : "";
-        lost.Visibility = isLost ? Visibility.Visible : Visibility.Collapsed;
+        lost.Show(loose);
         Fit(plan.Width, plan.Height);
     }
 
