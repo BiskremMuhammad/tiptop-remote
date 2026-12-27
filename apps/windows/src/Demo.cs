@@ -419,6 +419,14 @@ static partial class Demo
             await Task.Delay(300);
             Must(model.Wallpapers.IsAsking == wanted, what);
         }
+        var room = 0.0;
+        // News comes at any time, also when Windows has no good answer about its own buttons.
+        void Draws(string how)
+        {
+            Log($"{how}, Windows says its buttons take {window.AppWindow.TitleBar.RightInset}");
+            window.Layout();
+            Must(window.CaptionWidth == room, $"{how}, the bar keeps its room for them");
+        }
         var isLocked = Native.IsLocked();
         Log($"locked, says Windows: {isLocked?.ToString() ?? "no answer"}");
         window.ComeForward();
@@ -428,12 +436,15 @@ static partial class Demo
             window.Front.Touched();
         }
         await Asks(true, "in front, other computers are asked for their wallpapers");
+        room = window.CaptionWidth;
         ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
         await Asks(false, "minimised, nobody is asked");
+        Draws("minimised");
         window.ComeForward();
         await Asks(true, "and again when it is back");
         window.AppWindow.Hide();
         await Asks(false, "closed to the icon near the clock, nobody is asked");
+        Draws("closed to the icon near the clock");
         window.ComeForward();
         await Asks(true, "and again when it is opened");
         var other = new Window();
