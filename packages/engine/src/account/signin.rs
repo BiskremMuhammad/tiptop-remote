@@ -138,7 +138,8 @@ impl Inner {
             // the list stays as it is until that code was typed.
             return self.change(era, |state| {
                 state.nothing_to_take_back();
-                (state.request_ended, state.end_reason) = (true, None);
+                state.request_ended = true;
+                state.end_reason = Some(AccountProblem::NeedsRecoveryCode);
                 state.phase = AccountPhase::Waiting { code: None };
                 self.connect(state);
                 Ok(())

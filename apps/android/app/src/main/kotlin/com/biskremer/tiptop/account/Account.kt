@@ -35,6 +35,8 @@ interface Account {
     val hasAgreed: Boolean
     /** This device still waits, but nobody can add it any more. The recovery code still works, and `askAgain` makes a new request. */
     val requestEnded: Boolean
+    /** With `requestEnded`: no other device can say yes, so asking again doesn't help. Only the recovery code does. */
+    val needsRecoveryCode: Boolean
     /** After a request ended: it isn't known yet that this device is off the account's list. It goes on trying. */
     val mayBeListed: Boolean
     /** `approve` runs, from the yes to its end. A no may come too late then. */
