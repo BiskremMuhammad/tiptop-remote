@@ -19,6 +19,7 @@ struct SettingsView: View {
                 Panel("Security") {
                     PINRow(pin: model.pin)
                     if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
+                    if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
                     Line()
                     wide("Close when I stop using it", "Also when you leave the app") {
                         Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)

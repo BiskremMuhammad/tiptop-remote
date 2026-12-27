@@ -28,7 +28,7 @@ targets:
         Debug: { PRODUCT_BUNDLE_IDENTIFIER: com.biskremer.tiptop.debug }
         # Its keys are in the keychain, where only this app gets in. Without the second line Xcode signs builds
         # so that any program of the same user can attach to the app and read them from its memory.
-        Release: { CODE_SIGN_ENTITLEMENTS: Config/App.entitlements, CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO }
+        Release: { CODE_SIGN_ENTITLEMENTS: "$(TIPTOP_ENTITLEMENTS_$(TIPTOP_PUSH))", CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO }
     configFiles: { Debug: Config/App.xcconfig, Release: Config/App.xcconfig }
     info:
       path: Config/Info.plist
@@ -44,5 +44,6 @@ targets:
         TiptopGoogleClient: "$(TIPTOP_GOOGLE_CLIENT)"
         TiptopAppleSignIn: "$(TIPTOP_APPLE_SIGN_IN)"
         TiptopTestSignIn: "$(TIPTOP_TEST_SIGN_IN)"
+        TiptopPush: "$(TIPTOP_PUSH)"
         # A development server on this network may use plain HTTP. Nothing else may.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }

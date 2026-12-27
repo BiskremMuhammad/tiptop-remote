@@ -61,6 +61,7 @@ final class LockKeeper {
             Task { try? await Task.sleep(for: .milliseconds(500)); self?.update() }
         }
         model.account?.untilUnlocked = { [weak self] in try await self?.untilUnlocked() }
+        SystemNotices.current?.isUnlocked = { [weak self] in guard let self else { return false }; return isOff ? lock.isActive : lock.isInUse }
         if !isWatching { isWatching = true; watchForComputer() }
         if scene.activationState == .foregroundActive { lock.becameActive(); model.cameBack() }
         update()

@@ -84,7 +84,10 @@ define check-signature
 	@rights=$$(codesign -d --entitlements - --xml "$(1)" 2>/dev/null); \
 	case "$$rights" in *get-task-allow*) echo "Other programs could read the keys from the memory of this copy (get-task-allow)."; exit 1;; esac; \
 	test "$$(echo "$$rights" | plutil -extract keychain-access-groups.0 raw -o - - 2>/dev/null)" = "$(call signing,DEVELOPMENT_TEAM).com.biskremer.tiptop" \
-		&& test -f "$(1)/Contents/embedded.provisionprofile" || { echo "This copy can't keep its keys in the keychain: it was signed without the entitlement or the profile."; exit 1; }
+		&& test -f "$(1)/Contents/embedded.provisionprofile" || { echo "This copy can't keep its keys in the keychain: it was signed without the entitlement or the profile."; exit 1; }; \
+	push=$$(echo "$$rights" | plutil -extract 'com\.apple\.developer\.aps-environment' raw -o - - 2>/dev/null); \
+	case "$$(plutil -extract TiptopPush raw -o - "$(1)/Contents/Info.plist" 2>/dev/null)$$push" in YESproduction|YESdevelopment|NO*) ;; *) \
+		echo "This copy says that it gets notifications from Apple (TIPTOP_PUSH), but it was signed without the right to."; exit 1;; esac
 endef
 
 mac: profile

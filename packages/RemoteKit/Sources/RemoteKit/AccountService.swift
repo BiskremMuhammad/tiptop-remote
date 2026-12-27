@@ -68,6 +68,8 @@ public final class AccountService {
     public var photo: Data? { profile.photo }
     public private(set) var isConnected = false
     public private(set) var lastChecked: Date?
+    /// When the last look began that showed whether a new device asks.
+    public private(set) var lastLooked: Date?
     public var problem: String?
 
     /// The other devices on the account, whenever that changes.
@@ -652,6 +654,14 @@ public final class AccountService {
         }
     }
 
+    // MARK: Notifications
+
+    public func lookAgain() { Task { await sync() } }
+    public func setPush(_ address: Data, _ service: PushService) async throws -> Bool {
+        try await authorized { try await server.setPush(address: address, sandbox: service == .sandbox) }
+    }
+    public func unsetPush() async throws -> Bool { try await authorized { try await server.unsetPush() } }
+
     // MARK: Relay
 
     /// Reaches a device that isn't on this network.
@@ -759,7 +769,7 @@ public final class AccountService {
         defer { isSyncing = false }
         repeat {
             syncAgain = false
-            let era = era
+            let era = era, began = Date.now
             do {
                 switch phase {
                 case .waiting:
@@ -776,6 +786,8 @@ public final class AccountService {
                     lastChecked = .now
                     showDevices()
                     try await checkRequests()
+                    guard era == self.era else { continue }
+                    lastLooked = began
                 default: break
                 }
                 isBehind = false
@@ -945,7 +957,7 @@ public final class AccountService {
         disconnect()
         server.use(nil)
         try? lists.remove(ListName.account)
-        log = nil; account = nil; person = nil; joining = nil; requestEnded = false; endReason = nil; isRecovering = false; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil
+        log = nil; account = nil; person = nil; joining = nil; requestEnded = false; endReason = nil; isRecovering = false; request = nil; presence = []; dismissed = []; recoveryCode = nil; lastChecked = nil; lastLooked = nil
         newCode = nil; unsavedCodes = []; needsRecoveryCode = false; profile = Profile(); profileVersion = -1; introduction = nil
         phase = .signedOut
         publish()
@@ -1007,6 +1019,11 @@ public final class AccountService {
             self = claims
         }
     }
+}
+
+extension AccountService: NoticeAccount {
+    public var isActive: Bool { phase == .active }
+    public var requestID: String? { request?.id }
 }
 
 public extension AccountService.Device {

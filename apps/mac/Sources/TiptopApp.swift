@@ -48,6 +48,9 @@ private struct MainWindow: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Closing the window must not cut off a device that is connected to this Mac.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken address: Data) { SystemNotices.current?.got(address) }
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { SystemNotices.current?.got(nil) }
 }
 
 private struct StatusMenu: View {
@@ -55,6 +58,11 @@ private struct StatusMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        // For somebody who refused notifications.
+        if model?.account?.request != nil {
+            Button("Something needs you…") { openWindow(id: "main"); NSApp.activate() }
+            Divider()
+        }
         if let model, let name = model.host.viewerName {
             Text("\(name) is viewing this Mac")
             Button("Disconnect \(name)") { model.host.disconnectViewer() }

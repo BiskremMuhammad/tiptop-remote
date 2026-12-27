@@ -82,6 +82,17 @@ struct RecoveryRow: View {
     }
 }
 
+/// Whether the system tells its owner about a new device. The switch is the system's, so that there is only one.
+struct NoticesRow: View {
+    let notices: Notices
+    private var isOn: Bool { notices.permission == .allowed }
+    var body: some View {
+        Row("New device requests", isOn ? "Tiptop tells you on this \(ThisDevice.name)" : "You only see them in Tiptop") {
+            Button(isOn ? "Change…" : "Allow…") { notices.change() }.buttonStyle(LinkButton(inRow: true))
+        }
+    }
+}
+
 // MARK: You
 
 /// The picture, or the first letters of the name.

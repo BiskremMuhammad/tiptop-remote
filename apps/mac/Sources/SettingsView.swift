@@ -40,6 +40,8 @@ struct SettingsView: View {
         }
         .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
         .task { await model.host.watchPermissions() }
+        // The person may answer the system's question, or change it in its settings, beside this window.
+        .task { while !Task.isCancelled { await model.notices?.readPermission(); try? await Task.sleep(for: .seconds(2)) } }
     }
 }
 
@@ -48,6 +50,7 @@ private extension SettingsView {
         Panel {
             PINRow(pin: model.pin)
             if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
+            if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
             Line()
             Row("Close when I stop using it", "Also when this Mac locks") {
                 Choice([(5, "5 min"), (15, "15 min"), (60, "1 hour"), (0, "Never")], $idleMinutes)

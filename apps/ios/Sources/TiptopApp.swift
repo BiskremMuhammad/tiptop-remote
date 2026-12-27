@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct TiptopApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var start = Result { try AppModel() }
 
     var body: some Scene {
@@ -13,6 +14,11 @@ struct TiptopApp: App {
             }
         }
     }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken address: Data) { SystemNotices.current?.got(address) }
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { SystemNotices.current?.got(nil) }
 }
 
 struct MainView: View {
@@ -41,6 +47,8 @@ struct MainView: View {
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
     }
 
+    private var isAtHome: Bool { page == .home && model.viewer.codeCheck == nil && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
+
     private var app: some View {
         ZStack {
             HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, isCovered: asksAccount, page: $page) { signingIn = true }
@@ -51,7 +59,7 @@ struct MainView: View {
             if let check = model.viewer.codeCheck {
                 PairingCard(title: NameWords.code(check.host), code: check.code, names: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }.disabled(asksAccount)
             }
-            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .animation(Theme.settle, value: model.viewer.codeCheck?.code)
