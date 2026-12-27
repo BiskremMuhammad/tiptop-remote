@@ -80,12 +80,16 @@ until_true() { local end=$((SECONDS + 300)); until "$@"; do [ $SECONDS -lt $end 
 # What was going on, for whoever looks into it. It stays after the test, until the next one.
 keep() { local to; mkdir -p "$stuck"; to="$stuck/$(ls "$stuck" | wc -l | tr -d ' ')"; mkdir "$to"; echo "$1" >"$to/waited for"; cp run/log run/state server.log site/mac.xml "$to/" 2>/dev/null || true; echo "       what was going on is in $to"; }
 start() {
-    rm -rf run "$HOME/Library/Caches/$id" && defaults delete $id 2>/dev/null || true
+    until_true rm -rf run "$HOME/Library/Caches/$id"
+    defaults delete $id 2>/dev/null || true
     mkdir run && cp -R build-5/Try.app run/ && : >server.log
     for file in "$@"; do touch "run/$file"; done
     OS_ACTIVITY_DT_MODE=YES run/Try.app/Contents/MacOS/try >run/log 2>&1 & app=$!
 }
 stop() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; app=; }
+# After "ready": Sparkle's helper puts the new version in as soon as the app is gone. The next test must not begin in the middle of that.
+is_in() { [ "$(installed 2>/dev/null)" = 6 ]; }
+stop_ready() { stop; until_true is_in || result=1; }
 result=0
 say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; keep "$2"; [ ! -f run/log ] || grep STATE run/log || true; tail -5 run/log; result=1; fi; }
 # $1: what it is. $2: what Sparkle has to say about it, so that a test that never got that far doesn't pass. $3: a file for the app.
@@ -165,7 +169,7 @@ until_true fetched .zip || true; touch run/busy; rm slow
 if until_true grep -q "$later" run/log && until_true says "waiting $found" && sleep 3 && says "waiting $found"; then say ok "loaded by hand while somebody is connected: it says that it waits"; else say no "loaded by hand while somebody is connected: it says that it waits"; fi
 rm run/busy
 if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "and it is ready afterwards"; else say no "and it is ready afterwards"; fi
-stop
+stop_ready
 
 touch half
 start manual
@@ -173,7 +177,7 @@ until_true says "$found dot" || true; touch run/press
 if until_true says offline && [ "$(installed)" = 5 ]; then say ok "the connection is lost halfway: it says so, and the old one stays"; else say no "the connection is lost halfway: it says so, and the old one stays"; fi
 rm half; touch run/press
 if until_true says 'ready("0.0.6") dot'; then say ok "and it works when tried again"; else say no "and it works when tried again"; fi
-stop
+stop_ready
 touch half; start away
 if until_true fetched .zip && sleep 4 && says quiet && [ "$(installed)" = 5 ]; then say ok "by itself it says nothing about that, and the old one stays"; else say no "by itself it says nothing about that, and the old one stays"; fi
 rm half; stop
