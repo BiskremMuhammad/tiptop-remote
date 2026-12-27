@@ -85,7 +85,7 @@ With a key from Apple, the owner's iPhone and Mac ring when a new device asks to
 
 ### For Android
 
-With a key from Google, Android phones ring too. The same rules hold for it. Without it all else works.
+With a key from Google, Android phones ring too. The same rules hold for it. Without it all else works. It goes in only once people have the Android app that shows its own words instead of those that come, see `THREATS.md`.
 
 1. At Google, by the owner: a Firebase project only for this, without Analytics, and not the one for "Sign in with Google". In it a role of our own with the one right `cloudmessaging.messages.create`, a service account with only that role, and a key for that account as JSON. **Not** the key that Firebase offers under "Generate new private key": it can do much more. If Google refuses to make a key, or the small role isn't enough, stop and ask.
 2. On the machine, with the file from Google in a folder that only root can read. This shows nothing:
