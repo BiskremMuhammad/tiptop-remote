@@ -31,6 +31,8 @@ MainActor.assumeIsolated {
     try! Data().write(to: folder.appending(path: "started-\(build)"))
     // The new version has nothing more to do.
     if build != "5" { exit(0) }
+    // Into the log at once, which is a file here.
+    setvbuf(stdout, nil, _IOLBF, 0)
     let app = NSApplication.shared, delegate = Delegate()
     app.delegate = delegate
     guard let updates = Updates(wait: 0.5, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }

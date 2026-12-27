@@ -9,7 +9,7 @@ rm -rf "$work" && mkdir -p "$work/site" && cd "$work"
 server= app=
 finish() {
     [ -z "$app" ] || kill "$app" 2>/dev/null || true
-    [ -z "$server" ] || kill "$server" 2>/dev/null || true
+    [ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/null || true
     rm -rf "$work" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id"
     defaults delete $id 2>/dev/null || true
 }
@@ -77,11 +77,11 @@ start() {
 }
 stop() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; app=; }
 result=0
-say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; [ ! -f run/log ] || tail -20 run/log; result=1; fi; }
+say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; [ ! -f run/log ] || grep STATE run/log || true; tail -5 run/log; result=1; fi; }
 # $1: what it is. $2: what Sparkle has to say about it, so that a test that never got that far doesn't pass.
 refuses() {
     start away
-    if until_true 40 grep -qE "$2" run/log && sleep 3 && [ "$(installed)" = 5 ] && ! grep -q 'STATE.*ready' run/log && [ ! -e run/started-6 ] && [ ! -e run/started-4 ]; then say ok "$1 is refused"; else say no "$1 is refused"; fi
+    if until_true 40 grep -qE "$2" run/log && sleep 3 && [ "$(installed)" = 5 ] && grep -q STATE run/log && ! grep -q 'STATE.*ready' run/log && [ ! -e run/started-6 ] && [ ! -e run/started-4 ]; then say ok "$1 is refused"; else say no "$1 is refused"; fi
     stop
 }
 

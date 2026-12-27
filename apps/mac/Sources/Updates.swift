@@ -52,8 +52,12 @@ final class Updates: NSObject {
     @ObservationIgnored private var wasAsked = false
     /// Whoever pressed "Update" doesn't have to press it again when Sparkle finds the same one once more.
     @ObservationIgnored private var takesNext = false
+    /// It failed while it was loading. "Try again" goes on with that.
+    @ObservationIgnored private var brokeOff = false
     @ObservationIgnored private var isInstalling = false
     @ObservationIgnored private var missedLook = false
+    /// The row already says what went wrong, and Sparkle ends that look only afterwards.
+    @ObservationIgnored private var wasTold = false
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
@@ -135,9 +139,9 @@ final class Updates: NSObject {
                 begin(.install)
             } else {
                 if case .found = state { takesNext = true }
+                if brokeOff { (takesNext, brokeOff) = (true, false) }
                 look()
-                // It may be looking or loading by itself right now. Then this shows how that ends.
-                if updater?.sessionInProgress == false { updater?.checkForUpdates() }
+                lookWhenFree()
             }
         } else if missedLook {
             missedLook = false
@@ -152,6 +156,16 @@ final class Updates: NSObject {
         if self.state != state { self.state = state }
         guard state == .upToDate else { return }
         aDay = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.show(.quiet) } }
+    }
+
+    /// It may be looking or loading by itself right now, and then this shows how that ends. Or it is still tidying up after the last time.
+    private func lookWhenFree() {
+        guard let updater else { return }
+        guard updater.sessionInProgress else { return updater.checkForUpdates() }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            if let self, self.isAnswering { self.lookWhenFree() }
+        }
     }
 
     /// Says that it looks, but only when that takes longer than a second.
@@ -184,6 +198,7 @@ final class Updates: NSObject {
     }
 
     private func nothingNew(_ error: any Error) {
+        takesNext = false
         let info = (error as NSError).userInfo, reason = (info[SPUNoUpdateFoundReasonKey] as? NSNumber)?.int32Value
         let newest = info[SPULatestAppcastItemFoundKey] as? SUAppcastItem
         if reason == SPUNoUpdateFoundReason.systemIsTooOld.rawValue, let newest { show(.tooOld(newest.displayVersionString)) } else { show(.upToDate) }
@@ -215,6 +230,7 @@ extension Updates: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         gaveUp()
         if case .ready(let version) = state { show(.found(version)) }
+        if wasTold { return wasTold = false }
         guard isAnswering, (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
         show(Self.problem(error))
     }
@@ -264,7 +280,12 @@ extension Updates: SPUUserDriver {
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         NSLog("The update didn't work: %@", error.localizedDescription)
         gaveUp()
+        switch state {
+        case .downloading, .preparing: brokeOff = true
+        default: break
+        }
         show(Self.problem(error))
+        wasTold = true
         acknowledgement()
     }
 
