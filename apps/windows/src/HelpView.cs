@@ -35,9 +35,11 @@ sealed partial class HelpView : UserControl
         var page = Ui.Column(24, Ui.Column(0, icon, name, Ui.Text("Your computers, from any of your devices.", Theme.Small, Theme.Soft)), Ui.Panel("", version),
             Ui.Panel("", Link("Contact support", true, () => Open(Web.Support)), Link("Privacy", true, () => Open(Web.Privacy)), Link("Licences", false, licences),
                 Ui.Row("Developer", "", Ui.Line("Biskremer", Theme.Small, Theme.Soft))), problem);
-        (page.MaxWidth, page.VerticalAlignment, page.Margin) = (560, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
+        (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
-        Content = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroll = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        scroll.SizeChanged += (_, e) => page.Width = Math.Clamp(e.NewSize.Width - 48, 0, 560);
+        Content = scroll;
     }
 
     /// All of the row can be pressed. The arrow leads out of the app, the chevron to a page in it.

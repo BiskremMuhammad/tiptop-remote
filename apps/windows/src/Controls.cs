@@ -236,7 +236,8 @@ static class Ui
     public static Button Quiet(string text, Action pressed)
     {
         var button = Bare(text, pressed, 15);
-        (button.Foreground, button.FontSize, button.Padding, button.Height) = (Theme.Soft, 13, new Thickness(13, 0, 13, 1), 30);
+        // Higher only for very large text.
+        (button.Foreground, button.FontSize, button.Padding, button.MinHeight) = (Theme.Soft, 13, new Thickness(13, 0, 13, 1), 30);
         button.PointerEntered += (_, _) => (button.Foreground, button.Background) = (Theme.Text, Theme.Fill);
         button.PointerExited += (_, _) => (button.Foreground, button.Background) = (Theme.Soft, Theme.Clear);
         return button;

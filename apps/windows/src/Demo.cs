@@ -551,6 +551,9 @@ static partial class Demo
             Must(Microsoft.UI.Xaml.Automation.AutomationProperties.GetHelpText(row) == "Opens in your browser", "a screen reader says so");
         }
         var version = Find<TextBlock>(window).Single(text => text.Text.StartsWith("Version "));
+        var rows = (FrameworkElement)Find<Button>(window).Single(button => NameOf(button) == "Privacy");
+        var middle = rows.TransformToVisual(window.Content).TransformPoint(new(rows.ActualWidth / 2, 0)).X;
+        Must(Math.Abs(middle - ((FrameworkElement)window.Content).ActualWidth / 2) < 1, "the page is in the middle of the window");
         version.SelectAll();
         Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
         version.Select(version.ContentStart, version.ContentStart);
