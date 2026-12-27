@@ -109,3 +109,31 @@ struct PINRow: View {
         step = .idle
     }
 }
+
+extension EnvironmentValues {
+    /// Of the page around it. Only the Mac's Settings sets it.
+    @Entry var focusScroll: ScrollViewProxy?
+}
+
+extension View {
+    /// When the Tab key comes to this button below the visible part, the page scrolls there. The Mac doesn't do that by itself.
+    func comesIntoView() -> some View {
+        #if os(macOS)
+        modifier(ComesIntoView())
+        #else
+        self
+        #endif
+    }
+}
+#if os(macOS)
+private struct ComesIntoView: ViewModifier {
+    @Environment(\.focusScroll) private var page
+    @FocusState private var focused: Bool
+    @Namespace private var place
+    func body(content: Content) -> some View {
+        // With room for the ring around it.
+        content.focused($focused).padding(12).id(place).padding(-12)
+            .onChange(of: focused) { if focused { page?.scrollTo(place) } }
+    }
+}
+#endif

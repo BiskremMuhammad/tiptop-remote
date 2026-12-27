@@ -43,8 +43,8 @@ struct AccountPage: View {
                     .transition(.opacity)
                 }
                 Beside(spacing: 8) {
-                    Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton())
-                    Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton())
+                    Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton()).comesIntoView()
+                    Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton()).comesIntoView()
                 }
             } else {
                 Panel {
