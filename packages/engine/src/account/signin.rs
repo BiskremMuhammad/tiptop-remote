@@ -16,7 +16,7 @@ use tokio::time::{Instant, sleep};
 use super::{
     AccountPhase, AccountProblem, AppleBrowser, AppleWay, Asking, Claims, Fault, Held, Inner,
     Introduction, Joining, SLOWEST_LEAVING, State, new_code, now, random, sign, text,
-    wire::{Asked, Collected, Head, Nothing, SignedIn, Standing},
+    wire::{Asked, Collected, Head, Nothing, SignIns, SignedIn, Standing},
 };
 use crate::{error::PlatformError, keys::SignReason};
 
@@ -25,6 +25,7 @@ const SERVICES_ID: &str = "com.biskremer.tiptop.web";
 
 /// Who signed in, as the provider named them.
 struct Person {
+    provider: String,
     name: Option<String>,
     introduction: Introduction,
 }
@@ -91,6 +92,7 @@ impl Inner {
         }
         let claims = Claims::read(&id_token);
         let person = Person {
+            provider: provider.into(),
             name: claims.person(),
             introduction: Introduction {
                 name: name.or(claims.name),
@@ -101,10 +103,19 @@ impl Inner {
         Ok((body, person))
     }
 
+    /// The request to an account that isn't the person's ends, and doesn't come back.
+    pub(super) fn let_go_for_good(&self, state: &mut State) {
+        if let Some(id) = state.joining.as_ref().map(|mine| mine.id) {
+            self.let_go_of_request(state, None);
+            (state.refused, state.may_be_listed) = (Some(id), true);
+        }
+    }
+
     fn enter(&self, state: &mut State, reply: SignedIn, person: Person) {
         self.server.use_token(Some(reply.token));
         state.account = Some(reply.account);
         state.can_start_own = reply.can_start_own;
+        state.provider = Some(person.provider);
         state.person = person.name;
         state.introduction = Some(person.introduction);
     }
@@ -130,6 +141,11 @@ impl Inner {
         asking: &Asking,
     ) -> Result<(), Fault> {
         self.stop_taking_back().await;
+        // When they said it during a recovery, that is over now.
+        self.change(era, |state| {
+            self.let_go_for_good(state);
+            Ok(())
+        })?;
         // They typed its recovery code before, and only the answer was missing. Then it is theirs.
         if self.finish_recovery(era).await? {
             return Ok(());
@@ -141,10 +157,6 @@ impl Inner {
                 return Ok(None);
             }
             state.held.clear();
-            if let Some(id) = state.joining.as_ref().map(|mine| mine.id) {
-                self.let_go_of_request(state, None);
-                (state.refused, state.may_be_listed) = (Some(id), true);
-            }
             Ok(state.account)
         })?;
         let Some(account) = account else {
@@ -162,9 +174,14 @@ impl Inner {
                 state.wants_new_keys = is_alone;
                 Ok(())
             })?;
-            if is_alone {
-                return Ok(());
-            }
+        }
+        let is_due = self.change(era, |state| {
+            // These keys were on that list when they signed in, so they could be there again at any time.
+            state.wants_new_keys |= state.was_listed;
+            Ok(state.wants_new_keys)
+        })?;
+        if is_due {
+            return Ok(());
         }
         let (body, person) = self.identify(era, asking, Some(account)).await?;
         let reply = (self.server)
@@ -271,6 +288,12 @@ impl Inner {
         if self.take_own_list(era, list.as_ref()).await? {
             return Ok(());
         }
+        // Nobody here agreed to that list. The server says `canStartOwn` only to a device that waits, but now it can be asked.
+        let can_start_own = self.is_only_joined(era).await;
+        self.change(era, |state| {
+            (state.can_start_own, state.was_listed) = (can_start_own, true);
+            Ok(())
+        })?;
         if let Some(log) = &list
             && matches!(log.devices(), [only] if only.id == self.id)
         {
@@ -287,7 +310,29 @@ impl Inner {
         }
         // The server's word isn't enough: leave, and ask to be added like any new device.
         self.leave_unverified(era, account, list).await?;
-        self.ask_to_join(era).await
+        match self.ask_to_join(era).await {
+            // On the list again already. Whoever does that must not keep the person from saying that it isn't their account.
+            Err(fault) if fault.is_refusal(403) && can_start_own => self.change(era, |state| {
+                state.nothing_to_take_back();
+                (state.request_ended, state.end_reason) = (true, None);
+                state.phase = AccountPhase::Waiting { code: None };
+                self.connect(state);
+                Ok(())
+            }),
+            result => result,
+        }
+    }
+
+    /// Whether the person signed in in a way that didn't make this account. Then it can leave. False when the server doesn't say.
+    async fn is_only_joined(&self, era: u64) -> bool {
+        let Ok(provider) = self.change(era, |state| Ok(state.provider.clone())) else {
+            return false;
+        };
+        let ways = self.ask::<SignIns>(era, Method::GET, "signins", None).await;
+        ways.is_ok_and(|SignIns { sign_ins }| {
+            let mut ways = sign_ins.iter();
+            ways.any(|way| !way.made && Some(&way.provider) == provider.as_ref())
+        })
     }
 
     /// `None` when it can't be believed.

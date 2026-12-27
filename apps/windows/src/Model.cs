@@ -107,7 +107,8 @@ sealed class AppModel
 #endif
         (Pairs.Any() || Host.HasPairs);
 
-    /// Ends every pairing made by hand and deletes both keys for good. Null: that is done, and `Renewed` has told. Otherwise why not, and the keys stay.
+    /// Ends every pairing made by hand and deletes both keys for good. Null: that is done, and `Renewed` has told. Otherwise why not: then the
+    /// next press goes on with it, or the next start before it uses any key.
     public async Task<string?> Renew(AsNew next)
     {
         // Nothing may use the keys any more, or save something where the next ones keep it.
@@ -115,26 +116,16 @@ sealed class AppModel
         Viewer.Session?.Leave();
         Host.Rest(true);
         Account?.Rest(true);
-        var why = OpeningProblem.NotSaved.Words();
-        try
-        {
-            // The others know this PC by its old keys. While one of them is still on a list, the keys stay too.
-            foreach (var peer in Pairs.ToArray())
-            {
-                Core.Forget(peer.Key);
-                Settings.Looks.Remove(peer.Id());
-            }
-            Host.RemovePairs();
-            why = null;
-            await Task.Run(Pc.ForgetKeys);
-        }
-        catch (EngineException error)
+        var paired = Pairs.Select(peer => peer.Id()).ToArray();
+        try { await Task.Run(Pc.ForgetKeys); }
+        catch (EngineException)
         {
             Host.Rest(false);
             Account?.Rest(false);
             Viewer.Refresh();
-            return why ?? Words.Why(error).Words();
+            return "That didn’t work. Try again.";
         }
+        foreach (var id in paired) Settings.Looks.Remove(id);
         Settings.Save();
         Wallpapers.InFront(false);
         foreach (var part in (Observable?[])[Viewer, Wallpapers, Host, Account]) part?.Retire();

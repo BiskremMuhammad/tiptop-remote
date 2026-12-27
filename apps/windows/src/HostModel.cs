@@ -213,12 +213,6 @@ sealed class HostModel : Observable, HostEvents
 
     public bool HasPairs => (host?.State() ?? State).Devices.Any(device => !device.FromAccount);
 
-    /// Every device that was paired by hand.
-    public void RemovePairs()
-    {
-        foreach (var device in (host?.State() ?? State).Devices.Where(device => !device.FromAccount)) host?.Remove(device.Key);
-    }
-
     /// Nobody can open this PC meanwhile.
     public void Rest(bool now)
     {

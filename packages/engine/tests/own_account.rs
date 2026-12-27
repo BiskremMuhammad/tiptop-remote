@@ -18,6 +18,7 @@ use std::{
 
 use jsonwebtoken::{Algorithm, EncodingKey, encode, get_current_timestamp};
 use support::*;
+use tiptop_account::{AccountLog, Change, Entry, Id, Platform, Record, entry_message};
 use tiptop_engine::*;
 use tiptop_server::{AddressKey, Config, ProviderConfig, serve};
 use tokio::{
@@ -40,6 +41,8 @@ enum Road {
     LosesAnswer,
     /// The request with `insteadOf` doesn't arrive.
     LosesRequest,
+    /// The server is out of order for the list alone.
+    NoList,
     /// No list can be read or changed.
     KeepsLists,
     /// This refusal answers `insteadOf`.
@@ -99,10 +102,18 @@ impl World {
     }
 
     fn device(&self, name: &str) -> Arc<Device> {
+        self.device_with(name, SoftwareKey::new(), SoftwareKey::new())
+    }
+
+    fn device_with(
+        &self,
+        name: &str,
+        key: Arc<SoftwareKey>,
+        device_key: Arc<SoftwareKey>,
+    ) -> Arc<Device> {
         let storage = Arc::new(Memory::default());
         let hosts = Arc::new(PeerStore::hosts(storage.clone()).unwrap());
         let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
-        let (key, device_key) = (SoftwareKey::new(), SoftwareKey::new());
         let account = AccountService::new(AccountSetup {
             server: self.url.clone(),
             name: name.into(),
@@ -150,16 +161,81 @@ impl World {
     }
 
     /// What the app does when `needs_new_keys` says so. `old` is the device until now.
-    async fn with_new_keys(&self, old: &Device, other: &Device) -> Arc<Device> {
+    async fn with_new_keys(&self, old: &Device) -> Arc<Device> {
         let theirs = old.state().needs_new_keys.unwrap();
         assert_eq!(theirs, self.first_account());
         old.account.pause();
         let new = self.device("Phone");
         new.start_own_as_new(&theirs, self.person(APPLE)).await;
         new.is_on_its_own();
-        assert!(other.state().request.is_none(), "nobody is asked there");
+        assert_eq!(self.joins_of(&new), 0, "nobody is asked there");
         assert_eq!(self.count("accounts"), 2);
         new
+    }
+
+    /// The refused account puts these keys on its list again whenever they are off it, faster than anybody could. Returns how often it did.
+    fn keeps_adding(
+        &self,
+        by: &Device,
+        to_add: &Device,
+    ) -> (Arc<AtomicU32>, tokio::task::JoinHandle<()>) {
+        let account: Id = self.first_account().parse().unwrap();
+        let record = Record {
+            viewer_key: to_add.key.public().try_into().unwrap(),
+            device_key: to_add.device_key.public().try_into().unwrap(),
+            name: "Phone".into(),
+            platform: Platform::Windows,
+            look: None,
+        };
+        let (id, record) = (record.id(), record.write().unwrap());
+        let (key, path) = (by.key.clone(), self.database.clone());
+        let count = Arc::new(AtomicU32::new(0));
+        let own = count.clone();
+        let adding = tokio::spawn(async move {
+            let add = || {
+                let mut database = rusqlite::Connection::open(&path).unwrap();
+                let tx = database
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .unwrap();
+                let entries = tx
+                    .prepare("SELECT body, signer, signature FROM entries WHERE account = ?1 ORDER BY sequence")
+                    .unwrap()
+                    .query_map([account.0], |row| {
+                        Ok(Entry { body: row.get(0)?, signer: row.get(1)?, signature: row.get(2)? })
+                    })
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                let mut log = AccountLog::read(account, entries).unwrap();
+                if log.device(id).is_none() {
+                    let body = log.write(&Change::Add { record: &record }, 0);
+                    let signature = key.signature(&entry_message(&body)).try_into().unwrap();
+                    let entry = Entry {
+                        body,
+                        signer: key.public().try_into().unwrap(),
+                        signature,
+                    };
+                    log.append(entry.clone()).unwrap();
+                    tx.execute(
+                        "INSERT INTO entries (account, sequence, body, signer, signature) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        rusqlite::params![account.0, log.entries().len() as i64 - 1, entry.body, entry.signer, entry.signature],
+                    )
+                    .unwrap();
+                    tx.execute(
+                        "INSERT INTO members (account, device, viewer_key) VALUES (?1, ?2, ?3)",
+                        rusqlite::params![account.0, id.0, key_of(&log, id)],
+                    )
+                    .unwrap();
+                    own.fetch_add(1, Ordering::SeqCst);
+                }
+                tx.commit().unwrap();
+            };
+            loop {
+                add();
+                tokio::time::sleep(Duration::from_millis(3)).await;
+            }
+        });
+        (count, adding)
     }
 
     /// The one that isn't theirs.
@@ -167,6 +243,18 @@ impl World {
         let database = rusqlite::Connection::open(&self.database).unwrap();
         let sql = "SELECT lower(hex(id)) FROM accounts WHERE provider = 'google'";
         database.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    /// How often it asks to be added, as the server has it.
+    fn joins_of(&self, device: &Device) -> i64 {
+        let id = id_of(&device.device_key.public());
+        self.count(&format!("joins WHERE device = X'{id}'"))
+    }
+
+    fn join_sign_in(&self) {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let sql = "INSERT INTO sign_ins (provider, subject, account) SELECT 'apple', 'a-1', id FROM accounts WHERE provider = 'google'";
+        database.execute(sql, []).unwrap();
     }
 
     fn count(&self, what: &str) -> i64 {
@@ -201,6 +289,11 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                     Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
                     Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
                     Road::LosesRequest if is_own => return,
+                    Road::NoList if text.starts_with("GET /v1/entries") => {
+                        let page = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
                     Road::KeepsLists if text.contains(" /v1/entries") => return,
                     Road::Says(code) if is_own => {
                         let body = format!("{{\"error\":\"{code}\"}}");
@@ -218,6 +311,10 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
             }
         }
     }
+}
+
+fn key_of(log: &AccountLog, id: Id) -> [u8; 65] {
+    log.device(id).unwrap().record.viewer_key
 }
 
 /// Both have the same length.
@@ -433,7 +530,7 @@ async fn a_yes_in_the_middle_is_taken_back_and_new_keys_start_the_account() {
     mac.account.resume();
     until("it is off the list", || mac.names() == ["Studio"]).await;
 
-    let new = world.with_new_keys(&phone, &mac).await;
+    let new = world.with_new_keys(&phone).await;
     assert!(new.key.public() != phone.key.public());
     assert_eq!(mac.names(), ["Studio"]);
 }
@@ -469,9 +566,85 @@ async fn alone_on_the_refused_list_it_goes_with_new_keys() {
         let asked = person.asked.load(Ordering::SeqCst);
         assert_eq!(asked, u32::from(is_in_the_middle), "never for nothing");
         let entries = world.count("entries");
-        world.with_new_keys(&phone, &mac).await;
+        world.with_new_keys(&phone).await;
         assert_eq!(world.count("entries"), entries + 1, "only its own start");
     }
+}
+
+/// Whoever has that account adds the old keys again after each removal. They get out all the same, at the first try with new ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_adds_it_again_and_again_cannot_hold_it() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let (count, adding) = world.keeps_adding(&mac, &phone);
+    until("it is on that list", || count.load(Ordering::SeqCst) == 1).await;
+    let (person, added) = (world.person(APPLE), count.clone());
+    *person.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        until("it was added again", || added.load(Ordering::SeqCst) == 2).await;
+    }));
+    phone.start_own(person.clone()).await;
+    until("new keys are due", || {
+        phone.state().needs_new_keys.is_some()
+    })
+    .await;
+    until("and once more", || count.load(Ordering::SeqCst) == 3).await;
+    assert!(phone.state().needs_new_keys.is_some() && phone.trusts_nobody());
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
+    let new = world.with_new_keys(&phone).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    new.is_on_its_own();
+    adding.abort();
+}
+
+/// The app was quit in the middle, and the next sign-in finds the old keys on that list again. They can still say that it isn't theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_on_that_list_new_keys_come_at_once() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    phone.account.pause();
+    let (_, adding) = world.keeps_adding(&mac, &phone);
+    // The yes joined the sign-in there, as the server does it for a real one.
+    world.join_sign_in();
+    until("it is on that list", || world.count("members") == 2).await;
+    let again = world.device_with("Phone", phone.key.clone(), phone.device_key.clone());
+    again.sign_in(world.person(APPLE)).await;
+    let state = again.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.can_start_own && again.trusts_nobody());
+    let person = world.person(APPLE);
+    again.start_own(person.clone()).await;
+    again.has_only_refused(None);
+    assert_eq!(person.asked.load(Ordering::SeqCst), 0, "not for nothing");
+    world.with_new_keys(&again).await;
+    adding.abort();
+}
+
+/// They agreed, typed a code that was wrong, and then said that it isn't their account while the server stumbles once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_no_comes_before_everything_that_can_fail() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let other = world.device("Other");
+    other.sign_in(world.person(("google", "g-2"))).await;
+    let wrong = other.state().recovery_code.unwrap().join("-");
+    compare(&phone, &mac).await;
+    assert!(phone.account.codes_match().await);
+    phone.account.recover(wrong).await;
+    let problem = phone.state().problem;
+    assert_eq!(problem, Some(AccountProblem::WrongRecoveryCode));
+    world.road(Road::NoList);
+    let person = world.person(APPLE);
+    phone.start_own(person.clone()).await;
+    assert_eq!(person.asked.load(Ordering::SeqCst), 0);
+    let state = phone.state();
+    assert!(state.request_ended && !state.has_agreed && state.can_start_own);
+    world.road(Road::Clear);
+    mac.account.approve().await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(phone.state().phase, WAITING);
+    assert!(phone.trusts_nobody());
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
 }
 
 /// With new keys nothing leads back either, whatever the server says.
@@ -497,12 +670,8 @@ async fn new_keys_never_wait_at_the_refused_account() {
             (AccountPhase::SignedOut, Some(problem))
         );
         assert!(!state.can_start_own && state.needs_new_keys.is_none());
-        let own = format!(
-            "joins WHERE device = X'{}'",
-            id_of(&new.device_key.public())
-        );
         assert_eq!(
-            world.count(&own),
+            world.joins_of(&new),
             0,
             "{road:?}: nobody there sees the new keys"
         );

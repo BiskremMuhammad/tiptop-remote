@@ -243,6 +243,10 @@ struct State {
     is_starting_own: bool,
     /// Its keys were on the list of the account that isn't the person's, so they could be put there again without end.
     wants_new_keys: bool,
+    /// It was on the account's list when the person signed in, without anybody here having agreed.
+    was_listed: bool,
+    /// Which way they signed in.
+    provider: Option<String>,
     is_owner_asked: bool,
     /// While the account is being recovered it doesn't matter what others say to the request to join.
     is_recovering: bool,
@@ -290,6 +294,8 @@ impl Default for State {
             can_start_own: false,
             is_starting_own: false,
             wants_new_keys: false,
+            was_listed: false,
+            provider: None,
             is_owner_asked: false,
             is_recovering: false,
             held: vec![],
