@@ -18,7 +18,9 @@ private let testDatabase = ProcessInfo.processInfo.environment["TIPTOP_TEST_DATA
 struct AccountServerTests {
     /// One pretend device with everything an app has.
     @MainActor final class Machine {
-        let viewerKey: SoftwareKey, deviceKey: SoftwareKey, hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
+        private(set) var viewerKey: SoftwareKey, deviceKey: SoftwareKey
+        private var keys: DeviceKeys!
+        let hosts: PeerStore, trusted: PeerStore, file: URL, name: String, platform: DeviceRecord.Platform
         private(set) var account: AccountService
         var calls: [RelayStream] = []
         private let server: URL
@@ -28,16 +30,20 @@ struct AccountServerTests {
             hosts = try temporaryStore(); trusted = try temporaryStore()
             file = .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)/account.json")
             account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
-            wire()
+            keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
+                let new = (viewer: SoftwareKey(), device: SoftwareKey())
+                return .init(viewer: new.viewer, device: new.device) { counts in (self.viewerKey, self.deviceKey) = new; counts() }
+            }
+            try restart(starts: false)
         }
         var id: String { Peer.id(of: deviceKey.publicKey) }
 
         /// As if the app was quit and opened again.
-        func restart() throws {
+        func restart(starts: Bool = true) throws {
             account.pause()
-            account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
+            account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: keys.viewer, deviceKey: keys.device, name: name, platform: platform, look: nil))
             wire()
-            account.start()
+            if starts { account.start() }
         }
         /// Everything but its keys is gone.
         func wipe() throws {
@@ -66,6 +72,8 @@ struct AccountServerTests {
                 try? hosts.matchAccount(records.filter(\.platform.canBeOpened).map { Peer(key: $0.deviceKey, name: $0.name) })
             }
             account.called = { [weak self] in self?.calls.append($0) }
+            account.makeNewKeys = { [keys, hosts, trusted] in try keys!.renew { try hosts.removeAll(); try trusted.removeAll() } }
+            account.hasPairings = { [hosts, trusted] in !hosts.all.isEmpty || !trusted.all.isEmpty }
         }
     }
 
@@ -237,6 +245,80 @@ struct AccountServerTests {
         machine.account.phase == .active && machine.account.problem == AccountError.onlyDevice.localizedDescription && machine.account.devices.map(\.name) == [machine.name] && machine.account.isOnlyDevice
     }
 
+    // MARK: Start your own
+
+    /// Two ways to sign in with one address. The name is too short to exist at Gmail, so it is nobody's.
+    private func way(_ provider: String, _ address: String) -> AccountService.Provider {
+        .init(id: provider) { nonce in
+            let words: [String: Any] = ["sub": "\(provider)-\(address)", "nonce": nonce, "email": "\(address)@gmail.com", "email_verified": true]
+            return .init(idToken: String(decoding: try JSONSerialization.data(withJSONObject: words), as: UTF8.self))
+        }
+    }
+    /// The Mac made the account, and the other one was led there by the address.
+    private func two() async throws -> (mac: Machine, new: Machine, address: String) {
+        let address = "t" + String(UInt16.random(in: 4096...65535), radix: 16), mac = try Machine("Studio"), new = try Machine("New Mac")
+        await mac.account.signIn(way("test", address))
+        try #require(mac.account.phase == .active, "\(mac.account.problem ?? "")")
+        mac.account.recoveryCodeSaved()
+        try await until("the Mac connects") { mac.account.isConnected }
+        await new.account.signIn(way("test2", address))
+        try #require(new.account.phase == .waiting(code: nil) && new.account.canStartOwn, "\(new.account.problem ?? "")")
+        return (mac, new, address)
+    }
+
+    @Test func aSignInLeavesTheAccountItLedTo() async throws {
+        let (mac, new, address) = try await two(), list = try mac.list
+        new.account.openOwnStart()
+        await new.account.startOwn(way("test2", address))
+        #expect(new.account.phase == .active && new.account.recoveryCode != nil && new.account.devices.map(\.name) == ["New Mac"], "\(new.account.problem ?? "")")
+        #expect(try mac.list == list)
+        // That sign-in leads to the new account from now on.
+        let third = try Machine("Third")
+        await third.account.signIn(way("test2", address))
+        try await until("the new account is asked") { new.account.request != nil }
+        #expect(mac.account.request == nil)
+    }
+
+    /// They say yes there at the last moment.
+    @Test func addedInTheMiddleItStartsItsOwnAsANewDevice() async throws {
+        let (mac, new, address) = try await two(), before = (id: new.id, viewer: new.viewerKey.publicKey), record = try JSONEncoder().encode(DeviceRecord(viewerKey: new.viewerKey.publicKey, deviceKey: new.deviceKey.publicKey, name: "New Mac", platform: .mac))
+        _ = try new.hosts.trust(key: SoftwareKey().publicKey, name: "Paired")
+        new.account.openOwnStart()
+        let api = AccountServer(url: testServer!)!, sign = way("test2", address)
+        await new.account.startOwn(.init(id: "test2") { nonce in
+            let own = try await api.challenge()
+            api.use(try await api.renew(device: mac.id, nonce: own, signature: mac.deviceKey.sign(api.message("tiptop token v1", own), reason: "")).token)
+            try await api.post(try await mac.list.entry(.add, device: record, signedBy: mac.viewerKey))
+            return try await sign.ask(api, nonce)
+        })
+        try await until("it is off that list") { new.account.ownStart?.step == .onceMore }
+        #expect(new.id == before.id && new.hosts.all.count == 1 && new.account.ownStart?.losesPairings == true)
+        try await until("the Mac sees it leave") { (try? mac.list.entries.count) == 3 && mac.account.devices.count == 1 }
+        await new.account.startOwn(sign)
+        #expect(new.id != before.id && new.viewerKey.publicKey != before.viewer && new.hosts.all.isEmpty)
+        #expect(new.account.phase == .active && new.account.devices.map(\.id) == [new.id], "\(new.account.problem ?? "")")
+        try new.restart()
+        try await until("the server knows it by its new keys") { new.account.isConnected }
+    }
+
+    @Test func aJoinedSignInIsTakenOff() async throws {
+        let (mac, new, address) = try await two()
+        try await until("the request arrives") { mac.account.request != nil }
+        await mac.account.look(at: mac.account.request!.id)
+        try await until("both show a code") { if case .waiting(.some) = new.account.phase { mac.account.request?.code != nil } else { false } }
+        await mac.account.approve()
+        #expect(await new.account.codesMatch())
+        try await until("it is on the account") { new.account.phase == .active }
+        await mac.account.takeOff(.init(id: "test", role: .joined))
+        #expect(mac.account.problem?.contains("made this account") == true)
+        await mac.account.takeOff(.init(id: "test2", role: .joined))
+        #expect(mac.account.problem == nil && mac.account.devices.count == 2, "The devices stay")
+        // It is only led there by its address again.
+        let third = try Machine("Third")
+        await third.account.signIn(way("test2", address))
+        #expect(third.account.phase == .waiting(code: nil) && third.account.canStartOwn)
+    }
+
     /// Its own list still shows two devices.
     @Test func signingOutNeverLeavesAnEmptyList() async throws {
         let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop")
@@ -252,6 +334,38 @@ struct AccountServerTests {
         #expect(laptop.account.phase == .signedOut && laptop.account.problem == nil)
         await mac.account.signIn(SignIn.test(name: person))
         #expect(mac.account.phase == .active, "It was deleted")
+    }
+
+    /// Its own connection hears of it first, while the answer is still on its way. Whoever leaves on purpose doesn't have to be told that they are out.
+    @Test(arguments: [false, true]) func deletingSaysNothingWhenTheAnswerIsLate(signsInAgain: Bool) async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        try await until("it connects") { mac.account.isConnected }
+        network.hold("DELETE /v1/account")
+        let deleting = Task { await mac.account.deleteAccount() }
+        try await until("the server deleted it") { network.isHolding }
+        try await until("the connection hears of it") { mac.account.phase == .signedOut }
+        if signsInAgain {
+            await mac.account.signIn(SignIn.test(name: person))
+            try #require(mac.account.phase == .active && mac.account.recoveryCode != nil)
+        }
+        network.letGo()
+        await deleting.value
+        #expect(mac.account.problem == nil, "\(mac.account.problem ?? "")")
+        #expect(mac.account.phase == (signsInAgain ? .active : .signedOut) && (mac.account.recoveryCode != nil) == signsInAgain, "The old answer is about the old account")
+    }
+
+    @Test func signingOutSaysNothingWhenTheAnswerIsLate() async throws {
+        let network = try await LossyNetwork(to: testServer!), (mac, _) = try await first("Studio"), laptop = try Machine("Laptop", through: network.url)
+        try await add(laptop, by: mac)
+        try await until("it connects") { laptop.account.isConnected }
+        network.hold("POST /v1/entries")
+        let leaving = Task { await laptop.account.signOut() }
+        try await until("the server took it off") { network.isHolding }
+        try await until("the connection hears of it") { laptop.account.phase == .signedOut }
+        network.letGo()
+        await leaving.value
+        #expect(laptop.account.phase == .signedOut && laptop.account.problem == nil, "\(laptop.account.problem ?? "")")
     }
 
     @Test func removingADeviceThatHasJustLeftIsDoneAlready() async throws {
@@ -796,10 +910,11 @@ struct AccountServerTests {
     }
 }
 
-/// Passes everything on to the server, but can lose its answers to changes of the list.
+/// Passes everything on to the server, but can lose its answers to changes of the list, or hold one back.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0, status: String?
+    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, held: [@Sendable () -> Void] = []
+    var isHolding: Bool { lock.withLock { !held.isEmpty } }
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
 
@@ -813,12 +928,18 @@ private final class LossyNetwork: @unchecked Sendable {
     deinit { listener.cancel() }
 
     func lose(_ count: Int) { lock.withLock { toLose = count } }
+    /// The server gets this request, but its answer waits.
+    func hold(_ request: String) { lock.withLock { toHold = Data(request.utf8) } }
+    func letGo() {
+        let all = lock.withLock { defer { held = []; toHold = nil }; return held }
+        queue.async { all.forEach { $0() } }
+    }
     /// Answers everything itself, as a broken proxy does.
     func answer(_ status: String?) { lock.withLock { self.status = status } }
 
     private func join(_ app: NWConnection) {
         let far = NWConnection(to: server, using: .tcp)
-        let dropsAnswer = OSAllocatedUnfairLock(initialState: false)
+        let dropsAnswer = OSAllocatedUnfairLock(initialState: false), holdsAnswer = OSAllocatedUnfairLock(initialState: false)
         @Sendable func pass(from: NWConnection, to: NWConnection, isAnswer: Bool) {
             from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
                 if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
@@ -830,7 +951,12 @@ private final class LossyNetwork: @unchecked Sendable {
                     app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
                     return
                 }
+                if let data, isAnswer, holdsAnswer.withLock({ holds in let now = holds; holds = false; return now }) {
+                    lock.withLock { held.append { to.send(content: data, completion: .idempotent); pass(from: from, to: to, isAnswer: true) } }
+                    return
+                }
                 if let data {
+                    if !isAnswer, let toHold = lock.withLock({ toHold }), data.range(of: toHold) != nil { holdsAnswer.withLock { $0 = true } }
                     if !isAnswer, data.range(of: Data("POST /v1/entries".utf8)) != nil {
                         let drops = lock.withLock { () -> Bool in if toLose > 0 { toLose -= 1; return true }; return false }
                         dropsAnswer.withLock { $0 = drops }

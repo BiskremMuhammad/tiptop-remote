@@ -27,6 +27,8 @@ pub enum SignReason {
     Recover,
     /// "Delete your account"
     DeleteAccount,
+    /// "Take Google off your account"
+    TakeOffSignIn { provider: String },
     /// Only asked of a device key. Nobody is shown anything.
     Unattended,
 }

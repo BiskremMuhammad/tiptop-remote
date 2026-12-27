@@ -100,8 +100,9 @@ pub enum AccountProblem {
     /// The others have left, maybe just now. This one can only go together with the account, and that is its owner's choice.
     #[error("this is the only device on the account")]
     OnlyDevice,
-    /// Only as an `end_reason`: this is the only device on the list, but with a viewer key that it no longer has. Nobody can add it, so
-    /// `ask_again` doesn't help. Show the page for the recovery code.
+    /// Only as an `end_reason`: this is the only device on the list, but with a viewer key that it no longer has, or it isn't known that the
+    /// account is the person's. Nobody can add it, so `ask_again` doesn't help. Show the page for the recovery code, and the link of
+    /// `can_start_own` where that is set.
     #[error("only the recovery code helps now")]
     NeedsRecoveryCode,
     #[error("too many tries; wait a minute")]
@@ -113,6 +114,12 @@ pub enum AccountProblem {
     /// The server takes no new people. Trying again doesn't help, but another way to sign in may.
     #[error("nobody has an account here with this sign-in")]
     NoAccountHere,
+    /// The person signed in with the one that started the account. It can neither leave it nor be taken off.
+    #[error("this sign-in made the account and stays with it")]
+    MadeAccount,
+    /// After `start_own`: the server didn't do it, and nothing has changed.
+    #[error("starting an own account didn't work")]
+    SameAccount,
     #[error("the server had a problem: {code}")]
     Server { code: String },
     /// A key, the storage or a dialog on this device failed.
@@ -158,6 +165,29 @@ pub struct AccountState {
     /// `approve` runs, from the yes to its end. A no may come too late then, so don't offer it.
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub is_adding: bool,
+    /// While this device waits: the person may say that this isn't their account, and `start_own`.
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub can_start_own: bool,
+    /// After `start_own`: the other account had added this device. It is off again, or the only one left there. That account knows its
+    /// keys and could add them again, so they have to go. Nothing happens by itself, and this stays for as long as the person thinks about it.
+    /// If anything was paired by hand, say first that it has to be paired again, and let them stop: a dishonest server could cause this.
+    /// They may go back, and `ask_again` works as ever. `can_start_own` is false meanwhile, so show the link for either of the two.
+    ///
+    /// After their yes: `pause` this service and never `resume` it, or it could overwrite what the new one saved. Then `forget_pairings`,
+    /// delete both keys, make new ones and a new `AccountService`, and call `start_own_as_new` with this, never `sign_in`. The old keys must
+    /// be gone for good before the new ones are used, also when the app is closed in the middle.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub needs_new_keys: Option<String>,
+}
+
+/// One way to sign in to the account. Only the server's word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AccountSignIn {
+    /// `apple`, `google`, or `test`.
+    pub provider: String,
+    /// It made the account, so it can't be taken off.
+    pub made: bool,
 }
 
 /// How the app asks Apple or Google who this is.
@@ -409,12 +439,83 @@ impl AccountService {
 
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
     pub async fn sign_in(&self, provider: String, tokens: Arc<dyn IdTokens>) {
-        self.sign_in_with(Asking::Tokens { provider, tokens }).await;
+        self.sign_in_with(Asking::Tokens { provider, tokens }, None)
+            .await;
     }
 
     /// Apple in the person's browser, by way of our server. `NoAppleHere` before the browser opens if the server doesn't do this.
     pub async fn sign_in_with_apple(&self, way: AppleWay, browser: Arc<dyn AppleBrowser>) {
-        self.sign_in_with(Asking::Apple { way, browser }).await;
+        self.sign_in_with(Asking::Apple { way, browser }, None)
+            .await;
+    }
+
+    /// "Not your account? Start your own", while `can_start_own`. The person signs in once more. The request to the other account ends at
+    /// once, as after `refuse`, also when they change their mind in the middle. Then goes on like `sign_in`: with an account of their own.
+    /// `SignedOut` with a problem: the answer got lost, and they have to sign in again.
+    pub async fn start_own(&self, provider: String, tokens: Arc<dyn IdTokens>) {
+        (self.start_own_with(Asking::Tokens { provider, tokens })).await;
+    }
+
+    /// The same by way of `sign_in_with_apple`.
+    pub async fn start_own_with_apple(&self, way: AppleWay, browser: Arc<dyn AppleBrowser>) {
+        (self.start_own_with(Asking::Apple { way, browser })).await;
+    }
+
+    /// The second half of `start_own`, when `needs_new_keys` asked for it. `not_mine`: what it said. Signs in from `SignedOut`, but never
+    /// to that account. When it didn't work, call it again.
+    pub async fn start_own_as_new(
+        &self,
+        not_mine: String,
+        provider: String,
+        tokens: Arc<dyn IdTokens>,
+    ) {
+        if let Ok(account) = not_mine.parse() {
+            let asking = Asking::Tokens { provider, tokens };
+            self.sign_in_with(asking, Some(account)).await;
+        }
+    }
+
+    /// The same by way of `sign_in_with_apple`.
+    pub async fn start_own_as_new_with_apple(
+        &self,
+        not_mine: String,
+        way: AppleWay,
+        browser: Arc<dyn AppleBrowser>,
+    ) {
+        if let Ok(account) = not_mine.parse() {
+            self.sign_in_with(Asking::Apple { way, browser }, Some(account))
+                .await;
+        }
+    }
+
+    /// The ways to sign in to this account. Ask each time they are shown. Empty when the server is older and can't say. `None` when it didn't work: see `problem`.
+    pub async fn sign_ins(&self) -> Option<Vec<AccountSignIn>> {
+        let inner = self.0.clone();
+        let work = async move {
+            let era = inner.era();
+            match inner.sign_ins(era).await {
+                Ok(found) => Some(found),
+                Err(fault) => {
+                    inner.report(era, Err(fault));
+                    None
+                }
+            }
+        };
+        self.finish(work).await.flatten()
+    }
+
+    /// Nobody gets to this account by that sign-in any more. The devices stay. Asks for the biometric. Returns whether it is off.
+    pub async fn take_off_sign_in(&self, provider: String) -> bool {
+        let inner = self.0.clone();
+        let work = async move {
+            let _turn = inner.turn.lock().await;
+            let era = inner.era();
+            let result = inner.take_off_sign_in(era, &provider).await;
+            let is_off = result.is_ok();
+            inner.report(era, result);
+            is_off
+        };
+        self.finish(work).await.unwrap_or(false)
     }
 
     /// The person says the other device shows the same code. Without this, a dishonest server could hand us a made-up list.
@@ -639,7 +740,7 @@ impl AccountService {
     /// The person read it.
     pub fn problem_seen(&self) {
         let mut state = self.0.lock();
-        state.problem = None;
+        (state.problem, state.warning) = (None, None);
         self.0.publish(&state);
     }
 
@@ -736,7 +837,7 @@ pub(super) enum Asking {
 }
 
 impl AccountService {
-    async fn sign_in_with(&self, asking: Asking) {
+    async fn sign_in_with(&self, asking: Asking, instead_of: Option<Id>) {
         let inner = self.0.clone();
         self.finish(async move {
             let era = {
@@ -749,9 +850,38 @@ impl AccountService {
                 inner.publish(&state);
                 state.era
             };
-            if let Err(fault) = inner.sign_in(era, asking).await {
+            if let Err(fault) = inner.sign_in(era, &asking, instead_of).await {
                 inner.fail(era, fault);
             }
+        })
+        .await;
+    }
+
+    async fn start_own_with(&self, asking: Asking) {
+        let inner = self.0.clone();
+        self.finish(async move {
+            let era = {
+                let mut state = inner.lock();
+                if !state.can_start_own || state.is_starting_own || state.wants_new_keys {
+                    return;
+                }
+                state.is_starting_own = true;
+                // Their "no" counts from here on, before anything that takes time or can fail.
+                if !state.is_recovering {
+                    inner.let_go_for_good(&mut state);
+                    inner.publish(&state);
+                }
+                state.era
+            };
+            let _turn = inner.turn.lock().await;
+            let result = inner.start_own(era, &asking).await;
+            inner.report(era, result);
+            let _ = inner.change(era, |state| {
+                state.is_starting_own = false;
+                // It may still be on the list there.
+                inner.take_back(state);
+                Ok(())
+            });
         })
         .await;
     }
