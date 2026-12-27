@@ -341,7 +341,8 @@ impl WindowsPc {
         self.tiptop.clone()
     }
 
-    /// Only for `AccountState::needs_new_keys`: both keys are gone for good, and all that was paired by hand is taken off. Asks nobody.
+    /// Only for `AccountState::needs_new_keys`: both keys are gone for good, and all that was paired by hand is taken off. Asks nobody,
+    /// so call it only after the person agreed.
     /// Everything made from this one is of no use any more, so close it all and make a new `WindowsPc`, also when this fails: that one
     /// finishes it. Returns whether anything was paired by hand.
     pub fn forget_keys(&self) -> Result<bool, Error> {
