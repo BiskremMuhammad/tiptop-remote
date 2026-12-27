@@ -229,6 +229,7 @@ static partial class Demo
         catch (Exception error) { Fail(error); }
     }
 
+    public static void Note(string text) => Log(text);
     static void Log(string text) => File.AppendAllText(Path.Combine(Folder, "log.txt"), text + "\n");
 
     public static void Fail(Exception error)

@@ -17,6 +17,19 @@ function See($name, $options, $steps) {
     if ($run.ExitCode -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $($run.ExitCode)" }
 }
 
+# The same as an ordinary person. GitHub's machines start everything as an administrator, and such an app gets no notifications from Windows.
+function SeeAsPerson($name, $options, $steps) {
+    if (-not $env:GITHUB_ACTIONS) { See $name $options $steps; return }
+    Add-Content $log "== $name"
+    $line = "\`"$App\`" --demo --shots \`"$Pictures\`" --steps \`"$steps\`" $options"
+    Start-Process runas "/trustlevel:0x20000 `"$line`""
+    Start-Sleep 5
+    for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1; if (-not (Get-Process 'Tiptop Remote' -ErrorAction SilentlyContinue)) { break } }
+    Get-Process 'Tiptop Remote' -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ((Get-Content $log -Encoding utf8)[-1] -ne 'done') { $script:failed += $name; Add-Content $log 'FAILED before its end' }
+}
+if ($env:GITHUB_ACTIONS) { icacls $Pictures /grant "${env:USERNAME}:(OI)(CI)F" | Out-Null }
+
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
@@ -142,7 +155,7 @@ See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Setting
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'
 # When a new device asks: Windows' own notification, the row in Settings, and what a click shows when nothing waits.
 foreach ($look in 'light', 'dark') {
-    See "notify-$look" @('--look', $look, '--account', 'devices') "notify:notify-$look press:Settings wait:900 press:Security says:New_device_requests shot:notify-settings-$look press:Change… windowspage"
+    SeeAsPerson "notify-$look" @('--look', $look, '--account', 'devices') "notify:notify-$look press:Settings wait:900 press:Security says:New_device_requests shot:notify-settings-$look press:Change… windowspage"
     See "notify-click-$look" @('--look', $look, '--account', 'offline') "clicked says:One_moment shot:notify-moment-$look wait:7000 says:You’re_offline shot:notify-offline-$look press:OK wait:700 silent:You’re_offline scene:devices clicked says:Nothing_needs_you_now shot:notify-nothing-$look press:OK wait:700 silent:Nothing_needs_you_now"
 }
 See 'account-lost' @('--look', 'light', '--account', 'lost') 'press:Settings wait:900 shot:account-lost press:Sign_in wait:900 shot:account-lost-signin'

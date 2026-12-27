@@ -19,15 +19,21 @@ sealed class SystemNotices : INoticeSystem, IDisposable
         (this.window, this.settings) = (window, settings);
         try
         {
-            if (!AppNotificationManager.IsSupported()) return;
-            var made = AppNotificationManager.Default;
-            // Before Windows knows the app, or a click would start another copy. Whatever the notification says or carries, a click only opens the window.
-            made.NotificationInvoked += (_, _) => window.DispatcherQueue.TryEnqueue(() => clicked());
-            made.Register();
-            own = made;
+            if (AppNotificationManager.IsSupported())
+            {
+                var made = AppNotificationManager.Default;
+                // Before Windows knows the app, or a click would start another copy. Whatever the notification says or carries, a click only opens the window.
+                made.NotificationInvoked += (_, _) => window.DispatcherQueue.TryEnqueue(() => clicked());
+                made.Register();
+                own = made;
+            }
         }
         // Without notifications everything else still works, and the request is in the window.
+#if DEMO
+        catch (Exception error) { Demo.Note("notifications: " + error); }
+#else
         catch (Exception) { }
+#endif
         // One that a crash left behind.
         Clear();
 #if DEMO
