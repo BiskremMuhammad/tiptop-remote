@@ -120,8 +120,8 @@ static class AccountCards
     /// `back`: null when there is no other way, because no other device can say yes.
     static StepPage Recover(AccountModel account, MainWindow window, string? problem, string work, Action? back)
     {
-        var (words, note) = back == null ? ("Use your recovery code", "No other device can let this one in.")
-            : ("Enter your recovery code", "This PC becomes your only device. The others are removed, and you get a new code.");
+        const string note = "This PC becomes your only device. The others are removed, and you get a new code.";
+        var words = back == null ? "Use your recovery code" : "Enter your recovery code";
         var (title, isWorking) = (Ui.Title(words), work != "");
         var box = Ui.Field("Recovery code", "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", 14, 44);
         (box.FontFamily, box.TextAlignment, box.CharacterCasing, box.Width, box.Margin) = (new FontFamily("Cascadia Mono, Consolas"), TextAlignment.Center, CharacterCasing.Upper, 360, new Thickness(0, 24, 0, 16));
