@@ -457,6 +457,33 @@ struct OwnAccountTests {
         }
     }
 
+    /// The answer to whose account it is gets lost: nothing is taken over, it says so, and trying again helps.
+    @Test(arguments: [true, false]) func aloneWithoutAnAnswerTheyTryAgain(bySignIn: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", !bySignIn), ("google", bySignIn)] }
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        if bySignIn { try mine.open() } else {
+            mine.account.openOwnStart()
+            await mine.account.startOwn(google)
+            try await until("it knows") { mine.account.ownStart?.step == .onceMore }
+            mine.account.closeOwnStart()
+        }
+        server.set { $0.drops = "GET signins" }
+        if bySignIn { await mine.account.signIn(google) } else { await mine.account.askAgain() }
+        #expect(mine.account.problem == AccountError.offline.localizedDescription && !mine.account.onlyCodeHelps && !mine.account.mayBeListed)
+        #expect(mine.account.phase == (bySignIn ? .signedOut : .waiting(code: nil)) && mine.account.requestEnded == !bySignIn)
+        #expect(mine.owner.asked == 0 && server.list(theirs) == list && mine.id == id)
+        server.set { $0.drops = nil }
+        if bySignIn {
+            await mine.account.signIn(google)
+            #expect(mine.account.phase == .active && mine.account.recoveryCode != nil && mine.id == id && server.leadsTo == theirs)
+        } else {
+            await mine.account.askAgain()
+            #expect(mine.account.onlyCodeHelps && mine.account.canStartOwn && mine.owner.asked == 0 && server.list(theirs) == list)
+        }
+    }
+
     /// Only the right code makes such a list theirs.
     @Test func aloneOnAListTheRightCodeTakesIt() async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
@@ -505,6 +532,23 @@ struct OwnAccountTests {
         try await until("it is on the account") { mine.account.phase == .active }
         #expect(mine.id == id && server.leadsTo == theirs && mine.account.recoveryCode != nil)
         #expect(server.list(theirs)?.recoveryKey == mine.account.recoveryCode?.key.publicKey)
+    }
+
+    /// A wrong code changes nothing about that: the press gets to the new keys, and to an own account.
+    @Test(arguments: [true, false]) func afterAWrongCodeItGoesOn(isAlone: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", true), ("google", false)] }
+        if isAlone { try await leaveAlone(mine, on: theirs) } else { try await sayYes(theirs, to: mine) }
+        try mine.open()
+        await mine.account.signIn(google)
+        let list = server.list(theirs)
+        await mine.account.recover(with: RecoveryCode())
+        try #require(mine.account.problem == AccountError.wrongRecoveryCode.localizedDescription && mine.account.canStartOwn)
+        mine.account.openOwnStart()
+        try await until("it gets to the new keys") { mine.account.ownStart?.step == .onceMore }
+        #expect(mine.id == id && !mine.account.mayBeListed)
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
     }
 
     /// "Not now" to that question, then "Back": it doesn't go on trying, and the next press asks again.

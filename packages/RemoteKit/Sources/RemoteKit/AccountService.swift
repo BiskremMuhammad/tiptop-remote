@@ -485,16 +485,20 @@ public final class AccountService {
     private func takeUp(_ account: String, _ era: Int) async throws {
         let list = try await readList(account)
         // Nobody here agreed to that list, so it may not be their account. Only a device on a list can ask this, and in a moment it may not be on it.
-        let ways = try? await authorized { try await server.signIns() }
+        let ways: [AccountServer.Way]?, noAnswer: Error?
+        do { (ways, noAnswer) = (try await authorized { try await server.signIns() }, nil) } catch { (ways, noAnswer) = (nil, error) }
         guard era == self.era else { throw CancellationError() }
+        let isAlone = list.map { $0.devices.count == 1 && $0.devices[0].id == id } == true
         // Nil without an answer. Then it takes nothing over and offers nothing.
         let madeIt = ways.map { $0.contains { $0.made && $0.provider == provider } }
         // Alone on it, the list is theirs when they made the account with this sign-in, or when its recovery code was made here.
         if madeIt == true || list.map({ unsavedCodes.contains($0.recoveryKey) }) == true, try await takeOwnList(list, era) { return }
+        // A lost answer says nothing about whose list it is, so they try again. An older server doesn't know the question, and never will.
+        if isAlone, let noAnswer, (noAnswer as? AccountServer.Refusal)?.status != 404 { throw noAnswer }
         notMine = madeIt == false ? provider.map { ($0, account) } : nil
         // Whoever put these keys there can do it again.
         needsNewKeys = true
-        if let list, list.devices.count == 1, list.devices[0].id == id {
+        if isAlone {
             // Not known to be theirs, or listed with a viewer key that it no longer has, and nobody is left who could add it. The list stays as it is
             // until the code was typed.
             guard era == self.era else { throw CancellationError() }
