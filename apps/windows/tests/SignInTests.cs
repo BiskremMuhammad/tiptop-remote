@@ -632,7 +632,7 @@ await Test("a stranger can't ring all night", () =>
     Same(true, Rings(begin));
     return Task.CompletedTask;
 });
-await Test("a click with nothing waiting says so", async () =>
+await Test("a click with nothing waiting says so", () => OneAfterTheOther(async () =>
 {
     var (account, windows, notices) = Noticed();
     notices.Clicked();
@@ -640,8 +640,8 @@ await Test("a click with nothing waiting says so", async () =>
     Same((1, 1), (windows.Windows, account.Looks));
     notices.EndClick();
     Same<AfterClick?>(null, notices.Card);
-});
-await Test("a click waits, and then says that this PC is offline", async () =>
+}));
+await Test("a click waits, and then says that this PC is offline", () => OneAfterTheOther(async () =>
 {
     var (account, windows, notices) = Noticed();
     // Known from before the click, which says nothing about now.
@@ -651,8 +651,8 @@ await Test("a click waits, and then says that this PC is offline", async () =>
     await Until(() => notices.Card == AfterClick.Moment);
     await Until(() => notices.Card == AfterClick.Offline);
     Same(true, account.Looks > 1);
-});
-await Test("after a click, a request takes the place of the card, and shows alone", async () =>
+}));
+await Test("after a click, a request takes the place of the card, and shows alone", () => OneAfterTheOther(async () =>
 {
     var (account, windows, notices) = Noticed();
     account.Answers = false;
@@ -667,8 +667,8 @@ await Test("after a click, a request takes the place of the card, and shows alon
     await Task.Delay(300);
     Same<AfterClick?>(null, notices.Card);
     Same(0, windows.Shown);
-});
-await Test("behind the lock screen nobody waits for a card, and one who cancelled gets none", async () =>
+}));
+await Test("behind the lock screen nobody waits for a card, and one who cancelled gets none", () => OneAfterTheOther(async () =>
 {
     var (account, windows, notices) = Noticed();
     account.Answers = false;
@@ -683,8 +683,8 @@ await Test("behind the lock screen nobody waits for a card, and one who cancelle
     account.LookAgain();
     await Task.Delay(300);
     Same<AfterClick?>(null, notices.Card);
-});
-await Test("opening the window by itself shows no card", async () =>
+}));
+await Test("opening the window by itself shows no card", () => OneAfterTheOther(async () =>
 {
     var (account, windows, notices) = Noticed();
     windows.IsInFront = true;
@@ -692,7 +692,7 @@ await Test("opening the window by itself shows no card", async () =>
     await Task.Delay(100);
     Same<AfterClick?>(null, notices.Card);
     Same(0, account.Looks);
-});
+}));
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
@@ -722,6 +722,8 @@ static StartingOwn Own()
 static StartingOwn AsNew() => new(() => { }, new("other", "google", HadPairs: false));
 static string Rows(WaysToSignIn ways) => string.Join(", ", WaysToSignIn.Rows(ways.Ways!).Select(row => $"{row.Provider} {row.Standing}"));
 
+/// As on the window's thread, where nothing comes in between.
+static Task OneAfterTheOther(Func<Task> work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.None, new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler).Unwrap();
 static async Task Until(Func<bool> check, [CallerArgumentExpression(nameof(check))] string what = "")
 {
     for (var i = 0; !check(); i++) { if (i > 1000) throw new Exception($"never: {what}"); await Task.Delay(5); }
