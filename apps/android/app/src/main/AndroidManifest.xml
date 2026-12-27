@@ -51,7 +51,7 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Notifications. Until the person turns them on, nothing of Google's runs and nothing goes to Google. `ManifestTest` reads all this in the finished app. -->
+        <!-- Notifications. Until the person turns them on, nothing of Google's runs and nothing goes to Google. `NoticeServiceTest` reads all this in the finished app. -->
         <service android:name=".notices.NoticeService" android:directBootAware="false" android:enabled="false" android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -67,12 +67,12 @@
         <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
         <!-- Google Play services would show them in our name. -->
         <meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" />
-        <!-- The parts that send statistics. Their code has to stay, because Firebase names it. -->
+        <!-- The parts that send statistics. Their code has to stay, because Firebase names it. Lint doesn't see these three, which are only there in the finished app. -->
         <service android:name="com.google.firebase.components.ComponentDiscoveryService" android:exported="false">
             <meta-data android:name="com.google.firebase.components:com.google.firebase.datatransport.TransportRegistrar" tools:node="remove" />
         </service>
-        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
-        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
-        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:ignore="MissingClass" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:ignore="MissingClass" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:ignore="MissingClass" tools:node="remove" />
     </application>
 </manifest>

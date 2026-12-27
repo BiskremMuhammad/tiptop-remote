@@ -322,6 +322,9 @@ def library(group, name, version, file):
     with zipfile.ZipFile(file) as inside:
         papers = [one for one in inside.namelist() if belongs(Path(one).name) and Path(one).suffix in ("", ".md", ".txt") and not one.endswith("/")]
         read = {one: inside.read(one) for one in papers}
+        if (group, name) == ("androidx.datastore", "datastore-preferences-external-protobuf"):
+            # Google's protobuf under another name. The package says which licence, but doesn't bring the text.
+            read["LICENSE"] = (TEXTS / "protobuf.txt").read_bytes()
         parts = json.loads(inside.read("third_party_licenses.json")) if "third_party_licenses.json" in inside.namelist() else {}
     others = read.pop("third_party_licenses.txt", b"")
     said = " OR ".join(licences_in(kept, group, name, version))
