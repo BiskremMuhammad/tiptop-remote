@@ -68,7 +68,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount
     {
         var server = Built("TiptopServer");
 #if DEMO
-        if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, app, asNew, Demo.Account(asNew == null ? scene : "signin")) : null;
+        if (Demo.IsOn) return Demo.Option("--account") is { } scene ? new(queue, app, asNew, Demo.Account(Demo.IsFirst() ? scene : "signin")) : null;
         server = Environment.GetEnvironmentVariable("TIPTOP_SERVER") ?? server;
 #endif
         return string.IsNullOrEmpty(server) ? null : new(queue, app, asNew, server);

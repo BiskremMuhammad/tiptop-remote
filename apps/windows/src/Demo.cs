@@ -26,6 +26,10 @@ static partial class Demo
     public static string? Option(string name) => Array.IndexOf(arguments, name) is >= 0 and var i && i + 1 < arguments.Length ? arguments[i + 1] : null;
     static string Folder => Option("--shots") ?? Path.GetTempPath();
 
+    static bool wasMade;
+    /// `--account` is for the start. An account that goes on after that begins signed out, as the real one.
+    public static bool IsFirst() { var isFirst = !wasMade; wasMade = true; return isFirst; }
+
     public static AccountState Account(string scene)
     {
         long ago(double hours) => DateTimeOffset.Now.AddHours(-hours).ToUnixTimeMilliseconds();
