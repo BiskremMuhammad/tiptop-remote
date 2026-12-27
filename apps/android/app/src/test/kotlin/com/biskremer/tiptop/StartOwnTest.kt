@@ -66,6 +66,13 @@ class StartOwnTest {
         }
     }
 
+    @Test fun `after another account than before they can try again with the first one`() = runBlocking {
+        for (trouble in listOf(Trouble.MadeAccount, Trouble.NoNewAccounts, Trouble.NotDone)) {
+            val own = StartingOwn().apply { open(); run({ trouble }) {}; back() }
+            assertEquals(if (trouble == Trouble.MadeAccount) null else trouble, own.end)
+        }
+    }
+
     @Test fun `the words name the way they came by`() {
         assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", false))
         assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", false))
