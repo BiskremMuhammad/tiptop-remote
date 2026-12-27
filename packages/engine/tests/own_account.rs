@@ -1,0 +1,543 @@
+//! "Not your account? Start your own", and taking a sign-in off, against the real server. Apple's and Google's keys are our own here, so that
+//! two sign-ins can have the same confirmed address. The name is too short to exist at Gmail, so it is nobody's.
+mod support;
+
+#[allow(dead_code)]
+#[path = "../../../server/tests/common/keys.rs"]
+mod keys;
+
+use std::{
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use jsonwebtoken::{Algorithm, EncodingKey, encode, get_current_timestamp};
+use support::*;
+use tiptop_engine::*;
+use tiptop_server::{AddressKey, Config, ProviderConfig, serve};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+};
+
+const GOOGLE: (&str, &str) = ("google", "g-1");
+const APPLE: (&str, &str) = ("apple", "a-1");
+const WAITING: AccountPhase = AccountPhase::Waiting { code: None };
+
+/// What happens on the way to the server.
+#[derive(Clone, Copy, PartialEq)]
+enum Road {
+    Clear,
+    /// The server is one from before all this: it doesn't know the field or the addresses.
+    Old,
+    /// The server acts on `insteadOf` or a removal, and the answer gets lost.
+    LosesAnswer,
+    /// The request with `insteadOf` doesn't arrive.
+    LosesRequest,
+    /// This refusal answers `insteadOf`.
+    Says(&'static str),
+}
+
+struct World {
+    url: String,
+    key: Arc<EncodingKey>,
+    database: PathBuf,
+    road: Arc<Mutex<Road>>,
+    stop: Option<oneshot::Sender<()>>,
+}
+
+impl World {
+    async fn start() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let database =
+            std::env::temp_dir().join(format!("tiptop-own-{}-{count}.db", std::process::id()));
+        let key = keys::rsa_key();
+        let (_, keys_url) = keys::Keys::serve(&[keys::public(&key, Algorithm::RS256, "a")]).await;
+        let ours = |provider: fn(Vec<String>) -> ProviderConfig| ProviderConfig {
+            keys_url: keys_url.clone(),
+            ..provider(vec!["our-app".into()])
+        };
+        let mut config = Config::new(vec!["127.0.0.1".into()], database.clone());
+        config.providers = vec![ours(ProviderConfig::google), ours(ProviderConfig::apple)];
+        config.loose_limits = true;
+        config.address_key = Some(AddressKey([0xA7; 32]));
+        let real = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = real.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        tokio::spawn(serve(real, config, async { drop(stopped.await) }));
+
+        let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", front.local_addr().unwrap());
+        let road = Arc::new(Mutex::new(Road::Clear));
+        let own = road.clone();
+        tokio::spawn(async move {
+            while let Ok((app, _)) = front.accept().await {
+                let server = TcpStream::connect(address).await.unwrap();
+                tokio::spawn(pass(app, server, own.clone()));
+            }
+        });
+        World {
+            url,
+            key: Arc::new(key),
+            database,
+            road,
+            stop: Some(stop),
+        }
+    }
+
+    fn road(&self, road: Road) {
+        *self.road.lock().unwrap() = road;
+    }
+
+    fn device(&self, name: &str) -> Arc<Device> {
+        let storage = Arc::new(Memory::default());
+        let hosts = Arc::new(PeerStore::hosts(storage.clone()).unwrap());
+        let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
+        let key = SoftwareKey::new();
+        let account = AccountService::new(AccountSetup {
+            server: self.url.clone(),
+            name: name.into(),
+            platform: DevicePlatform::Windows,
+            look: None,
+            key: key.clone(),
+            device_key: SoftwareKey::new(),
+            storage,
+            hosts: hosts.clone(),
+            devices: trusted.clone(),
+            events: Arc::new(News),
+            called: Arc::new(|_| {}),
+        })
+        .unwrap();
+        Arc::new(Device {
+            account,
+            key,
+            hosts,
+            trusted,
+        })
+    }
+
+    fn person(&self, who: (&'static str, &'static str)) -> Arc<Signs> {
+        Arc::new(Signs {
+            key: self.key.clone(),
+            who,
+            meanwhile: Mutex::default(),
+            asked: AtomicU32::new(0),
+            says_no: false,
+        })
+    }
+
+    /// A computer that made its account with Google, and a phone that was led there by Apple's word for the same address.
+    async fn two(&self) -> (Arc<Device>, Arc<Device>) {
+        let (mac, phone) = (self.device("Studio"), self.device("Phone"));
+        mac.sign_in(self.person(GOOGLE)).await;
+        assert_eq!(mac.state().phase, AccountPhase::Active);
+        assert!(!mac.state().can_start_own);
+        phone.sign_in(self.person(APPLE)).await;
+        let state = phone.state();
+        assert_eq!((state.phase, state.problem), (WAITING, None));
+        assert!(state.can_start_own);
+        (mac, phone)
+    }
+
+    fn count(&self, what: &str) -> i64 {
+        let database = rusqlite::Connection::open(&self.database).unwrap();
+        let sql = format!("SELECT count(*) FROM {what}");
+        database.query_row(&sql, [], |row| row.get(0)).unwrap()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.database.display()));
+        }
+    }
+}
+
+async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>) {
+    let (mut from_app, mut from_server) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    let mut is_lost = false;
+    loop {
+        tokio::select! {
+            count = app.read(&mut from_app) => {
+                let Ok(count @ 1..) = count else { return };
+                let mut bytes = from_app[..count].to_vec();
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let is_own = text.contains("\"insteadOf\"");
+                let now = *road.lock().unwrap();
+                match now {
+                    Road::Old if is_own => bytes = text.replace("insteadOf", "unknownOf").into(),
+                    Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
+                    Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
+                    Road::LosesRequest if is_own => return,
+                    Road::Says(code) if is_own => {
+                        let body = format!("{{\"error\":\"{code}\"}}");
+                        let page = format!("HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
+                    _ => {}
+                }
+                if server.write_all(&bytes).await.is_err() { return }
+            }
+            count = server.read(&mut from_server) => {
+                let Ok(count @ 1..) = count else { return };
+                if is_lost || app.write_all(&from_server[..count]).await.is_err() { return }
+            }
+        }
+    }
+}
+
+/// Both have the same length.
+fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut bytes = bytes.to_vec();
+    if let Some(at) = bytes.windows(from.len()).position(|part| part == from) {
+        bytes[at..at + to.len()].copy_from_slice(to);
+    }
+    bytes
+}
+
+struct Device {
+    account: AccountService,
+    key: Arc<SoftwareKey>,
+    hosts: Arc<PeerStore>,
+    trusted: Arc<PeerStore>,
+}
+
+impl Device {
+    fn state(&self) -> AccountState {
+        self.account.state()
+    }
+    fn names(&self) -> Vec<String> {
+        let devices = self.state().devices.into_iter();
+        devices.map(|device| device.name).collect()
+    }
+    async fn sign_in(&self, person: Arc<Signs>) {
+        self.account.sign_in(person.who.0.into(), person).await;
+    }
+    async fn start_own(&self, person: Arc<Signs>) {
+        self.account.start_own(person.who.0.into(), person).await;
+    }
+    fn trusts_nobody(&self) -> bool {
+        self.hosts.all().is_empty() && self.trusted.all().is_empty()
+    }
+    /// It has an account with nobody else on it, and its owner sees the recovery code.
+    fn is_on_its_own(&self) {
+        let state = self.state();
+        assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+        assert!(state.recovery_code.is_some() && !state.can_start_own);
+        assert!(!state.request_ended && !state.may_be_listed);
+        assert_eq!(self.names(), ["Phone"]);
+        assert!(self.trusts_nobody());
+    }
+    /// It still waits where it was, but asks nobody there any more.
+    fn has_only_refused(&self, problem: Option<AccountProblem>) {
+        let state = self.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert!(state.request_ended && !state.may_be_listed && self.trusts_nobody());
+    }
+}
+
+type Work = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Someone signs in on Apple's or Google's page.
+struct Signs {
+    key: Arc<EncodingKey>,
+    who: (&'static str, &'static str),
+    /// Happens once, while they do.
+    meanwhile: Mutex<Option<Work>>,
+    asked: AtomicU32,
+    says_no: bool,
+}
+
+#[async_trait::async_trait]
+impl IdTokens for Signs {
+    async fn ask(&self, nonce: String) -> Result<String, PlatformError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
+        if self.says_no {
+            return Err(PlatformError::Cancelled);
+        }
+        let issuer = match self.who.0 {
+            "apple" => "https://appleid.apple.com",
+            _ => "https://accounts.google.com",
+        };
+        let claims = serde_json::json!({
+            "iss": issuer, "aud": "our-app", "sub": self.who.1, "nonce": nonce,
+            "exp": get_current_timestamp() + 3600, "email": "sam@gmail.com", "email_verified": true,
+        });
+        Ok(encode(&keys::header(Algorithm::RS256, "a"), &claims, &self.key).unwrap())
+    }
+}
+
+struct News;
+impl AccountEvents for News {
+    fn changed(&self) -> Result<(), PlatformError> {
+        Ok(())
+    }
+}
+
+async fn until(what: &str, check: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !check() {
+        assert!(Instant::now() < end, "never happened: {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Up to the code on both devices.
+async fn compare(new: &Device, old: &Device) {
+    until("the request arrives", || old.state().request.is_some()).await;
+    let id = old.state().request.unwrap().id;
+    old.account.look(id).await;
+    until("both show the code", || {
+        let code = old.state().request.and_then(|request| request.code);
+        code.is_some() && new.state().phase == AccountPhase::Waiting { code }
+    })
+    .await;
+}
+
+// MARK: Starting one's own
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_starts_an_account_of_its_own_and_the_other_stays_as_it_is() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    mac.account
+        .start_own("google".into(), world.person(GOOGLE))
+        .await;
+    assert_eq!(mac.state().phase, AccountPhase::Active, "not from the list");
+    compare(&phone, &mac).await;
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
+    until("the question goes away", || mac.state().request.is_none()).await;
+    assert_eq!(mac.names(), ["Studio"]);
+    assert_eq!((world.count("accounts"), world.count("entries")), (2, 2));
+
+    // From now on this sign-in leads there.
+    let laptop = world.device("Laptop");
+    laptop.sign_in(world.person(APPLE)).await;
+    assert!(!laptop.state().can_start_own);
+    compare(&laptop, &phone).await;
+}
+
+/// They changed their mind on the page of Apple. The other account is refused all the same, and they can try again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_in_the_middle_only_ends_the_request() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    assert!(phone.account.codes_match().await);
+    let mut person = world.person(APPLE);
+    let (old, own) = (mac.clone(), phone.clone());
+    let person_now = Arc::get_mut(&mut person).unwrap();
+    person_now.says_no = true;
+    // They had agreed to the code before, and now the yes comes.
+    person_now.meanwhile = Mutex::new(Some(Box::pin(async move {
+        own.has_only_refused(None);
+        old.account.approve().await;
+    })));
+    phone.start_own(person).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    phone.has_only_refused(None);
+    assert!(phone.state().can_start_own);
+    until("it is off the list", || mac.names() == ["Studio"]).await;
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
+}
+
+/// The yes was there already, only nobody here had said that the codes match.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_yes_there_it_leaves_that_list_first() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 2);
+    let person = world.person(APPLE);
+    phone.start_own(person.clone()).await;
+    // The sign-in was joined by that yes, and still leaves.
+    phone.is_on_its_own();
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
+    until("it is off the list", || mac.names() == ["Studio"]).await;
+    assert_eq!(world.count("sign_ins"), 0);
+}
+
+/// The yes lands while they sign in once more: the device there hasn't heard of the no.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_in_the_middle_is_taken_back_and_they_sign_in_again() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    let person = world.person(APPLE);
+    let old = mac.clone();
+    mac.account.pause();
+    *person.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        old.account.approve().await;
+        assert_eq!(old.names().len(), 2);
+    }));
+    phone.start_own(person.clone()).await;
+    phone.is_on_its_own();
+    assert_eq!(person.asked.load(Ordering::SeqCst), 2);
+    mac.account.resume();
+    until("it is off the list", || mac.names() == ["Studio"]).await;
+}
+
+/// Nobody knows then where the server has this device. It holds on to nothing of the account they refused, and signing in tells.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_never_leaves_it_at_the_other_account() {
+    for road in [Road::LosesAnswer, Road::LosesRequest] {
+        let world = World::start().await;
+        let (mac, phone) = world.two().await;
+        compare(&phone, &mac).await;
+        assert!(phone.account.codes_match().await);
+        world.road(road);
+        phone.start_own(world.person(APPLE)).await;
+        let state = phone.state();
+        assert_eq!(state.phase, AccountPhase::SignedOut);
+        assert_eq!(state.problem, Some(AccountProblem::Offline));
+        assert!(!state.can_start_own && phone.trusts_nobody());
+        world.road(Road::Clear);
+        mac.account.approve().await;
+        assert_eq!(mac.names(), ["Studio"], "the request is gone");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(phone.state().phase, AccountPhase::SignedOut);
+
+        phone.sign_in(world.person(APPLE)).await;
+        if road == Road::LosesRequest {
+            assert_eq!(phone.state().phase, WAITING);
+            phone.start_own(world.person(APPLE)).await;
+        }
+        phone.is_on_its_own();
+        assert_eq!(world.count("accounts"), 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_server_changes_nothing() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    world.road(Road::Old);
+    phone.start_own(world.person(APPLE)).await;
+    phone.has_only_refused(Some(AccountProblem::SameAccount));
+    assert!(!phone.state().can_start_own);
+    assert_eq!((world.count("accounts"), world.count("entries")), (1, 1));
+    // They can still ask to be added after all.
+    phone.account.ask_again().await;
+    compare(&phone, &mac).await;
+
+    assert_eq!(mac.account.sign_ins().await, Some(vec![]));
+    let asked = mac.key.used();
+    assert!(!mac.account.take_off_sign_in("apple".into()).await);
+    assert_eq!(mac.key.used(), asked + 1);
+    assert_eq!(mac.state().phase, AccountPhase::Active);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_changes_nothing() {
+    let world = World::start().await;
+    let (_mac, phone) = world.two().await;
+    // By mistake with the sign-in that made the account.
+    phone.start_own(world.person(GOOGLE)).await;
+    phone.has_only_refused(Some(AccountProblem::MadeAccount));
+    assert!(phone.state().can_start_own, "with the other one it works");
+    for (code, problem, can_try) in [
+        ("onList", AccountProblem::SameAccount, true),
+        ("noNewAccounts", AccountProblem::NoAccountHere, false),
+    ] {
+        world.road(Road::Says(code));
+        phone.start_own(world.person(APPLE)).await;
+        phone.has_only_refused(Some(problem));
+        assert_eq!(phone.state().can_start_own, can_try, "{code}");
+    }
+    assert_eq!((world.count("accounts"), world.count("entries")), (1, 1));
+}
+
+/// Leaving wins over everything that is still on its way.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_in_the_middle_ends_both() {
+    let world = World::start().await;
+    let (_mac, phone) = world.two().await;
+    let (person, own) = (world.person(APPLE), phone.clone());
+    *person.meanwhile.lock().unwrap() = Some(Box::pin(async move { own.account.cancel_joining() }));
+    phone.start_own(person).await;
+    assert_eq!(phone.state(), AccountState::default());
+    assert_eq!(world.count("accounts"), 1);
+}
+
+// MARK: Taking a sign-in off
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joined_sign_in_goes_only_with_the_biometric() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    compare(&phone, &mac).await;
+    mac.account.approve().await;
+    assert!(phone.account.codes_match().await);
+    until("it is added", || {
+        phone.state().phase == AccountPhase::Active
+    })
+    .await;
+    let way = |provider: &str, made| AccountSignIn {
+        provider: provider.into(),
+        made,
+    };
+    let both = Some(vec![way("google", true), way("apple", false)]);
+    assert_eq!(mac.account.sign_ins().await, both);
+    assert_eq!(phone.account.sign_ins().await, both);
+
+    let asked = mac.key.used();
+    mac.key.is_dismissed.store(true, Ordering::SeqCst);
+    assert!(!mac.account.take_off_sign_in("apple".into()).await);
+    assert_eq!((mac.key.used(), mac.state().problem), (asked + 1, None));
+    mac.key.is_dismissed.store(false, Ordering::SeqCst);
+    assert_eq!(mac.account.sign_ins().await, both);
+
+    assert!(!mac.account.take_off_sign_in("google".into()).await);
+    assert_eq!(mac.state().problem, Some(AccountProblem::MadeAccount));
+    let asked = mac.key.used();
+    for odd in ["", "../account", "Apple", "apple?x=1"] {
+        assert!(!mac.account.take_off_sign_in(odd.into()).await);
+    }
+    assert_eq!(mac.key.used(), asked, "nobody is asked for that");
+
+    // The server does it, and the answer gets lost.
+    world.road(Road::LosesAnswer);
+    assert!(mac.account.take_off_sign_in("apple".into()).await);
+    world.road(Road::Clear);
+    let state = mac.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_eq!(mac.key.used(), asked + 1, "once");
+    assert_eq!(
+        phone.account.sign_ins().await,
+        Some(vec![way("google", true)])
+    );
+    assert!(
+        phone.account.take_off_sign_in("apple".into()).await,
+        "it is off"
+    );
+    assert_eq!((mac.names().len(), phone.names().len()), (2, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_waits_can_neither_see_nor_take_off_a_sign_in() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let asked = phone.key.used();
+    assert_eq!(phone.account.sign_ins().await, Some(vec![]));
+    assert!(!phone.account.take_off_sign_in("google".into()).await);
+    assert_eq!(phone.key.used(), asked);
+    assert_eq!(mac.account.sign_ins().await.unwrap().len(), 1);
+}

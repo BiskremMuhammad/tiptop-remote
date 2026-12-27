@@ -31,6 +31,10 @@
 //! // On a device that is on the account, state().request appears. Then
 //! account.look(request.id)                            // state().request gets a name and a code
 //! account.approve()                                   // after the person compared the codes
+//! // Not their account? While state().canStartOwn:
+//! account.startOwn("google", tokens)                  // they sign in once more, and state().phase goes on as after signIn
+//! // On the account, account.signIns() lists the ways to sign in to it. One that didn't make it can go:
+//! account.takeOffSignIn("google")                     // suspends, and asks for the biometric
 //! ```
 //!
 //! The wallpapers of the owner's computers, for their pictures:

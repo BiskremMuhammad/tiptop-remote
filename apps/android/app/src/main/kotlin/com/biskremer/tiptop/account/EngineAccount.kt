@@ -76,6 +76,8 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."
         AccountProblem.NoAccountHere -> "New accounts aren’t open yet. Have one? Sign in as you did before."
+        AccountProblem.MadeAccount -> "This account was made with that sign-in, so the two stay together."
+        AccountProblem.SameAccount -> "That didn’t work. Nothing was changed. Try again later."
         is AccountProblem.Server -> "The Tiptop server had a problem. Try again in a moment."
         is AccountProblem.Device -> Told.words(problem.why)
     }

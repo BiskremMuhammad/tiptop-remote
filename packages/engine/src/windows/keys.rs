@@ -549,6 +549,14 @@ impl SigningKey for ViewerKey {
             SignReason::Join => "Add this PC to your account".into(),
             SignReason::Recover => "Make this your only device".into(),
             SignReason::DeleteAccount => "Delete your account".into(),
+            SignReason::TakeOffSignIn { provider } => {
+                let name = match provider.as_str() {
+                    "apple" => "Apple",
+                    "google" => "Google",
+                    other => other,
+                };
+                format!("Take {name} off your account")
+            }
             SignReason::Unattended => {
                 return Err(failed_because("The viewer key never signs unattended"));
             }
