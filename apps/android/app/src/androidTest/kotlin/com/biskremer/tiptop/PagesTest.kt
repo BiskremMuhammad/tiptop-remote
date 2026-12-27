@@ -60,6 +60,24 @@ class PagesTest {
     @Test fun aKeyboardSelectsBelowTheFadeInHelp() = shown(3f) { choose("Help"); until("No Help") { "Done" in names() }; selectsBelowTheFade(3f) }
     @Test fun aKeyboardSelectsBelowTheFadeInTheList() = shown(1f, isList = true) { until("No list") { "Show as carousel" in names() }; selectsBelowTheFade() }
 
+    @Test fun choicesStandSideBySideWithNormalText() = shown(1f) { val stands = choices(); assertEquals("Not side by side: $stands", 1, stands.map { it.top }.distinct().size) }
+
+    @Test fun choicesThatDontFitStandBelowEachOther() = shown(2f) {
+        val stands = choices()
+        assertTrue("Not one below the other: $stands", stands.zipWithNext().all { (one, next) -> next.top >= one.bottom })
+        assertEquals("Not equally wide: $stands", 1, stands.map { it.width() }.distinct().size)
+    }
+
+    /** Where the four choices of "Close when I stop using it" stand, once all of them are on the screen. */
+    private fun choices(): List<Rect> {
+        val names = listOf("5 min", "15 min", "1 hour", "Never")
+        choose("Settings"); until("No settings") { "Done" in names() }
+        repeat(20) {
+            if (!names().containsAll(names)) { all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); settle() }
+        }
+        return names.map { name -> Rect().also { place -> generateSequence(all().first { name(it) == name }) { it.parent }.first { it.isClickable }.getBoundsInScreen(place) } }
+    }
+
     /** Down to the end with Tab, then up again. */
     private fun selectsBelowTheFade(letters: Float = 1f) {
         val fade = 24 * letters * test.targetContext.resources.displayMetrics.density
