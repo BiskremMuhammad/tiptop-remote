@@ -11,6 +11,7 @@ struct MainView: View {
     /// Over the computers, instead of them.
     private var isOther: Bool { page == .settings || page == .help }
     private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
+    private var isAtHome: Bool { page == .home && !asksPairing && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     var body: some View {
         ZStack {
@@ -22,7 +23,7 @@ struct MainView: View {
             }
             if page == .help { HelpPage(done: { page = .home }, licences: Bundle.main.url(forResource: "mac", withExtension: "txt")) { UpdateRows(updates: updates) }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015))) }
             PairingCards(viewer: model.viewer, host: model.host).disabled(asksAccount)
-            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
+            if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
         .onChange(of: updates?.wantsHelp, initial: true) {

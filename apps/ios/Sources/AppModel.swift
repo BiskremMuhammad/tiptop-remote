@@ -9,6 +9,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without an account server.
+    private(set) var notices: Notices?
     @ObservationIgnored private var isAway = false
 
     init() throws {
@@ -18,6 +20,7 @@ final class AppModel {
         #if DEBUG
         if let demo = try Demo.ifAsked() {
             (viewer, pin, account, firstStart) = (demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
+            notices = SystemNotices.demo(demo.account)
             return
         }
         #endif
@@ -63,6 +66,7 @@ final class AppModel {
     private func search() { if UserDefaults.standard.bool(forKey: Self.hasSearched) { viewer.browse() } }
     private static let hasSearched = "hasSearched"
     func unlocked() {
+        Task { await notices?.refresh() }
         #if DEBUG
         if Demo.isOn { return }
         #endif
@@ -76,6 +80,7 @@ final class AppModel {
         viewer.account = account
         account.trust = { [viewer] records in viewer.trust(records.compactMap(\.computer)) }
         watch(account)
+        notices = SystemNotices.start(account)
         account.start()
     }
 

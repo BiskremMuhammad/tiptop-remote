@@ -487,6 +487,16 @@ struct AccountServerTests {
         try await until("both show the code") { if case .waiting(.some) = new.account.phase { old.account.request?.code != nil } else { false } }
     }
 
+    /// Without a key from Apple, or older than notifications: the app hears that quietly, and all else works.
+    @Test func aServerThatCannotNotifySaysSo() async throws {
+        let mac = try Machine("Mac")
+        await mac.account.signIn(SignIn.test(name: person))
+        try await until("the account") { mac.account.phase == .active && mac.account.lastLooked != nil }
+        #expect(try await mac.account.setPush(Data([1, 2, 3]), .production) == false)
+        _ = try await mac.account.unsetPush()
+        #expect(mac.account.phase == .active && mac.account.problem == nil)
+    }
+
     /// "No" on the new device ends the request there and here. It is still signed in, and asking again needs no second sign-in.
     @Test func sayingNoOnTheNewDeviceEndsOnlyTheRequest() async throws {
         let (mac, _) = try await first("Studio"), new = try Machine("New Mac")

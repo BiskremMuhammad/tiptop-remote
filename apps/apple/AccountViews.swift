@@ -7,6 +7,9 @@ struct AccountCards: View {
     @Binding var signingIn: Bool
     /// Something is up, so nothing behind it hears a key.
     @Binding var isUp: Bool
+    var notices: Notices?
+    /// The home page is there, and nothing else is going on.
+    var isAtHome = false
     @State private var recovering = false
     @State private var codeCanWait = false
 
@@ -18,11 +21,14 @@ struct AccountCards: View {
                 if recovering { RecoverPage(account: account) { recover(false) } } else { WaitingPage(account: account, code: code) { recover(true) } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
+            else if let notices, let card = notices.card { AfterTapCard(card: card) { notices.endTap() } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
+            else if let notices, offers { OfferCard(notices: notices) }
         }
         .onChange(of: shows, initial: true) { isUp = $1 }
         .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)
         .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering).animation(Theme.settle, value: codeCanWait)
+        .animation(Theme.settle, value: notices?.card).animation(Theme.settle, value: offers)
         .onChange(of: account.phase) { _, now in
             if now == .active { signingIn = false }
             // However a sign-in ends, the next one starts from its first card.
@@ -30,9 +36,12 @@ struct AccountCards: View {
         }
     }
 
+    /// Last of all, and never over something that is being opened.
+    private var offers: Bool { isAtHome && notices?.offersNow == true }
+
     private var shows: Bool {
         if case .waiting = account.phase { return true }
-        return account.recoveryCode != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait
+        return account.recoveryCode != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait || notices?.card != nil || offers
     }
 
     /// What went wrong on one of these pages has nothing to say on the other.
@@ -83,7 +92,7 @@ private struct CardWords: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(title).font(.system(size: Theme.text(20), weight: .semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            if !note.isEmpty { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+            if !note.isEmpty { Balanced { Text(note).foregroundStyle(Theme.soft).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) } }
         }
     }
 }
@@ -316,6 +325,46 @@ private struct UnsavedCodeCard: View {
             Button("Show my code") { busy = true; Task { await account.newRecoveryCode(); busy = false } }.buttonStyle(MainButton()).disabled(busy)
             Button("Later", action: later).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
         }
+    }
+}
+
+/// Offers notifications, before the system asks. That has a no of its own.
+private struct OfferCard: View {
+    let notices: Notices
+    private let title = "Know when a new device asks"
+    private var note: String { "Tiptop can tell you on this \(ThisDevice.name)" + (notices.comeWhenClosed ? ", also when it’s closed." : ".") }
+    var body: some View {
+        Card(title, note) { Button("Continue") { notices.ask() }.buttonStyle(MainButton()) }.saidAtOnce(title, note)
+    }
+}
+
+/// Somebody tapped the notification, and there is no request to show.
+private struct AfterTapCard: View {
+    let card: Notices.Card
+    let close: () -> Void
+    private var title: String { switch card { case .moment: "One moment"; case .nothing: "Nothing needs you now"; case .offline: "You’re offline" } }
+    private var note: String {
+        switch card {
+        case .moment: ""
+        case .nothing: "It was answered on another device, or it ran out."
+        case .offline: "If something still needs you, it shows here when you’re back online."
+        }
+    }
+    var body: some View {
+        Card(title, note) {
+            if card == .moment {
+                ProgressView().controlSize(.small)
+                Button("Cancel", action: close).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+            } else { Button("OK", action: close).buttonStyle(MainButton()).keyboardShortcut(.defaultAction) }
+        }
+        .saidAtOnce(title, note)
+    }
+}
+
+private extension View {
+    /// A screen reader is somewhere else when a card appears by itself.
+    func saidAtOnce(_ title: String, _ note: String) -> some View {
+        accessibilityAddTraits(.isModal).onChange(of: title, initial: true) { AccessibilityNotification.Announcement(note.isEmpty ? title : title + ". " + note).post() }
     }
 }
 
