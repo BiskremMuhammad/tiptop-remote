@@ -100,8 +100,9 @@ pub enum AccountProblem {
     /// The others have left, maybe just now. This one can only go together with the account, and that is its owner's choice.
     #[error("this is the only device on the account")]
     OnlyDevice,
-    /// Only as an `end_reason`: this is the only device on the list, but with a viewer key that it no longer has. Nobody can add it, so
-    /// `ask_again` doesn't help. Show the page for the recovery code.
+    /// Only as an `end_reason`: this is the only device on the list, but with a viewer key that it no longer has, or it isn't known that the
+    /// account is the person's. Nobody can add it, so `ask_again` doesn't help. Show the page for the recovery code, and the link of
+    /// `can_start_own` where that is set.
     #[error("only the recovery code helps now")]
     NeedsRecoveryCode,
     #[error("too many tries; wait a minute")]
