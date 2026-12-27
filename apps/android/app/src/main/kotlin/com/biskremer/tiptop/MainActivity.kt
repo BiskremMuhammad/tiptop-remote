@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     TiptopApp.Start.Waiting -> CannotStart(null, null, null) {}
                     TiptopApp.Start.NoLock -> CannotStart("Set a screen lock first", "Tiptop opens your computers with this device’s fingerprint, face or PIN. Set one up in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
                     TiptopApp.Start.NoFingerprint -> CannotStart("Add a fingerprint first", "Tiptop opens your computers with it. Add one in the device’s settings.", "Open settings") { startActivity(Intent(ACTION_SECURITY_SETTINGS)) }
-                    TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", OpeningProblem.Failed.words, "Try again") { app.begin(intent, ready = ::ready) }
+                    TiptopApp.Start.Failed -> CannotStart("Tiptop can’t start", OpeningProblem.Failed.words, "Try again") { app.begin(intent) }
                     is TiptopApp.Start.Ready -> {
                         MainView(start.model, ::allowNetwork, ::sendLink, ::sendFiles, ::saveFiles, secret = ::keepOutOfPictures, full = ::fillScreen) { screen = it }
                         LaunchedEffect(start) { app.lock.untilUnlocked(); if (start.model.isBlocked) Finder.PERMISSION?.let { ask(askForNetwork, it) } }
@@ -134,8 +134,9 @@ class MainActivity : ComponentActivity() {
         app.asker.attach(this)
         app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
         app.lock.visible()
+        app.ready = ::ready
         val running = app.model
-        if (running != null) ready(running) else app.begin(intent, ready = ::ready)
+        if (running != null) ready(running) else app.begin(intent)
     }
 
     private fun ready(model: AppModel) { if (isOnScreen) model.cameBack(this) }

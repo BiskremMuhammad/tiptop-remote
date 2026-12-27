@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.EngineAccount
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.security.Asker
@@ -36,25 +37,39 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
     var looksAround = true
 
-    fun cameBack(context: Context) {
+    fun cameBack(context: Context) = turns.wake {
         isBlocked = finder != null && !Finder.isAllowed(context)
         if (looksAround) finder?.start()
         account?.resume()
     }
 
     /** In the background nothing stays open. Opening again asks again. */
-    fun wentAway() {
+    fun wentAway() = turns.sleep()
+
+    /** Another one takes its place, with other keys and the same storage. */
+    fun retire() = turns.end()
+
+    private val turns = Turns {
         viewer.closeAll()
         finder?.stop()
         account?.pause()
     }
 
+    /** Awake while the app is on the screen. After its end nothing wakes it again: its engine could still write where the next one keeps its account. */
+    internal class Turns(private val rest: () -> Unit) {
+        private var isOver = false
+        fun wake(work: () -> Unit) { if (!isOver) work() }
+        fun sleep() = rest()
+        fun end() { isOver = true; rest() }
+    }
+
     companion object {
         /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
-        fun real(context: Context, asker: Asker, scope: CoroutineScope, restart: (hadAccount: Boolean) -> Unit): AppModel {
+        fun real(context: Context, asker: Asker, scope: CoroutineScope, asNew: AsNew?, restart: (hadAccount: Boolean) -> Unit, renew: (AsNew) -> Unit): AppModel {
             val settings = Settings(context)
             var viewer: ViewerService? = null
             val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
+            ViewerKey.finishForgetting()
             val key = ViewerKey(asker, object : ViewerKey.Watcher {
                 override fun asks(isAsking: Boolean, reason: SignReason?) { viewer?.asks(isAsking, reason) }
                 override fun refused(why: OpeningProblem, reason: SignReason?) { viewer?.refused(why, reason) }
@@ -68,7 +83,9 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val opener = EngineOpener(tiptop) { places -> MediaScannerConnection.scanFile(context, places.toTypedArray(), null, null) }
             val service = ViewerService(opener, settings, scope)
             viewer = service
-            val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
+            val account = BuildConfig.SERVER.ifEmpty { null }?.let {
+                EngineAccount(context, tiptop, it, scope, asNew, renew, service::refresh)
+            }
             service.account = account
             if (account != null) scope.launch(Dispatchers.Main) { account.read() }
             val art = DeviceArt(context)
