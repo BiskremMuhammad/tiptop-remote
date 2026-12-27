@@ -206,8 +206,8 @@ await Test("Start your own: it says what is lost before that happens, and never 
 {
     var own = Own();
     Same(null, own.Words("Google", null, null));
-    Same("This PC was on that account and has left it. Continue with Apple once more.", own.Words("Apple", null, OwnLeft.NoPairs));
-    Same("This PC was on that account and has left it. If you continue, you have to pair your other devices again.", own.Words("Google", null, OwnLeft.PairsStay));
+    Same("This PC was already on that account. Continue with Apple once more.", own.Words("Apple", null, OwnLeft.NoPairs));
+    Same("This PC was already on that account. If you continue, you have to pair your other devices again.", own.Words("Google", null, OwnLeft.PairsStay));
     Same("Continue with Google once more, then pair your other devices again.", own.Words("Google", null, OwnLeft.PairsGone));
     Same("Can’t reach it", own.Words("Google", "Can’t reach it", OwnLeft.PairsStay));
     foreach (var trouble in Enum.GetValues<AccountTrouble>())
