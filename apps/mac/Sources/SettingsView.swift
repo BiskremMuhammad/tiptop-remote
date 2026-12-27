@@ -98,7 +98,7 @@ private struct ThisMacPage: View {
                     Line()
                     Row("Keep this Mac awake while plugged in") { Switch("Keep this Mac awake while plugged in", $staysAwake) }
                     Line()
-                    Row("Share my wallpaper", host.sharingProblem ?? "With my own devices") { Switch("Share my wallpaper", Binding { host.sharesWallpaper } set: { host.setSharesWallpaper($0) }) }
+                    Row("Share my wallpaper", host.sharingWords) { Switch("Share my wallpaper", Binding { host.sharesWallpaper } set: { host.setSharesWallpaper($0) }) }
                 }
             }
             if host.control.isChosen, !hasAccount || !paired.isEmpty {
