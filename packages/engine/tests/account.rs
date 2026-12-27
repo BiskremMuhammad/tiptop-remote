@@ -1364,6 +1364,103 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
     }
 }
 
+/// The app may say "Nothing needs you now" only after a look that began later than the tap and also read the requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_counts_only_when_it_got_all_the_way_through() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    until("it has looked", || mac.state().last_looked.is_some()).await;
+    // The looks after signing in are over.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let (before, news) = (mac.state(), mac.news.0.load(Ordering::SeqCst));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("a new look", || {
+        mac.state().last_looked > before.last_looked
+    })
+    .await;
+    until("the app hears it", || {
+        mac.news.0.load(Ordering::SeqCst) > news
+    })
+    .await;
+    let after = mac.state();
+    assert!(after.last_looked <= after.last_checked, "when it began");
+    let times = |state: &AccountState| (state.last_checked, state.last_looked);
+    let (last_checked, last_looked) = times(&before);
+    let same = AccountState {
+        last_checked,
+        last_looked,
+        ..after.clone()
+    };
+    assert_eq!(same, before, "nothing else is new");
+
+    // The list can be read, and the requests can't.
+    server.sql("ALTER TABLE joins RENAME TO gone");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("the list", || mac.state().last_checked > after.last_checked).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, after.last_looked);
+    server.sql("ALTER TABLE gone RENAME TO joins");
+    until("it looks by itself", || {
+        mac.state().last_looked > after.last_looked
+    })
+    .await;
+
+    mac.account.pause();
+    let paused = mac.state().last_looked;
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, paused);
+    mac.account.resume();
+    until("it is back", || mac.state().last_looked > paused).await;
+
+    // The last one can't leave.
+    let other = Machine::new(&server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    mac.account.sign_out().await;
+    assert_eq!(mac.state().last_looked, None);
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.state(), AccountState::default());
+}
+
+/// Two devices ask at once, and the first one ends without a hint. The other one comes right after it, and no look in between counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_request_the_next_one_shows_at_once() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let one = Machine::new(&server, "Phone", DevicePlatform::Android);
+    one.sign_in("me").await;
+    until("the first one", || mac.state().request.is_some()).await;
+    let first = mac.state().request.unwrap().id;
+    let two = Machine::new(&server, "PC", DevicePlatform::Windows);
+    two.sign_in("me").await;
+    // From here on neither of them says anything, so the server gives no hint.
+    one.account.pause();
+    two.account.pause();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().request.unwrap().id, first);
+
+    let start = Instant::now();
+    let looked = mac.state().last_looked;
+    server.sql(&format!(
+        "UPDATE joins SET declined = 1 WHERE id = X'{first}'"
+    ));
+    let mut last = looked;
+    loop {
+        let state = mac.state();
+        match &state.request {
+            Some(request) if request.id != first => break,
+            Some(_) => last = state.last_looked,
+            None => assert_eq!(state.last_looked, last, "this look doesn't count"),
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it never shows");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Without a network nobody can say how it ended, so it goes on waiting until the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
@@ -1372,6 +1469,8 @@ async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
     mac.account.approve().await;
     server.network.is_down.send_replace(true);
     until("it notices", || !new.state().is_connected).await;
+    // An answer from before may still be on its way through, and that one would count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     new.account.set_join_life(Duration::ZERO);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let state = new.state();
