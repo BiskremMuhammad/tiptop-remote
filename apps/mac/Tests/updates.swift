@@ -1,0 +1,34 @@
+import AppKit
+import CryptoKit
+
+// For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
+// and files in the folder it lies in say what goes on: `busy`, `away`. It writes down which build started.
+
+let arguments = CommandLine.arguments
+if arguments.count == 3, arguments[1] == "keys" {
+    let key = Curve25519.Signing.PrivateKey(), file = URL(filePath: arguments[2])
+    FileManager.default.createFile(atPath: file.path, contents: Data(key.rawRepresentation.base64EncodedString().utf8), attributes: [.posixPermissions: 0o600])
+    print(key.publicKey.rawRepresentation.base64EncodedString())
+    exit(0)
+}
+
+let folder = Bundle.main.bundleURL.deletingLastPathComponent()
+let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as! String
+func has(_ file: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: file).path) }
+
+final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow }
+}
+
+MainActor.assumeIsolated {
+    try! Data().write(to: folder.appending(path: "started-\(build)"))
+    // The new version has nothing more to do.
+    if build != "5" { exit(0) }
+    let app = NSApplication.shared, delegate = Delegate()
+    app.delegate = delegate
+    guard let updates = Updates(wait: 0.5, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
+    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+        MainActor.assumeIsolated { if updates.isReady, !has("ready") { try! Data().write(to: folder.appending(path: "ready")) } }
+    }
+    app.run()
+}

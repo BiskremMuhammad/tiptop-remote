@@ -48,6 +48,7 @@ private struct MainWindow: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Closing the window must not cut off a device that is connected to this Mac.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow }
 }
 
 private struct StatusMenu: View {

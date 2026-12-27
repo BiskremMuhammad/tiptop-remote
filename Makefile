@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts suites-ran
+.PHONY: sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -13,7 +13,7 @@ version:
 	echo "Version $$v"
 
 # Writes licences/android.txt: what that app has to say about the open source inside it. Fails when a licence is missing or doesn't fit.
-# GitHub's Windows run makes licences/windows.txt, because only there is everything that is inside. Mac and iPhone have nothing to show.
+# And licences/mac.txt. GitHub's Windows run makes licences/windows.txt, because only there is everything that is inside. The iPhone app has nothing to show.
 licences:
 	python3 licences/test_licences.py
 	python3 licences/licences.py
@@ -96,6 +96,23 @@ mac: profile
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
 
+# Sparkle's own tools, in the version that apps/mac/project.yml names. They come with the package.
+SPARKLE := $(CACHE)/packages/artifacts/sparkle/Sparkle
+sparkle:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -resolvePackageDependencies -clonedSourcePackagesDirPath $(CACHE)/packages -quiet
+	@test -x $(SPARKLE)/bin/generate_appcast
+
+# A changed, foreign or older version is refused, and a good one waits until nobody is busy. With keys that are thrown away. Takes two minutes.
+test-updates: sparkle
+	apps/mac/Tests/updates.sh $(SPARKLE) $(CACHE)/test-updates
+
+# Once, by the owner: makes the key that signs updates, in this Mac's keychain, and shows its public half for TIPTOP_UPDATE_KEY in
+# apps/mac/Config/App.xcconfig. If there is one already, it only shows that. VERSIONING.md says how to keep a copy.
+UPDATE_KEY := tiptop-remote
+update-key: sparkle
+	$(SPARKLE)/bin/generate_keys --account $(UPDATE_KEY)
+
 # The computer that was pressed is the one that opens, in the Mac app itself. It opens its window behind the others for a few minutes.
 test-opening:
 	cd apps/mac && xcodegen generate --quiet
@@ -137,15 +154,19 @@ trial: profile
 # The copy for people: signed with the Developer ID and scanned by Apple, so it opens without a warning. Needs SERVER, Xcode signed in to the team, and its Developer ID profile in Signing.local.xcconfig.
 # Only from main exactly as it is at GitHub, so that everyone can see what they got. Its zip has a name of its own, because the one of "make package" isn't scanned.
 RELEASE := $(CACHE)/mac-release
+UPDATES := https://tiptop.biskremer.com/updates/mac.xml
 release: profile
 	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
 	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test "$(call signing,TIPTOP_IDENTITY)" = "Developer ID Application" || { echo "A release needs TIPTOP_IDENTITY = Developer ID Application, and a profile of that kind. See apps/mac/Config/Signing.example.xcconfig."; exit 1; }
+	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
+	@grep -qE '^TIPTOP_UPDATE_KEY = .+' apps/mac/Config/App.xcconfig || echo "This copy will never update itself, because there is no update key yet: make update-key. Don't give it to anybody else."
 	cd apps/mac && xcodegen generate --quiet
 	rm -rf $(RELEASE) && mkdir -p $(RELEASE) dist
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
-		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
+		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES \
+		'TIPTOP_UPDATES=$(subst //,/$$()/,$(UPDATES))' CURRENT_PROJECT_VERSION=$$(git rev-list --count HEAD) -quiet archive
 	plutil -create xml1 $(RELEASE)/export.plist
 	plutil -insert method -string developer-id $(RELEASE)/export.plist
 	plutil -insert destination -string upload $(RELEASE)/export.plist
@@ -164,6 +185,28 @@ release: profile
 	xcrun stapler validate -q "$(RELEASE)/ready/Tiptop Remote.app"
 	spctl --assess --type execute -v "$(RELEASE)/ready/Tiptop Remote.app"
 	rm -f dist/Tiptop-mac-release.zip && ditto -c -k --keepParent "$(RELEASE)/ready/Tiptop Remote.app" dist/Tiptop-mac-release.zip
+
+# What brings that release to every Mac that has Tiptop: dist/updates, with the file for GitHub and the list for our website. Uploads nothing.
+# macOS asks whether the key may be used. Looks at the file itself first, because an update goes in without Gatekeeper's question.
+FEED := dist/updates
+feed: sparkle
+	rm -rf $(FEED) $(RELEASE)/feed && mkdir -p $(FEED) $(RELEASE)/feed && ditto -x -k dist/Tiptop-mac-release.zip $(RELEASE)/feed
+	$(call check-signature,$(RELEASE)/feed/Tiptop Remote.app)
+	codesign --verify --deep --strict -R='anchor apple generic and identifier "com.biskremer.tiptop" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "$(call signing,DEVELOPMENT_TEAM)"' "$(RELEASE)/feed/Tiptop Remote.app"
+	xcrun stapler validate -q "$(RELEASE)/feed/Tiptop Remote.app"
+	@set -e; info="$(RELEASE)/feed/Tiptop Remote.app/Contents/Info.plist"; \
+	version=$$(plutil -extract CFBundleShortVersionString raw "$$info"); build=$$(plutil -extract CFBundleVersion raw "$$info"); \
+	key=$$($(SPARKLE)/bin/generate_keys --account $(UPDATE_KEY) -p); \
+	[ "$$(plutil -extract SUPublicEDKey raw "$$info")" = "$$key" ] && [ "$$(plutil -extract SUFeedURL raw "$$info")" = "$(UPDATES)" ] || { echo "This release wasn't made for updates, or with another key."; exit 1; }; \
+	code=$$(curl -s -m 30 -o $(RELEASE)/live.xml -w '%{http_code}' $(UPDATES)) || true; \
+	case "$$code" in \
+		200) live=$$(sed -nE 's/.*<sparkle:version>([0-9]+)<.*/\1/p' $(RELEASE)/live.xml | sort -n | tail -1); [ -n "$$live" ] && [ "$$build" -gt "$$live" ] || { echo "Build $$build isn't newer than what people have ($$live)."; exit 1; };; \
+		404) echo "There is no list online yet. This is the first.";; \
+		*) echo "Our website doesn't say which version people have."; exit 1;; esac; \
+	cp dist/Tiptop-mac-release.zip "$(FEED)/Tiptop-Remote-$$version-$$build.zip"; \
+	$(SPARKLE)/bin/generate_appcast --account $(UPDATE_KEY) --download-url-prefix "https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2Fv$$version%2B$$build/" -o $(FEED)/mac.xml $(FEED); \
+	grep -q "<sparkle:version>$$build<" $(FEED)/mac.xml && $(SPARKLE)/bin/sign_update --account $(UPDATE_KEY) --verify $(FEED)/mac.xml; \
+	echo "Ready in $(FEED), for the tag mac/v$$version+$$build. First the zip to GitHub, then mac.xml to our website: VERSIONING.md."
 
 # The same for your own iPhone or iPad, connected by cable and unlocked: builds it, signed by your team, and installs it.
 phone:

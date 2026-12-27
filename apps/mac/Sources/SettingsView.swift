@@ -66,6 +66,12 @@ private extension SettingsView {
                 Row("Share the clipboard", "Copy on one computer, paste on the other") { Switch("Share the clipboard", $clipboard) }
                 Line()
                 Row("Alt works as Command", "For a Windows keyboard on this Mac") { Switch("Alt works as Command", $altIsCommand) }
+                if let updates = model.updates {
+                    Line()
+                    Row("Updates", updates.isReady ? "A new version is ready" : "They come by themselves while nobody uses this Mac") {
+                        Button(updates.isReady ? "Restart" : "Check now", action: updates.go).buttonStyle(LinkButton(inRow: true))
+                    }
+                }
             }
             Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .font(.system(size: 12)).foregroundStyle(Theme.soft)

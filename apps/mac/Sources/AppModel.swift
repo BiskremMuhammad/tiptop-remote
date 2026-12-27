@@ -10,6 +10,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil in a copy that can't update itself.
+    private(set) var updates: Updates?
     /// Something was removed or turned off, and a restart now could undo it. It is tried again until it holds.
     private(set) var isUnsaved = false
     @ObservationIgnored var showWindow: (() -> Void)?
@@ -85,10 +87,19 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(30))
             do { try keys.oldKeysHold(lists) } catch { log.error("The update isn't finished: \(error.localizedDescription, privacy: .public)") }
         }
+        updates = Updates { [weak self] in self?.isBusy ?? false }
         #endif
         #if DEBUG
         SecondCopy.play()
         #endif
+    }
+
+    /// Quitting now would cut somebody off, or undo something: this Mac is open, it has another one open, or somebody is adding a device.
+    private var isBusy: Bool {
+        if host.viewerName != nil || host.isPairing || host.request != nil { return true }
+        if viewer.session != nil || viewer.opening != nil || viewer.codeCheck != nil || isUnsaved { return true }
+        guard let account else { return false }
+        return account.request != nil || account.recoveryCode != nil || ![.active, .signedOut].contains(account.phase)
     }
 
     private func askForWallpapersInFront() {
