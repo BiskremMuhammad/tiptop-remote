@@ -9,6 +9,8 @@ final class AppModel {
     /// Nil when this copy was built without a server.
     let account: AccountService?
     let firstStart: FirstStartMemory
+    /// Nil without an account server.
+    private(set) var notices: Notices?
     @ObservationIgnored private var isAway = false
 
     init() throws {
@@ -18,6 +20,7 @@ final class AppModel {
         #if DEBUG
         if let demo = try Demo.ifAsked() {
             (viewer, pin, account, firstStart) = (demo.viewer, demo.pin, demo.account, FirstStartMemory(demo: FirstStartMemory.scene))
+            notices = SystemNotices.demo(demo.account)
             return
         }
         #endif
@@ -39,23 +42,21 @@ final class AppModel {
         let chip = try SecureEnclaveChip()
         #endif
         #if DEBUG
-        let deviceKey: any SigningKey = try SoftCopy.key("device.key") ?? EnclaveKey("device.key", in: keys, protection: .deviceOnly, chip: chip)
-        let viewerKey: any SigningKey = try SoftCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
+        let own = try SoftCopy.keys(viewer: "viewer.key", device: "device.key") ?? DeviceKeys(viewer: "viewer.key", device: "device.key", in: keys, chip: chip)
         #else
-        let deviceKey = try EnclaveKey("device.key", in: keys, protection: .deviceOnly, chip: chip)
-        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
+        let own = try DeviceKeys(viewer: "viewer.key", device: "device.key", in: keys, chip: chip)
         #endif
         let name = UIDevice.current.name
         let sealingKey = try EnclaveSealer.key("storage.key", in: keys, chip: chip), hosts = try PeerStore(file: folder.appending(path: "hosts.json"))
         pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: sealingKey)
         // It asks for wallpapers only while `LockKeeper` says that the app is in front and open.
-        viewer = ViewerService(key: viewerKey, deviceKey: deviceKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: deviceKey.publicKey),
+        viewer = ViewerService(key: own.viewer, deviceKey: own.device, name: name, hosts: hosts, pin: pin,
                                wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
         account = try AccountSetup.server.flatMap {
-            try AccountService(server: $0, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: .ios, look: nil)
+            try AccountService(server: $0, lists: PlainLists(folder), viewerKey: own.viewer, deviceKey: own.device, name: name, platform: .ios, look: nil)
         }
         firstStart = FirstStartMemory()
-        if let account { join(account) }
+        if let account { join(account, own) }
         search()
     }
 
@@ -63,6 +64,7 @@ final class AppModel {
     private func search() { if UserDefaults.standard.bool(forKey: Self.hasSearched) { viewer.browse() } }
     private static let hasSearched = "hasSearched"
     func unlocked() {
+        Task { await notices?.refresh() }
         #if DEBUG
         if Demo.isOn { return }
         #endif
@@ -72,10 +74,13 @@ final class AppModel {
     }
 
     /// The account says which devices are the owner's. Opening one still asks, every time. Nothing can open this one.
-    private func join(_ account: AccountService) {
+    private func join(_ account: AccountService, _ keys: DeviceKeys) {
         viewer.account = account
+        account.makeNewKeys = { [viewer] in try keys.renew { try viewer.forgetAll() } }
+        account.hasPairings = { [viewer] in viewer.knowsAnybody }
         account.trust = { [viewer] records in viewer.trust(records.compactMap(\.computer)) }
         watch(account)
+        notices = SystemNotices.start(account)
         account.start()
     }
 

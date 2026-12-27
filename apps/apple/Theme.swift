@@ -65,6 +65,7 @@ enum Theme {
     @MainActor static var isHuge: Bool { TextSize.now.isHuge }
     #endif
 
+    static let quick = Animation.easeOut(duration: 0.25)
     static let settle = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.6)
     /// From the carousel to the list and back.
     static let glide = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.5)
@@ -105,23 +106,30 @@ private struct AsHighAsItsContent: Layout {
     }
 }
 
-/// As high as its content, and when there isn't room for that it scrolls and fades out where there is more below.
+/// As high as its content, and when there isn't room for that it scrolls and fades out where there is more.
 struct FadingScroll<Content: View>: View {
     @ViewBuilder let content: Content
     /// How high the content is, and how much of that there is room for.
     @State private var all: CGFloat = 0
     @State private var shown: CGFloat = 0
+    /// How much of the fade is there at the top: none at rest, all of it once a line is gone.
+    @State private var gone: CGFloat = 0
     /// Sizes are rounded, so a point too little is none.
     private var hasMore: Bool { all - shown > 1 }
     /// A whole line, so that the last one is always half gone, also where the edge falls between two lines. 24 at the normal size.
-    private var fade: CGFloat { hasMore ? max(Theme.text(20), Theme.body) * 1.2 : 0 }
+    private var line: CGFloat { max(Theme.text(20), Theme.body) * 1.2 }
+    private var fade: CGFloat { hasMore ? line : 0 }
 
     var body: some View {
         AsHighAsItsContent {
-            ScrollView { content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 } }
+            ScrollView {
+                content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 }
+                    .onGeometryChange(for: CGFloat.self) { [line] in min(1, max(0, -$0.frame(in: .named("fading")).minY / line)) } action: { gone = $0 }
+            }
+                .coordinateSpace(.named("fading"))
                 .contentMargins(.bottom, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
-                .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
+                .mask { VStack(spacing: 0) { LinearGradient(colors: [.black.opacity(1 - gone), .black], startPoint: .top, endPoint: .bottom).frame(height: fade); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
         }
     }
 }
@@ -130,6 +138,18 @@ extension View {
     /// With larger text it scrolls where it doesn't fit. At the normal size everything fits, and nothing is around it.
     @ViewBuilder @MainActor func scrollsWhenLarge() -> some View {
         if Theme.isLarge { FadingScroll { self } } else { self }
+    }
+}
+
+extension View {
+    /// "Are you sure?", the system's own. On iPhone and iPad that dialog would be a bubble without "Cancel", so there it is an alert.
+    @MainActor func asksIfSure<Asked, Yes: View, Note: View>(_ title: String, _ asked: Binding<Asked?>, @ViewBuilder yes: @escaping (Asked) -> Yes, @ViewBuilder note: @escaping (Asked) -> Note) -> some View {
+        let isAsked = Binding { asked.wrappedValue != nil } set: { if !$0 { asked.wrappedValue = nil } }
+        #if os(iOS)
+        return alert(title, isPresented: isAsked, presenting: asked.wrappedValue) { yes($0); Button("Cancel", role: .cancel) {} } message: { note($0) }
+        #else
+        return confirmationDialog(title, isPresented: isAsked, titleVisibility: .visible, presenting: asked.wrappedValue, actions: yes, message: note)
+        #endif
     }
 }
 
