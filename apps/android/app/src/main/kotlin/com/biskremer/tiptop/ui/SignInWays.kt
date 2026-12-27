@@ -138,7 +138,7 @@ internal fun WelcomeWords(signing: SigningIn) = Column(Modifier.padding(horizont
         PageNote(IN_BROWSER_NOTE)
         BrowserWays(signing)
     } else {
-        PageTitle("Your computers, anywhere")
+        PageTitle("Your desktops at your fingertips")
         signing.problem?.let { PageNote(it, isProblem = true) }
         if (signing.linksAreOff) LinkButton("Open settings", action = signing::openSettings)
         SignInWays(signing, Modifier.padding(top = 18.dp))
