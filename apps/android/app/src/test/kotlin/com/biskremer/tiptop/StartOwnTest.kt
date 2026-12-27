@@ -117,7 +117,7 @@ class StartOwnTest {
         val google = Account.Way("google", true)
         assertEquals(listOf("google" to Standing.Made, "apple" to Standing.On), wayRows(listOf(apple, Account.Way("other", false), google)))
         assertEquals(listOf("apple" to Standing.Made, "google" to Standing.Off), wayRows(listOf(Account.Way("apple", true))))
-        assertEquals("Devices added with it stay. Remove any you don’t know. Sign in with Google from now on.", takeOffNote(listOf(google)))
+        assertEquals("Devices added with it stay. Remove any you don’t know. From now on, sign in with Google on every device.", takeOffNote(listOf(google)))
         assertEquals("Devices added with it stay. Remove any you don’t know.", takeOffNote(emptyList()))
     }
 }

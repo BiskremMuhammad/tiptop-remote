@@ -83,7 +83,7 @@ internal fun wayRows(ways: List<Account.Way>) = listOf("google", "apple").map { 
 
 /** `others`: the ways that stay. */
 internal fun takeOffNote(others: List<Account.Way>) =
-    "Devices added with it stay. Remove any you don’t know." + (others.firstNotNullOfOrNull { wayName(it.provider) }?.let { " Sign in with $it from now on." } ?: "")
+    "Devices added with it stay. Remove any you don’t know." + (others.firstNotNullOfOrNull { wayName(it.provider) }?.let { " From now on, sign in with $it on every device." } ?: "")
 
 @Composable
 internal fun WaysPanel(account: Account, signIns: WaysToSignIn, ask: (AccountQuestion) -> Unit) {
