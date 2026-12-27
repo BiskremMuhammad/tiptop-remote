@@ -11,7 +11,7 @@ Opens your computers with Face ID or Touch ID; never controlled itself. SwiftUI 
 
 ## For TestFlight
 
-`make testflight SERVER=…` builds the app from `main`, signs it for the store and checks the finished package. It sends nothing. `make testflight-upload SERVER=…` sends exactly that, and asks first. It can only go to people of the team, never to the store. The build number comes from App Store Connect.
+`make testflight SERVER=…` builds the app from `main`, signs it for the store and checks the finished package. It sends nothing. `make testflight-upload SERVER=…` sends the same build, signed once more by Xcode, and asks first. It can only go to people of the team, never to the store. The build number comes from App Store Connect.
 
 ## Seeing it in the simulator
 

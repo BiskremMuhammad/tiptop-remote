@@ -209,6 +209,7 @@ phone:
 
 # The iPhone and iPad app for TestFlight, only for people of the owner's own team at Apple: builds and signs it for the store, and looks at it. Sends nothing.
 # Needs SERVER, and Xcode signed in to the team. The first time, Xcode makes a certificate and a profile for the store in the team's account at Apple.
+# The team is given here, because the local file with it isn't in git, and with another team Xcode would make those there.
 # Every commit has its own folder, so what was sent is still there.
 STORE = $(CACHE)/testflight/$(shell git rev-parse --short=12 HEAD)
 IOS_VERSION = $(shell sed -nE 's/.*MARKETING_VERSION: "(.*)"/\1/p' apps/ios/project.yml)
@@ -220,7 +221,7 @@ testflight: test-store-check
 	cd apps/ios && xcodegen generate --quiet
 	mkdir -p "$(STORE)"
 	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-trial -allowProvisioningUpdates \
-		-archivePath "$(STORE)/Tiptop.xcarchive" 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
+		-archivePath "$(STORE)/Tiptop.xcarchive" DEVELOPMENT_TEAM=28ZZZUC7C5 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
 	plutil -create xml1 "$(STORE)/export.plist"
 	plutil -insert method -string app-store-connect "$(STORE)/export.plist"
 	plutil -insert destination -string export "$(STORE)/export.plist"
@@ -231,15 +232,14 @@ testflight: test-store-check
 	@echo "Nothing was sent. After the owner's yes: make testflight-upload"
 
 # Sends what "make testflight" made from this commit to Apple, after the owner's yes to this one. It can't be taken back, only stopped.
-# Apple gives it its build number. Nobody outside the team can get it, because it is marked as only for tests inside.
+# All in one line for the shell, so that "make -i" doesn't go on after a no. Apple gives it its build number. Nobody outside the team can get it, because it is marked as only for tests inside.
 testflight-upload:
-	@test -d "$(STORE)/ready" || { echo "Run make testflight first, from this commit."; exit 1; }
-	@test ! -e "$(STORE)/sent" || { echo "This one was sent already."; exit 1; }
-	@apps/ios/Scripts/check-store.sh "$(STORE)"/ready/*.ipa "$(SERVER)" "$(IOS_VERSION)"
-	@test -t 0 || { echo "Run this in a terminal: it asks first."; exit 1; }
-	@printf 'This sends version $(IOS_VERSION) to Apple. Type the version to go on: '; read answer; test "$$answer" = "$(IOS_VERSION)" || { echo "Nothing was sent."; exit 1; }
-	cp "$(STORE)/export.plist" "$(STORE)/upload.plist"
-	plutil -replace destination -string upload "$(STORE)/upload.plist"
+	@test -d "$(STORE)/ready" || { echo "Run make testflight first, from this commit."; exit 1; }; \
+	test ! -e "$(STORE)/sent" || { echo "This one was sent already."; exit 1; }; \
+	apps/ios/Scripts/check-store.sh "$(STORE)"/ready/*.ipa "$(SERVER)" "$(IOS_VERSION)" || exit 1; \
+	test -t 0 || { echo "Run this in a terminal: it asks first."; exit 1; }; \
+	printf 'This sends version $(IOS_VERSION) to Apple. Type the version to go on: '; read answer; test "$$answer" = "$(IOS_VERSION)" || { echo "Nothing was sent."; exit 1; }; \
+	cp "$(STORE)/export.plist" "$(STORE)/upload.plist" && plutil -replace destination -string upload "$(STORE)/upload.plist" && \
 	xcodebuild -exportArchive -archivePath "$(STORE)/Tiptop.xcarchive" -exportOptionsPlist "$(STORE)/upload.plist" -exportPath "$(STORE)/sent" -allowProvisioningUpdates
 
 test-store-check:

@@ -4,6 +4,7 @@
 set -euo pipefail
 stop() { echo "$1" >&2; exit 1; }
 open=$(mktemp -d)
+trap 'rm -rf "$open"' EXIT
 ditto -x -k "$1" "$open"
 app="$open/Payload/Tiptop Remote.app" info="$open/Payload/Tiptop Remote.app/Info.plist"
 [ -d "$app" ] && [ "$(ls "$open/Payload")" = "Tiptop Remote.app" ] || stop "There isn't exactly our app in it."
