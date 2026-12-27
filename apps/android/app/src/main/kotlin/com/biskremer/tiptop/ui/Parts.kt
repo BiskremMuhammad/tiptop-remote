@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -77,6 +78,9 @@ import kotlin.math.roundToInt
 
 /** False behind a card or a page that asks something: no key of a connected keyboard gets there. */
 internal val LocalReachable = compositionLocalOf { true }
+
+/** The same for a screen reader: nothing in here is there for it. `hideFromAccessibility` would only hide this one box and leave every button inside. */
+internal fun Modifier.behind(isBehind: Boolean) = if (isBehind) clearAndSetSemantics {} else this
 
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
 fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {

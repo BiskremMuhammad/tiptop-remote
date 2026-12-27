@@ -315,6 +315,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (!value) { removeCallbacks(holding); stopGliding(); keys.releaseAll(); hideKeyboard() }
             isFocusable = value
             isFocusableInTouchMode = value
+            importantForAccessibility = if (value) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             if (value) requestFocus()
         }
 
