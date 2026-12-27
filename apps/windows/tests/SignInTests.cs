@@ -258,7 +258,7 @@ await Test("Ways to sign in: both are always listed, first the one that made the
     string Of(params SignInWay[] ways) => string.Join(", ", WaysToSignIn.Rows(ways).Select(row => $"{row.Provider} {row.Standing}"));
     Same("google Made, apple On", Of(new("apple", false), new("other", false), new("google", true)));
     Same("apple Made, google Off", Of(new SignInWay("apple", true)));
-    Same("Devices added with it stay. Remove any you don’t know. Sign in with Google from now on.", WaysToSignIn.Note([new("google", true)]));
+    Same("Devices added with it stay. Remove any you don’t know. From now on, sign in with Google on every device.", WaysToSignIn.Note([new("google", true)]));
     Same("Devices added with it stay. Remove any you don’t know.", WaysToSignIn.Note([]));
     return Task.CompletedTask;
 });

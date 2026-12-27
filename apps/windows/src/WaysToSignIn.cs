@@ -128,5 +128,5 @@ sealed class WaysToSignIn(IWaysAccount account, Action changed, Action<string> s
 
     /// `others`: the ways that stay.
     public static string Note(IEnumerable<SignInWay> others) => "Devices added with it stay. Remove any you don’t know."
-        + (others.Select(way => NameOf(way.Provider)).FirstOrDefault(name => name != null) is { } name ? $" Sign in with {name} from now on." : "");
+        + (others.Select(way => NameOf(way.Provider)).FirstOrDefault(name => name != null) is { } name ? $" From now on, sign in with {name} on every device." : "");
 }
