@@ -1,5 +1,6 @@
 #if os(macOS)
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import Testing
@@ -211,11 +212,13 @@ import UniformTypeIdentifiers
         #expect(setting.isOn)
     }
 
+    func saved(_ key: SymmetricKey = SymmetricKey(size: .bits256)) -> OwnWallpaperStore { OwnWallpaperStore(file: keyFolder().appending(path: "OwnWallpaper"), sealingKey: key) }
+
     @MainActor @Test func whileItIsOffNothingIsLookedAt() async throws {
         let home = try home(), path = home + "/Pictures/a.png", visits = WallpaperVisits(), asked = Counter()
         try picture(400, 200).write(to: URL(filePath: path))
         let wallpaper = wallpaper(path)
-        let sharing = WallpaperSharing(visits, pause: .milliseconds(20), home: home) { asked.increment(); return .found(wallpaper) }
+        let sharing = WallpaperSharing(visits, saved: saved(), pause: .milliseconds(20), untilSign: .zero, home: home, window: .init(mayTake: { false }) { _, _ in .failed }) { asked.increment(); return .found(wallpaper) }
         func shows(_ wanted: Bool) async throws {
             let end = ContinuousClock.now + .seconds(45)
             while .now < end { if (visits.shown != nil) == wanted { return }; try await Task.sleep(for: .milliseconds(10)) }
