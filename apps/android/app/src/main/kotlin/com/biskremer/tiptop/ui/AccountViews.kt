@@ -2,7 +2,6 @@ package com.biskremer.tiptop.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,13 +57,12 @@ import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.codeTitle
 import com.biskremer.tiptop.screen.ClipboardSync
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What to call the device in your hands. */
 val thisDevice: String @Composable get() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
-private enum class Shown { Nothing, RecoveryCode, Request, Waiting, Recover, SignIn, UnsavedCode }
+private enum class Shown { Nothing, RecoveryCode, Request, Waiting, StartOwn, Recover, SignIn, UnsavedCode }
 
 /** Everything about the account that needs an answer now, one card or page at a time, over whatever is on screen. */
 @Composable
@@ -80,9 +78,12 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
     }
     /** What went wrong on one of these pages has nothing to say on the other. */
     fun recover(now: Boolean) { account.problemSeen(); recovering = now }
+    val own = if (signing.canStartOwn) signing::openOwn else null
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
         account.request != null -> Shown.Request
+        // Before the six digits: whoever chose that moment there must not get a yes here.
+        phase is Phase.Waiting && account.own.isOpen -> Shown.StartOwn
         phase is Phase.Waiting -> if (recovering || stepOf(account) == WaitingStep.OnlyCode) Shown.Recover else Shown.Waiting
         signingIn && phase != Phase.Active -> Shown.SignIn
         phase == Phase.Active && account.needsNewRecoveryCode && !codeCanWait -> Shown.UnsavedCode
@@ -92,8 +93,9 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
         when (it) {
             Shown.RecoveryCode -> RecoveryCodeCard(remember { account.recoveryCode.orEmpty() }) { account.recoveryCodeSaved() }
             Shown.Request -> RequestPage(account, account.request ?: return@AnimatedContent)
-            Shown.Waiting -> WaitingPage(account, (account.phase as? Phase.Waiting)?.code) { recover(true) }
-            Shown.Recover -> RecoverPage(account, if (stepOf(account) == WaitingStep.OnlyCode) null else fun() { recover(false) })
+            Shown.Waiting -> WaitingPage(account, (account.phase as? Phase.Waiting)?.code, own) { recover(true) }
+            Shown.StartOwn -> StartOwnPage(account, signing)
+            Shown.Recover -> RecoverPage(account, if (stepOf(account) == WaitingStep.OnlyCode) null else fun() { recover(false) }, own)
             Shown.SignIn -> SignInCard(signing) { close(); signing.stop() }
             Shown.UnsavedCode -> UnsavedCodeCard(account, codeLater)
             Shown.Nothing -> {}
@@ -118,7 +120,7 @@ private fun SignInCard(signing: SigningIn, close: () -> Unit) {
  * `cancel`: leaves all of it, and signs out.
  */
 @Composable
-private fun StepPage(title: String, cancel: (() -> Unit)? = null, content: @Composable () -> Unit) = Backdrop(Modifier.fillMaxSize().pointerInput(Unit) {}.semantics { paneTitle = title }) {
+internal fun StepPage(title: String, cancel: (() -> Unit)? = null, content: @Composable () -> Unit) = Backdrop(Modifier.fillMaxSize().pointerInput(Unit) {}.semantics { paneTitle = title }) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         // In a low window the words begin beside "Cancel", or right under it where there is no room beside it.
         val top = if (maxHeight >= 500.dp) maxHeight * 0.23f else if (maxWidth >= 600.dp) 24.dp else 48.dp
@@ -133,13 +135,17 @@ private fun StepPage(title: String, cancel: (() -> Unit)? = null, content: @Comp
 @Composable
 private fun Trouble(account: Account) { account.problem?.let { PageNote(it, isProblem = true) } }
 
+/** The last thing on a page that waits. */
+@Composable
+private fun OwnLink(own: (() -> Unit)?, enabled: Boolean) { if (own != null) LinkButton(START_OWN, enabled = enabled, action = own) }
+
 /** In the place of the main button, as high as that. */
 @Composable
 private fun Working(modifier: Modifier) = Box(modifier.height(50.dp), Alignment.Center) { Busy() }
 
 /** This device is new on the account. The code stays until somebody has said yes or no. */
 @Composable
-private fun WaitingPage(account: Account, code: String?, recover: () -> Unit) {
+private fun WaitingPage(account: Account, code: String?, own: (() -> Unit)?, recover: () -> Unit) {
     /** For the owner's biometric, or a new request. */
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -147,7 +153,7 @@ private fun WaitingPage(account: Account, code: String?, recover: () -> Unit) {
     val step = stepOf(account)
     BackHandler { account.cancelJoining() }
     StepPage(step.title, account::cancelJoining) {
-        val lost = @Composable { LinkButton("I don’t have my other devices", Modifier.padding(top = 8.dp), enabled = !busy, action = recover) }
+        val lost = @Composable { LinkButton("I don’t have my other devices", Modifier.padding(top = 8.dp), enabled = !busy, action = recover); OwnLink(own, !busy) }
         when (step) {
             WaitingStep.Compare, WaitingStep.Agreed -> {
                 PageTitle(step.title)
@@ -194,16 +200,12 @@ internal fun waitingStep(hasCode: Boolean, hasAgreed: Boolean, mayBeListed: Bool
 /** After a request has ended, until it is known that this device is off the list. Mostly that takes no time, so for a second it says nothing. */
 @Composable
 private fun Unsure(account: Account, title: String, busy: Boolean, askAgain: () -> Unit) {
-    var shows by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(1000); shows = true }
-    AnimatedVisibility(shows, enter = fadeIn(tween(250))) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Busy(Modifier.padding(bottom = 12.dp))
-            PageTitle(title)
-            PageNote("This $thisDevice may still be on your account. Taking it off.")
-            Trouble(account)
-            LinkButton("Ask again", Modifier.padding(top = 16.dp), enabled = !busy, action = askAgain)
-        }
+    AfterASecond {
+        Busy(Modifier.padding(bottom = 12.dp))
+        PageTitle(title)
+        PageNote("This $thisDevice may still be on your account. Taking it off.")
+        Trouble(account)
+        LinkButton("Ask again", Modifier.padding(top = 16.dp), enabled = !busy, action = askAgain)
     }
 }
 
@@ -212,7 +214,7 @@ internal fun recoverNote(device: String) = "This $device becomes your only devic
 
 /** Every other device is lost. `back`: null when there is no other way, because no other device can say yes. */
 @Composable
-private fun RecoverPage(account: Account, back: (() -> Unit)?) {
+private fun RecoverPage(account: Account, back: (() -> Unit)?, own: (() -> Unit)?) {
     // Not in saved state: the code opens the whole account.
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -245,6 +247,7 @@ private fun RecoverPage(account: Account, back: (() -> Unit)?) {
         } else {
             MainButton("Continue", Modifier.padding(top = 16.dp), enabled = account.isRecoveryCode(typed)) { busy = true; scope.launch { account.recover(typed); busy = false } }
             if (back != null) LinkButton("Back", Modifier.padding(top = 8.dp), action = back)
+            OwnLink(own, true)
         }
     }
     LaunchedEffect(busy) { if (!busy) focus.requestFocus() }
@@ -305,11 +308,12 @@ sealed interface AccountQuestion {
     data object SignOut : AccountQuestion
     data object Delete : AccountQuestion
     data class Remove(val device: Account.Device) : AccountQuestion
+    data class TakeOff(val provider: String, val note: String) : AccountQuestion
 }
 
 /** "Are you sure?", for the questions above. `scope` outlives the question, because the work goes on after it closes. */
 @Composable
-fun AccountConfirmation(account: Account, question: AccountQuestion, scope: CoroutineScope, close: () -> Unit) {
+internal fun AccountConfirmation(account: Account, signIns: WaysToSignIn, question: AccountQuestion, scope: CoroutineScope, close: () -> Unit) {
     BackHandler(onBack = close)
     when (question) {
         AccountQuestion.SignOut -> Question("Sign out of Tiptop on this $thisDevice?", "This $thisDevice and your other devices stop finding each other.", "Sign out", close) { scope.launch { account.signOut() } }
@@ -317,6 +321,7 @@ fun AccountConfirmation(account: Account, question: AccountQuestion, scope: Coro
             "Delete your Tiptop account?",
             if (account.isOnlyDevice) "This is your only device, so signing out deletes your account." else "Your devices will no longer find each other. This can’t be undone.", "Delete account", close,
         ) { scope.launch { account.deleteAccount() } }
+        is AccountQuestion.TakeOff -> Question("Take ${wayName(question.provider)} off your account?", question.note, "Take off", close) { scope.launch { signIns.takeOff(question.provider) } }
         is AccountQuestion.Remove -> Question("Remove ${question.device.fullName}?", "It stops working with your other devices right away.", "Remove", close) { scope.launch { account.remove(question.device) } }
     }
 }

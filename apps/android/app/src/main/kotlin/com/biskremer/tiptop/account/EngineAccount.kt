@@ -30,10 +30,17 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         override fun changed() { if (isMade) scope.launch(Dispatchers.Main.immediate) { read() } }
     })
     private var state by mutableStateOf(service.state())
+    override val own = StartingOwn()
+    /** Waiting ends with the app, and so does this. */
+    override var signedInWith by mutableStateOf<String?>(null); private set
     init { isMade = true }
 
     /** On the main thread. */
-    fun read() { state = service.state(); changed() }
+    fun read() {
+        state = service.state()
+        if (state.phase !is AccountPhase.Waiting) own.left()
+        changed()
+    }
 
     override val phase get() = when (val phase = state.phase) {
         AccountPhase.SignedOut -> Account.Phase.SignedOut
@@ -58,6 +65,15 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override val lastChecked get() = state.lastChecked
     override val isOnlyDevice get() = state.devices.size == 1
     override val problem get() = state.problem?.let(::explain)
+    override val trouble get() = when (state.problem) {
+        null -> null
+        AccountProblem.MadeAccount -> Trouble.MadeAccount
+        AccountProblem.NoAccountHere -> Trouble.NoNewAccounts
+        AccountProblem.SameAccount -> Trouble.NotDone
+        AccountProblem.Offline, AccountProblem.Busy, is AccountProblem.Device -> Trouble.Known
+        else -> Trouble.Other
+    }
+    override val canStartOwn get() = state.canStartOwn
     /** Read right away, or the page shows the message for a moment when the card closes. */
     override fun problemSeen() { service.problemSeen(); read() }
 
@@ -82,12 +98,19 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         is AccountProblem.Device -> Told.words(problem.why)
     }
 
-    override suspend fun signIn(provider: Account.Provider) = service.signIn(provider.id, object : IdTokens {
-        override suspend fun ask(nonce: String) = answer { provider.ask(nonce) }
-    })
-    override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) = service.signInWithApple(AppleWay.Android, object : AppleBrowser {
-        override suspend fun ask(page: String, state: String) = answer { browser.ask(page, state, open) }
-    })
+    override suspend fun signIn(provider: Account.Provider) { signedInWith = provider.id; service.signIn(provider.id, tokens(provider)) }
+    override suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit) { signedInWith = "apple"; service.signInWithApple(AppleWay.Android, pages(browser, open)) }
+    override suspend fun startOwn(provider: Account.Provider) = startOwn { service.startOwn(provider.id, tokens(provider, own::beforeAsking)) }
+    override suspend fun startOwnWithApple(browser: AppleInBrowser, open: (String) -> Unit) = startOwn { service.startOwnWithApple(AppleWay.Android, pages(browser, open, own::beforeAsking)) }
+    /** It goes on when the page that began it is gone. */
+    private suspend fun startOwn(work: suspend () -> Unit) = scope.launch(Dispatchers.Main.immediate) { own.run({ trouble }) { work(); read() } }.join()
+
+    private fun tokens(provider: Account.Provider, before: suspend () -> Unit = {}) = object : IdTokens {
+        override suspend fun ask(nonce: String) = answer { before(); provider.ask(nonce) }
+    }
+    private fun pages(browser: AppleInBrowser, open: (String) -> Unit, before: suspend () -> Unit = {}) = object : AppleBrowser {
+        override suspend fun ask(page: String, state: String) = answer { before(); browser.ask(page, state, open) }
+    }
     /** In the words of the engine. */
     private suspend fun answer(ask: suspend () -> String): String = withContext(Dispatchers.Main) {
         try { ask() } catch (_: CancellationException) { throw PlatformException.Cancelled() } catch (told: Told) { throw told.thrown() } catch (_: Exception) { throw Told(explain(AccountProblem.SignInFailed)).thrown() }
@@ -110,6 +133,8 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override suspend fun remove(device: Account.Device) = service.remove(device.id)
     override suspend fun newRecoveryCode() = service.newRecoveryCode()
     override fun recoveryCodeSaved() = service.recoveryCodeSaved()
+    override suspend fun signIns() = service.signIns()?.map { Account.Way(it.provider, it.made) }.also { read() }
+    override suspend fun takeOffSignIn(provider: String) = service.takeOffSignIn(provider).also { read() }
     override suspend fun signOut() = service.signOut()
     override suspend fun deleteAccount() = service.deleteAccount()
 

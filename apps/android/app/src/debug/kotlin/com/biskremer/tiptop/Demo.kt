@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
  * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
  * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
+ * | `own` | how "Start your own" and "Take off" end: `made`, `closed`, `failed`, `offline`, `unsure`, `once`. Without it they work |
  * | `slow` | `1`: the connection to an open computer is slow |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */
@@ -82,7 +83,7 @@ object Demo {
         lateinit var viewer: ViewerService
         val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }, intent.getStringExtra("problem")?.let(OpeningProblem::valueOf), intent.getStringExtra("wait")?.toLong() ?: 0) { viewer.asks(it, SignReason.Open("")) }
         viewer = ViewerService(opener, settings, scope)
-        val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
+        val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope, intent.getStringExtra("own")) { viewer.refresh() } }
         viewer.account = account
         intent.getStringExtra("asks")?.toLong()?.let { scope.launch { delay(it * 1000); account?.requestArrives() } }
         if (mode != "empty") viewer.found(opener.found.filter { it.id != "a" || !intent.hasExtra("far") })

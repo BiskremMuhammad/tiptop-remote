@@ -61,6 +61,30 @@ internal class SigningIn(private val account: Account, private val scope: Corout
     /** Back from Android's settings, where that may have changed. */
     fun lookAgain() { if (linksAreOff && activity != null) linksAreOff = !SignIn.getsLinks(activity) }
 
+    // MARK: Not your account?
+
+    /** Only with the way they came by, and only if this copy of the app has it. */
+    val canStartOwn get() = account.canStartOwn && account.own.end == null && when (account.signedInWith) { "apple" -> apple; "google" -> google; "test" -> test; else -> null } != null
+    /** What went wrong on this side, before the engine heard of it. */
+    val pageProblem get() = if (linksAreOff) "First let Tiptop open its supported links." else browser?.problem
+
+    fun openOwn() { forget(); account.own.open() }
+    fun leaveOwn() { linksAreOff = false; account.own.back(); forget() }
+    fun startOwn() {
+        if (account.own.waitsForPress) return account.own.goOn()
+        forget()
+        linksAreOff = false
+        val here = activity ?: return
+        when (account.signedInWith) {
+            "apple" -> if (browser != null) {
+                linksAreOff = !SignIn.getsLinks(here)
+                if (!linksAreOff) scope.launch { account.startOwnWithApple(browser) { SignIn.openPage(here, it) } }
+            }
+            "google" -> SignIn.google?.let { client -> scope.launch { account.startOwn(SignIn.google(here, client)) } }
+            "test" -> if (SignIn.test) scope.launch { account.startOwn(SignIn.test("test@example.com")) }
+        }
+    }
+
     /** "Not now", also in the moments when the browser isn't open yet, or has just answered. */
     fun stop() {
         closePage()
