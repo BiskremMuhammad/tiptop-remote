@@ -2,7 +2,8 @@ import AppKit
 import CryptoKit
 
 // For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
-// and files in the folder it lies in say what goes on: `busy`, `away`. It writes down which build started.
+// and files in the folder it lies in say what goes on: `busy`, `away`, `manual` (the switch is off), and `late`: somebody comes in while the app
+// is already quitting. `press` presses the button once. It writes down which build started, and in `state` what the row would say.
 
 let arguments = CommandLine.arguments
 if arguments.count == 3, arguments[1] == "keys" {
@@ -17,7 +18,13 @@ let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as! Stri
 func has(_ file: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: file).path) }
 
 final class Delegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if has("late") {
+            try! Data().write(to: folder.appending(path: "busy"))
+            try! FileManager.default.moveItem(at: folder.appending(path: "late"), to: folder.appending(path: "held"))
+        }
+        return Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow
+    }
 }
 
 MainActor.assumeIsolated {
@@ -27,8 +34,20 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared, delegate = Delegate()
     app.delegate = delegate
     guard let updates = Updates(wait: 0.5, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
-        MainActor.assumeIsolated { if updates.isReady, !has("ready") { try! Data().write(to: folder.appending(path: "ready")) } }
+    if has("manual") { updates.isAutomatic = false }
+    var last = ""
+    Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+        MainActor.assumeIsolated {
+            if has("press") {
+                try! FileManager.default.removeItem(at: folder.appending(path: "press"))
+                updates.press()
+            }
+            let now = (updates.isWaiting ? "waiting " : "") + "\(updates.state)" + (updates.isOffered ? " dot" : "")
+            guard now != last else { return }
+            last = now
+            print("STATE", now)
+            try! Data(now.utf8).write(to: folder.appending(path: "state"), options: .atomic)
+        }
     }
     app.run()
 }
