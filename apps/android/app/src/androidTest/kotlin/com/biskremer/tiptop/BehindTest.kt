@@ -137,7 +137,7 @@ class BehindTest {
         assertFalse(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
         test.runOnMainSync { session.keys.toggle(Usages.SHIFT); typing.commitText("a ", 1) }
         assertEquals("What was typed got there", 1, session.keys.modifiers)
-        test.runOnMainSync { session.keys.letGo(); model.account!!.decline() }
+        test.runOnMainSync { session.keys.letGo(); model.account!!.run { decline(request!!) } }
         settle()
         assertTrue("The keys belong to the computer again", view.hasFocus() && key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A) && key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A))
     }

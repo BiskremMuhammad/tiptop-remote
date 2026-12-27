@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.biskremer.tiptop.screen.Slowness
 import com.biskremer.tiptop.ui.HomeList
+import com.biskremer.tiptop.ui.clearOfFades
 import com.biskremer.tiptop.ui.rowState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,5 +103,15 @@ class HomeListTest {
     @Test fun `a screen reader hears that a computer can't be opened`() {
         assertEquals("Ready", rowState("Ready", opens = true))
         for (state in listOf("Offline", "Offline.")) assertEquals("Offline. Can’t be opened now.", rowState(state, opens = false))
+    }
+
+    @Test fun `what a keyboard selects stands clear of both fades`() {
+        fun moved(offset: Float, size: Float = 50f) = clearOfFades(offset, size, 800f, 24f, 48f)
+        assertEquals("Clear already", 0f, moved(24f))
+        assertEquals("In the upper fade", -24f, moved(0f))
+        assertEquals("Above the edge", -124f, moved(-100f))
+        assertEquals("In the lower fade", 48f, moved(750f))
+        assertEquals("Below the edge", 198f, moved(900f))
+        assertEquals("Higher than the room between them", 0f, moved(0f, 800f))
     }
 }

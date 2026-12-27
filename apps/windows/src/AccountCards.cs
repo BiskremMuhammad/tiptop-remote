@@ -245,7 +245,7 @@ static class AccountCards
         // Also inside a name that is longer than the line.
         title.TextWrapping = TextWrapping.Wrap;
         var yes = shown.Code == null ? Ui.Primary("Yes, it’s mine", async () => await account.Look(parts[0])) : Ui.Primary("Yes, add it", async () => await account.Approve());
-        var no = Ui.Link("No", account.Decline).With(new Thickness(0, 8, 0, 0));
+        var no = Ui.Link("No", () => account.Decline(parts[0])).With(new Thickness(0, 8, 0, 0));
         var page = shown.Code is { } code
             ? Ui.Column(0, title, Trouble(shown.Problem), Ui.Code(code).With(new Thickness(0, 20, 0, 8)), yes.With(new Thickness(0, 8, 0, 0)), no)
             : Ui.Column(0, title, Ui.Note(note), Trouble(shown.Problem), yes.With(new Thickness(0, 16, 0, 0)), no);

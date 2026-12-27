@@ -44,6 +44,8 @@ struct Network {
     says: Mutex<Option<&'static str>>,
     /// Something in between refuses new entries, and lets everything else through.
     refuses_entries: AtomicBool,
+    /// The same for a "no" to a request.
+    refuses_declines: AtomicBool,
     /// This many replies to new entries get lost after the server acted on them.
     lose_replies: AtomicU32,
     /// For the next new entry.
@@ -180,6 +182,13 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
         tokio::select! {
             count = app.read(&mut from_app) => {
                 let Ok(count @ 1..) = count else { return };
+                let is_no = from_app[..count].starts_with(b"POST /v1/joins/")
+                    && from_app[..count].windows(9).any(|part| part == b"/decline ");
+                if is_no && network.refuses_declines.load(Ordering::SeqCst) {
+                    let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
+                    let _ = app.write_all(page.as_bytes()).await;
+                    return;
+                }
                 if from_app[..count].starts_with(b"POST /v1/entries") {
                     if network.refuses_entries.load(Ordering::SeqCst) {
                         let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 3\r\nconnection: close\r\n\r\nno!";
@@ -232,6 +241,12 @@ impl AccountEvents for News {
 }
 
 impl Machine {
+    /// No to the request on the screen.
+    fn decline(&self) {
+        if let Some(request) = self.state().request {
+            self.account.decline(request.id);
+        }
+    }
     fn new(server: &Server, name: &str, platform: DevicePlatform) -> Self {
         let keys = (SoftwareKey::new(), SoftwareKey::new());
         Self::with(server, name, platform, keys, Arc::default())
@@ -876,7 +891,7 @@ async fn a_no_does_not_stop_a_recovery() {
         until("the request arrives", || lost.state().request.is_some()).await;
         let seen = Arc::new(Mutex::new(None));
         if is_before {
-            lost.account.decline();
+            lost.decline();
             until("the new Mac hears it", || new.state().request_ended).await;
             assert_eq!(new.state().problem, None);
             new.account.recover(WRONG.into()).await;
@@ -892,7 +907,7 @@ async fn a_no_does_not_stop_a_recovery() {
         } else {
             let (lost, own, seen) = (lost.clone(), new.clone(), seen.clone());
             *new.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
-                lost.account.decline();
+                lost.decline();
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 *seen.lock().unwrap() = Some(own.state());
             }));
@@ -922,8 +937,7 @@ async fn a_no_does_not_hide_that_the_code_was_wrong() {
     new.sign_in("me").await;
     until("the request arrives", || lost.state().request.is_some()).await;
     let other = lost.clone();
-    *new.viewer_key.meanwhile.lock().unwrap() =
-        Some(Box::pin(async move { other.account.decline() }));
+    *new.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move { other.decline() }));
     new.account.recover(WRONG.into()).await;
     until("the new Mac hears it", || new.state().request_ended).await;
     until("it knows that it is off", || !new.state().may_be_listed).await;
@@ -1085,7 +1099,7 @@ async fn saying_no_stops_the_new_device() {
     let stranger = Machine::new(&server, "Stranger", DevicePlatform::Mac);
     stranger.sign_in("me").await;
     until("the request arrives", || mac.state().request.is_some()).await;
-    mac.account.decline();
+    mac.decline();
     assert_eq!(mac.state().request, None);
     until("the stranger is told", || stranger.state().request_ended).await;
     assert_eq!(
@@ -1303,7 +1317,7 @@ async fn a_no_during_the_question_there_adds_nobody() {
         *mac.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
             seen.store(old.state().is_adding, Ordering::SeqCst);
             if is_from_there {
-                old.account.decline();
+                old.decline();
             } else {
                 own.account.refuse();
             }
@@ -1364,6 +1378,151 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
     }
 }
 
+/// The app may say "Nothing needs you now" only after a look that began later than the tap and also read the requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_counts_only_when_it_got_all_the_way_through() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    until("it has looked", || mac.state().last_looked.is_some()).await;
+    // The looks after signing in are over.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let (before, news) = (mac.state(), mac.news.0.load(Ordering::SeqCst));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("a new look", || {
+        mac.state().last_looked > before.last_looked
+    })
+    .await;
+    until("the app hears it", || {
+        mac.news.0.load(Ordering::SeqCst) > news
+    })
+    .await;
+    let after = mac.state();
+    assert!(after.last_looked <= after.last_checked, "when it began");
+    let times = |state: &AccountState| (state.last_checked, state.last_looked);
+    let (last_checked, last_looked) = times(&before);
+    let same = AccountState {
+        last_checked,
+        last_looked,
+        ..after.clone()
+    };
+    assert_eq!(same, before, "nothing else is new");
+
+    // The list can be read, and the requests can't.
+    server.sql("ALTER TABLE joins RENAME TO gone");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("the list", || mac.state().last_checked > after.last_checked).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, after.last_looked);
+    server.sql("ALTER TABLE gone RENAME TO joins");
+    until("it looks by itself", || {
+        mac.state().last_looked > after.last_looked
+    })
+    .await;
+
+    mac.account.pause();
+    let paused = mac.state().last_looked;
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, paused);
+    mac.account.resume();
+    until("it is back", || mac.state().last_looked > paused).await;
+
+    // The last one can't leave.
+    let other = Machine::new(&server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    mac.account.sign_out().await;
+    assert_eq!(mac.state().last_looked, None);
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.state(), AccountState::default());
+}
+
+/// Two devices ask, and from here on neither of them says anything, so the server gives no hint. Returns the id of the one that shows.
+async fn two_ask(server: &Server, mac: &Machine) -> (String, [Machine; 2]) {
+    let one = Machine::new(server, "Phone", DevicePlatform::Android);
+    one.sign_in("me").await;
+    until("the first one", || mac.state().request.is_some()).await;
+    let first = mac.state().request.unwrap().id;
+    let two = Machine::new(server, "PC", DevicePlatform::Windows);
+    two.sign_in("me").await;
+    one.account.pause();
+    two.account.pause();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().request.unwrap().id, first);
+    (first, [one, two])
+}
+
+/// The first request ends just as the person says no to it. That no isn't for the one that shows now, which they haven't seen yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_counts_only_for_the_request_on_the_screen() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let (first, _both) = two_ask(&server, &mac).await;
+    server.sql(&format!(
+        "UPDATE joins SET declined = 1 WHERE id = X'{first}'"
+    ));
+    let is_next = || (mac.state().request).is_some_and(|request| request.id != first);
+    until("the second one", is_next).await;
+    let second = mac.state().request;
+    mac.account.decline(first.clone());
+    mac.account.decline("no id".into());
+    assert_eq!(mac.state().request, second);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().request, second);
+    let database = rusqlite::Connection::open(&server.database).unwrap();
+    let count = "SELECT count(*) FROM joins WHERE declined = 1";
+    let declined: i64 = database.query_row(count, [], |row| row.get(0)).unwrap();
+    assert_eq!(declined, 1, "only the first one");
+    mac.account.decline(second.unwrap().id);
+    assert_eq!(mac.state().request, None);
+}
+
+/// Also when the no doesn't get through, and the server gives no hint.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_no_the_next_request_shows_at_once() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let (first, _both) = two_ask(&server, &mac).await;
+    server
+        .network
+        .refuses_declines
+        .store(true, Ordering::SeqCst);
+    let start = Instant::now();
+    mac.account.decline(first.clone());
+    assert_eq!(mac.state().request, None);
+    until("the second one", || mac.state().request.is_some()).await;
+    assert_ne!(mac.state().request.unwrap().id, first);
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+/// Two devices ask at once, and the first one ends without a hint. The other one comes right after it, and no look in between counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_request_the_next_one_shows_at_once() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let (first, _both) = two_ask(&server, &mac).await;
+
+    let start = Instant::now();
+    let looked = mac.state().last_looked;
+    server.sql(&format!(
+        "UPDATE joins SET declined = 1 WHERE id = X'{first}'"
+    ));
+    let mut last = looked;
+    loop {
+        let state = mac.state();
+        match &state.request {
+            Some(request) if request.id != first => break,
+            Some(_) => last = state.last_looked,
+            None => assert_eq!(state.last_looked, last, "this look doesn't count"),
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it never shows");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Without a network nobody can say how it ended, so it goes on waiting until the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
@@ -1372,6 +1531,8 @@ async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
     mac.account.approve().await;
     server.network.is_down.send_replace(true);
     until("it notices", || !new.state().is_connected).await;
+    // An answer from before may still be on its way through, and that one would count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     new.account.set_join_life(Duration::ZERO);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let state = new.state();
@@ -1436,7 +1597,7 @@ async fn a_no_to_the_second_question_adds_nobody() {
             *own.viewer_key.meanwhile.lock().unwrap() = Some(Box::pin(async move {
                 assert!(again.state().is_adding);
                 if is_pressed {
-                    again.account.decline();
+                    again.decline();
                 } else {
                     again.viewer_key.is_dismissed.store(true, Ordering::SeqCst);
                 }
@@ -1448,7 +1609,7 @@ async fn a_no_to_the_second_question_adds_nobody() {
         assert_eq!((state.problem, state.is_adding), (None, false));
         assert_eq!(state.request.is_none(), is_pressed);
         // Whoever only dismissed the question can still say no.
-        mac.account.decline();
+        mac.decline();
         assert_eq!(mac.state().request, None);
         assert_eq!((mac.names().len(), server.count_entries()), (2, 3));
         until("the new one hears it", || new.state().request_ended).await;
@@ -1509,7 +1670,7 @@ async fn a_no_there_comes_too_late_once_the_yes_is_on_its_way() {
     arrives.await.unwrap();
     let before = mac.state();
     assert!(before.is_adding && before.request.is_some());
-    mac.account.decline();
+    mac.decline();
     assert_eq!(mac.state().request, before.request);
     go.send(()).unwrap();
     adding.await.unwrap();
