@@ -49,8 +49,8 @@ internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, devic
     Trouble.Refused, Trouble.Known, Trouble.Other -> problem
     null -> when (hasLeft) {
         null -> null
-        Left.NoPairs -> "This $device was on that account and has left it. Continue with $name once more."
-        Left.PairsStay -> "This $device was on that account and has left it. If you continue, you have to pair your other devices again."
+        Left.NoPairs -> "This $device was already on that account. Continue with $name once more."
+        Left.PairsStay -> "This $device was already on that account. If you continue, you have to pair your other devices again."
         Left.PairsGone -> "Continue with $name once more, then pair your other devices again."
     }
 }
