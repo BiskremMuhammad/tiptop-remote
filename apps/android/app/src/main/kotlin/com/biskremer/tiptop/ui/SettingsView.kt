@@ -31,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.AppModel
@@ -48,31 +46,33 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
     val focus = LocalFocusManager.current
     LaunchedEffect(asking) { if (asking != null) focus.clearFocus() }
     CompositionLocalProvider(LocalReachable provides (LocalReachable.current && asking == null)) {
-        Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
-                Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-                model.account?.let { AccountPage(it, signIns!!, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
-                Panel("Security") {
-                    PinRow(model, typesPin)
-                    model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
-                    Line()
-                    Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
-                }
-                Panel("Experience") {
-                    ThemePicker(settings)
-                    Line()
-                    val wallpapers = model.wallpapers
-                    if (wallpapers.hasSwitches) {
-                        SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+        Box(Modifier.fillMaxSize().behind(asking != null)) {
+            Column(Modifier.fillMaxSize().endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+                    Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
+                    model.account?.let { AccountPage(it, signIns!!, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
+                    Panel("Security") {
+                        PinRow(model, typesPin)
+                        model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
                         Line()
+                        Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
                     }
-                    SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
-                    Line()
-                    SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                    Panel("Experience") {
+                        ThemePicker(settings)
+                        Line()
+                        val wallpapers = model.wallpapers
+                        if (wallpapers.hasSwitches) {
+                            SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+                            Line()
+                        }
+                        SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
+                        Line()
+                        SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                    }
                 }
             }
+            DoneBar(done)
         }
-        DoneBar(done)
     }
     val account = model.account
     val question = asking

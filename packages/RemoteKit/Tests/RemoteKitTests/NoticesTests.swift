@@ -26,7 +26,7 @@ struct NoticesTests {
         private func hear(_ word: Data?) throws { if fails > 0 { fails -= 1; throw AccountError.offline }; heard.append(word) }
     }
     @MainActor final class System: NoticeSystem {
-        var push: PushService?, staysRunning: Bool, isInFront = true, wasAsked = false, rang: [Date] = [], now = Notices.Permission.neverAsked, answer = Notices.Permission.allowed
+        var push: PushService?, staysRunning: Bool, isInFront = true, wasAsked = false, wasPutOff = false, rang: [Date] = [], now = Notices.Permission.neverAsked, answer = Notices.Permission.allowed
         var asked = 0, registered = 0, unregistered = 0, shown = 0, cleared = 0, settings = 0, windows = 0
         init(_ push: PushService?, mac: Bool) { self.push = push; staysRunning = mac }
         func permission() async -> Notices.Permission { now }
@@ -111,6 +111,25 @@ struct NoticesTests {
         #expect(system.asked == 1 && system.settings == 1)
         let (again, _) = await make(nil, mac: true, .refused)
         #expect(!again.offersNow)
+    }
+
+    /// "Not now" asks nobody and opens nothing. The card stays away, also after a restart, and the button in Settings still asks the system.
+    @Test(arguments: [true, false]) func notNowAsksNobody(mac: Bool) async {
+        let (notices, system) = await make(mac: mac)
+        await until { notices.offersNow }
+        notices.putOff()
+        #expect(!notices.offersNow, "The card goes at once")
+        await notices.refresh()
+        await aMoment()
+        #expect(!notices.offersNow && system.asked == 0 && system.settings == 0 && system.registered == 0 && !system.wasAsked)
+        let again = Notices(account: account, system: system)
+        kept.all.append(again)
+        again.start()
+        await until { again.permission != nil && again.comeWhenClosed }
+        #expect(!again.offersNow && again.isOffered)
+        again.change()
+        await until { again.permission == .allowed }
+        #expect(system.asked == 1 && system.settings == 0)
     }
 
     // MARK: The address

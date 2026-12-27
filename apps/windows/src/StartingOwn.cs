@@ -105,8 +105,8 @@ sealed class StartingOwn(Action changed, AsNew? asNew = null)
         (AccountTrouble.NotDone, _) => "That didn’t work.",
         _ => problem ?? left switch
         {
-            OwnLeft.NoPairs => $"This PC was on that account and has left it. Continue with {way} once more.",
-            OwnLeft.PairsStay => "This PC was on that account and has left it. If you continue, you have to pair your other devices again.",
+            OwnLeft.NoPairs => $"This PC was already on that account. Continue with {way} once more.",
+            OwnLeft.PairsStay => "This PC was already on that account. If you continue, you have to pair your other devices again.",
             OwnLeft.PairsGone => $"Continue with {way} once more, then pair your other devices again.",
             _ => null,
         },
