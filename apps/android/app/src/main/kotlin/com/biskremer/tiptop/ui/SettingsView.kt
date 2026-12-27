@@ -1,6 +1,5 @@
 package com.biskremer.tiptop.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,12 +28,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.account.Account
@@ -44,46 +43,57 @@ import kotlinx.coroutines.launch
 fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     val settings = model.settings
     var asking by remember { mutableStateOf<AccountQuestion?>(null) }
+    val signIns = remember(model.account) { model.account?.let(::WaysToSignIn) }
     val focus = LocalFocusManager.current
     LaunchedEffect(asking) { if (asking != null) focus.clearFocus() }
     CompositionLocalProvider(LocalReachable provides (LocalReachable.current && asking == null)) {
-        Column(Modifier.fillMaxSize().then(if (asking != null) Modifier.semantics { hideFromAccessibility() } else Modifier).endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
-                Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
-                model.account?.let { AccountPage(it, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
-                Panel("Security") {
-                    PinRow(model, typesPin)
-                    model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
-                    Line()
-                    Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
-                }
-                Panel("Experience") {
-                    ThemePicker(settings)
-                    Line()
-                    val wallpapers = model.wallpapers
-                    if (wallpapers.hasSwitches) {
-                        SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+        Box(Modifier.fillMaxSize().behind(asking != null)) {
+            ScrollingPage(done, 4.dp, Modifier.endsTyping().imePadding()) {
+                Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+                    Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
+                    model.account?.let { AccountPage(it, signIns!!, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
+                    Panel("Security") {
+                        PinRow(model, typesPin)
+                        model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
                         Line()
+                        Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
                     }
-                    SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
-                    Line()
-                    SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                    Panel("Experience") {
+                        ThemePicker(settings)
+                        Line()
+                        val wallpapers = model.wallpapers
+                        if (wallpapers.hasSwitches) {
+                            SettingRow("Real wallpapers", "Of each computer") { Switch("Real wallpapers", wallpapers.isOn) { wallpapers.set(it) } }
+                            Line()
+                        }
+                        SettingRow("Share the clipboard", "Copy on one, paste on the other") { Switch("Share the clipboard", settings.sharesClipboard) { settings.sharesClipboard = it } }
+                        Line()
+                        SettingRow("Alt works as Command", "For a Windows keyboard on this $thisDevice") { Switch("Alt works as Command", settings.altIsCommand) { settings.altIsCommand = it } }
+                    }
                 }
             }
         }
-        DoneBar(done)
     }
     val account = model.account
     val question = asking
-    if (account != null && question != null) AccountConfirmation(account, question, model.scope) { asking = null }
+    if (account != null && signIns != null && question != null) AccountConfirmation(account, signIns, question, model.scope) { asking = null }
 }
 
-/** The way out of a page that scrolls. What scrolls fades away under the clock and the button. */
+/** A page with "Done" in the top row. What is on it scrolls below that row, never under it, and fades out there. `scrolled`: how far it has. */
 @Composable
-internal fun DoneBar(done: () -> Unit) {
-    val base = Theme.colors.base
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
-        Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
+internal fun DonePage(done: () -> Unit, scrolled: () -> Float, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+    Box(Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 6.dp)) { QuietButton("Done", action = done) }
+    // As high as a line, so that the last one is always half gone, also with large text.
+    val fade = with(LocalDensity.current) { HomeList.FADE.sp.toPx() }
+    Box(Modifier.weight(1f).fadesAtTop(fade, scrolled)) { ClearOfFades(fade, content = content) }
+}
+
+/** The same for a page that is made at once. `above`: from the top row to what is on it. */
+@Composable
+internal fun ScrollingPage(done: () -> Unit, above: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    DonePage(done, { scroll.value.toFloat() }) {
+        Column(modifier.fillMaxSize().verticalScroll(scroll).safeDrawingPadding().padding(top = above, bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
     }
 }
 

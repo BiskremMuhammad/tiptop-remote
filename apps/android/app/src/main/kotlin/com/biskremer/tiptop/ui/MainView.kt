@@ -29,8 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -77,7 +75,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
     /** A page or card of the account is in front of everything, also of the other cards. */
-    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||
+    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || account.own.isOpen ||
         if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn)
     val asks = accountAsks || viewer.codeCheck != null || removing != null
     LaunchedEffect(isSecret) { secret(isSecret) }
@@ -90,19 +88,18 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     BackHandler(session != null) { session?.leave() }
 
     Box(Modifier.fillMaxSize()) {
-        val hidden = Modifier.semantics { hideFromAccessibility() }
-        if (session != null) Box(if (asks) hidden else Modifier) { CompositionLocalProvider(LocalReachable provides !asks) { SessionView(session, model.settings, sendFiles, saveFiles, screen) } }
+        if (session != null) Box(Modifier.behind(asks)) { CompositionLocalProvider(LocalReachable provides !asks) { SessionView(session, model.settings, sendFiles, saveFiles, screen) } }
 
         // In front of the picture until the camera is inside the screen, because the picture itself can't fade.
         val cover by animateFloatAsState(if (uncovered && session != null) 0f else 1f, tween(if (uncovered) 350 else 0), label = "cover")
         // Afterwards behind it, still where it was, so that coming out goes back the same way.
-        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.then(if (cover == 0f || page.isInFront || asks) hidden else Modifier)) {
+        Backdrop(Modifier.fillMaxSize().zIndex(if (cover > 0) 1f else -1f).graphicsLayer { alpha = cover }.behind(cover == 0f || page.isInFront || asks)) {
             CompositionLocalProvider(LocalReachable provides (cover > 0 && !asks && !page.isInFront)) { HomeView(viewer, model.settings, account, model.art, model.wallpapers, page, model.isBlocked, signing.takeIf { isWelcome }, askForNetwork, sendLink, { page = it }, { signingIn = true }, { removing = it }) { uncovered = it } }
         }
         // Nothing else is in front of a computer that has no picture yet. Usually it comes before anyone could read this.
         var waits by remember(session) { mutableStateOf(false) }
         LaunchedEffect(session) { if (session != null) { delay(1000); waits = true } }
-        AnimatedVisibility(waits && session?.hasPicture == false, Modifier.align(Alignment.BottomCenter).zIndex(1.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(waits && session?.hasPicture == false, Modifier.align(Alignment.BottomCenter).zIndex(1.5f).behind(asks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             val waiting = remember { session } ?: return@AnimatedVisibility
             Column(
                 Modifier.safeDrawingPadding().padding(24.dp).background(Theme.colors.base, RoundedCornerShape(22.dp)).padding(start = 24.dp, top = 18.dp, end = 24.dp, bottom = 6.dp),
@@ -113,15 +110,15 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
                 CompositionLocalProvider(LocalReachable provides !asks) { LinkButton("Leave") { waiting.leave() } }
             }
         }
-        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+        AnimatedVisibility(page == Page.Settings, Modifier.zIndex(2f).behind(asks), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             CompositionLocalProvider(LocalReachable provides !asks) { SettingsView(model, signingIn, { signingIn = true }, { typesPin = it }) { page = Page.Home; typesPin = false } }
         }
         // It stays behind the licences, at the same place.
-        AnimatedVisibility(page == Page.Help || page == Page.Licences, Modifier.zIndex(2f).then(if (asks || page == Page.Licences) hidden else Modifier), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
+        AnimatedVisibility(page == Page.Help || page == Page.Licences, Modifier.zIndex(2f).behind(asks || page == Page.Licences), enter = fadeIn(tween(300)) + scaleIn(tween(300), 1.015f), exit = fadeOut(tween(300)) + scaleOut(tween(300), 1.015f)) {
             CompositionLocalProvider(LocalReachable provides (!asks && page != Page.Licences)) { HelpView({ page = Page.Licences }) { page = Page.Home } }
         }
-        AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).then(if (asks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
-        AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).then(if (accountAsks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(page == Page.Licences, Modifier.zIndex(2.5f).behind(asks), enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { CompositionLocalProvider(LocalReachable provides !asks) { LicencesView { page = page.back } } }
+        AnimatedVisibility(viewer.codeCheck != null, Modifier.zIndex(3f).behind(accountAsks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             // Kept while the card fades away.
             val check = remember { viewer.codeCheck } ?: return@AnimatedVisibility
             CompositionLocalProvider(LocalReachable provides !accountAsks) {
@@ -133,7 +130,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
                 }
             }
         }
-        AnimatedVisibility(removing != null, Modifier.zIndex(3f).then(if (accountAsks) hidden else Modifier), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(removing != null, Modifier.zIndex(3f).behind(accountAsks), enter = fadeIn(tween(300)), exit = fadeOut(tween(200))) {
             val device = remember { removing } ?: return@AnimatedVisibility
             BackHandler(!accountAsks) { removing = null }
             CompositionLocalProvider(LocalReachable provides !accountAsks) { Question("Remove ${device.name}?", "To open it again, pair with it again.", "Remove", { removing = null }) { viewer.remove(device) } }

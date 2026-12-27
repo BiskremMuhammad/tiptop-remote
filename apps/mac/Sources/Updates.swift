@@ -61,6 +61,10 @@ final class Updates: NSObject {
     @ObservationIgnored private var wasTold = false
     /// Our own check said no to what was loaded, so whatever Sparkle says about it afterwards, that is the reason.
     @ObservationIgnored private var wasRefused = false
+    /// Somebody was connected when it had loaded. It is loaded and checked again afterwards.
+    @ObservationIgnored private var wasPutOff = false
+    /// Something from an earlier update is still there and can't be removed. Until it is gone, no new one is loaded.
+    @ObservationIgnored private var isBlocked = false
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
@@ -81,6 +85,8 @@ final class Updates: NSObject {
         updater.httpHeaders = ["Accept-Language": "en"]
         isAutomatic = updater.automaticallyDownloadsUpdates
         self.updater = updater
+        // Now, because nothing that was loaded is still needed.
+        clear()
         do { try updater.start() } catch { NSLog("Updates can't start: %@", error.localizedDescription); return nil }
         Self.current = self
     }
@@ -125,6 +131,14 @@ final class Updates: NSObject {
         return false
     }
 
+    private func clear() {
+        isBlocked = false
+        do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch CocoaError.fileNoSuchFile {} catch {
+            NSLog("An earlier update is still there, so no new one is loaded: %@", error.localizedDescription)
+            isBlocked = true
+        }
+    }
+
     private func waitForTheMoment() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tryNow() } }
@@ -151,8 +165,10 @@ final class Updates: NSObject {
                 lookWhenFree()
             }
         } else if missedLook {
+            // It may still be tidying up after the last time.
+            guard updater?.sessionInProgress == false else { return waitForTheMoment() }
             missedLook = false
-            if updater?.sessionInProgress == false { updater?.checkForUpdatesInBackground() }
+            updater?.checkForUpdatesInBackground()
         }
     }
 
@@ -218,6 +234,8 @@ final class Updates: NSObject {
 extension Updates: SPUUpdaterDelegate {
     /// It doesn't look by itself while somebody is busy. It does so afterwards.
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if isBlocked { clear() }
+        if isBlocked { throw CocoaError(.fileWriteNoPermission) }
         guard updateCheck != .updates, isBusy() else { return }
         missedLook = true
         waitForTheMoment()
@@ -230,16 +248,25 @@ extension Updates: SPUUpdaterDelegate {
     }
 
     /// The last moment for our own check. As soon as Sparkle's helper has the file, it puts it in when the app ends, whatever the reason.
-    /// Without the file Sparkle gives up.
+    /// Without the file Sparkle gives up. The app stands still for a few seconds meanwhile, so not while somebody is connected.
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        if isBusy() {
+            NSLog("The update is checked when nobody is connected")
+            wasPutOff = true
+            return takeAway()
+        }
         let signature = (item.propertiesDictionary["enclosure"] as? [String: Any])?["sparkle:edSignature"] as? String
         guard let refusal = check.refusal(length: item.contentLength, signature: signature, key: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else { return }
         NSLog("The update was refused: %@", refusal)
         wasRefused = true
+        takeAway()
+    }
+
+    private func takeAway() {
         do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch {
-            // It must not go on with it.
-            NSLog("The refused update can't be removed: %@", error.localizedDescription)
-            if FileManager.default.fileExists(atPath: UpdateCheck.downloads.path) { exit(1) }
+            // It must not go on with it, whatever the reason. Also if there was nothing to remove, because then the file is somewhere else.
+            NSLog("The update can't be removed: %@", error.localizedDescription)
+            exit(1)
         }
     }
 
@@ -255,10 +282,14 @@ extension Updates: SPUUpdaterDelegate {
 
     /// Also at the end of each look that found nothing. A failure that nobody waited for shows nothing: it looks again the next day.
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
-        defer { wasRefused = false }
+        defer { (wasRefused, wasPutOff) = (false, false) }
         gaveUp()
         if case .ready(let version) = state { show(.found(version)) }
         if wasTold { return wasTold = false }
+        if wasPutOff {
+            missedLook = true
+            return waitForTheMoment()
+        }
         guard isAnswering, (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
         show(problem(error))
     }
@@ -308,11 +339,17 @@ extension Updates: SPUUserDriver {
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         NSLog("The update didn't work: %@", error.localizedDescription)
         gaveUp()
-        switch state {
-        case .downloading, .preparing: brokeOff = true
-        default: break
+        if wasPutOff {
+            show(.found(version))
+            (wasAsked, isWaiting) = (true, true)
+            waitForTheMoment()
+        } else {
+            switch state {
+            case .downloading, .preparing: brokeOff = true
+            default: break
+            }
+            show(problem(error))
         }
-        show(problem(error))
         wasTold = true
         acknowledgement()
     }

@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -69,6 +70,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,9 @@ import kotlin.math.roundToInt
 
 /** False behind a card or a page that asks something: no key of a connected keyboard gets there. */
 internal val LocalReachable = compositionLocalOf { true }
+
+/** The same for a screen reader: nothing in here is there for it. `hideFromAccessibility` would only hide this one box and leave every button inside. */
+internal fun Modifier.behind(isBehind: Boolean) = if (isBehind) clearAndSetSemantics {} else this
 
 /** A tap, without Material's ripple. A connected keyboard sees where it is. */
 fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, label: String? = null, source: MutableInteractionSource? = null, action: () -> Unit) = composed {
@@ -99,16 +104,16 @@ fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = t
 }
 
 @Composable
-fun LinkButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) = PlainButton(text, Theme.colors.accent, modifier, enabled, action)
+fun LinkButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) = PlainButton(text, Theme.colors.accent, modifier, enabled, action, inside = 8.dp)
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, action: () -> Unit) = PlainButton(text, Theme.colors.soft, modifier, true, action)
 
 @Composable
-private fun PlainButton(text: String, color: Color, modifier: Modifier, enabled: Boolean, action: () -> Unit) {
+private fun PlainButton(text: String, color: Color, modifier: Modifier, enabled: Boolean, action: () -> Unit, inside: Dp = 0.dp) {
     val taps = remember { MutableInteractionSource() }
     val pressed by taps.collectIsPressedAsState()
-    Box(modifier.alpha(if (!enabled) 0.35f else if (pressed) 0.6f else 1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(enabled = enabled, source = taps, action = action).padding(horizontal = 12.dp), Alignment.Center) {
+    Box(modifier.alpha(if (!enabled) 0.35f else if (pressed) 0.6f else 1f).sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(enabled = enabled, source = taps, action = action).padding(horizontal = 12.dp, vertical = inside), Alignment.Center) {
         Text(text, size = Theme.small, color = color, align = TextAlign.Center)
     }
 }

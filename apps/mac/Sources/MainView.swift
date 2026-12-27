@@ -11,13 +11,19 @@ struct MainView: View {
     /// Over the computers, instead of them.
     private var isOther: Bool { page == .settings || page == .help }
     private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
+    /// Then nothing on the home page or in an open computer can be reached, also not with the keyboard or VoiceOver.
+    private var isBehind: Bool { isOther || asksAccount || asksPairing }
     private var isAtHome: Bool { page == .home && !asksPairing && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     var body: some View {
         ZStack {
             Backdrop()
             HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, hasUpdate: updates?.isOffered == true, page: $page) { signingIn = true }
-                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).accessibilityHidden(isOther)
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
+                // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
+                .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
+                // Its buttons turn pale together with the card that covers them.
+                .animation(Theme.settle, value: asksPairing).animation(Theme.settle, value: asksAccount)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
@@ -173,7 +179,7 @@ private struct HomeView: View {
         }
         .onChange(of: device?.id) { renaming = false }
         .onChange(of: page) { renaming = false }
-        .onChange(of: viewer.problem) { if let problem = viewer.spokenProblem { AccessibilityNotification.Announcement(problem).post() } }
+        .saysProblems(of: viewer)
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
     }
@@ -216,7 +222,7 @@ private struct HomeView: View {
 
         return ZStack {
             ForEach(Array(devices.enumerated()), id: \.element.id) { i, item in
-                let place = i - index, front = place == 0
+                let place = i - index, front = place == 0, isNeighbour = abs(place) == 1 && !busy && page == .home && !isList
                 // In a list everybody has a row, and only the one in front leaves it.
                 let isRow = isList && (showsRows || !front), shown = stagePicture(item, turn: turn, away: place, inList: isList, atRest: atRest)
                 let inRow = isRow ? rows.picture(item.look).width / box.width : 1
@@ -224,8 +230,8 @@ private struct HomeView: View {
                     DevicePicture(image: shown.image, look: item.look, step: front ? turn.step(of: item.id) : 0, screen: viewer.pictures.on(item.id, item.system), size: shown.size, shadow: isRow ? rows.shadow(item.look, step: front ? turn.step(of: item.id) : 0, scale: inRow) : nil)
                         .frame(width: box.width, height: box.height).contentShape(.rect)
                 }
-                    .buttonStyle(StillButton()).allowsHitTesting(abs(place) == 1 && !busy && page == .home && !isList)
-                    .accessibilityLabel(item.name).accessibilityHidden(front || abs(place) > 1 || isList)
+                    .buttonStyle(StillButton()).allowsHitTesting(isNeighbour).disabled(!isNeighbour)
+                    .accessibilityLabel(item.name).accessibilityValue(item.state(account)).accessibilityHidden(!isNeighbour)
                     .pressable(front ? shown.image : nil, look: item.look, action: front && !isList && !busy && !justLeft && !renaming && page == .home ? main(item).run : nil)
                     .scaleEffect(isRow ? inRow : front ? (page == .look ? choosing : 1) : 0.36)
                     .opacity(isRow ? (showsRows ? item.rowOpacity : 0) : front ? 1 : abs(place) == 1 && !busy && page == .home ? 0.62 : 0)
@@ -376,7 +382,7 @@ private struct SessionView: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black
-            RemoteScreen(session: session, isCovered: isCovered).padding(.top, isFull ? 0 : 40)
+            RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).padding(.top, isFull ? 0 : 40)
             if session.files.isDropping { dropHint.transition(.opacity) }
             // In full screen there is no bar to say it in.
             if isFull, !showsBar, !session.files.isQuiet {

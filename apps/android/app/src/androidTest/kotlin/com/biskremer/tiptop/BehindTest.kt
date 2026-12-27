@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,7 +29,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** A connected keyboard works on the page in front, and only there. With pretend computers and a pretend account. */
+/** A connected keyboard and a screen reader work on the page in front, and only there. With pretend computers and a pretend account. */
 @RunWith(AndroidJUnit4::class)
 class BehindTest {
     private val test = InstrumentationRegistry.getInstrumentation()
@@ -80,6 +81,47 @@ class BehindTest {
         assertNotNull("The card behind was answered", model.viewer.codeCheck)
     }
 
+    /** Everything a screen reader can get to, by its name. */
+    private fun read(): Map<String, AccessibilityNodeInfo> {
+        val found = mutableMapOf<String, AccessibilityNodeInfo>()
+        fun look(node: AccessibilityNodeInfo) {
+            (node.contentDescription ?: node.text)?.let { found.putIfAbsent(it.toString(), node) }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(::look)
+        }
+        test.uiAutomation.rootInActiveWindow?.let(::look)
+        return found
+    }
+    private fun choose(name: String) {
+        until("Not there: $name") { name in read() }
+        assertTrue(name, generateSequence(read().getValue(name)) { it.parent }.first { it.isClickable }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        settle()
+    }
+
+    @Test fun aScreenReaderFindsNothingBehindACard() {
+        choose("Settings")
+        val page = setOf("Done", "Your devices", "Take Apple off")
+        until("The settings aren't there") { read().keys.containsAll(page) }
+        assertFalse("The computers behind the settings", "Change look" in read())
+        choose("Take Apple off")
+        until("The question isn't there") { "Cancel" in read() }
+        assertEquals("Behind the question", emptySet<String>(), read().keys intersect page)
+        choose("Cancel")
+        until("The page isn't back") { read().keys.containsAll(page) }
+        runBlocking { model.account!!.newRecoveryCode() }
+        settle()
+        until("The card isn't there") { "I saved it" in read() }
+        assertEquals("Behind the card", emptySet<String>(), read().keys intersect page)
+        choose("I saved it")
+        choose("Done")
+        open("a")
+        until("Not opened") { model.viewer.session != null && "Leave" in read() }
+        val computer = setOf("Leave", "Keyboard", "Send files", model.viewer.session!!.computer.name)
+        until("Not found in front") { read().keys.containsAll(computer) }
+        requestArrives()
+        until("The request isn't there") { "No" in read() }
+        assertEquals("Behind the request", emptySet<String>(), read().keys intersect computer)
+    }
+
     @Test fun noKeyReachesTheComputerBehindARequest() {
         open("a")
         until("Not opened") { model.viewer.session != null && screen != null }
@@ -95,7 +137,7 @@ class BehindTest {
         assertFalse(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
         test.runOnMainSync { session.keys.toggle(Usages.SHIFT); typing.commitText("a ", 1) }
         assertEquals("What was typed got there", 1, session.keys.modifiers)
-        test.runOnMainSync { session.keys.letGo(); model.account!!.decline() }
+        test.runOnMainSync { session.keys.letGo(); model.account!!.run { decline(request!!) } }
         settle()
         assertTrue("The keys belong to the computer again", view.hasFocus() && key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A) && key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A))
     }

@@ -265,6 +265,7 @@ struct State {
     problem: Option<AccountProblem>,
     is_connected: bool,
     last_checked: Option<i64>,
+    last_looked: Option<i64>,
     /// The last look at the server didn't succeed.
     is_behind: bool,
     is_paused: bool,
@@ -312,6 +313,7 @@ impl Default for State {
             problem: None,
             is_connected: false,
             last_checked: None,
+            last_looked: None,
             is_behind: false,
             is_paused: false,
             is_leaving: false,
@@ -449,6 +451,7 @@ impl Inner {
             photo: state.profile.photo.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
+            last_looked: state.last_looked,
             problem: state.warning.as_ref().or(state.problem.as_ref()).cloned(),
             has_agreed: state.joining.as_ref().is_some_and(|mine| mine.agreed),
             may_be_listed: state.may_be_listed,
@@ -1178,7 +1181,6 @@ impl State {
         self.unsaved.iter().position(|key| key[..] == current[..])
     }
 
-    /// This device is on the list, or no longer signed in.
     /// Only on the account: anywhere else nothing goes on with that list.
     fn warn_of(&mut self, fault: &Fault) {
         if self.phase == AccountPhase::Active
@@ -1190,6 +1192,7 @@ impl State {
         }
     }
 
+    /// This device is on the list, or no longer signed in.
     fn nothing_to_take_back(&mut self) {
         // The old keys stay known there, also when the person asks once more to be added.
         self.was_listed |= self.wants_new_keys;

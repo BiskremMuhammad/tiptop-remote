@@ -57,7 +57,7 @@ import kotlinx.coroutines.withContext
 
 /** You, your devices, and leaving. `scope` outlives the page, because the work goes on after it closes. */
 @Composable
-fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpapers: RealWallpapers, scope: CoroutineScope, signingIn: Boolean, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
+internal fun AccountPage(account: Account, signIns: WaysToSignIn, viewer: ViewerService, art: DeviceArt, wallpapers: RealWallpapers, scope: CoroutineScope, signingIn: Boolean, signIn: () -> Unit, ask: (AccountQuestion) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterHorizontally) {
     if (account.phase != Account.Phase.Active) return@Column Panel {
         Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             Avatar(null, null, 72.dp)
@@ -68,7 +68,7 @@ fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpap
         }
     }
     PersonHeader(account, scope)
-    Problem(account.problem ?: if (account.isConnected) null else offline(account.lastChecked))
+    Problem(account.problem ?: signIns.problem ?: if (account.isConnected) null else offline(account.lastChecked))
     Panel("Your devices") {
         account.devices.forEachIndexed { index, device ->
             key(device.id) {
@@ -77,6 +77,7 @@ fun AccountPage(account: Account, viewer: ViewerService, art: DeviceArt, wallpap
             }
         }
     }
+    WaysPanel(account, signIns, ask)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuietButton("Sign out") { ask(if (account.isOnlyDevice) AccountQuestion.Delete else AccountQuestion.SignOut) }
         QuietButton("Delete account…") { ask(AccountQuestion.Delete) }

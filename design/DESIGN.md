@@ -76,11 +76,13 @@ With reduced motion, all of it is one crossfade of 0.2 s.
 
 **Main button.** Capsule, `button`, height 44 (phones and tablets 50), at least 132 wide, 32 inside at each side. One on a screen. Off: 35 %. While it works, it stays in place and can't be pressed again.
 
-**Link button.** `accent`, `small`, no ground. At most two under a main button: the other way, then the way out.
+**Link button.** `accent`, `small`, no ground, 8 above and below its words, so that two long ones never read as one. At most two under a main button: the other way, then the way out.
 
 **Quiet button.** `soft`, `small`. Only in the top row: Change look, Help, Settings, Done, Leave. Help is the system's question mark in a circle, and screen readers and the mouse say "Help".
 
-Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside.
+On phones and tablets a page scrolls below its top bar, never under it, and fades out there.
+
+Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside. On a row in a group it lies inside instead, 8 out from the words at the sides, 4 in from the lines, corner `inner`, because the group would cut it off.
 
 **Page with one question.** For the first start, adding a device and opening. The device or the code in the middle, below it `title`, at most one note, one main button, at most two links. The way out never moves.
 

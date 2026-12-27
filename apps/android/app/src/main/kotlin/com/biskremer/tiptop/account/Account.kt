@@ -28,6 +28,9 @@ interface Account {
     /** How the app asks Google who this is. Returns the ID token made for `nonce`. */
     class Provider(val id: String, val ask: suspend (nonce: String) -> String)
 
+    /** One way to sign in to the account. `made`: with it the account was started, and it stays. */
+    data class Way(val provider: String, val made: Boolean)
+
     val phase: Phase
     val devices: List<Device>
     val request: Request?
@@ -57,11 +60,25 @@ interface Account {
     val lastChecked: Long?
     val isOnlyDevice: Boolean
     val problem: String?
+    /** The kind of `problem`. */
+    val trouble: Trouble?
+    /** "apple" or "google", since the app was started. */
+    val signedInWith: String?
+    /** While this device waits: the person may say that this isn't their account. The server decides that. */
+    val canStartOwn: Boolean
+    val own: StartingOwn
+    /** The other account had added this device and knows its keys, so nothing goes on with them. Null: that isn't so. */
+    val hasLeft: Left?
+    /** Both keys and every computer paired by hand go for good, and the app begins again. Then `own` goes on. */
+    fun renewKeys()
     fun problemSeen()
 
     suspend fun signIn(provider: Provider)
     /** `open` shows a page in the browser. */
     suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit)
+    /** Leaves the account that this device waits at for one of their own. They sign in once more, in the way they came with. */
+    suspend fun startOwn(provider: Provider)
+    suspend fun startOwnWithApple(browser: AppleInBrowser, open: (String) -> Unit)
     /** The person says the other device shows the same code. Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
     suspend fun codesMatch(): Boolean
     /** The person here says no to this request. This device stays signed in. */
@@ -77,7 +94,7 @@ interface Account {
 
     suspend fun look(request: Request)
     suspend fun approve()
-    fun decline()
+    fun decline(request: Request)
 
     /** An empty name takes it away. */
     suspend fun rename(name: String)
@@ -89,6 +106,10 @@ interface Account {
     suspend fun remove(device: Device)
     suspend fun newRecoveryCode()
     fun recoveryCodeSaved()
+    /** Null when it can't be known now. Empty from an older server. */
+    suspend fun signIns(): List<Way>?
+    /** Nobody gets to this account by it any more. Asks for the owner of this device, every time. */
+    suspend fun takeOffSignIn(provider: String): Boolean
     suspend fun signOut()
     suspend fun deleteAccount()
 
