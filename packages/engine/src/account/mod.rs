@@ -1178,7 +1178,6 @@ impl State {
         self.unsaved.iter().position(|key| key[..] == current[..])
     }
 
-    /// This device is on the list, or no longer signed in.
     /// Only on the account: anywhere else nothing goes on with that list.
     fn warn_of(&mut self, fault: &Fault) {
         if self.phase == AccountPhase::Active
@@ -1190,6 +1189,7 @@ impl State {
         }
     }
 
+    /// This device is on the list, or no longer signed in.
     fn nothing_to_take_back(&mut self) {
         // The old keys stay known there, also when the person asks once more to be added.
         self.was_listed |= self.wants_new_keys;
