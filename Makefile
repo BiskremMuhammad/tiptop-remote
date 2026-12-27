@@ -95,7 +95,7 @@ mac: profile
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
 	$(call check-signature,$(APP))
 
-# Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
+# Tries keeping keys in the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
 

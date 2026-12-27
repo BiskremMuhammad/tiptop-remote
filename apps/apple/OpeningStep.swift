@@ -62,6 +62,19 @@ struct LooseMessage: View {
     }
 }
 
+extension View {
+    /// VoiceOver reads by itself why a computer didn't open. A moment later than it shows: the page changes right then, and what VoiceOver says about
+    /// that would cut it off.
+    func saysProblems(of viewer: ViewerService) -> some View {
+        task(id: viewer.spokenProblem) {
+            guard let problem = viewer.spokenProblem, (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
+            var words = AttributedString(problem)
+            words.accessibilitySpeechAnnouncementPriority = .high
+            AccessibilityNotification.Announcement(words).post()
+        }
+    }
+}
+
 /// Below the name on the stage: "Ready", or in its place what went wrong.
 struct StageState: View {
     let device: ViewerService.Device, account: AccountService?, problem: ViewerService.Problem?

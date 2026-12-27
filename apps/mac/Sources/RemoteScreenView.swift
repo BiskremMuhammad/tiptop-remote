@@ -57,7 +57,7 @@ final class RemoteScreenView: NSView {
         } else if event.type == .flagsChanged {
             let down = heldModifiers.insert(event.keyCode).inserted
             if !down { heldModifiers.remove(event.keyCode) }
-            if isCovered { if down { otherKeys.insert(event.keyCode) }; return false }
+            if isCovered { if down { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }; return false }
         } else if isCovered {
             if event.type == .keyDown { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }
             return false

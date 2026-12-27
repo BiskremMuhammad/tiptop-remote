@@ -49,13 +49,19 @@ struct MainView: View {
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
     }
 
+    /// Then nothing on the home page or in an open computer can be reached, also not with a keyboard or VoiceOver.
+    private var isBehind: Bool { isOther || model.viewer.codeCheck != nil || asksAccount }
     /// Nothing is offered behind the lock, where a screen reader would say it all the same.
     private var isAtHome: Bool { lock.isOpen && page == .home && model.viewer.codeCheck == nil && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     private var app: some View {
         ZStack {
             HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, isCovered: asksAccount, page: $page) { signingIn = true }
-                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isOther).accessibilityHidden(isOther || model.viewer.codeCheck != nil || asksAccount)
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
+                // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
+                .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
+                // Its buttons turn pale together with the card that covers them.
+                .animation(Theme.settle, value: asksAccount)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
