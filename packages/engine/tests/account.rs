@@ -1372,6 +1372,8 @@ async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
     mac.account.approve().await;
     server.network.is_down.send_replace(true);
     until("it notices", || !new.state().is_connected).await;
+    // An answer from before may still be on its way through, and that one would count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     new.account.set_join_life(Duration::ZERO);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let state = new.state();
