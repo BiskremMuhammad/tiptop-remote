@@ -108,9 +108,13 @@ refuses() {
 # The way a release is made: see "feed" in the Makefile.
 zip_of 6 Try-6.zip
 mkdir release
-"$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app release "$site/mac.xml" "$site/vVERSION-BUILD" "$sparkle" <ours.key
-if mkdir other && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app other "$site/mac.xml" "$site" "$sparkle" <theirs.key 2>other.log && grep -q "another key" other.log && [ ! -e other/mac.xml ]; then
+git init -q tags && git -C tags -c user.name=Try -c user.email=try@example.com commit -q --allow-empty -m Try && git -C tags tag mac/v0.0.5+5
+"$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app release "$site/mac.xml" "$site/vVERSION-BUILD" "$sparkle" tags <ours.key
+if mkdir other && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app other "$site/mac.xml" "$site" "$sparkle" tags <theirs.key 2>other.log && grep -q "another key" other.log && [ ! -e other/mac.xml ]; then
     say ok "another key can't sign a release"; else say no "another key can't sign a release"; fi
+git -C tags tag mac/v0.0.6+6
+if mkdir again && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app again "$site/mac.xml" "$site" "$sparkle" tags <ours.key 2>again.log && grep -q "than the last release (6)" again.log && [ ! -e again/mac.xml ]; then
+    say ok "a number that was used before, with no list online"; else say no "a number that was used before, with no list online"; fi
 mkdir site/v0.0.6-6 && mv release/*.zip site/v0.0.6-6/ && mv release/mac.xml site/
 start away
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "a good new version goes in and starts"; else say no "a good new version goes in and starts"; fi
