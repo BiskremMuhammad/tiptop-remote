@@ -230,6 +230,19 @@ impl PeerStore {
         })
     }
 
+    /// All that were paired by hand. Returns whether there were any.
+    pub fn remove_paired(&self) -> Result<bool, Error> {
+        let mut peers = self.lock();
+        let before = peers.len();
+        peers.retain(|peer| peer.from_account);
+        let had_any = peers.len() < before;
+        // Also when there are none here: the last try may not have been saved.
+        let saved = save(&*self.storage, self.name, &*peers);
+        drop(peers);
+        self.changed.send_replace(());
+        saved.map(|()| had_any)
+    }
+
     pub fn remove(&self, key: &[u8]) -> Result<(), Error> {
         self.update(|peers| peers.retain(|peer| peer.key != key))
     }
@@ -349,6 +362,29 @@ mod tests {
         assert_eq!(keys(), [2, 3]);
         assert!(store.remove(&[3]).is_err());
         assert_eq!(keys(), [2]);
+    }
+
+    #[test]
+    fn all_that_were_paired_by_hand_go_at_once() {
+        let disk = Arc::new(Disk::default());
+        let store = PeerStore::hosts(disk.clone()).unwrap();
+        let listed = Peer {
+            from_account: true,
+            ..store.trust(&[1], "Mine".into(), None, None).unwrap()
+        };
+        store.match_account(vec![listed]).unwrap();
+        assert!(!store.remove_paired().unwrap());
+        for key in [2, 3] {
+            store.trust(&[key], "By hand".into(), None, None).unwrap();
+        }
+        assert!(store.remove_paired().unwrap());
+        assert_eq!(store.all().len(), 1);
+        store.trust(&[2], "By hand".into(), None, None).unwrap();
+        disk.is_full.store(true, Ordering::SeqCst);
+        for _ in 0..2 {
+            assert!(store.remove_paired().is_err(), "it isn't saved yet");
+            assert_eq!(store.all().len(), 1);
+        }
     }
 
     #[test]
