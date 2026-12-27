@@ -501,9 +501,10 @@ async fn whoever_was_kept_at_another_account_starts_their_own() {
     }
 }
 
-/// The app does this when it finds itself on a list that its owner didn't agree to.
+/// The app does this when it finds itself on a list that its owner didn't agree to: it takes itself off, and goes on with
+/// new keys, because that account can add the old ones again.
 #[tokio::test]
-async fn a_device_that_takes_itself_off_the_list_can_start_its_own() {
+async fn a_device_on_the_list_starts_its_own_with_new_keys() {
     let world = World::start().await;
     let server = &world.server;
     let (mut other, _) = world.account(APPLE, SAM).await;
@@ -511,13 +512,16 @@ async fn a_device_that_takes_itself_off_the_list_can_start_its_own() {
     let mut phone = new();
     world.sign_in(&mut phone, GOOGLE, SAM).await;
     world.say_yes(&mut other, &phone).await;
-    let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
-    assert_eq!(answer, refused("onList"));
     phone.read(server).await;
     let mut entry = phone.entry(Change::Remove { device: phone.id() });
     entry.signature = phone.key.sign(&entry_message(&entry.body));
     entry.signer = phone.key.public();
     assert_eq!(phone.post(server, "entries", json!(entry)).await.0, OK);
+    world.say_yes(&mut other, &phone).await;
+    let answer = world.start_own(&mut phone, GOOGLE, theirs).await;
+    assert_eq!(answer, refused("onList"));
+
+    let mut phone = new();
     let (status, answer) = world.start_own(&mut phone, GOOGLE, theirs).await;
     assert_eq!((status, &answer["state"]), (OK, &json!("new")), "{answer}");
     world.start_list(&mut phone).await;
