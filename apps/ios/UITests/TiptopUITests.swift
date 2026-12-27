@@ -119,6 +119,17 @@ final class TiptopUITests: XCTestCase {
         XCTAssertEqual(all.filter { $0 != "19 up" }, ["4 down", "4 up", "19 down", "all up", "4 down", "4 up"])
     }
 
+    /// VoiceOver doesn't find the list behind an open computer, and finds it again afterwards.
+    func testNothingBehindAnOpenComputer() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        press("Home server")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(3)
+        XCTAssertFalse(app.buttons["MacBook Air"].exists)
+        press("Leave")
+        XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 10))
+    }
+
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
     func testNoAnswer() {
         start(["TIPTOP_DEMO": "silent"])
@@ -467,6 +478,8 @@ final class TiptopUITests: XCTestCase {
         let away = app.buttons["Studio Mac"], near = app.buttons["Office PC"]
         XCTAssert(away.waitForExistence(timeout: 30))
         sleep(3)
+        XCTAssert(near.isEnabled && !away.isEnabled, "VoiceOver says that it isn't available")
+        XCTAssertEqual(away.value as? String, "Not on this network")
         for one in [near, away] {
             if one.frame.maxY > app.frame.maxY - 60 { app.swipeUp(); sleep(1) }
             one.press(forDuration: 1.2)

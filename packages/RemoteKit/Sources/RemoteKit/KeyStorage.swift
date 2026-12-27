@@ -3,8 +3,8 @@ import Security
 
 /// Keeps the blobs of this device's keys. A blob only works in this one chip, but there it works for every program that can read it.
 public protocol KeyStorage {
-    /// The blob kept under `name`. `make` is only called when this device never had one. `check` fails when this chip can't use a blob.
-    func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data
+    /// The blob kept under `name`. `make` is only called when this device never had one.
+    func blob(_ name: String, make: () throws -> Data) throws -> Data
 }
 
 /// Files in the app's own folder. Right on an iPhone, where no other app can read them.
@@ -13,7 +13,7 @@ public struct KeyFolder: KeyStorage {
     private let folder: URL
     public init(_ folder: URL) { self.folder = folder }
 
-    public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
+    public func blob(_ name: String, make: () throws -> Data) throws -> Data {
         let file = folder.appending(path: name)
         if let kept = try Data(ifExists: file) { return kept }
         let new = try make()
@@ -101,35 +101,27 @@ public final class KeychainStorage: KeyStorage {
     let folder: URL
     let keychain: any Keychain
     let listsItem: String
-    let old: OldFiles
 
-    /// `folder` is where the marks and the lists are, and where older versions had the keys. `wasHosting` is the setting of an older version.
-    public convenience init(folder: URL, keychain: any Keychain = SystemKeychain(), listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false) {
-        self.init(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting, mac: .real)
-    }
-    init(folder: URL, keychain: any Keychain, listsItem: String = GuardedLists.item, keys: [String] = KeyName.all, wasHosting: Bool = false, mac: Surroundings) {
+    /// `folder` is where the marks and the lists are.
+    public init(folder: URL, keychain: any Keychain = SystemKeychain(), listsItem: String = GuardedLists.item) {
         self.folder = folder; self.keychain = keychain; self.listsItem = listsItem
-        old = OldFiles(folder: folder, keychain: keychain, listsItem: listsItem, keys: keys, wasHosting: wasHosting, mac: mac)
     }
 
-    public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
-        let isOld = try old.settle()[name] != nil
+    /// A file with a key in it is never believed, whoever put it there: other software can write to this folder. It isn't deleted either.
+    public func blob(_ name: String, make: () throws -> Data) throws -> Data {
         if let kept = try keychain.read(name) {
-            try old.isKept(kept, name)
-            try old.markCounts(name)
             leaveMark(name)
             return kept
         }
         // Never make a new key for a Mac that had one. Its owner has to know.
-        if !isOld, Self.isMark(folder.appending(path: name)), try !old.isStuckMark(name) { throw IdentityError.keysLost }
-        let key = try old.move(name, check: check) ?? keychain.keep(make(), name)
-        try old.markCounts(name)
+        if Self.isMark(folder.appending(path: name)) { throw IdentityError.keysLost }
+        let key = try keychain.keep(make(), name)
         leaveMark(name)
         return key
     }
 
-    /// An empty folder where the key's file was. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read a folder, so it
-    /// stops before it hands anything to the chip. Without anything there it would quietly make a new key, and the owner's other devices
+    /// An empty folder with the key's name. Tells us that this Mac had a key, and stops a Tiptop from before the keychain: that one can't read a
+    /// folder, so it stops before it hands anything to the chip. Without anything there it would quietly make a new key, and the owner's other devices
     /// wouldn't know this Mac any more.
     static func isMark(_ file: URL) -> Bool {
         var isFolder: ObjCBool = false

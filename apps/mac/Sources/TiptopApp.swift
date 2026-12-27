@@ -14,7 +14,6 @@ struct TiptopApp: App {
                 switch starting.result {
                 case .success(let model): MainWindow().environment(model)
                 case .failure(ListError.refused): LockedView { starting.tryAgain { try AppModel(.newLists) } }
-                case .failure(let error as OldFileError): OldKeyView(error: error) { way in starting.tryAgain { try AppModel(way) } }
                 case .failure(let error): CannotStart(error: error) { starting.tryAgain() }
                 }
             }

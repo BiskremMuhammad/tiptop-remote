@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-// Moves keys into the real keychain with the app's real signature, but never the app's own keys: these are made here, in a
+// Keeps keys and lists with the real keychain and the app's real signature, but never the app's own: these are made here, in a
 // temporary folder, and have names of their own. The chip only ever gets those, unchanged: `FreshKeysOnly` sees to it. `make test-keychain` runs it, first as the app and then as another program.
 let names = ["rehearsal.host.key", "rehearsal.viewer.key", "rehearsal.storage.key", "rehearsal.lists"], arguments = CommandLine.arguments
 var failed = false
@@ -11,32 +11,30 @@ var failed = false
 @MainActor func asTheApp(_ folder: URL) throws {
     let keychain = SystemKeychain()
     for name in names { try keychain.remove(name) }
-    let before = KeyFolder(folder)
-    let chip = try FreshKeysOnly()
-    let host = try EnclaveKey(names[0], in: before, protection: .deviceOnly, chip: chip), viewer = try EnclaveKey(names[1], in: before, protection: .userPresence, chip: chip), secret = try EnclaveSealer.key(names[2], in: before, chip: chip)
-    let keys = names.prefix(3), blobs = try keys.map { try Data(contentsOf: folder.appending(path: $0)) }
-    check("real keys of \(blobs.map(\.count)) bytes look like keys", blobs.allSatisfy(OldFiles.looksLikeAKey))
-    for start in 1...2 {
-        let storage = KeychainStorage(folder: folder, listsItem: names[3], keys: Array(keys))
-        let sameHost = try EnclaveKey(names[0], in: storage, protection: .deviceOnly, chip: chip).publicKey == host.publicKey
-        let sameViewer = try EnclaveKey(names[1], in: storage, protection: .userPresence, chip: chip).publicKey == viewer.publicKey
-        let sameSecret = try EnclaveSealer.key(names[2], in: storage, chip: chip) == secret
-        check("start \(start): the same keys", sameHost && sameViewer && sameSecret)
+    let chip = try FreshKeysOnly(), keys = names.prefix(3)
+    // Whatever is there already isn't a key of this Mac, and the chip never gets it: `FreshKeysOnly` would stop everything here.
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("not a key".utf8).write(to: folder.appending(path: names[0]))
+    func start() throws -> [Data] {
+        let storage = KeychainStorage(folder: folder, listsItem: names[3])
+        return [try EnclaveKey(names[0], in: storage, protection: .deviceOnly, chip: chip).publicKey, try EnclaveKey(names[1], in: storage, protection: .userPresence, chip: chip).publicKey,
+                try EnclaveSealer.key(names[2], in: storage, chip: chip).withUnsafeBytes { Data($0) }]
     }
-    check("the keychain holds exactly the old keys", try keys.map { try keychain.read($0) } == blobs)
-    check("the files hold no key any more", keys.allSatisfy { KeychainStorage.isMark(folder.appending(path: $0)) })
+    let first = try start(), blobs = try keys.map { try keychain.read($0) }
+    for again in 2...3 { check("start \(again): the same keys", try start() == first) }
+    check("the keychain holds all keys", blobs.allSatisfy { $0 != nil })
+    check("no file holds a key", try keys.dropFirst().allSatisfy { KeychainStorage.isMark(folder.appending(path: $0)) } && Data(contentsOf: folder.appending(path: names[0])) == Data("not a key".utf8))
     check("adding again replaces nothing", try !keychain.add(names[0], Data([1])) && keychain.read(names[0]) == blobs[0])
-    // The lists below begin as on a Mac that has only just been updated.
-    try keychain.remove(names[3])
     try listsAsTheApp(folder)
 }
 
 /// Its fingerprints are in an item of their own, not in the app's.
 @MainActor func listsAsTheApp(_ folder: URL) throws {
     let list = "devices.json", one = Data("one device".utf8), two = Data("two devices".utf8), slots = [list, list + ".2"].map { folder.appending(path: $0) }
-    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: SystemKeychain(), names: [list], old: { try Data(contentsOf: folder.appending(path: $0)) }, item: names[3]) }
+    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: SystemKeychain(), names: [list], item: names[3]) }
     try two.write(to: slots[0])
-    for _ in 1...2 { check("lists: the update keeps what was there", try start().read(list) == two) }
+    for _ in 1...2 { check("lists: what was there beforehand isn't believed", try start().read(list) == nil && start().refused.isEmpty) }
+    try start().write(list, two, takesAway: false)
     try start().write(list, one, takesAway: true)
     check("lists: a change counts at the next start", try start().read(list) == one)
     for slot in slots { try two.write(to: slot) }

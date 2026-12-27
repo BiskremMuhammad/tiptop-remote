@@ -334,9 +334,9 @@ private struct ListRow<Actions: View>: View {
     private var row: some View {
         Button { main.run?() } label: { label }
         .buttonStyle(RowButton(isMarked: isMarked, hasPicture: hasPicture, opens: main.run != nil)).disabled(!canPress)
-        // One element, with everything the menu has.
-        .accessibilityElement(children: .ignore).accessibilityLabel(device.name).accessibilityValue(problem ?? state).accessibilityAddTraits(.isButton)
-        .accessibilityHint(device.isReachable ? main.name : "").accessibilityAction { if canPress { main.run?() } }.accessibilityActions { actions }
+        // One element, that VoiceOver calls unavailable when there is nothing to open.
+        .accessibilityRepresentation { Button(device.name) { if canPress { main.run?() } }.disabled(main.run == nil).accessibilityValue(problem ?? state) }
+        .accessibilityHint(device.isReachable ? main.name : "").accessibilityActions { actions }
         .overlay(alignment: .topTrailing) {
             Menu { actions } label: { dots }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

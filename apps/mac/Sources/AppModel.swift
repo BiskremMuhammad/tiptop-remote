@@ -18,10 +18,6 @@ final class AppModel {
         case normal
         /// The owner was just asked, and wants to set up again the lists that can't be believed.
         case newLists
-        /// The same for a Mac whose old keys can't be used. It becomes a new one.
-        case newKeys
-        /// Somebody read what may happen.
-        case oldKeyOnceMore
     }
 
     init(_ way: Way = .normal) throws {
@@ -43,13 +39,11 @@ final class AppModel {
         let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
         let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #else
-        // Also an older version that still runs: it would save over the files while this one takes them into the keychain.
+        // Also an older version that still runs: two copies would save over each other's lists.
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
         guard copies.allSatisfy({ $0.isTerminated || $0.processIdentifier == getpid() }) else { throw ListError.openTwice }
         let folder = URL.applicationSupportDirectory.appending(path: "Tiptop"), port = LocalService.port, name = macName
-        let keys = KeychainStorage(folder: folder, wasHosting: UserDefaults.standard.bool(forKey: "hostEnabled")), chip = try SecureEnclaveChip()
-        if way == .newKeys { try keys.forgetOldFiles() }
-        if way == .oldKeyOnceMore { try keys.tryOldKeyOnceMore() }
+        let keys = KeychainStorage(folder: folder), chip = try SecureEnclaveChip()
         let hostKey = try EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
         let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
         #endif
@@ -81,12 +75,6 @@ final class AppModel {
         host.startIfEnabled()
         viewer.browse()
         askForWallpapersInFront()
-        #if !DEBUG
-        Task {
-            try? await Task.sleep(for: .seconds(30))
-            do { try keys.oldKeysHold(lists) } catch { log.error("The update isn't finished: \(error.localizedDescription, privacy: .public)") }
-        }
-        #endif
         #if DEBUG
         SecondCopy.play()
         #endif
