@@ -90,7 +90,7 @@ sealed partial class Home : Grid
         // In the list they go up and down, wherever the keyboard is in the window.
         window.Content.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key is not (VirtualKey.Up or VirtualKey.Down) || !CanPress || Ui.InFront != null) return;
+            if (!IsLoaded || e.Key is not (VirtualKey.Up or VirtualKey.Down) || !CanPress || Ui.InFront != null) return;
             e.Handled = true;
             list.Step(e.Key == VirtualKey.Up ? -1 : 1);
         };

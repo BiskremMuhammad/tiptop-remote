@@ -12,7 +12,8 @@ using Windows.Storage.Pickers;
 namespace Tiptop;
 
 /// You, your devices, and leaving. The first page of Settings.
-sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wallpapers, MainWindow window, Action closed)
+/// `ways`: only for as long as this page is open.
+sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wallpapers, MainWindow window, WaysToSignIn ways, Action closed)
 {
     public UIElement Make()
     {
@@ -24,9 +25,9 @@ sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wal
                 Ui.Text((window.IsSigningIn ? null : problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.", 15, Theme.Soft), Ui.Primary("Sign in", () => { window.SignIn(); closed(); }).With(new Thickness(0, 12, 0, 0)));
             return Ui.Panel("", words.With(new Thickness(0, 30, 0, 30)));
         }
-        var trouble = account.Trouble ?? problem ?? (state.IsConnected ? null : Offline(state.LastChecked));
+        var trouble = (account.IsWarned ? problem : null) ?? account.Trouble ?? ways.Problem ?? (ways.IsAsking ? null : problem) ?? (state.IsConnected ? null : Offline(state.LastChecked));
         var leave = Ui.Across(8, Ui.Quiet("Sign out", account.IsOnlyDevice ? AskDelete : AskSignOut), Ui.Quiet("Delete account…", AskDelete)).With(across: HorizontalAlignment.Center);
-        return Ui.Column(22, Person(state), Ui.Problem(trouble), Ui.Panel("Your devices", [.. state.Devices.Select(Row)]), leave);
+        return Ui.Column(22, Person(state), Ui.Problem(trouble), Ui.Panel("Your devices", [.. state.Devices.Select(Row)]), WaysPanel(), leave);
     }
 
     void AskDelete() => window.Confirm("Delete your Tiptop account?", account.IsOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.",
@@ -35,6 +36,50 @@ sealed class AccountPage(AccountModel account, Viewer viewer, WallpaperModel wal
 
     /// A server that goes quiet could be hiding that a device was removed, so this says since when.
     static string Offline(long? lastChecked) => lastChecked is { } time ? $"Offline. Your devices were last checked {Words.Ago(time)}." : "Offline. Your devices still work on this network.";
+
+    // MARK: Ways to sign in
+
+    (string Provider, Standing Standing)[]? before;
+
+    /// Not there while it isn't known.
+    FrameworkElement? WaysPanel()
+    {
+        var (was, now) = (before, ways.Ways is { } known ? WaysToSignIn.Rows(known) : null);
+        before = now;
+        if (now == null) return null;
+        var panel = Ui.Panel("Ways to sign in", [.. now.Select(row => WayRow(row.Provider, row.Standing, was?.Contains((row.Provider, Standing.On)) == true))]);
+        if (was == null) Comes(panel, 0, 1);
+        return panel;
+    }
+
+    /// With `quick`, once it is on the screen.
+    static void Comes(FrameworkElement element, double from, double to)
+    {
+        element.Opacity = from;
+        element.Loaded += (_, _) => Motion.To(element, "Opacity", to, Motion.Soon, start: from);
+    }
+
+    FrameworkElement WayRow(string provider, Standing standing, bool wasOn)
+    {
+        var name = WaysToSignIn.NameOf(provider)!;
+        FrameworkElement? control = null;
+        if (standing == Standing.On && ways.TakingOff == provider && ways.IsSlow) control = Ui.Busy().With(new Thickness(0, 0, 10, 0));
+        else if (standing == Standing.On || standing == Standing.Off && wasOn)
+        {
+            var take = Ui.Link("Take off", () => window.Confirm($"Take {name} off your account?", WaysToSignIn.Note(ways.Ways?.Where(way => way.Provider != provider) ?? []),
+                "Take off", async () => await ways.TakeOff(provider))).Named($"Take {name} off").With(down: VerticalAlignment.Center);
+            take.IsEnabled = ways.TakingOff == null;
+            if (standing == Standing.Off)
+            {
+                // It was there a moment ago, and only fades away.
+                (take.IsEnabled, take.IsHitTestVisible, take.IsTabStop) = (true, false, false);
+                AutomationProperties.SetAccessibilityView(take, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+                Comes(take, 1, 0);
+            }
+            control = take;
+        }
+        return Ui.WayRow(provider, name, standing switch { Standing.Made => "Made this account", Standing.Off => "Not on this account", _ => null }, standing == Standing.Off, control);
+    }
 
     // MARK: You
 

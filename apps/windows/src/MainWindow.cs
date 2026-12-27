@@ -78,12 +78,25 @@ sealed partial class MainWindow : Window
         Colour();
     }
 
+    /// Another one takes the place of the last, and begins at home.
     public void Show(AppModel model)
     {
-        this.model = model;
+        var last = behind;
+        (this.model, Page, question) = (model, Page.Home, null);
+        (isSigningIn, isRecovering, codeCanWait) = (false, false, false);
+        foreach (var part in (FrameworkElement[])[settings, help, licences, bar]) (part.Parent as Panel)?.Children.Remove(part);
         home = new(model, this);
-        root.Children.Add(behind = new(new Grid { Children = { home, settings, help, licences, bar } }));
-        root.Children.Add(cards);
+        behind = new(new Grid { Children = { home, settings, help, licences, bar } }) { IsCovered = Ui.InFront != null };
+        if (last == null)
+        {
+            root.Children.Add(behind);
+            root.Children.Add(cards);
+            Theme.Changed += Layout;
+            root.SizeChanged += (_, _) => FitBar();
+            // Also when somebody makes all text in Windows larger.
+            buttons.SizeChanged += (_, _) => FitBar();
+        }
+        else root.Children[root.Children.IndexOf(last)] = behind;
         void Follow()
         {
             if (model.Account?.IsActive == true) isSigningIn = false;
@@ -93,10 +106,6 @@ sealed partial class MainWindow : Window
         model.Viewer.Changed += Follow;
         model.Host.Changed += Follow;
         if (model.Account != null) model.Account.Changed += Follow;
-        Theme.Changed += Layout;
-        root.SizeChanged += (_, _) => FitBar();
-        // Also when somebody makes all text in Windows larger.
-        buttons.SizeChanged += (_, _) => FitBar();
         Layout();
     }
 
@@ -146,7 +155,7 @@ sealed partial class MainWindow : Window
         captions.Width = new GridLength(CaptionWidth);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
         // While somebody picks a look, there is only the "Done" of that.
-        buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
+        buttons.Show(home.IsBusy || Page == Page.Look ? null : (model, Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
             ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Help : Page.Home)).On(VirtualKey.Escape)
             // The first pages have one way on, and one that leaves them for later.
             : model.First is { } first ? Ui.Across(4, ThemeSwitch(model), first == FirstPage.Welcome ? Ui.Quiet("Not now", () => { model.SkipWelcome(); home.Update(); }).On(VirtualKey.Escape) : null)
@@ -163,7 +172,7 @@ sealed partial class MainWindow : Window
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
         else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
-            cards.Show(key, () => AccountCards.Make(account, key, this, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0,
+            cards.Show((account, key), () => AccountCards.Make(account, key, this, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0,
                 // From one page to the next, what is behind must not shine through.
                 isStill: cards.Children.FirstOrDefault() is StepPage);
         else

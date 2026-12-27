@@ -80,7 +80,7 @@ With reduced motion, all of it is one crossfade of 0.2 s.
 
 **Quiet button.** `soft`, `small`. Only in the top row: Change look, Help, Settings, Done, Leave. Help is the system's question mark in a circle, and screen readers and the mouse say "Help".
 
-Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside.
+Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 28 with a mouse. The keyboard's focus ring is 2, `accent`, 3 outside. On a row in a group it lies inside instead, 8 out from the words at the sides, 4 in from the lines, corner `inner`, because the group would cut it off.
 
 **Page with one question.** For the first start, adding a device and opening. The device or the code in the middle, below it `title`, at most one note, one main button, at most two links. The way out never moves.
 
