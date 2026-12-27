@@ -24,6 +24,8 @@ public struct WallpaperWindow: Sendable, Equatable {
 
 extension OwnWallpaper {
     /// Which wallpaper it is, whatever the screen. A picture made of one is never shown for another.
+    /// But it goes by the file's name, because the file itself may not be read: after another picture was put there under the same name, the old one
+    /// is shown until the next session.
     var identity: Data {
         let parts = [path, "\(place)"] + colour.map { "\($0)" }
         return Data(SHA256.hash(data: Data(parts.map { "\($0.utf8.count):\($0)" }.joined().utf8)))
@@ -50,7 +52,13 @@ public final class OwnWallpaperStore: Sendable {
     func save(_ picture: WallpaperFile, of wallpaper: Data) throws {
         let sealed = try ChaChaPoly.seal(JSONEncoder().encode(Record(identity: wallpaper, picture: picture.data)), using: sealingKey, authenticating: Self.bound).combined
         // An older one must not stay when the new one can't be written.
-        do { try sealed.writePrivately(to: file, whileUnlocked: true) } catch { delete(); throw error }
+        do {
+            try sealed.writePrivately(to: file, whileUnlocked: true)
+            // Every time, because each one is a new file. Like the wallpapers of the others, it isn't for a backup.
+            var file = file, values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try file.setResourceValues(values)
+        } catch { delete(); throw error }
     }
     func delete() { try? FileManager.default.removeItem(at: file) }
 }
