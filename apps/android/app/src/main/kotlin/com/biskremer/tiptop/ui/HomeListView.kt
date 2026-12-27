@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.Settings
@@ -114,7 +115,7 @@ internal fun HomeListView(
         val needs = (end * unit).roundToInt() - scroll.viewportSize
         if (needs > scroll.value) scroll.animateScrollTo(needs)
     }
-    Column(Modifier.fillMaxSize().fadesAtTop(scroll).verticalScroll(scroll)) {
+    Column(Modifier.fillMaxSize().fadesAtTop({ HomeList.FADE.dp.toPx() }) { scroll.value.toFloat() }.verticalScroll(scroll)) {
         Column(Modifier.fillMaxWidth().wrapContentWidth(AbsoluteAlignment.Left).absolutePadding(left = plan.left.dp).width(plan.wide.dp)) {
             Spacer(Modifier.height((plan.first - plan.top + HomeList.ABOVE).dp))
             for (device in devices) key(device.id) {
@@ -128,13 +129,13 @@ internal fun HomeListView(
     if (loose != null) LooseMessage(loose, Modifier.align(Alignment.BottomCenter).padding(bottom = plan.least.dp).onSizeChanged { lostHigh = it.height / unit }, actions.dismiss)
 }
 
-/** There is no fade at rest. It comes with the first scrolling, and slowly at its beginning, or a dark computer would show a straight edge there. */
-private fun Modifier.fadesAtTop(scroll: ScrollState) = graphicsLayer { compositingStrategy = if (scroll.value > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto }.drawWithContent {
+/** `gone`: how far it has scrolled. There is no fade at rest. It comes with the first scrolling, and slowly at its beginning, or a dark computer would show a straight edge there. */
+internal fun Modifier.fadesAtTop(high: Density.() -> Float, gone: () -> Float) = graphicsLayer { compositingStrategy = if (gone() > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto }.drawWithContent {
     drawContent()
-    val high = HomeList.FADE.dp.toPx()
-    val gone = (scroll.value / high).coerceAtMost(1f)
-    if (gone == 0f) return@drawWithContent
-    val curve = listOf(0f to 0f, 0.3f to 0.12f, 0.65f to 0.55f, 1f to 1f).map { (place, strength) -> place to Color.Black.copy(alpha = 1 - gone * (1 - strength)) }
+    val high = high()
+    val part = (gone() / high).coerceAtMost(1f)
+    if (part == 0f) return@drawWithContent
+    val curve = listOf(0f to 0f, 0.3f to 0.12f, 0.65f to 0.55f, 1f to 1f).map { (place, strength) -> place to Color.Black.copy(alpha = 1 - part * (1 - strength)) }
     drawRect(Brush.verticalGradient(*curve.toTypedArray(), startY = 0f, endY = high), size = Size(size.width, high), blendMode = BlendMode.DstIn)
 }
 

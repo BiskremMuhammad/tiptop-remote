@@ -14,13 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +53,8 @@ internal fun HelpView(licences: () -> Unit, done: () -> Unit) = Backdrop(Modifie
     val activity = LocalActivity.current
     var hasNoBrowser by remember { mutableStateOf(false) }
     fun open(page: String, mayBeApp: Boolean = false) { hasNoBrowser = activity != null && !SignIn.showsPage(activity, page, mayBeApp) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+    ScrollingPage(done, 8.dp) {
+        Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 AppIcon()
                 Text("Tiptop Remote", Modifier.padding(top = 16.dp).semantics { heading() }, size = Theme.heading, weight = FontWeight.SemiBold, align = TextAlign.Center)
@@ -76,7 +73,6 @@ internal fun HelpView(licences: () -> Unit, done: () -> Unit) = Backdrop(Modifie
             if (hasNoBrowser) Text("This $thisDevice has no browser.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center)
         }
     }
-    DoneBar(done)
 }
 
 /** As on the home screen: its picture is 108 wide, and the 72 in the middle show. */
