@@ -59,7 +59,6 @@ final class ViewerService {
     @ObservationIgnored private var openKey: Data?
     /// As it was when it was pressed. It stays among `devices` like that until it is closed again or didn't open.
     @ObservationIgnored private var pressedDevice: Device?
-    @ObservationIgnored private let ownHostID: String
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored weak var account: AccountService? { didSet { account?.left = { [weak self] in self?.wallpapers?.signedOut() } } }
     /// Nil in the demo.
@@ -70,11 +69,11 @@ final class ViewerService {
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var prompt = BiometricPrompt()
 
-    init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, ownHostID: String, wallpapers: WallpaperStore? = nil) {
-        self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts; self.ownHostID = ownHostID
+    init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, wallpapers: WallpaperStore? = nil) {
+        self.key = key; self.deviceKey = deviceKey; self.pin = pin; self.name = name; store = hosts
         if let wallpapers {
             // Only the public half of the viewer key: fetching a wallpaper must never ask for a fingerprint.
-            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: key.publicKey, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, ways: { [weak self] id in
+            self.wallpapers = WallpaperRounds(store: wallpapers, hosts: hosts, visitor: WallpaperVisitor(viewerKey: { key.publicKey }, deviceKey: deviceKey), canShow: DeviceArt.screens.areBlack, ways: { [weak self] id in
                 guard let self, let device = devices.first(where: { $0.id == id }), device.isPaired, device.isReachable else { throw StreamError.closed }
                 return ways(to: device)
             }, changed: { [weak self] in
@@ -147,7 +146,7 @@ final class ViewerService {
             if peer.fromAccount == true, near == nil, let now, now.lastSeen != nil, !now.isHosting { return nil }
             return Device(id: peer.id, name: peer.name, endpoint: near?.endpoint, isPaired: true, look: look(peer.id, near?.look ?? peer.look), system: peer.system, isRemote: now?.isOnline == true && now?.isHosting == true, isOwnPair: peer.fromAccount != true)
         }
-        let known = Set(paired.map(\.id) + [ownHostID])
+        let known = Set(paired.map(\.id) + [Peer.id(of: deviceKey.publicKey)])
         let new = nearby.filter { !known.contains($0.key) }.map { Device(id: $0.key, name: $0.value.name, endpoint: $0.value.endpoint, isPaired: false, look: look($0.key, $0.value.look)) }
         if questions.pressed == nil { pressedDevice = nil }
         pressedDevice?.name = questions.name
@@ -277,6 +276,19 @@ final class ViewerService {
         UserDefaults.standard.removeObject(forKey: "look." + device.id)
         wallpapers?.forget(device.id)
         refresh()
+    }
+
+    var knowsAnybody: Bool { !store.all.isEmpty }
+    /// This device gets new keys, and none of these computers would know it.
+    func forgetAll() throws {
+        let all = store.all
+        cancel()
+        defer {
+            leaveUntrusted()
+            for peer in all { UserDefaults.standard.removeObject(forKey: "look." + peer.id); wallpapers?.forget(peer.id) }
+            refresh()
+        }
+        try store.removeAll()
     }
 
     // MARK: PIN

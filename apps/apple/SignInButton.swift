@@ -6,11 +6,13 @@ struct SignInButton: View {
     /// Apple's or Google's own, for a line of text.
     struct Logo: View {
         let way: Way
+        /// Google's too in one colour, that of the words beside it.
+        var isPlain = false
         var body: some View {
             switch way {
             // The apple has air below it in the font; this puts it in line with the words.
             case .apple: Image(systemName: "apple.logo").font(.system(size: 19)).offset(y: -1)
-            case .google: Image("Google").resizable().frame(width: 18, height: 18)
+            case .google: Image("Google").renderingMode(isPlain ? .template : .original).resizable().frame(width: 18, height: 18)
             case .test: Image(systemName: "hammer").font(.system(size: 15))
             }
         }

@@ -5,6 +5,8 @@ import Security
 public protocol KeyStorage {
     /// The blob kept under `name`. `make` is only called when this device never had one. `check` fails when this chip can't use a blob.
     func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data
+    /// Only for `DeviceKeys.renew`. At every moment either the old or the new one is there.
+    func replace(_ name: String, _ blob: Data) throws
 }
 
 /// Files in the app's own folder. Right on an iPhone, where no other app can read them.
@@ -20,6 +22,7 @@ public struct KeyFolder: KeyStorage {
         try new.writePrivately(to: file)
         return new
     }
+    public func replace(_ name: String, _ blob: Data) throws { try blob.writePrivately(to: folder.appending(path: name)) }
 }
 
 #if os(macOS)
@@ -126,6 +129,17 @@ public final class KeychainStorage: KeyStorage {
         try old.markCounts(name)
         leaveMark(name)
         return key
+    }
+
+    public func replace(_ name: String, _ blob: Data) throws {
+        // Right after an update the fingerprints of the old keys still count. That takes half a minute.
+        guard try old.settle()[name] == nil, let before = try keychain.read(name) else { throw IdentityError.keychain(errSecNotAvailable) }
+        try keychain.replace(name, blob)
+        guard try keychain.read(name) != blob else { return }
+        // It got damaged on its way, and the chip may never see that.
+        try? keychain.replace(name, before)
+        if try keychain.read(name) != before { try keychain.remove(name) }
+        throw IdentityError.keychain(errSecDecode)
     }
 
     /// An empty folder where the key's file was. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read a folder, so it

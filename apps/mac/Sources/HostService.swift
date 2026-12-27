@@ -141,10 +141,14 @@ final class HostService {
 
     // MARK: Listening
 
+    private var service: NWListener.Service {
+        NWListener.Service(name: name, type: LocalService.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
+    }
+
     private func listen() throws {
         guard listener == nil else { return }
         let listener = try NWListener(using: NetworkStream.parameters, on: port)
-        listener.service = NWListener.Service(name: name, type: LocalService.bonjourType, txtRecord: NWTXTRecord(["id": Peer.id(of: key.publicKey), "look": DeviceLook.thisMac.hint]))
+        listener.service = service
         listener.newConnectionHandler = { [weak self] connection in
             Task { @MainActor in await self?.answer(connection) }
         }
@@ -261,6 +265,20 @@ final class HostService {
         strangers.leaveUntrusted(store)
         disconnectViewer()
     }
+
+    var knowsAnybody: Bool { !store.all.isEmpty }
+    /// This Mac gets new keys, and none of these devices would know it.
+    func forgetAll() throws {
+        defer {
+            devices = store.all
+            visits.leaveUntrusted(store)
+            strangers.leaveAll()
+            closePairing()
+            disconnectViewer()
+        }
+        try store.removeAll()
+    }
+    func hasNewKeys() { listener?.service = service }
 
     // MARK: Pairing
 

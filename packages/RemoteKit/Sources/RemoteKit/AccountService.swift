@@ -48,11 +48,13 @@ public final class AccountService {
             /// Nothing has happened yet, and nothing went wrong.
             case asks
             case working
-            /// Somebody had said yes at the other account. This device is off that list again, so signing in once more works.
+            /// Somebody had said yes at the other account. This device has left it, and gets new keys when the person goes on.
             case onceMore
             /// The same, until it is certain. It goes on trying.
             case takingOff
             case failed(String)
+            /// The server is older and signed them in at the same account.
+            case sameAccount
             /// This sign-in made that account, so it can't leave it.
             case madeAccount
             case noNewAccounts
@@ -60,12 +62,19 @@ public final class AccountService {
         /// The one they signed in with. Another one wouldn't free this sign-in.
         public let provider: String
         public fileprivate(set) var step: Step
+        /// It has new keys, so nobody may say any more that nothing has changed.
+        public fileprivate(set) var isNewDevice = false
+        /// There are devices that were paired by hand. They would have to be paired again, so the person hears it before they go on.
+        public fileprivate(set) var losesPairings = false
+        /// They are gone.
+        public fileprivate(set) var lostPairings = false
     }
-    /// One way to sign in to this account. Only the server's word, so nothing may depend on it.
+    /// One way to sign in, and what it is to this account. Only the server's word, so nothing may depend on it.
     public struct Way: Equatable, Sendable, Identifiable {
+        public enum Role: Sendable { case maker, joined, none }
         public let id: String
-        /// This one made the account, and stays.
-        public let isMaker: Bool
+        /// The maker made the account, and stays.
+        public fileprivate(set) var role: Role
         /// Our own word, never the server's.
         public var name: String { AccountService.names[id] ?? "" }
     }
@@ -76,7 +85,7 @@ public final class AccountService {
     public private(set) var ownStart: OwnStart?
     /// Whether the sign-in could leave the account that it led to.
     public var canStartOwn: Bool { if case .waiting = phase { notMine != nil } else { false } }
-    /// Nil while it isn't known, and with an older server.
+    /// All that we know, the maker first. Nil while it isn't known, and with an older server.
     public private(set) var ways: [Way]?
     /// The way that is being taken off right now.
     public private(set) var takingOff: String?
@@ -125,8 +134,18 @@ public final class AccountService {
     @ObservationIgnored private let server: AccountServer
     @ObservationIgnored private let viewerKey: any SigningKey
     @ObservationIgnored private let deviceKey: any SigningKey
-    @ObservationIgnored private let record: Data
-    @ObservationIgnored private let id: String
+    /// Others only see it once the person compares the codes, and it changes with the keys.
+    @ObservationIgnored private var record: Data
+    @ObservationIgnored private var id: String
+    @ObservationIgnored private let describe: @Sendable (_ viewerKey: Data, _ deviceKey: Data) throws -> Data
+    /// Gives this device new keys, and forgets everybody who was paired by hand. Set by the app: see `DeviceKeys`.
+    @ObservationIgnored public var makeNewKeys: (@MainActor () throws -> Void)?
+    /// Whether anybody was paired by hand, in either direction.
+    @ObservationIgnored public var hasPairings: @MainActor () -> Bool = { false }
+    /// The account that isn't theirs had this device on its list, and could put it back there with the old keys. They aren't used for a sign-in again.
+    @ObservationIgnored private var needsNewKeys = false
+    /// The server doesn't know the new keys before the next sign-in. Until then it isn't asked for anything: its no would end the sign-in.
+    @ObservationIgnored private var isUnknownThere = false
     @ObservationIgnored private var log: AccountLog?
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var presence: [AccountServer.Presence] = []
@@ -172,7 +191,8 @@ public final class AccountService {
         guard let api = AccountServer(url: server) else { return nil }
         self.server = api; self.lists = lists; self.viewerKey = viewerKey; self.deviceKey = deviceKey
         id = Peer.id(of: deviceKey.publicKey)
-        record = try JSONEncoder().encode(DeviceRecord(viewerKey: viewerKey.publicKey, deviceKey: deviceKey.publicKey, name: name, platform: platform, look: look))
+        describe = { try JSONEncoder().encode(DeviceRecord(viewerKey: $0, deviceKey: $1, name: name, platform: platform, look: look)) }
+        record = try describe(viewerKey.publicKey, deviceKey.publicKey)
         // The saved list is checked again from its first signature.
         let kept: Data?
         do { kept = try lists.read(ListName.account) } catch let error as ListError { throw error } catch { kept = nil }
@@ -246,11 +266,15 @@ public final class AccountService {
         if isUnwanted { throw CancellationError() }
         let signature = try await deviceKey.sign(server.message("tiptop signin v1", nonce, record), reason: "")
         if isUnwanted { throw CancellationError() }
-        return (try await server.signIn(provider: provider.id, idToken: identity.idToken, nonce: nonce, device: record, signature: signature, insteadOf: account), identity)
+        do { return (try await server.signIn(provider: provider.id, idToken: identity.idToken, nonce: nonce, device: record, signature: signature, insteadOf: account), identity) }
+        catch where account != nil && (AccountServer.isUnknown(error) || error as? AccountError == .server("reply")) { throw LostAnswer(error: error) }
     }
+    /// The server may have done it. Nobody knows which account this device is at.
+    private struct LostAnswer: Error { let error: Error }
 
     /// The server knows who this is, and says where that leads.
     private func goOn(_ signedIn: AccountServer.SignedIn, _ identity: Identity, _ provider: String, _ era: Int) async throws {
+        isUnknownThere = false
         server.use(signedIn.token)
         account = signedIn.account
         notMine = signedIn.canStartOwn == true ? (provider, signedIn.account) : nil
@@ -280,23 +304,50 @@ public final class AccountService {
         guard canStartOwn, ownStart == nil, !isRecovering, let notMine else { return }
         problem = nil
         ownStart = OwnStart(provider: notMine.provider, step: .asks)
+        if needsNewKeys { sayOnceMore() }
     }
-    /// "Back". Not while the server may be at it.
-    public func closeOwnStart() { if ownStart?.step != .working { ownStart = nil } }
+    /// "Back". Not while the server may be at it. With new keys this device waits nowhere any more, so it is signed out.
+    public func closeOwnStart() {
+        guard let own = ownStart, own.step != .working else { return }
+        if own.isNewDevice { forget() } else { ownStart = nil }
+    }
 
     /// Signs in once more, for a new and empty account. The sign-in leaves the one that it leads to, and nobody there has to agree.
+    /// From the first moment on nothing that still comes from there counts, whatever happens to the rest.
     public func startOwn(_ provider: Provider) async {
         guard case .waiting = phase, let step = ownStart?.step, let notMine, provider.id == notMine.provider else { return }
-        switch step { case .working, .takingOff, .madeAccount, .noNewAccounts: return; case .asks, .onceMore, .failed: break }
+        switch step { case .working, .takingOff, .sameAccount, .madeAccount, .noNewAccounts: return; case .asks, .onceMore, .failed: break }
         let era = era
         ownStart?.step = .working
         problem = nil
         isUnwanted = false
+        defer {
+            // It may still be on the list there.
+            if era == self.era, ownStart?.step != .takingOff { takeBack() }
+        }
         do {
+            if let id = joining?.id {
+                letGoOfRequest(nil)
+                refused = id; mayBeListed = true
+            }
+            await stopTakingBack()
+            guard era == self.era else { return }
+            if needsNewKeys { try becomeNewDevice() }
+            // Before the person signs in, or that would be for nothing.
+            if mayBeListed, let refused {
+                try await takeBackOnce(notMine.account, refused, era)
+                mayBeListed = false
+            }
+            guard era == self.era else { return }
             let (signedIn, identity) = try await tellServer(provider, insteadOf: notMine.account)
             guard era == self.era else { return }
-            // An older server, which doesn't know the question.
-            guard signedIn.account != notMine.account else { server.use(signedIn.token); throw AccountError.notDone }
+            guard signedIn.account != notMine.account else {
+                server.use(signedIn.token)
+                self.notMine = nil
+                ownStart?.step = .sameAccount
+                return
+            }
+            // Nothing of the other account stays, and work for it that still runs has no say any more.
             endWaiting()
             phase = .working
             let era = self.era
@@ -307,33 +358,53 @@ public final class AccountService {
             } catch { if era == self.era { fail(error) } }
         } catch {
             guard era == self.era else { return }
-            ownStart?.step = switch error {
-            case _ where Self.isCancel(error): .asks
-            case let refusal as AccountServer.Refusal where refusal == .init(status: 403, code: "onList"): .takingOff
-            case let refusal as AccountServer.Refusal where refusal == .init(status: 403, code: "madeAccount"): .madeAccount
-            case let refusal as AccountServer.Refusal where refusal == .init(status: 403, code: "noNewAccounts"): .noNewAccounts
-            case AccountError.offline, AccountError.busy: .failed(Self.text(error))
-            default: .failed(AccountError.notDone.localizedDescription)
-            }
-            switch ownStart?.step {
-            case .madeAccount, .noNewAccounts: self.notMine = nil
-            case .takingOff: await leaveForOwn(era)
-            default: break
+            switch error {
+            case _ where Self.isCancel(error):
+                let isNew = ownStart?.isNewDevice == true
+                ownStart?.step = isNew ? .onceMore : .asks
+            // The next sign-in finds out.
+            case let lost as LostAnswer: fail(lost.error)
+            case AccountError.notOnAccount: fail(error)
+            // Alone on that list, it doesn't take itself off, so it could always be put back.
+            case _ where error as? AccountError == .onlyDevice || error as? AccountServer.Refusal == .init(status: 403, code: "onList"):
+                ownStart?.step = .takingOff
+                mayBeListed = true
+                takeBack()
+            // Another sign-in than before. With the first one it still works.
+            case let refusal as AccountServer.Refusal where refusal == .init(status: 403, code: "madeAccount"): ownStart?.step = .madeAccount
+            case let refusal as AccountServer.Refusal where refusal == .init(status: 403, code: "noNewAccounts"):
+                self.notMine = nil
+                ownStart?.step = .noNewAccounts
+            default: ownStart?.step = .failed(Self.text(error))
             }
         }
     }
 
-    /// Somebody at that account had said yes. As after a "no" from here: this device takes itself off that list, and nobody else.
-    private func leaveForOwn(_ era: Int) async {
-        // It may be trying already, and only again in a while.
-        await stopTakingBack()
-        guard era == self.era, ownStart?.step == .takingOff else { return }
-        guard let id = joining?.id ?? refused else {
-            ownStart?.step = .failed(AccountError.notDone.localizedDescription)
-            return
-        }
-        if joining != nil { letGoOfRequest(nil) }
-        takeBack(id)
+    /// That account had this device on its list and could put it back there, again and again. So it goes on as another device, but not by itself:
+    /// a dishonest server could bring this about, and the pairings go with the old keys.
+    private func sayOnceMore() {
+        needsNewKeys = true
+        ownStart?.step = .onceMore
+        ownStart?.losesPairings = hasPairings()
+    }
+
+    private func becomeNewDevice() throws {
+        guard let makeNewKeys else { throw IdentityError.keysLost }
+        // Also when it fails after this. They were told.
+        if hasPairings() { ownStart?.lostPairings = true }
+        try makeNewKeys()
+        needsNewKeys = false
+        // First, so that nothing goes out with the old name.
+        id = Peer.id(of: deviceKey.publicKey)
+        record = try describe(viewerKey.publicKey, deviceKey.publicKey)
+        isUnknownThere = true
+        disconnect()
+        server.use(nil)
+        joining = nil; refused = nil; mayBeListed = false
+        // A list with the keys from before is nobody's now.
+        try? lists.remove(ListName.account)
+        hasOldKey = false
+        ownStart?.isNewDevice = true
     }
 
     /// This device waits at that account no more. What still runs for it has no say.
@@ -342,7 +413,7 @@ public final class AccountService {
         takingBack?.cancel()
         disconnect()
         server.use(nil)
-        takingBack = nil; refused = nil; mayBeListed = false; joining = nil; requestEnded = false; endReason = nil; onlyCodeHelps = false; notMine = nil; dismissed = []
+        takingBack = nil; refused = nil; mayBeListed = false; joining = nil; requestEnded = false; endReason = nil; onlyCodeHelps = false; notMine = nil; dismissed = []; needsNewKeys = false
     }
 
     private var asking: Task<Identity, Error>?
@@ -552,43 +623,59 @@ public final class AccountService {
     /// The other device may have said yes already, or says it at this very moment. Then this one is on the list, and takes itself off again, and nobody else.
     /// Without a network it goes on trying, and until it knows, `mayBeListed` says so.
     private func takeBack() {
-        guard takingBack == nil, let refused, let account else { return }
-        let era = era
+        guard takingBack == nil, ownStart?.step != .working, refused != nil || ownStart?.step == .takingOff, let account else { return }
+        let era = era, refused = refused
         takingBack = Task {
             defer { if era == self.era { takingBack = nil } }
             var pause = 1.0
             while !Task.isCancelled, era == self.era {
+                let wasUnsure = mayBeListed
                 do {
-                    // Heard there before anything else is asked.
-                    do { try await server.decline(refused) } catch let refusal as AccountServer.Refusal where [404, 409].contains(refusal.status) {}
                     do {
-                        let list = try await readList(account)
+                        try await takeBackOnce(account, refused, era)
+                        mayBeListed = false
+                    } catch AccountError.onlyDevice where ownStart?.step == .takingOff {
+                        // They typed its recovery code before, and only the answer was missing. Then it is theirs.
+                        if let list = try await readList(account), unsavedCodes.contains(list.recoveryKey), try await takeOwnList(list, era) { return }
                         guard era == self.era else { return }
-                        mayBeListed = true
-                        // All the others have left meanwhile. An empty list helps nobody, and `askAgain` takes this one.
-                        guard list?.devices.contains(where: { $0.id != id }) ?? true else { throw AccountError.onlyDevice }
-                        try await leaveUnverified(account, list, era)
-                    // Only in the server's own words: it shows the list to nobody who isn't on it.
-                    } catch let refusal as AccountServer.Refusal where refusal == Self.notListed {}
-                    guard era == self.era else { return }
+                        // An empty list helps nobody, so it stays as it is.
+                    }
+                    if ownStart?.step == .takingOff { return sayOnceMore() }
                     // Such as "no internet", from asking again in between. Anything else, such as a wrong recovery code, is still true.
-                    if mayBeListed, problem == askingFailed { problem = nil }
-                    mayBeListed = false
-                    if ownStart?.step == .takingOff { ownStart?.step = .onceMore }
+                    if wasUnsure, problem == askingFailed { problem = nil }
                     return
-                } catch let refusal as AccountServer.Refusal where refusal.status == 401 {
-                    do { try await renew() } catch let refusal as AccountServer.Refusal where refusal == .init(status: 401, code: "signIn") {
-                        if era == self.era { fail(AccountError.notOnAccount) }
-                        return
-                    } catch {}
-                } catch AccountError.onlyDevice where era == self.era && ownStart?.step == .takingOff {
-                    // It doesn't leave then, so nothing may say that it does. What to do instead isn't decided yet.
-                    ownStart?.step = .failed(AccountError.notDone.localizedDescription)
+                } catch AccountError.notOnAccount {
+                    if era == self.era { fail(AccountError.notOnAccount) }
+                    return
+                // "Not now" to their own list. It isn't asked again by itself.
+                } catch where era == self.era && ownStart?.step == .takingOff && Self.isCancel(error) && !Task.isCancelled {
+                    ownStart?.step = .asks
+                    return
                 } catch {}
                 guard era == self.era, mayBeListed, (try? await Task.sleep(for: .seconds(pause))) != nil else { return }
                 pause = min(pause * 2, 30)
             }
         }
+    }
+
+    /// Fails with `notOnAccount` when the server doesn't know this device at all.
+    private func takeBackOnce(_ account: String, _ refused: String?, _ era: Int) async throws {
+        do {
+            try await authorized {
+                // Heard there before anything else is asked.
+                if let refused { do { try await server.decline(refused) } catch let refusal as AccountServer.Refusal where [404, 409].contains(refusal.status) {} }
+                do {
+                    let list = try await readList(account)
+                    guard era == self.era else { throw CancellationError() }
+                    mayBeListed = true
+                    // All the others have left meanwhile. An empty list helps nobody, and `askAgain` takes this one.
+                    guard list?.devices.contains(where: { $0.id != id }) ?? true else { throw AccountError.onlyDevice }
+                    try await leaveUnverified(account, list, era)
+                // Only in the server's own words: it shows the list to nobody who isn't on it.
+                } catch let refusal as AccountServer.Refusal where refusal == Self.notListed {}
+            }
+        } catch let refusal as AccountServer.Refusal where refusal == .init(status: 401, code: "signIn") { throw AccountError.notOnAccount }
+        guard era == self.era else { throw CancellationError() }
     }
 
     /// Before something that looks after the list by itself.
@@ -736,23 +823,31 @@ public final class AccountService {
     public func signOut() async {
         guard log != nil else { forget(); return }
         problem = nil
+        let era = era
         do {
             _ = try await send(.remove, deviceID: id, signedBy: deviceKey, reason: "")
-            forget()
-            problem = nil
-        } catch AccountError.notOnAccount { forget()
-        } catch { problem = Self.text(error) }
+            hasLeft(era)
+        } catch AccountError.notOnAccount { hasLeft(era)
+        } catch { if era == self.era { problem = Self.text(error) } else { hasLeft(era) } }
+    }
+
+    /// The person wanted to leave. The live connection may have heard first that this device isn't on the account any more, and said so: that is no
+    /// news to them. Nor is it when they are signing in again already.
+    private func hasLeft(_ era: Int) {
+        if era == self.era { forget() }
+        if phase == .signedOut { problem = nil }
     }
 
     public func deleteAccount() async {
         guard let account, let id = Data(hex: account) else { return }
         problem = nil
+        let era = era
         do {
             let nonce = try await server.challenge()
             let signature = try await viewerKey.sign(server.message("tiptop delete v1", nonce, id), reason: "delete your account")
             try await authorized { try await server.deleteAccount(nonce: nonce, signature: signature) }
-            forget()
-        } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
+            hasLeft(era)
+        } catch { if era == self.era, !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
     /// Whenever the page with them opens. No old answer is shown.
@@ -769,13 +864,14 @@ public final class AccountService {
         let era = era, answer = try? await authorized { try await server.signIns() }
         guard era == self.era else { return }
         var known: [Way] = []
-        for way in answer ?? [] where Self.names[way.provider] != nil && !known.contains(where: { $0.id == way.provider }) { known.append(Way(id: way.provider, isMaker: way.made)) }
-        ways = known.isEmpty ? nil : known.filter(\.isMaker) + known.filter { !$0.isMaker }
+        guard let answer else { ways = nil; return }
+        for id in Self.names.keys.sorted() { known.append(Way(id: id, role: answer.first { $0.provider == id }.map { $0.made ? .maker : .joined } ?? .none)) }
+        ways = known.filter { $0.role == .maker } + known.filter { $0.role == .joined } + known.filter { $0.role == .none }
     }
 
     /// Asks the owner every time. The devices that were added by it stay.
     public func takeOff(_ way: Way) async {
-        guard phase == .active, takingOff == nil, !way.isMaker, Self.names[way.id] != nil, let account, let id = Data(hex: account) else { return }
+        guard phase == .active, takingOff == nil, way.role == .joined, let account, let id = Data(hex: account) else { return }
         let era = era
         takingOff = way.id
         problem = nil
@@ -787,7 +883,7 @@ public final class AccountService {
             do { try await authorized { try await server.takeOff(way.id, nonce: nonce, signature: signature) } }
             // It was off already.
             catch let refusal as AccountServer.Refusal where refusal == .init(status: 404, code: "noSignIn") {}
-            if era == self.era { ways?.removeAll { $0.id == way.id } }
+            if era == self.era, let index = ways?.firstIndex(where: { $0.id == way.id }) { ways?[index].role = .none }
         } catch {
             guard era == self.era, !Self.isCancel(error) else { return }
             // Nobody knows what became of it, so the server is asked.
@@ -795,7 +891,7 @@ public final class AccountService {
             guard era == self.era else { return }
             if error as? AccountServer.Refusal == .init(status: 403, code: "madeAccount") { problem = "\(way.name) made this account, so it stays."
             } else if error as? AccountError == .busy || ways == nil { problem = Self.text(error)
-            } else if ways?.contains(where: { $0.id == way.id }) == true { problem = AccountError.notDone.localizedDescription }
+            } else if ways?.contains(where: { $0.id == way.id && $0.role != .none }) == true { problem = AccountError.notDone.localizedDescription }
         }
     }
 
@@ -864,7 +960,7 @@ public final class AccountService {
     // MARK: Staying up to date
 
     private func connect() {
-        guard connection == nil else { return }
+        guard connection == nil, !isUnknownThere else { return }
         connection = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -1103,7 +1199,7 @@ public final class AccountService {
         account = log.account
         phase = .active
         problem = nil
-        requestEnded = false; endReason = nil; refused = nil; mayBeListed = false; onlyCodeHelps = false; notMine = nil; ownStart = nil; hasOldKey = false
+        requestEnded = false; endReason = nil; refused = nil; mayBeListed = false; onlyCodeHelps = false; notMine = nil; ownStart = nil; hasOldKey = false; needsNewKeys = false
         if let newCode, newCode.key.publicKey == log.recoveryKey { recoveryCode = newCode; self.newCode = nil }
         save(takesAway: takesAway)
         publish()
@@ -1142,7 +1238,7 @@ public final class AccountService {
         let wasIn = log != nil
         era += 1
         takingBack?.cancel()
-        takingBack = nil; refused = nil; mayBeListed = false; onlyCodeHelps = false; notMine = nil; ownStart = nil; ways = nil; takingOff = nil
+        takingBack = nil; refused = nil; mayBeListed = false; onlyCodeHelps = false; notMine = nil; ownStart = nil; ways = nil; takingOff = nil; isUnknownThere = false; needsNewKeys = false
         disconnect()
         server.use(nil)
         // The one with the old key stays until another takes its place, also when a sign-in is broken off.
@@ -1219,7 +1315,7 @@ public extension AccountService.Device {
 #if DEBUG
 /// For the apps' demo modes: every account screen, without a server.
 public extension AccountService {
-    enum Scene: String, CaseIterable { case signin, waiting, code, agreed, ended, unsure, onlycode, own, ownonce, ownoff, ownfailed, ownmade, ownclosed, request, approve, recovery, unsaved, devices, joined, joinedfailed }
+    enum Scene: String, CaseIterable { case signin, waiting, code, agreed, ended, unsure, onlycode, own, ownonce, ownpairs, ownpaired, ownsame, ownoff, ownfailed, ownmade, ownclosed, request, approve, recovery, unsaved, devices, joined, joinedfailed }
 
     static func pretend(_ scene: Scene, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform) throws -> AccountService {
         let service = try AccountService(server: URL(string: "http://127.0.0.1:9")!, lists: PlainLists(.temporaryDirectory.appending(path: "tiptop-demo-\(UUID().uuidString)")),
@@ -1239,7 +1335,7 @@ public extension AccountService {
         recoveryCode = nil
         isPretending = true
         notMine = ("google", "demo")
-        ways = [Way(id: "google", isMaker: true)]
+        ways = [Way(id: "google", role: .maker), Way(id: "apple", role: .none)]
         func own(_ step: OwnStart.Step) { phase = .waiting(code: nil); ownStart = OwnStart(provider: "google", step: step) }
         switch scene {
         case .signin: phase = .signedOut; devices = []; person = nil; profile = Profile()
@@ -1251,8 +1347,11 @@ public extension AccountService {
         case .onlycode: phase = .waiting(code: nil); requestEnded = true; onlyCodeHelps = true; notMine = nil
         case .own: own(.asks)
         case .ownonce: own(.onceMore)
+        case .ownpairs: own(.onceMore); ownStart?.losesPairings = true
+        case .ownpaired: own(.onceMore); ownStart?.isNewDevice = true; ownStart?.lostPairings = true
+        case .ownsame: own(.sameAccount)
         case .ownoff: own(.takingOff); requestEnded = true; mayBeListed = true
-        case .ownfailed: own(.failed(AccountError.notDone.localizedDescription))
+        case .ownfailed: own(.failed(AccountError.offline.localizedDescription))
         case .ownmade: own(.madeAccount)
         case .ownclosed: own(.noNewAccounts)
         case .request: phase = .active; request = Request(id: "demo", platform: "ios")
@@ -1262,7 +1361,7 @@ public extension AccountService {
         case .devices: phase = .active
         case .joined, .joinedfailed:
             phase = .active
-            ways?.append(Way(id: "apple", isMaker: false))
+            ways = [Way(id: "google", role: .maker), Way(id: "apple", role: .joined)]
             if scene == .joinedfailed { problem = AccountError.notDone.localizedDescription }
         }
     }

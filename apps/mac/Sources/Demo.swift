@@ -38,7 +38,7 @@ struct Demo {
         if let scene = FirstStartMemory.scene, ["permissions", "last", "ready"].contains(scene) { host.pretend(canCapture: scene != "permissions", canControl: scene == "ready") }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
-        viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
+        viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, wallpapers: DemoComputers.store(folder, secret, hosts))
         let viewer = viewer
         Self.viewer = viewer
         Task { try? await Task.sleep(for: .milliseconds(300)); viewer.pretend(found); if Self.mode == "leaves" { Task { await DemoComputers.leave(viewer) } }; await Self.act() }
@@ -159,9 +159,8 @@ struct SecondCopy {
     static let ifAsked: SecondCopy? = environment["TIPTOP_COPY"].map {
         SecondCopy(name: $0.replacingOccurrences(of: "_", with: " "), folder: environment["TIPTOP_FOLDER"].map { URL(filePath: $0) } ?? .temporaryDirectory.appending(path: "tiptop-copy-\(UUID().uuidString)"))
     }
-    static func key(_ file: String) throws -> (any SigningKey)? {
-        guard let copy = ifAsked else { return nil }
-        return try SoftKey(file: copy.folder.appending(path: file))
+    @MainActor static func keys(viewer: String, device: String) throws -> DeviceKeys? {
+        try ifAsked.map { try SoftKey.keys(viewer: $0.folder.appending(path: viewer), device: $0.folder.appending(path: device)) }
     }
     static var hosts: Bool { ifAsked != nil && environment["TIPTOP_HOSTING"] == "1" }
     @MainActor static func play() { if ifAsked != nil { Task { await Demo.act() } } }

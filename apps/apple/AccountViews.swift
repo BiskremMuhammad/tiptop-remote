@@ -244,7 +244,9 @@ private struct OwnPage: View {
             switch own.step {
             case .takingOff: TakingOff(note: "This \(ThisDevice.name) may still be on that account. Taking it off.", back: account.closeOwnStart)
             case .madeAccount: end("This account was made with your \(name) sign-in, so \(name) can’t leave it.")
-            case .noNewAccounts: end("New accounts aren’t open yet. Nothing has changed.")
+            // With new keys the pairings are gone, so something has changed.
+            case .noNewAccounts: end("New accounts aren’t open yet." + (own.isNewDevice ? "" : " Nothing has changed."))
+            case .sameAccount: end("That didn’t work." + (own.isNewDevice ? "" : " Nothing was changed."))
             case .asks, .working, .onceMore, .failed:
                 PageTitle(title)
                 PageNote("You get a new, empty account. \(name) then opens that one, not the account it leads to now.")
@@ -258,7 +260,11 @@ private struct OwnPage: View {
     private let title = "Start your own"
     private var isWorking: Bool { own.step == .working }
     private var trouble: String? {
-        switch own.step { case .onceMore: "Continue with \(name) once more."; case .failed(let words): words; default: nil }
+        switch own.step { case .onceMore: onceMore; case .failed(let words): words; default: nil }
+    }
+    private var onceMore: String {
+        if own.lostPairings { return "Continue with \(name) once more, then pair your other devices again." }
+        return "This \(ThisDevice.name) was on that account and has left it. " + (own.losesPairings ? "If you continue, you have to pair your other devices again." : "Continue with \(name) once more.")
     }
     private var back: some View { Button("Back") { account.closeOwnStart() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8) }
     @ViewBuilder private func end(_ words: String) -> some View {

@@ -40,8 +40,7 @@ final class AppModel {
         var folder = URL.applicationSupportDirectory.appending(path: "Tiptop Debug"), port = LocalService.port, name = macName
         if let second = SecondCopy.ifAsked { (folder, port, name) = (second.folder, .any, second.name) }
         let keys = KeyFolder(folder), chip = SoftwareChip()
-        let hostKey: any SigningKey = try SecondCopy.key("host.key") ?? EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
-        let viewerKey: any SigningKey = try SecondCopy.key("viewer.key") ?? EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
+        let own = try SecondCopy.keys(viewer: "viewer.key", device: "host.key") ?? DeviceKeys(viewer: "viewer.key", device: "host.key", in: keys, chip: chip)
         #else
         // Also an older version that still runs: it would save over the files while this one takes them into the keychain.
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -50,8 +49,7 @@ final class AppModel {
         let keys = KeychainStorage(folder: folder, wasHosting: UserDefaults.standard.bool(forKey: "hostEnabled")), chip = try SecureEnclaveChip()
         if way == .newKeys { try keys.forgetOldFiles() }
         if way == .oldKeyOnceMore { try keys.tryOldKeyOnceMore() }
-        let hostKey = try EnclaveKey("host.key", in: keys, protection: .deviceOnly, chip: chip)
-        let viewerKey = try EnclaveKey("viewer.key", in: keys, protection: .userPresence, chip: chip)
+        let own = try DeviceKeys(viewer: "viewer.key", device: "host.key", in: keys, chip: chip)
         #endif
         let sealingKey = try EnclaveSealer.key("storage.key", in: keys, chip: chip)
         #if DEBUG
@@ -64,20 +62,20 @@ final class AppModel {
         }
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)
-        host = HostService(key: hostKey, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists),
+        host = HostService(key: own.device, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists),
                            wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: sealingKey), port: port)
         let hosts = try PeerStore(ListName.hosts, in: lists)
-        viewer = ViewerService(key: viewerKey, deviceKey: hostKey, name: name, hosts: hosts, pin: pin, ownHostID: Peer.id(of: hostKey.publicKey),
+        viewer = ViewerService(key: own.viewer, deviceKey: own.device, name: name, hosts: hosts, pin: pin,
                                wallpapers: WallpaperStore(folder: folder.appending(path: "Wallpapers"), sealingKey: sealingKey, hosts: hosts))
         account = try AccountSetup.server.flatMap {
-            try AccountService(server: $0, lists: lists, viewerKey: viewerKey, deviceKey: hostKey, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
+            try AccountService(server: $0, lists: lists, viewerKey: own.viewer, deviceKey: own.device, name: name, platform: .mac, look: DeviceLook.thisMac.hint)
         }
         firstStart = FirstStartMemory()
         #if !DEBUG
         // Before the account, which can bring a removal at once.
         lists.keepTrying { [weak self] _ in Task { @MainActor in self?.isUnsaved = lists.isUnsaved } }
         #endif
-        if let account { join(account) }
+        if let account { join(account, own) }
         host.startIfEnabled()
         viewer.browse()
         askForWallpapersInFront()
@@ -102,7 +100,7 @@ final class AppModel {
     }
 
     /// The account says which devices are the owner's. Opening one still asks, every time.
-    private func join(_ account: AccountService) {
+    private func join(_ account: AccountService, _ keys: DeviceKeys) {
         viewer.account = account
         let left = account.left
         account.left = { [host] in left?(); host.signedOut() }
@@ -110,6 +108,11 @@ final class AppModel {
             host.trust(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
             viewer.trust(records.compactMap(\.computer))
         }
+        account.makeNewKeys = { [host, viewer] in
+            try keys.renew { try host.forgetAll(); try viewer.forgetAll() }
+            host.hasNewKeys()
+        }
+        account.hasPairings = { [host, viewer] in host.knowsAnybody || viewer.knowsAnybody }
         account.called = { [host] stream in Task { await host.welcome(stream, from: "relay") } }
         host.hostingChanged = { [weak account] on in account?.setHosting(on) }
         watch(account)

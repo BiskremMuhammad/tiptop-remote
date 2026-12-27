@@ -167,13 +167,18 @@ public struct WallpaperNew: Sendable { let parcel: WallpaperParcel }
 
 /// On the device that shows it. It gets the device key and never the key that asks for a fingerprint, so it can't ask for one by mistake.
 public struct WallpaperVisitor: Sendable {
-    let viewerKey: Data, deviceKey: any SigningKey, timeout: Duration
+    /// Asked for each visit, because it can become another one.
+    let viewerKey: @Sendable () -> Data
+    let deviceKey: any SigningKey, timeout: Duration
     /// For each answer. It is longer than the computer waits for a picture that isn't ready yet.
     let patience: Duration
 
     /// `viewerKey` is only the public one.
-    public init(viewerKey: Data, deviceKey: any SigningKey, timeout: Duration = WallpaperVisitor.longest, patience: Duration = .seconds(15)) {
+    public init(viewerKey: @escaping @Sendable () -> Data, deviceKey: any SigningKey, timeout: Duration = WallpaperVisitor.longest, patience: Duration = .seconds(15)) {
         self.viewerKey = viewerKey; self.deviceKey = deviceKey; self.timeout = timeout; self.patience = patience
+    }
+    init(viewerKey: Data, deviceKey: any SigningKey, timeout: Duration = WallpaperVisitor.longest, patience: Duration = .seconds(15)) {
+        self.init(viewerKey: { viewerKey }, deviceKey: deviceKey, timeout: timeout, patience: patience)
     }
     public static let longest = Duration.seconds(60)
 
@@ -209,7 +214,7 @@ public struct WallpaperVisitor: Sendable {
         guard host.wallpaper == true else { return .notOffered }
 
         let signature = try await deviceKey.sign(Proof.wallpaper(channel.transcript, host: host.key), reason: "")
-        try channel.send(.wallpaperRequest, json: WallpaperRequest(key: viewerKey, signature: signature, have: have))
+        try channel.send(.wallpaperRequest, json: WallpaperRequest(key: viewerKey(), signature: signature, have: have))
         let answer: WallpaperAnswer
         switch try await self.answer(channel, stream) {
         case (.wallpaper, let payload): answer = try payload.decoded()

@@ -69,7 +69,7 @@ struct AccountPage: View {
             case .takeOff(let way): Button("Take off", role: .destructive) {
                 Task {
                     await account.takeOff(way)
-                    if account.phase == .active, account.problem == nil, account.ways?.contains(way) == false { AccessibilityNotification.Announcement("\(way.name) is off your account").post() }
+                    if account.phase == .active, account.problem == nil, account.ways?.contains(where: { $0.id == way.id && $0.role == .none }) == true { AccessibilityNotification.Announcement("\(way.name) is off your account").post() }
                 }
             }
             }
@@ -78,7 +78,7 @@ struct AccountPage: View {
             case .signOut: Text("This \(ThisDevice.name) and your other devices stop finding each other.")
             case .delete: Text(account.isOnlyDevice ? "This is your only device, so signing out deletes your account." : "Your devices will no longer find each other. This can’t be undone.")
             case .remove: Text("It stops working with your other devices right away.")
-            case .takeOff: Text("Devices added with it stay. Remove any you don’t know. Sign in with \(account.ways?.first(where: \.isMaker)?.name ?? "the other one") from now on.")
+            case .takeOff: Text("Devices added with it stay. Remove any you don’t know. From now on, sign in with \(account.ways?.first { $0.role == .maker }?.name ?? "the other one") on every device.")
             }
         }
     }
@@ -176,19 +176,21 @@ private struct WayRow: View {
     @State private var isLong = false
     var body: some View {
         HStack(spacing: 14) {
-            if let logo = SignInButton.Way(rawValue: way.id) { SignInButton.Logo(way: logo).frame(width: 24).accessibilityHidden(true) }
-            Row(way.name, way.isMaker ? "Made this account" : "") {
-                if !way.isMaker {
+            if let logo = SignInButton.Way(rawValue: way.id) { SignInButton.Logo(way: logo, isPlain: way.role == .none).frame(width: 24).accessibilityHidden(true) }
+            Row(way.name, note) {
+                if way.role == .joined {
                     Button("Take off", action: takeOff).buttonStyle(LinkButton(inRow: true)).disabled(isOff).opacity(isLong ? 0 : 1).accessibilityLabel("Take \(way.name) off")
                         .overlay { if isLong { ProgressView().controlSize(.small) } }
                 }
             }
         }
+        .foregroundStyle(way.role == .none ? Theme.soft : Theme.text)
         .task(id: isWorking) {
             guard isWorking else { return isLong = false }
             if (try? await Task.sleep(for: .seconds(1))) != nil { isLong = true }
         }
     }
+    private var note: String { switch way.role { case .maker: "Made this account"; case .joined: ""; case .none: "Not on this account" } }
 }
 
 // MARK: A device

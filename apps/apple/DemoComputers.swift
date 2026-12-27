@@ -183,6 +183,13 @@ struct SoftKey: SigningKey {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try key.rawRepresentation.write(to: file)
     }
+    /// Both keys of a copy of the app, each in its file.
+    @MainActor static func keys(viewer: URL, device: URL) throws -> DeviceKeys {
+        try DeviceKeys(viewer: SoftKey(file: viewer), device: SoftKey(file: device)) {
+            let new = (viewer: SoftKey(), device: SoftKey())
+            return .init(viewer: new.viewer, device: new.device, keepViewer: { try new.viewer.key.rawRepresentation.write(to: viewer) }, keepDevice: { try new.device.key.rawRepresentation.write(to: device) })
+        }
+    }
     var publicKey: Data { key.publicKey.x963Representation }
     func sign(_ message: Data, reason: String) async throws -> Data {
         if asks, await !ThisDevice.ownerIsHere(reason) { throw IdentityError.cancelled }

@@ -9,13 +9,16 @@ struct OwnAccountTests {
     /// One pretend device. Its folder and its keys outlive the app.
     @MainActor final class Machine {
         let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)")
-        let deviceKey = SoftwareKey()
-        var viewerKey = SoftwareKey()
+        var deviceKey = SoftwareKey(), viewerKey = SoftwareKey()
+        /// Paired by hand, in both directions.
+        let hosts: PeerStore, devices: PeerStore
+        /// The next tries to make new keys fail.
+        var keyFailures = 0
         private(set) var trusted: [DeviceRecord]?
         private(set) var account: AccountService!
         private let server: PretendServer
 
-        init(_ server: PretendServer) throws { self.server = server; try open() }
+        init(_ server: PretendServer) throws { self.server = server; hosts = try temporaryStore(); devices = try temporaryStore(); try open() }
         var id: String { Peer.id(of: deviceKey.publicKey) }
         var file: URL { folder.appending(path: ListName.account) }
         var record: Data { get throws { try JSONEncoder().encode(DeviceRecord(viewerKey: viewerKey.publicKey, deviceKey: deviceKey.publicKey, name: "Mine", platform: .mac)) } }
@@ -23,7 +26,18 @@ struct OwnAccountTests {
         func open() throws {
             account?.pause()
             trusted = nil
-            account = try #require(try AccountService(server: server.url, lists: PlainLists(folder), viewerKey: viewerKey, deviceKey: deviceKey, name: "Mine", platform: .mac, look: nil))
+            let keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
+                let new = (viewer: SoftwareKey(), device: SoftwareKey())
+                return .init(viewer: new.viewer, device: new.device, keepViewer: { self.viewerKey = new.viewer }, keepDevice: { self.deviceKey = new.device })
+            }
+            account = try #require(try AccountService(server: server.url, lists: PlainLists(folder), viewerKey: keys.viewer, deviceKey: keys.device, name: "Mine", platform: .mac, look: nil))
+            account.makeNewKeys = { [unowned self] in
+                try keys.renew {
+                    try hosts.removeAll(); try devices.removeAll()
+                    if keyFailures > 0 { keyFailures -= 1; throw IdentityError.keychain(-1) }
+                }
+            }
+            account.hasPairings = { [unowned self] in !hosts.all.isEmpty || !devices.all.isEmpty }
             account.trust = { [weak self] in self?.trusted = $0 }
             account.start()
         }
@@ -98,11 +112,12 @@ struct OwnAccountTests {
         #expect(server.signIns.count == 1)
         mine.account.closeOwnStart()
         #expect(mine.account.ownStart == nil && mine.account.phase == .waiting(code: nil) && mine.account.canStartOwn)
+        #expect(mine.account.requestEnded, "They said that it isn't theirs, so nobody there may add this device any more")
     }
 
     @Test(arguments: [
-        ("403 madeAccount", AccountService.OwnStart.Step.madeAccount, false), ("403 noNewAccounts", .noNewAccounts, false),
-        ("429 busy", .failed("Too many tries. Wait a minute, then try again."), true), ("500 broken", .failed("That didn’t work. Try again."), true),
+        ("403 madeAccount", AccountService.OwnStart.Step.madeAccount, true), ("403 noNewAccounts", .noNewAccounts, false),
+        ("429 busy", .failed(AccountError.busy.localizedDescription), true), ("401 token", .failed(AccountError.signInFailed.localizedDescription), true),
     ])
     func everyNoHasItsWords(answer: String, step: AccountService.OwnStart.Step, isOfferedAgain: Bool) async throws {
         let mine = try await waiting(), theirs = server.leadsTo
@@ -119,21 +134,151 @@ struct OwnAccountTests {
         server.set { $0.ignoresInsteadOf = true }
         mine.account.openOwnStart()
         await mine.account.startOwn(google)
-        #expect(mine.account.ownStart?.step == .failed("That didn’t work. Try again.") && mine.account.phase == .waiting(code: nil))
+        #expect(mine.account.ownStart?.step == .sameAccount && mine.account.phase == .waiting(code: nil) && !mine.account.canStartOwn)
     }
 
-    /// Somebody there had said yes. This device takes itself off that list, nobody else, and then it works.
-    @Test func leavesTheOtherListFirst() async throws {
+    @Test func withoutANetworkItStaysThere() async throws {
+        let mine = try await waiting()
+        mine.account.openOwnStart()
+        server.set { $0.drops = "POST challenge" }
+        await mine.account.startOwn(google)
+        #expect(mine.account.ownStart?.step == .failed(AccountError.offline.localizedDescription) && mine.account.phase == .waiting(code: nil) && server.signIns.count == 1)
+        server.set { $0.drops = nil }
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active)
+    }
+
+    /// The server did it, or not. Only signing in again tells.
+    @Test(arguments: [nil, "500 broken"]) func aLostAnswerSignsOut(refusal: String?) async throws {
         let mine = try await waiting(), theirs = server.leadsTo
+        mine.account.openOwnStart()
+        server.set { $0.refusal = refusal; $0.drops = refusal == nil ? "POST signin" : nil }
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .signedOut && mine.account.ownStart == nil && !mine.account.canStartOwn)
+        #expect(mine.account.problem == (refusal == nil ? AccountError.offline : .server("broken")).localizedDescription)
+        #expect((server.leadsTo == theirs) == (refusal != nil))
+        guard refusal == nil else { return }
+        server.set { $0.drops = nil }
+        await mine.account.signIn(google)
+        #expect(mine.account.phase == .active && mine.account.problem == nil)
+    }
+
+    private func sayYes(_ theirs: String, to mine: Machine) async throws {
         var list = try #require(server.list(theirs))
         try list.append(try await list.entry(.add, device: mine.record, signedBy: other.viewerKey))
         server.put(list)
+    }
+
+    /// Somebody there had said yes already. It is off that list before they sign in, once, and stays the device that it was.
+    @Test func leavesTheOtherListFirst() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        try await sayYes(theirs, to: mine)
         mine.account.openOwnStart()
         await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && server.signIns.count == 2 && mine.id == id)
+        #expect(server.list(theirs)?.devices.map(\.id) == [Peer.id(of: other.deviceKey.publicKey)])
+    }
+
+    /// The yes comes while they sign in. That account could do it over and over, so this device becomes another one.
+    private func addedMeanwhile(_ mine: Machine) async throws {
+        let theirs = server.leadsTo
+        mine.account.openOwnStart()
+        await mine.account.startOwn(.init(id: "google") { _ in try await sayYes(theirs, to: mine); return .init(idToken: "{}") })
+    }
+
+    @Test(arguments: [true, false]) func afterAYesInTheMiddleItIsANewDevice(hasPairings: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, old = (id: mine.id, viewer: mine.viewerKey.publicKey, device: mine.deviceKey.publicKey), asked = server.joins
+        if hasPairings {
+            _ = try mine.hosts.trust(key: SoftwareKey().publicKey, name: "Paired Mac")
+            _ = try mine.devices.trust(key: SoftwareKey().publicKey, name: "Paired iPhone")
+        }
+        try await addedMeanwhile(mine)
         try await until("it is off that list") { mine.account.ownStart?.step == .onceMore }
         #expect(server.list(theirs)?.devices.map(\.id) == [Peer.id(of: other.deviceKey.publicKey)] && server.leadsTo == theirs)
+        // Nothing is given up before the person goes on, also when they look away in between.
+        #expect(mine.account.ownStart?.losesPairings == hasPairings && mine.account.ownStart?.isNewDevice == false && mine.id == old.id && mine.hosts.all.isEmpty != hasPairings)
+        mine.account.closeOwnStart()
+        #expect(mine.account.phase == .waiting(code: nil) && mine.account.canStartOwn)
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .onceMore && mine.account.ownStart?.losesPairings == hasPairings)
+
+        // The keys can't be made: nobody is asked at Google with the old ones.
+        mine.keyFailures = 1
         await mine.account.startOwn(google)
-        #expect(mine.account.phase == .active && server.leadsTo != theirs)
+        if case .failed = mine.account.ownStart?.step {} else { Issue.record("\(String(describing: mine.account.ownStart))") }
+        #expect(server.signIns.count == 2 && mine.id == old.id)
+
+        // They press again, and change their mind at Google. The old keys are gone by then.
+        await mine.account.startOwn(.init(id: "google") { _ in throw IdentityError.cancelled })
+        #expect(mine.id != old.id && mine.viewerKey.publicKey != old.viewer && mine.deviceKey.publicKey != old.device && mine.hosts.all.isEmpty && mine.devices.all.isEmpty)
+        #expect(mine.account.ownStart?.step == .onceMore && mine.account.ownStart?.lostPairings == hasPairings && mine.account.ownStart?.isNewDevice == true)
+        // The app comes back from the background: the server doesn't know the new device, and may not sign it out.
+        mine.account.pause(); mine.account.resume()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(mine.account.phase == .waiting(code: nil) && server.joins == asked, "Nobody there hears of the new keys")
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && server.leadsTo != theirs && server.list(server.leadsTo)?.devices.map(\.id) == [mine.id])
+        // And it stays that one.
+        try mine.open()
+        #expect(mine.account.phase == .active)
+    }
+
+    @Test func backWithNewKeysSignsOut() async throws {
+        let mine = try await waiting()
+        try await addedMeanwhile(mine)
+        try await until("it is off that list") { mine.account.ownStart?.step == .onceMore }
+        await mine.account.startOwn(.init(id: "google") { _ in throw IdentityError.cancelled })
+        mine.account.closeOwnStart()
+        #expect(mine.account.phase == .signedOut && mine.account.problem == nil && mine.account.ownStart == nil)
+    }
+
+    /// Somebody added it and then left. Nobody could open that list again without it, so the list stays, and this device goes on as a new one.
+    @Test func aloneOnThatListItLeavesTheListAsItIs() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        try await sayYes(theirs, to: mine)
+        var list = try #require(server.list(theirs))
+        try list.append(try await list.entry(.remove, deviceID: Peer.id(of: other.deviceKey.publicKey), signedBy: other.deviceKey))
+        server.put(list)
+        mine.account.openOwnStart()
+        await mine.account.startOwn(google)
+        try await until("it knows") { mine.account.ownStart?.step == .onceMore }
+        #expect(server.signIns.count == 1 && mine.id == id, "Google hasn't opened yet")
+        await mine.account.startOwn(google)
+        #expect(mine.id != id && mine.account.phase == .active && server.leadsTo != theirs && server.list(theirs) == list)
+    }
+
+    /// They typed the code of that account, and only the answer was missing. Then it is theirs, and nothing is given up.
+    @Test func afterALostRecoveryItKeepsTheAccount() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.drops = "GET entries?after=-1" }
+        await mine.account.recover(with: other.code)
+        try #require(mine.account.phase == .waiting(code: nil) && server.list(theirs)?.devices.map(\.id) == [mine.id])
+        server.set { $0.drops = nil }
+        mine.account.openOwnStart()
+        await mine.account.startOwn(google)
+        try await until("it is on the account") { mine.account.phase == .active }
+        #expect(mine.id == id && server.leadsTo == theirs && server.signIns.count == 1 && mine.account.recoveryCode != nil)
+    }
+
+    // MARK: Signing out
+
+    /// The live connection hears first that this device isn't on the account any more. The person wanted just that, so nothing is said about it.
+    @Test(arguments: [true, false]) func leavingLeavesNoProblemBehind(deletes: Bool) async throws {
+        let mine = try Machine(server)
+        await mine.account.signIn(google)
+        try #require(mine.account.phase == .active)
+        if !deletes {
+            var list = try #require(server.list(server.leadsTo))
+            try list.append(try await list.entry(.add, device: other.record, signedBy: mine.viewerKey))
+            server.put(list)
+        }
+        server.set { $0.holds = deletes ? "DELETE account" : "POST entries" }
+        let leaving = Task { if deletes { await mine.account.deleteAccount() } else { await mine.account.signOut() } }
+        try await until("the connection hears of it") { mine.account.phase == .signedOut }
+        #expect(mine.account.problem != nil)
+        server.release()
+        await leaving.value
+        #expect(mine.account.phase == .signedOut && mine.account.problem == nil)
     }
 
     // MARK: Ways to sign in
@@ -149,8 +294,11 @@ struct OwnAccountTests {
     }
 
     @Test func showsOnlyWaysItKnows() async throws {
-        let mine = try await active([("apple", false), ("<b>Bank</b>", false), ("google", true), ("apple", true)])
-        #expect(mine.account.ways == [.init(id: "google", isMaker: true), .init(id: "apple", isMaker: false)] && mine.account.ways?.map(\.name) == ["Google", "Apple"])
+        let mine = try await active([("apple", false), ("<b>Bank</b>", false), ("google", true)])
+        #expect(mine.account.ways == [.init(id: "google", role: .maker), .init(id: "apple", role: .joined)] && mine.account.ways?.map(\.name) == ["Google", "Apple"])
+        server.set { $0.ways = [("google", true)] }
+        await mine.account.loadWays()
+        #expect(mine.account.ways == [.init(id: "google", role: .maker), .init(id: "apple", role: .none)], "One that went is still named")
         // An older server.
         server.set { $0.ways = nil }
         await mine.account.loadWays()
@@ -159,20 +307,20 @@ struct OwnAccountTests {
 
     @Test func takesOneOffWithTheOwnersSignature() async throws {
         let mine = try await active([("google", true), ("apple", false)]), asked = mine.viewerKey.used.value
-        await mine.account.takeOff(.init(id: "google", isMaker: true))
+        await mine.account.takeOff(.init(id: "google", role: .maker))
         #expect(mine.viewerKey.used.value == asked, "The one that made the account stays")
-        await mine.account.takeOff(.init(id: "apple", isMaker: false))
-        #expect(mine.viewerKey.used.value == asked + 1 && mine.account.ways?.map(\.id) == ["google"] && mine.account.problem == nil && mine.account.takingOff == nil)
+        await mine.account.takeOff(.init(id: "apple", role: .joined))
+        #expect(mine.viewerKey.used.value == asked + 1 && mine.account.ways?.map(\.role) == [.maker, .none] && mine.account.problem == nil && mine.account.takingOff == nil)
         let sent = try #require(server.takenOff.last), account = try #require(Data(hex: server.leadsTo))
         #expect(sent.provider == "apple" && isValid(sent.signature, of: Data("tiptop take off v1127.0.0.1".utf8) + [0] + sent.nonce + account + Data("apple".utf8), by: mine.viewerKey.publicKey))
     }
 
-    @Test(arguments: [("403 madeAccount", "Apple made this account, so it stays.", 2), ("500 broken", "That didn’t work. Try again.", 2), ("404 noSignIn", nil, 1)] as [(String, String?, Int)])
-    func aNoWhenTakingOff(answer: String, words: String?, left: Int) async throws {
+    @Test(arguments: [("403 madeAccount", "Apple made this account, so it stays.", .joined), ("500 broken", "That didn’t work. Try again.", .joined), ("404 noSignIn", nil, .none)] as [(String, String?, AccountService.Way.Role)])
+    func aNoWhenTakingOff(answer: String, words: String?, role: AccountService.Way.Role) async throws {
         let mine = try await active([("google", true), ("apple", false)])
         server.set { $0.takeOffRefusal = answer }
-        await mine.account.takeOff(.init(id: "apple", isMaker: false))
-        #expect(mine.account.problem == words && mine.account.ways?.count == left)
+        await mine.account.takeOff(.init(id: "apple", role: .joined))
+        #expect(mine.account.problem == words && mine.account.ways?.last?.role == role)
     }
 
     // MARK: A viewer key that was made anew
@@ -244,6 +392,11 @@ final class PretendServer: @unchecked Sendable {
         var leadsTo = PretendServer.newAccount(), lists: [String: AccountLog] = [:], refusal: String?, takeOffRefusal: String?
         var canLeave = false, ignoresInsteadOf = false
         var ways: [(String, Bool)]?
+        /// The answer to this call gets lost.
+        var drops: String?
+        /// The answer to this one waits for `release`.
+        var holds: String?
+        fileprivate var held: (() -> Void)?
         fileprivate var signIns: [SignIn] = [], takenOff: [TakenOff] = [], joins: Set<String> = [], home = "", device = ""
     }
     struct SignIn: Decodable { var provider: String; var device: Data; var insteadOf: String? }
@@ -255,6 +408,8 @@ final class PretendServer: @unchecked Sendable {
     var leadsTo: String { lock.withLock { state.leadsTo } }
     var signIns: [SignIn] { lock.withLock { state.signIns } }
     var takenOff: [TakenOff] { lock.withLock { state.takenOff } }
+    var joins: Set<String> { lock.withLock { state.joins } }
+    func release() { lock.withLock { let held = state.held; (state.held, state.holds) = (nil, nil); return held }?() }
     func list(_ account: String) -> AccountLog? { lock.withLock { state.lists[account] } }
     func put(_ list: AccountLog) { lock.withLock { state.lists[list.account] = list } }
     func set(_ change: (inout State) -> Void) { lock.withLock { change(&state) } }
@@ -279,10 +434,14 @@ final class PretendServer: @unchecked Sendable {
             let length = head.first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
             guard body.count >= length else { return isComplete || error != nil ? app.cancel() : read(app, all) }
             let line = head[0].split(separator: " ")
-            let (status, answer) = lock.withLock { self.answer("\(line[0]) \(line[1].dropFirst(4))", Data(body)) }
+            let call = "\(line[0]) \(line[1].dropFirst(4))"
+            let (status, answer) = lock.withLock { self.answer(call, Data(body)) }
+            if lock.withLock({ state.drops }) == call { return app.forceCancel() }
             let text = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
-            app.send(content: Data("HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(text.count)\r\nConnection: close\r\n\r\n".utf8) + text,
-                     contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in app.cancel() })
+            let send = { app.send(content: Data("HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(text.count)\r\nConnection: close\r\n\r\n".utf8) + text,
+                     contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in app.cancel() }) }
+            if lock.withLock({ if state.holds == call { state.held = send; return true }; return false }) { return }
+            send()
         }
     }
 
@@ -297,18 +456,21 @@ final class PretendServer: @unchecked Sendable {
         case "POST signin":
             guard let asked: SignIn = try? body.decoded(), let device = try? DeviceRecord.read(asked.device) else { return no("400 malformed") }
             state.signIns.append(asked)
-            state.device = device.id
             if asked.insteadOf == state.leadsTo, !state.ignoresInsteadOf {
                 if let refusal = state.refusal { return no(refusal) }
                 if state.lists[state.leadsTo]?.devices.contains(where: { $0.id == device.id }) == true { return no("403 onList") }
                 state.leadsTo = Self.newAccount()
             }
+            state.device = device.id
             state.home = state.leadsTo
             let standing = state.lists[state.home] == nil ? "new" : isListed ? "active" : "pending"
             var answer: [String: Any] = ["account": state.home, "deviceId": device.id, "state": standing, "token": "token"]
             if standing == "pending", state.canLeave { answer["canStartOwn"] = true }
             return (200, answer)
-        case "POST token": return (200, ["state": isListed ? "active" : list.entries.isEmpty ? "new" : "pending", "token": "token"])
+        case "POST token":
+            struct Asked: Decodable { var deviceId: String }
+            guard (try? body.decoded(as: Asked.self))?.deviceId == state.device else { return no("401 signIn") }
+            return (200, ["state": isListed ? "active" : list.entries.isEmpty ? "new" : "pending", "token": "token"])
         case "GET head": return (200, ["sequence": list.entries.count, "previous": list.head.base64EncodedString()])
         case "POST entries":
             guard let entry: AccountEntry = try? body.decoded(), let sent = entry.body.readStrictly(as: AccountEntry.Body.self) else { return no("400 malformed") }
@@ -318,6 +480,7 @@ final class PretendServer: @unchecked Sendable {
             state.lists[state.home] = next
             return (200, [:])
         case "POST joins": let id = UUID().uuidString; state.joins.insert(id); return (200, ["id": id])
+        case "DELETE account": state.lists[state.home] = nil; state.device = ""; return (200, [:])
         case "GET signins":
             guard let ways = state.ways else { return no("404 notFound") }
             return (200, ["signIns": ways.map { ["provider": $0.0, "made": $0.1] }])
@@ -338,3 +501,49 @@ final class PretendServer: @unchecked Sendable {
         }
     }
 }
+
+#if os(macOS)
+/// Both keys at once, and never half: whatever fails, the next start or the next try is right again.
+@MainActor @Suite struct DeviceKeysTests {
+    let folder = URL.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString)"), keychain = PretendKeychain(), chip = PretendChip()
+    private struct Stop: Error {}
+
+    private func start() throws -> DeviceKeys { try DeviceKeys(viewer: KeyName.viewer, device: KeyName.host, in: KeychainStorage(folder: folder, keychain: keychain), chip: chip) }
+    private func both(_ keys: DeviceKeys) -> [Data] { [keys.viewer.publicKey, keys.device.publicKey] }
+
+    @Test func aNewDeviceStaysOneAfterARestart() async throws {
+        let keys = try start(), before = both(keys), storage = try EnclaveSealer.key(KeyName.storage, in: KeychainStorage(folder: folder, keychain: keychain), chip: chip)
+        try keys.renew {}
+        #expect(Set(both(keys)).isDisjoint(with: before))
+        #expect(try both(start()) == both(keys))
+        #expect(isValid(try await keys.device.sign(Data("a".utf8), reason: ""), of: Data("a".utf8), by: keys.device.publicKey))
+        // The PIN is sealed with this one.
+        #expect(try EnclaveSealer.key(KeyName.storage, in: KeychainStorage(folder: folder, keychain: keychain), chip: chip) == storage)
+    }
+
+    @Test func nothingHasHappenedWhenTheOthersCantBeForgotten() throws {
+        let keys = try start(), before = both(keys), kept = keychain.items
+        #expect(throws: Stop.self) { try keys.renew { throw Stop() } }
+        #expect(both(keys) == before && keychain.items == kept)
+    }
+
+    /// Cut off before the device key, it is still the old device, so the next sign-in finds out again.
+    @Test(arguments: [0, 1]) func cutOffItIsStillTheOldDevice(replaces: Int) throws {
+        let keys = try start(), before = both(keys)
+        keychain.replacesLeft = replaces
+        #expect(throws: IdentityError.self) { try keys.renew {} }
+        keychain.replacesLeft = .max
+        let next = try start()
+        #expect(next.device.publicKey == before[1] && keys.device.publicKey == before[1] && both(next) == both(keys))
+        try next.renew {}
+        #expect(Set(both(next)).isDisjoint(with: before))
+    }
+
+    @Test func onAPhoneTheyAreFiles() throws {
+        let keys = try DeviceKeys(viewer: "viewer.key", device: "device.key", in: KeyFolder(folder), chip: chip), before = both(keys)
+        try keys.renew {}
+        let next = try DeviceKeys(viewer: "viewer.key", device: "device.key", in: KeyFolder(folder), chip: chip)
+        #expect(both(next) == both(keys) && Set(both(next)).isDisjoint(with: before))
+    }
+}
+#endif
