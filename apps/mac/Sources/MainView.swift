@@ -2,24 +2,28 @@ import RemoteKit
 import SwiftUI
 
 struct MainView: View {
-    enum Page { case home, look, settings }
+    enum Page { case home, look, settings, help }
     @Environment(AppModel.self) private var model
     @State private var page = Page.home
     @State private var signingIn = false
     @State private var asksAccount = false
+    /// Over the computers, instead of them.
+    private var isOther: Bool { page == .settings || page == .help }
     private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
-    /// Then nothing on the home page or in an open computer can be reached, also not with the keyboard. For VoiceOver the page in front sees to that:
-    /// `accessibilityHidden(false)` out here would bring back everything that is hidden inside.
-    private var isBehind: Bool { page == .settings || asksAccount || asksPairing }
+    /// Then nothing on the home page or in an open computer can be reached, also not with the keyboard or VoiceOver.
+    private var isBehind: Bool { isOther || asksAccount || asksPairing }
 
     var body: some View {
         ZStack {
             Backdrop()
             HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, page: $page) { signingIn = true }
-                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).disabled(isBehind)
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
+                // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
+                .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
+            if page == .help { HelpPage { page = .home } version: { VersionRow() }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015))) }
             PairingCards(viewer: model.viewer, host: model.host).disabled(asksAccount)
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount) }
         }
@@ -128,7 +132,10 @@ private struct HomeView: View {
                     if devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
                     ThemeSwitch()
                     if first == .welcome { Button("Not now") { memory.skipWelcome(account) }.keyboardShortcut(.cancelAction) }
-                    else if first == nil { Button("Settings") { page = .settings } }
+                    else if first == nil {
+                        HelpButton { page = .help }
+                        Button("Settings") { page = .settings }
+                    }
                 }
                 .buttonStyle(QuietButton()).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
             }

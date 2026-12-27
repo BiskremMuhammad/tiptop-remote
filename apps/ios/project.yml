@@ -19,6 +19,7 @@ targets:
       - Sources
       - { path: ../apple, name: Shared }
       - Resources/Assets.xcassets
+      - { path: Resources/PrivacyInfo.xcprivacy, buildPhase: resources }
       - { path: ../mac/Resources/Devices, type: folder, buildPhase: resources }
     dependencies: [{ package: RemoteKit }]
     settings:

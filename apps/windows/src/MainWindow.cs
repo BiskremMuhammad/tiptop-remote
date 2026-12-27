@@ -10,7 +10,7 @@ using Windows.System;
 
 namespace Tiptop;
 
-enum Page { Home, Look, Settings, Licences }
+enum Page { Home, Look, Settings, Help, Licences }
 
 sealed partial class MainWindow : Window
 {
@@ -23,7 +23,7 @@ sealed partial class MainWindow : Window
 
     readonly Grid root = new(), bar = new() { Height = 48, VerticalAlignment = VerticalAlignment.Top };
     readonly Border handle = new() { Background = Theme.Clear };
-    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), licences = new(), cards = new();
+    readonly Slot buttons = new() { VerticalAlignment = VerticalAlignment.Center }, settings = new(), help = new(), licences = new(), cards = new();
     readonly ColumnDefinition captions = new() { Width = new GridLength(146) };
     /// What moves the window: a page that covers everything, or else what is below it.
     UIElement? pageDrag, drag;
@@ -32,7 +32,7 @@ sealed partial class MainWindow : Window
     AppModel? model;
     Home? home;
     HomeStyleButton? style;
-    Button? changeLook;
+    Button? changeLook, theme;
     bool isSigningIn, isRecovering, codeCanWait;
     (string Title, string Note, string Yes, Action Act)? question;
 
@@ -82,7 +82,7 @@ sealed partial class MainWindow : Window
     {
         this.model = model;
         home = new(model, this);
-        root.Children.Add(behind = new(new Grid { Children = { home, settings, licences, bar } }));
+        root.Children.Add(behind = new(new Grid { Children = { home, settings, help, licences, bar } }));
         root.Children.Add(cards);
         void Follow()
         {
@@ -94,6 +94,9 @@ sealed partial class MainWindow : Window
         model.Host.Changed += Follow;
         if (model.Account != null) model.Account.Changed += Follow;
         Theme.Changed += Layout;
+        root.SizeChanged += (_, _) => FitBar();
+        // Also when somebody makes all text in Windows larger.
+        buttons.SizeChanged += (_, _) => FitBar();
         Layout();
     }
 
@@ -129,27 +132,29 @@ sealed partial class MainWindow : Window
         if (model == null || home == null) return;
         var (isHome, isInside) = (Page is Page.Home or Page.Look, home.IsInside);
         if (home.IsHitTestVisible != isHome || home.Opacity != (isHome ? 1 : 0)) Motion.Fade(home, isHome);
-        settings.Show(isHome ? null : Page.Settings, () => new SettingsView(model, this), from: 0);
+        settings.Show(Page == Page.Settings ? Page : null, () => new SettingsView(model, this), from: 0);
+        help.Show(Page is Page.Help or Page.Licences ? Page.Help : null, () => new HelpView(() => Go(Page.Licences)), from: 0);
         licences.Show(Page == Page.Licences ? Page : null, () => new LicencesView(), from: 0);
-        // Settings stay as they were behind the licences: the same page, at the same place.
+        // Help stays as it was behind the licences, at the same place.
         var isSeen = Page == Page.Licences ? Visibility.Collapsed : Visibility.Visible;
-        if (settings.Visibility != isSeen)
+        if (help.Visibility != isSeen)
         {
-            settings.Visibility = isSeen;
-            if (isSeen == Visibility.Visible) Motion.Arrive(settings, from: 0);
+            help.Visibility = isSeen;
+            if (isSeen == Visibility.Visible) Motion.Arrive(help, from: 0);
         }
 
         captions.Width = new GridLength(CaptionWidth);
         bar.Visibility = isInside ? Visibility.Collapsed : Visibility.Visible;
         // While somebody picks a look, there is only the "Done" of that.
         buttons.Show(home.IsBusy || Page == Page.Look ? null : (Page, model.First, home.Device != null, home.HasChoice, Theme.IsDark), () => !isHome
-            ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Settings : Page.Home)).On(VirtualKey.Escape)
+            ? Ui.Quiet("Done", () => Go(Page == Page.Licences ? Page.Help : Page.Home)).On(VirtualKey.Escape)
             // The first pages have one way on, and one that leaves them for later.
             : model.First is { } first ? Ui.Across(4, ThemeSwitch(model), first == FirstPage.Welcome ? Ui.Quiet("Not now", () => { model.SkipWelcome(); home.Update(); }).On(VirtualKey.Escape) : null)
-            : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, ThemeSwitch(model), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
+            : Ui.Across(4, home.Device == null ? null : (changeLook = Ui.Quiet("Change look", () => Go(Page.Look))), home.HasChoice ? (style = new(home.SwitchStyle)).Button : null, theme = ThemeSwitch(model), HelpButton(), Ui.Quiet("Settings", () => Go(Page.Settings))), isStill: true);
         // Not made again for this, or the button would lose the keyboard. In the list, each computer has its own "Change look".
         if (changeLook != null) changeLook.Visibility = home.IsList ? Visibility.Collapsed : Visibility.Visible;
         style?.Show(home.IsList);
+        FitBar();
 
         var (viewer, host) = (model.Viewer, model.Host);
         if (question is { } ask) cards.Show(ask, () => Ui.Card(ask.Title, ask.Note, Ui.Primary(ask.Yes, () => { question = null; ask.Act(); Layout(); }), Ui.Link("Cancel", () => { question = null; Layout(); }).On(VirtualKey.Escape)), from: 0);
@@ -190,6 +195,29 @@ sealed partial class MainWindow : Window
         (button.Content, button.Width, button.Padding) = (new FontIcon { Glyph = Theme.IsDark ? "\uE706" : "\uE708", FontSize = 15 }, 38, new Thickness(0));
         ToolTipService.SetToolTip(button, Theme.IsDark ? "Light theme" : "Dark theme");
         return button;
+    }
+
+    Button HelpButton()
+    {
+        var button = Ui.Quiet("", () => Go(Page.Help)).Named("Help");
+        // The question mark in a circle.
+        (button.Content, button.Width, button.Padding) = (new FontIcon { Glyph = "\uE9CE", FontSize = 18 }, 38, new Thickness(0));
+        ToolTipService.SetToolTip(button, "Help");
+        return button;
+    }
+
+    /// Without room for all of them, light or dark leaves the bar first. Settings has it too.
+    void FitBar()
+    {
+        if (theme?.Parent is not StackPanel row || root.ActualWidth == 0) return;
+        var needed = theme.Width;
+        foreach (var other in row.Children)
+        {
+            if (other == theme || other.Visibility == Visibility.Collapsed) continue;
+            other.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            needed += other.DesiredSize.Width + row.Spacing;
+        }
+        theme.Visibility = needed + 24 <= root.ActualWidth - CaptionWidth ? Visibility.Visible : Visibility.Collapsed;
     }
 
     static Grid Pairing(string title, string note, string code, string yes, Action accept, string no, Action refuse)

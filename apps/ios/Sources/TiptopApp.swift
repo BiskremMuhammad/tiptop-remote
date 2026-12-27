@@ -16,13 +16,15 @@ struct TiptopApp: App {
 }
 
 struct MainView: View {
-    enum Page { case home, look, settings }
+    enum Page { case home, look, settings, help }
     let model: AppModel
     @AppStorage("appearance") private var appearance = "auto"
     @State private var page = Page.home
     @State private var signingIn = false
     @State private var asksAccount = false
     @State private var lock: LockKeeper
+    /// Over the computers, instead of them.
+    private var isOther: Bool { page == .settings || page == .help }
 
     init(model: AppModel) {
         self.model = model
@@ -42,17 +44,18 @@ struct MainView: View {
     }
 
     /// Then nothing on the home page or in an open computer can be reached, also not with a keyboard or VoiceOver.
-    private var isBehind: Bool { page == .settings || model.viewer.codeCheck != nil || asksAccount }
+    private var isBehind: Bool { isOther || model.viewer.codeCheck != nil || asksAccount }
 
     private var app: some View {
         ZStack {
             HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, isCovered: asksAccount, page: $page) { signingIn = true }
-                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings).disabled(isBehind)
-                // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the list behind an open computer.
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
+                // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
                 .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
+            if page == .help { HelpPage { page = .home } version: { VersionRow() }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015))) }
             if let check = model.viewer.codeCheck {
                 PairingCard(title: NameWords.code(check.host), code: check.code, names: NameWords.picked(check.picked, check.host), no: "No", yes: "Yes, pair") { model.viewer.answerCode($0) }.disabled(asksAccount)
             }

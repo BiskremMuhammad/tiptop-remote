@@ -88,12 +88,8 @@ struct HomeView: View {
                 }
 
                 if !busy {
-                    HStack(spacing: 0) {
-                        if device != nil, !isList { Button("Change look") { page = page == .look ? .home : .look }.transition(.ofOneView) }
-                        if devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
-                        ThemeSwitch()
-                        if first == .welcome { Button("Not now") { memory.skipWelcome(account) } } else { Button("Settings") { page = .settings } }
-                    }
+                    // Without room for all of them, light or dark goes first. Settings has it too.
+                    ViewThatFits(in: .horizontal) { topRow(hasTheme: true); topRow(hasTheme: false) }
                     .buttonStyle(QuietButton(inBar: true)).padding(.trailing, space.safeAreaInsets.trailing + 6).padding(.top, space.safeAreaInsets.top)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
@@ -147,6 +143,20 @@ struct HomeView: View {
         .saysProblems(of: viewer)
         .onChange(of: viewer.session == nil) { _, gone in gone ? comeOut() : goIn() }
         .task(id: viewer.session?.hasPicture) { if viewer.session?.hasPicture == true { await uncover() } }
+    }
+
+    private func topRow(hasTheme: Bool) -> some View {
+        HStack(spacing: 0) {
+            if device != nil, !isList { Button("Change look") { page = page == .look ? .home : .look }.transition(.ofOneView) }
+            if devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
+            if hasTheme { ThemeSwitch() }
+            if first == .welcome { Button("Not now") { memory.skipWelcome(account) } }
+            else {
+                HelpButton { page = .help }
+                Button("Settings") { page = .settings }
+            }
+        }
+        .lineLimit(1)
     }
 
     private func goIn() {
