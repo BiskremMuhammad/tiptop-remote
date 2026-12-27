@@ -581,23 +581,31 @@ public final class AccountService {
     public func signOut() async {
         guard log != nil else { forget(); return }
         problem = nil
+        let era = era
         do {
             _ = try await send(.remove, deviceID: id, signedBy: deviceKey, reason: "")
-            forget()
-            problem = nil
-        } catch AccountError.notOnAccount { forget()
-        } catch { problem = Self.text(error) }
+            hasLeft(era)
+        } catch AccountError.notOnAccount { hasLeft(era)
+        } catch { if era == self.era { problem = Self.text(error) } else { hasLeft(era) } }
+    }
+
+    /// The person wanted to leave. The live connection may have heard first that this device isn't on the account any more, and said so: that is no
+    /// news to them. Nor is it when they are signing in again already.
+    private func hasLeft(_ era: Int) {
+        if era == self.era { forget() }
+        if phase == .signedOut { problem = nil }
     }
 
     public func deleteAccount() async {
         guard let account, let id = Data(hex: account) else { return }
         problem = nil
+        let era = era
         do {
             let nonce = try await server.challenge()
             let signature = try await viewerKey.sign(server.message("tiptop delete v1", nonce, id), reason: "delete your account")
             try await authorized { try await server.deleteAccount(nonce: nonce, signature: signature) }
-            forget()
-        } catch { if !Self.isCancel(error) { problem = Self.text(error) } }
+            hasLeft(era)
+        } catch { if era == self.era, !Self.isCancel(error) { problem = Self.text(error) } }
     }
 
     private func manage(_ work: () async throws -> Void) async {
