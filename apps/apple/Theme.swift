@@ -131,9 +131,11 @@ struct FadingScroll<Content: View>: View {
             ScrollView {
                 content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 }
                     .onGeometryChange(for: CGFloat.self) { [line = Fade.line] in Fade.gone($0.frame(in: .named("fading")).minY, line) } action: { gone = $0 }
+                    .padding(.top, -fade)
             }
                 .coordinateSpace(.named("fading"))
-                .contentMargins(.bottom, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+                // What VoiceOver or a keyboard brings into view stops at these margins. At the top the content begins higher by as much, so it stands as without one.
+                .contentMargins(.vertical, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
                 .mask { VStack(spacing: 0) { Fade.top(gone).frame(height: fade); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
         }

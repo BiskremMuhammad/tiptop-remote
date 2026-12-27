@@ -17,7 +17,7 @@ struct ThemePicker: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14).background(on ? Theme.raised : Theme.fill, in: .rect(cornerRadius: 14))
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.accent, lineWidth: on ? 1.5 : 0) }.contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : []).comesIntoView()
             }
         }
         .padding(.vertical, 16)
