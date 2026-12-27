@@ -93,7 +93,8 @@ import Testing
         #expect(try await near.receive(exactly: 100_000).count == 100_000)
         // Not waited for: once the connection is ended, the system sometimes never says what became of them.
         for _ in 0..<8 { far.send(content: piece, contentContext: binary, completion: .idempotent) }
-        try await Task.sleep(for: .milliseconds(500))
+        // All of it at once never comes, so this waits until it is over, and takes nothing out before.
+        do { _ = try await near.receive(exactly: 10 * piece.count - 100_000); Issue.record("It kept everything"); return } catch {}
         var count = 0
         while (try? await near.receive(exactly: 1024)) != nil { count += 1024 }
         #expect(count < 256 * 1024, "It ended the connection instead of keeping everything")

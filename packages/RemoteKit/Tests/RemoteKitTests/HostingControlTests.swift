@@ -163,12 +163,13 @@ import Testing
         #expect(app.tries == tries && control.problem == nil)
     }
 
-    /// 0.2, 0.4 and 0.8 seconds later. A very slow computer only makes it fewer.
+    /// 0.2, 0.4 and 0.8 seconds later. A slow computer only makes it later.
     @Test func itTriesLessOften() async throws {
-        app.isTaken = true
+        var tries: [ContinuousClock.Instant] = []
+        control.listen = { tries.append(.now); throw Taken() }
         await turnOn().value
-        try await Task.sleep(for: .seconds(2))
-        #expect((2...4).contains(app.tries))
+        try await until { tries.count >= 4 }
+        for (number, wait) in [200, 400, 800].enumerated() where tries.count > number + 1 { #expect(tries[number + 1] - tries[number] >= .milliseconds(wait)) }
     }
 
     @Test func theNewerMessageWins() async throws {
