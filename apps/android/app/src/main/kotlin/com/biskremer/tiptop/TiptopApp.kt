@@ -59,7 +59,8 @@ class TiptopApp : Application() {
     private fun make(intent: Intent, problem: String? = null, asNew: AsNew? = null) {
         if (isStarting) return
         isStarting = true
-        if (asNew != null) model?.wentAway()
+        val old = model
+        if (asNew != null) old?.retire()
         lock.used = {}
         scope.launch {
             start = try {
@@ -75,6 +76,8 @@ class TiptopApp : Application() {
                 problem?.let(model.viewer::say)
                 Demo.show(model, intent)
                 lock.used = model.wallpapers::inUse
+                // Once more, whatever happened to it meanwhile.
+                old?.retire()
                 ready(model)
                 Start.Ready(model)
             } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Log.e("tiptop", "It can’t start", error); Start.Failed }

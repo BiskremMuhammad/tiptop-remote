@@ -38,6 +38,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     var looksAround = true
 
     fun cameBack(context: Context) {
+        if (isRetired) return
         isBlocked = finder != null && !Finder.isAllowed(context)
         if (looksAround) finder?.start()
         account?.resume()
@@ -49,6 +50,10 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
         finder?.stop()
         account?.pause()
     }
+
+    private var isRetired = false
+    /** Another one takes its place, with other keys and the same storage. This one never wakes up again, or its engine could still write there. */
+    fun retire() { isRetired = true; wentAway() }
 
     companion object {
         /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
@@ -71,12 +76,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val service = ViewerService(opener, settings, scope)
             viewer = service
             val account = BuildConfig.SERVER.ifEmpty { null }?.let {
-                EngineAccount(context, tiptop, it, scope, asNew, { notMine, provider ->
-                    // They know this device by its old key, and would only say no from now on.
-                    val pairs = opener.hosts.filterNot(Opener.Host::fromAccount)
-                    for (host in pairs) try { opener.forget(host) } catch (_: Exception) {}
-                    renew(AsNew(notMine, provider, pairs.isNotEmpty()))
-                }, service::refresh)
+                EngineAccount(context, tiptop, it, scope, asNew, renew, service::refresh)
             }
             service.account = account
             if (account != null) scope.launch(Dispatchers.Main) { account.read() }

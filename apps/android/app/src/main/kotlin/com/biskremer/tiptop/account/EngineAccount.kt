@@ -6,6 +6,7 @@ import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.AccountEvents
 import com.biskremer.tiptop.engine.AccountPhase
 import com.biskremer.tiptop.engine.AccountProblem
@@ -24,9 +25,9 @@ import kotlinx.coroutines.withContext
 
 /** The engine's account, for the screens. `changed` is called on the main thread. */
 class EngineAccount(
-    context: Context, private val tiptop: Tiptop, server: String, private val scope: CoroutineScope, private val asNew: AsNew?,
+    context: Context, private val tiptop: Tiptop, server: String, private val scope: CoroutineScope, asNew: AsNew?,
     /** Both keys have to go, and everything that was made with them. */
-    private val renew: (notMine: String, provider: String) -> Unit, private val changed: () -> Unit,
+    private val renew: (AsNew) -> Unit, private val changed: () -> Unit,
 ) : Account {
     /** The engine may already call while this is still being made, on another thread. */
     @Volatile private var isMade = false
@@ -69,8 +70,8 @@ class EngineAccount(
     override val isConnected get() = state.isConnected
     override val lastChecked get() = state.lastChecked
     override val isOnlyDevice get() = state.devices.size == 1
-    override val problem get() = state.problem?.let(::explain)
-    override val trouble get() = when (state.problem) {
+    override val problem get() = if (isNotSaved) OpeningProblem.NotSaved.words else state.problem?.let(::explain)
+    override val trouble get() = if (isNotSaved) Trouble.Known else when (state.problem) {
         null -> null
         AccountProblem.MadeAccount -> Trouble.MadeAccount
         AccountProblem.NoAccountHere -> Trouble.NoNewAccounts
@@ -82,14 +83,25 @@ class EngineAccount(
     /** With `needsNewKeys` they may have gone back, and the page still has to be there for them. */
     override val canStartOwn get() = state.canStartOwn || state.needsNewKeys != null
     override val hasLeft get() = own.asNew?.let { if (it.hadPairs) Left.PairsGone else Left.NoPairs }
-        ?: state.needsNewKeys?.let { if (tiptop.hosts().any { host -> !host.fromAccount }) Left.PairsStay else Left.NoPairs }
+        ?: state.needsNewKeys?.let { if (hadPairs || pairs().isNotEmpty()) Left.PairsStay else Left.NoPairs }
+    private fun pairs() = tiptop.hosts().filter { !it.fromAccount }
+    /** Also when the last try to take them off the list failed halfway. */
+    private var hadPairs = false
+    private var isNotSaved by mutableStateOf(false)
     override fun renewKeys() {
         val notMine = state.needsNewKeys ?: return
         val provider = signedInWith ?: return
-        if (own.isOpen && own.canLeave) { own.renews(); renew(notMine, provider) }
+        if (!own.isOpen || !own.canLeave) return
+        val pairs = pairs()
+        hadPairs = hadPairs || pairs.isNotEmpty()
+        // They know this device by its old key. While they are still on the list the keys stay too.
+        isNotSaved = try { pairs.forEach { tiptop.forget(it.key) }; false } catch (_: Exception) { true }
+        if (isNotSaved) return
+        own.renews()
+        renew(AsNew(notMine, provider, hadPairs))
     }
     /** Read right away, or the page shows the message for a moment when the card closes. */
-    override fun problemSeen() { service.problemSeen(); read() }
+    override fun problemSeen() { isNotSaved = false; service.problemSeen(); read() }
 
     /** The same words as on the Mac. */
     private fun explain(problem: AccountProblem) = when (problem) {
