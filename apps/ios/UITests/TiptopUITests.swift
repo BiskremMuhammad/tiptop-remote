@@ -1042,7 +1042,7 @@ final class TiptopUITests: XCTestCase {
         picture("signin")
         // The demo has no server.
         press("Continue with Google")
-        let trouble = app.staticTexts["Can't reach the Tiptop server. Check your internet connection."]
+        let trouble = app.staticTexts["Can’t reach the Tiptop server. Check your internet connection."]
         XCTAssert(trouble.waitForExistence(timeout: 30))
         XCTAssertEqual(app.staticTexts.matching(identifier: trouble.label).count, 1, "Only on the card, not on the page behind it too")
         picture("signin-trouble")

@@ -3,7 +3,11 @@ import Foundation
 /// The account server's API. Nothing it says is believed without a signature: see packages/protocol/ACCOUNT.md.
 final class AccountServer: @unchecked Sendable {
     enum Standing: String, Decodable { case new, pending, active }
-    struct SignedIn: Decodable { var account: String; var deviceId: String; var state: Standing; var token: String }
+    struct SignedIn: Decodable {
+        var account: String; var deviceId: String; var state: Standing; var token: String
+        /// Whether `insteadOf` would work. An older server doesn't say.
+        var canStartOwn: Bool?
+    }
     struct Token: Decodable { var state: Standing; var token: String }
     struct Presence: Decodable, Equatable { var id: String; var online: Bool; var hosting: Bool; var lastSeen: Int64? }
     struct Join: Decodable {
@@ -49,11 +53,10 @@ final class AccountServer: @unchecked Sendable {
         struct Reply: Decodable { var nonce: Data }
         return try await call("POST", "challenge", as: Reply.self).nonce
     }
-    func signIn(provider: String, idToken: String, nonce: Data, device: Data, signature: Data) async throws -> SignedIn {
-        struct Body: Encodable { var provider, idToken: String; var nonce, device, signature: Data }
-        let reply = try await call("POST", "signin", Body(provider: provider, idToken: idToken, nonce: nonce, device: device, signature: signature), as: SignedIn.self)
-        use(reply.token)
-        return reply
+    /// `insteadOf`: an account that isn't theirs, for a new one of their own. Call `use` with the token if it is still wanted.
+    func signIn(provider: String, idToken: String, nonce: Data, device: Data, signature: Data, insteadOf: String? = nil) async throws -> SignedIn {
+        struct Body: Encodable { var provider, idToken: String; var nonce, device, signature: Data; var insteadOf: String? }
+        return try await call("POST", "signin", Body(provider: provider, idToken: idToken, nonce: nonce, device: device, signature: signature, insteadOf: insteadOf), as: SignedIn.self)
     }
     /// Whether it passes on what Apple says in a browser. Asked before Apple's page opens, or the person would sign in there for nothing.
     func offersAppleInBrowser() async throws -> Bool {
@@ -124,6 +127,15 @@ final class AccountServer: @unchecked Sendable {
     func deleteAccount(nonce: Data, signature: Data) async throws {
         struct Body: Encodable { var nonce, signature: Data }
         try await call("DELETE", "account", Body(nonce: nonce, signature: signature))
+    }
+    struct Way: Decodable { var provider: String; var made: Bool }
+    func signIns() async throws -> [Way] {
+        struct Reply: Decodable { var signIns: [Way] }
+        return try await call("GET", "signins", as: Reply.self).signIns
+    }
+    func takeOff(_ provider: String, nonce: Data, signature: Data) async throws {
+        struct Body: Encodable { var nonce, signature: Data }
+        try await call("DELETE", "signins/\(provider)", Body(nonce: nonce, signature: signature))
     }
 
     /// `path` such as `live` or `relay?to=…`.
