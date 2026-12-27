@@ -52,6 +52,8 @@ struct MainView: View {
                 .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isBehind)
                 // As one container: without it, `accessibilityHidden(false)` brings back everything that is hidden inside, such as the computers behind an open one.
                 .accessibilityElement(children: .contain).accessibilityHidden(isBehind)
+                // Its buttons turn pale together with the card that covers them.
+                .animation(Theme.settle, value: asksAccount)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
