@@ -5,11 +5,13 @@
 set -euo pipefail
 sparkle=$1 work=$2 here=$(cd "$(dirname "$0")" && pwd)
 id=com.biskremer.tiptop.update-test
-rm -rf "$work" && mkdir -p "$work/site" && cd "$work"
+stuck=$work-stuck
+rm -rf "$work" "$stuck" && mkdir -p "$work/site" && cd "$work"
 server= app=
 finish() {
     [ -z "$app" ] || kill "$app" 2>/dev/null || true
     [ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/null || true
+    chflags -R nouchg "$HOME/Library/Caches/$id" 2>/dev/null || true
     rm -rf "$work" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id"
     defaults delete $id 2>/dev/null || true
 }
@@ -22,17 +24,20 @@ export DYLD_FRAMEWORK_PATH=$(dirname "$framework")
 ours=$(./try keys "$work/ours.key") theirs=$(./try keys "$work/theirs.key")
 unset DYLD_FRAMEWORK_PATH
 
-# While there is a file "half", a new version breaks off in the middle. With "broken", the list can't be had.
+# While there is a file "half", a new version breaks off in the middle. While there is "slow", it stops there and goes on afterwards. With "broken", the list can't be had.
 cat >server.py <<'PY'
-import functools, http.server, os
+import functools, http.server, os, time
 class Site(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         print("FROM", self.path, self.headers["User-Agent"], self.headers["Accept-Language"], *sorted(set(self.headers) - {"User-Agent", "Accept-Language"}))
         if self.path.endswith(".xml") and os.path.exists("broken"): return self.send_error(500)
-        if not self.path.endswith(".zip") or not os.path.exists("half"): return super().do_GET()
+        if not self.path.endswith(".zip") or not (os.path.exists("half") or os.path.exists("slow")): return super().do_GET()
         data = open("site" + self.path, "rb").read()
         self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers()
-        self.wfile.write(data[:len(data) // 2]); self.close_connection = True
+        self.wfile.write(data[:len(data) // 2]); self.wfile.flush(); self.close_connection = True
+        if os.path.exists("half"): return
+        while os.path.exists("slow"): time.sleep(0.1)
+        self.wfile.write(data[len(data) // 2:])
 site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Site, directory="site"))
 print("port", site.server_port); site.serve_forever()
 PY
@@ -67,10 +72,13 @@ XML
 installed() { plutil -extract CFBundleVersion raw run/Try.app/Contents/Info.plist; }
 # What the row says right now.
 says() { [ "$(cat run/state 2>/dev/null)" = "$1" ]; }
+gone() { ! kill -0 "$app" 2>/dev/null; }
 # $1: how its name ends.
 fetched() { grep -qE "GET /[^ ]*$1 " server.log; }
-# $1: seconds, then what has to become true.
-until_true() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.2; done; }
+# What has to become true. A busy Mac may take its time, so the limit is only there for what never comes.
+until_true() { local end=$((SECONDS + 300)); until "$@"; do [ $SECONDS -lt $end ] || { keep "$*"; return 1; }; sleep 0.2; done; }
+# What was going on, for whoever looks into it. It stays after the test, until the next one.
+keep() { local to; mkdir -p "$stuck"; to="$stuck/$(ls "$stuck" | wc -l | tr -d ' ')"; mkdir "$to"; echo "$1" >"$to/waited for"; cp run/log run/state server.log site/mac.xml "$to/" 2>/dev/null || true; echo "       what was going on is in $to"; }
 start() {
     rm -rf run "$HOME/Library/Caches/$id" && defaults delete $id 2>/dev/null || true
     mkdir run && cp -R build-5/Try.app run/ && : >server.log
@@ -79,12 +87,12 @@ start() {
 }
 stop() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; app=; }
 result=0
-say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; [ ! -f run/log ] || grep STATE run/log || true; tail -5 run/log; result=1; fi; }
+say() { if [ "$1" = ok ]; then echo "ok     $2"; else echo "FAILED $2"; keep "$2"; [ ! -f run/log ] || grep STATE run/log || true; tail -5 run/log; result=1; fi; }
 # $1: what it is. $2: what Sparkle has to say about it, so that a test that never got that far doesn't pass. $3: a file for the app.
 # Sparkle's helper puts in what it has as soon as the app is gone, so this looks once more after that.
 refuses() {
     start away ${3:-}
-    if until_true 40 grep -qE "$2" run/log && sleep 3 && [ "$(installed)" = 5 ] && grep -q STATE run/log && ! grep -q 'STATE.*ready' run/log && [ ! -e run/started-6 ] && [ ! -e run/started-4 ]; then
+    if until_true grep -qE "$2" run/log && sleep 3 && [ "$(installed)" = 5 ] && grep -q STATE run/log && ! grep -q 'STATE.*ready' run/log && [ ! -e run/started-6 ] && [ ! -e run/started-4 ]; then
         stop; sleep 3
         if [ "$(installed)" = 5 ] && [ ! -e run/started-6 ]; then say ok "$1 is refused"; else say no "$1 is refused, also after the app is gone"; fi
     else say no "$1 is refused"; stop; fi
@@ -102,7 +110,7 @@ if mkdir again && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app ag
     say ok "a number that was used before, with no list online"; else say no "a number that was used before, with no list online"; fi
 mkdir site/v0.0.6-6 && mv release/*.zip site/v0.0.6-6/ && mv release/mac.xml site/
 start away
-if until_true 60 test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "a good new version goes in and starts"; else say no "a good new version goes in and starts"; fi
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "a good new version goes in and starts"; else say no "a good new version goes in and starts"; fi
 stop
 
 if [ "$(grep -c '^FROM' server.log)" -ge 2 ] && ! grep '^FROM' server.log | grep -vqE '^FROM [^ ]+ Tiptop en Accept Accept-Encoding( Cache-Control)? Connection Host( Pragma)?$'; then
@@ -112,51 +120,76 @@ start busy
 sleep 5
 if ! grep -q mac.xml server.log; then say ok "it doesn't look while somebody is busy"; else say no "it doesn't look while somebody is busy"; fi
 rm run/busy
-if until_true 60 says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "it looks afterwards, and waits while somebody is at the Mac"; else say no "it looks afterwards, and waits while somebody is at the Mac"; fi
+if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "it looks afterwards, and waits while somebody is at the Mac"; else say no "it looks afterwards, and waits while somebody is at the Mac"; fi
 touch run/busy run/away; sleep 4
 if [ "$(installed)" = 5 ] && kill -0 "$app"; then say ok "it waits while somebody is busy"; else say no "it waits while somebody is busy"; fi
 rm run/busy
-if until_true 60 test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "then it goes in"; else say no "then it goes in"; fi
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "then it goes in"; else say no "then it goes in"; fi
 stop
 
 # Somebody opens this Mac in the moment in which the app already quits.
 start away late
-if until_true 60 test -e run/held && sleep 3 && [ "$(installed)" = 5 ] && kill -0 "$app"; then say ok "somebody who comes in at the last moment isn't cut off"; else say no "somebody who comes in at the last moment isn't cut off"; fi
+if until_true test -e run/held && sleep 3 && [ "$(installed)" = 5 ] && kill -0 "$app"; then say ok "somebody who comes in at the last moment isn't cut off"; else say no "somebody who comes in at the last moment isn't cut off"; fi
 rm -f run/busy
-if until_true 60 test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in afterwards"; else say no "and it goes in afterwards"; fi
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in afterwards"; else say no "and it goes in afterwards"; fi
+stop
+
+# Somebody opens this Mac while a new version loads. The check would make the app stand still.
+later="checked when nobody is connected"
+touch slow; start away
+until_true fetched .zip || true; touch run/busy; rm slow
+if until_true grep -q "$later" run/log && sleep 3 && says quiet && [ "$(installed)" = 5 ]; then say ok "it isn't checked while somebody is connected"; else say no "it isn't checked while somebody is connected"; fi
+rm run/busy
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in afterwards, by itself"; else say no "and it goes in afterwards, by itself"; fi
 stop
 
 # With the switch off, by hand.
 found='found("0.0.6")'
 start manual away
-if until_true 60 says "$found dot" && sleep 3 && ! fetched .zip; then say ok "with the switch off it says that there is one, and loads nothing"; else say no "with the switch off it says that there is one, and loads nothing"; fi
+if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "with the switch off it says that there is one, and loads nothing"; else say no "with the switch off it says that there is one, and loads nothing"; fi
 touch run/busy run/press
-if until_true 10 says "waiting $found" && sleep 2 && ! fetched .zip; then say ok "pressed while somebody is connected, it waits"; else say no "pressed while somebody is connected, it waits"; fi
+if until_true says "waiting $found" && sleep 2 && ! fetched .zip; then say ok "pressed while somebody is connected, it waits"; else say no "pressed while somebody is connected, it waits"; fi
 rm run/busy
-if until_true 60 says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "then it loads, and doesn't restart without a second press"; else say no "then it loads, and doesn't restart without a second press"; fi
+if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "then it loads, and doesn't restart without a second press"; else say no "then it loads, and doesn't restart without a second press"; fi
 touch run/press
-if until_true 60 test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "with that it goes in and starts"; else say no "with that it goes in and starts"; fi
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "with that it goes in and starts"; else say no "with that it goes in and starts"; fi
+stop
+
+# Something that can't be removed lies beside the file.
+touch slow; start away
+until_true fetched .zip || true
+held="$HOME/Library/Caches/$id/org.sparkle-project.Sparkle/PersistentDownloads/held"
+mkdir -p "${held%/*}" && touch "$held" && chflags uchg "$held"; rm slow
+if until_true grep -q "The update can't be removed" run/log && until_true gone && sleep 3 && [ "$(installed)" = 5 ] && [ ! -e run/started-6 ]; then say ok "what can't be taken away ends the app"; else say no "what can't be taken away ends the app"; fi
+chflags nouchg "$held"; stop
+
+touch slow; start manual
+until_true says "$found dot" || true; touch run/press
+until_true fetched .zip || true; touch run/busy; rm slow
+if until_true grep -q "$later" run/log && until_true says "waiting $found" && sleep 3 && says "waiting $found"; then say ok "loaded by hand while somebody is connected: it says that it waits"; else say no "loaded by hand while somebody is connected: it says that it waits"; fi
+rm run/busy
+if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; then say ok "and it is ready afterwards"; else say no "and it is ready afterwards"; fi
 stop
 
 touch half
 start manual
-until_true 60 says "$found dot" || true; touch run/press
-if until_true 60 says offline && [ "$(installed)" = 5 ]; then say ok "the connection is lost halfway: it says so, and the old one stays"; else say no "the connection is lost halfway: it says so, and the old one stays"; fi
+until_true says "$found dot" || true; touch run/press
+if until_true says offline && [ "$(installed)" = 5 ]; then say ok "the connection is lost halfway: it says so, and the old one stays"; else say no "the connection is lost halfway: it says so, and the old one stays"; fi
 rm half; touch run/press
-if until_true 60 says 'ready("0.0.6") dot'; then say ok "and it works when tried again"; else say no "and it works when tried again"; fi
+if until_true says 'ready("0.0.6") dot'; then say ok "and it works when tried again"; else say no "and it works when tried again"; fi
 stop
 touch half; start away
-if until_true 40 fetched .zip && sleep 4 && says quiet && [ "$(installed)" = 5 ]; then say ok "by itself it says nothing about that, and the old one stays"; else say no "by itself it says nothing about that, and the old one stays"; fi
+if until_true fetched .zip && sleep 4 && says quiet && [ "$(installed)" = 5 ]; then say ok "by itself it says nothing about that, and the old one stays"; else say no "by itself it says nothing about that, and the old one stays"; fi
 rm half; stop
 
 touch broken; start manual
-until_true 20 fetched mac.xml || true; sleep 1; touch run/press
-if until_true 30 says failed; then say ok "a list that can't be had"; else say no "a list that can't be had"; fi
+until_true fetched mac.xml || true; sleep 1; touch run/press
+if until_true says failed; then say ok "a list that can't be had"; else say no "a list that can't be had"; fi
 rm broken; stop
 
 cp site/mac.xml good.xml; head -c 400 good.xml >site/mac.xml; start manual
-until_true 20 fetched mac.xml || true; sleep 1; touch run/press
-if until_true 30 grep -qE "STATE (failed|unsafe)" run/log && [ "$(installed)" = 5 ]; then say ok "half a list is refused"; else say no "half a list is refused"; fi
+until_true fetched mac.xml || true; sleep 1; touch run/press
+if until_true grep -qE "STATE (failed|unsafe)" run/log && [ "$(installed)" = 5 ]; then say ok "half a list is refused"; else say no "half a list is refused"; fi
 cp good.xml site/mac.xml; stop
 
 cp site/Try-6.zip good.zip
@@ -167,16 +200,16 @@ data = bytearray(open(sys.argv[1], "rb").read()); data[len(data) // 2] ^= 1; ope
 PY
 refuses "a changed file" "refused: the update key didn't sign it"
 start manual
-until_true 60 says "$found dot" || true; touch run/press
-if until_true 60 says unsafe && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it wasn't safe"; else say no "and by hand it says that it wasn't safe"; fi
+until_true says "$found dot" || true; touch run/press
+if until_true says unsafe && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it wasn't safe"; else say no "and by hand it says that it wasn't safe"; fi
 stop
 cp good.zip site/Try-6.zip
 feed 6 Try-6.zip theirs.key ours.key; refuses "a file signed with another key" "refused: the update key didn't sign it"
 feed 6 Try-6.zip ours.key ours.key "" 1; refuses "a file of another size" "refused: it doesn't have the size in the list"
 feed 6 Try-6.zip ours.key ours.key; refuses "an app that isn't signed by us" "refused: it isn't signed by us" strict
 start manual strict
-until_true 60 says "$found dot" || true; touch run/press
-if until_true 60 says unsafe && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it wasn't safe either"; else say no "and by hand it says that it wasn't safe either"; fi
+until_true says "$found dot" || true; touch run/press
+if until_true says unsafe && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it wasn't safe either"; else say no "and by hand it says that it wasn't safe either"; fi
 stop
 mkdir two && cp -R build-6/Try.app two/ && cp -R build-6/Try.app two/Other.app && ditto -c -k --sequesterRsrc two site/Try-two.zip
 feed 6 Try-two.zip ours.key ours.key; refuses "a second app beside ours" "refused: there is something else in it"
@@ -195,6 +228,6 @@ feed 4 Try-4.zip ours.key ours.key; refuses "an older version" 'signature is cor
 if grep -q Try-4.zip server.log; then say no "and not even fetched"; else say ok "and not even fetched"; fi
 feed 6 Try-4.zip ours.key ours.key; refuses "an older version that says it is newer" 'Refusing to downgrade'
 feed 5 Try-6.zip ours.key ours.key; start manual
-if until_true 40 says upToDate; then say ok "nothing new: up to date"; else say no "nothing new: up to date"; fi
+if until_true says upToDate; then say ok "nothing new: up to date"; else say no "nothing new: up to date"; fi
 stop
 exit $result

@@ -7,6 +7,7 @@ struct PINField: View {
     let done: (String) -> Void
     @State private var digits = ""
     @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 14) {
@@ -34,6 +35,8 @@ struct PINField: View {
         // While a PIN is typed, other apps can't read the keyboard.
         .onAppear { focused = true; EnableSecureEventInput() }
         .onDisappear { DisableSecureEventInput() }
+        // After a page that lay over it.
+        .onChange(of: enabled) { if $1 { focused = true } }
         .accessibilityElement().accessibilityLabel(label).accessibilityValue("\(digits.count) of 6 numbers typed")
     }
 }

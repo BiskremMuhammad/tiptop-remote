@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.LockKeeper
@@ -43,20 +44,40 @@ class TiptopApp : Application() {
     var start by mutableStateOf<Start>(Start.Waiting); private set
     val model get() = (start as? Start.Ready)?.model
 
+    /** The page in front. It wakes a model that was just made. */
+    var ready: (AppModel) -> Unit = {}
+
     /** Does nothing when it already runs. */
-    fun begin(intent: Intent, problem: String? = null, ready: (AppModel) -> Unit = {}) {
+    fun begin(intent: Intent, problem: String? = null) {
         if (isStarting) return
         model?.let { Demo.show(it, intent); return }
         if (!Demo.isAsked(intent) && !Asker.hasScreenLock(this)) { start = Start.NoLock; return }
+        make(intent, problem)
+    }
+
+    /** `asNew`: first both keys go for good. What was made with them stays on the screen until the new ones are there, but does nothing any more. */
+    private fun make(intent: Intent, problem: String? = null, asNew: AsNew? = null) {
+        if (isStarting) return
         isStarting = true
+        val old = model
+        if (asNew != null) old?.retire()
         lock.used = {}
         scope.launch {
             start = try {
                 val model = Demo.model(this@TiptopApp, intent, scope)
-                    ?: withContext(Dispatchers.IO) { AppModel.real(this@TiptopApp, asker, scope) { hadAccount -> scope.launch { start = Start.Waiting; begin(intent, ViewerKey.lostWords(hadAccount), ready) } } }
+                    ?: withContext(Dispatchers.IO) {
+                        if (asNew != null) ViewerKey.forget()
+                        AppModel.real(
+                            this@TiptopApp, asker, scope, asNew,
+                            { hadAccount -> scope.launch { model?.retire(); start = Start.Waiting; begin(intent, ViewerKey.lostWords(hadAccount)) } },
+                            { next -> scope.launch { make(intent, asNew = next) } },
+                        )
+                    }
                 problem?.let(model.viewer::say)
                 Demo.show(model, intent)
                 lock.used = model.wallpapers::inUse
+                // Once more, whatever happened to it meanwhile.
+                old?.retire()
                 ready(model)
                 Start.Ready(model)
             } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Log.e("tiptop", "It can’t start", error); Start.Failed }

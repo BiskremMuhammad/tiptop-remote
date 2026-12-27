@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts suites-ran
+.PHONY: sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial android-release android-sign mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -95,7 +95,7 @@ mac: profile
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
 	$(call check-signature,$(APP))
 
-# Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
+# Tries keeping keys in the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
 
@@ -211,6 +211,23 @@ phone:
 android-trial:
 	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/debug/app-debug.apk dist/Tiptop-android-trial.apk
+
+# The Android copy for people, not signed yet: dist/Tiptop-android-unsigned.apk. Holds no demo. Needs SERVER and GOOGLE_WEB.
+# Only from main exactly as it is at GitHub, so that everyone can see what they got. The build number counts the commits, because Android never takes a lower one.
+android-release:
+	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
+	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
+	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
+	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
+	@test -n "$(GOOGLE_WEB)" || { echo "Set GOOGLE_WEB in google.local.mk first, or nobody can sign in."; exit 1; }
+	cd apps/android && ./gradlew :app:assembleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD)
+	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/release/app-release-unsigned.apk dist/Tiptop-android-unsigned.apk
+
+# By the owner: signs that copy as dist/Tiptop-android.apk. Asks for the password itself, and stops when it isn't our key or a debug build.
+# The fingerprint is no secret: every copy carries it.
+ANDROID_KEY := FE:6D:7A:AA:FF:DD:2C:6A:AE:F5:AC:28:00:A2:6A:02:A6:8F:F9:7C:DE:32:FE:98:A5:62:5D:D9:52:BB:8B:07
+android-sign:
+	@apps/android/sign.sh "$(KEY)" dist/Tiptop-android-unsigned.apk dist/Tiptop-android.apk "$(ANDROID_KEY)"
 
 install: mac
 	mkdir -p $(HOME)/Applications && rm -rf "$(HOME)/Applications/Tiptop Remote.app" && ditto "$(APP)" "$(HOME)/Applications/Tiptop Remote.app"

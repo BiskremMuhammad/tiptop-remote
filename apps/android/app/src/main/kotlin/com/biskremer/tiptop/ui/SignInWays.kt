@@ -61,6 +61,32 @@ internal class SigningIn(private val account: Account, private val scope: Corout
     /** Back from Android's settings, where that may have changed. */
     fun lookAgain() { if (linksAreOff && activity != null) linksAreOff = !SignIn.getsLinks(activity) }
 
+    // MARK: Not your account?
+
+    /** Only with the way they came by, and only if this copy of the app has it. */
+    val canStartOwn get() = account.canStartOwn && when (account.signedInWith) { "apple" -> apple; "google" -> google; "test" -> test; else -> null } != null
+    /** What went wrong on this side, before the engine heard of it. */
+    val pageProblem get() = if (linksAreOff) "First let Tiptop open its supported links." else browser?.problem
+
+    fun openOwn() { forget(); account.own.open() }
+    fun leaveOwn() { linksAreOff = false; account.own.back(); forget() }
+    fun startOwn() {
+        forget()
+        linksAreOff = false
+        val here = activity ?: return
+        when (account.signedInWith) {
+            "apple" -> if (browser != null) {
+                linksAreOff = !SignIn.getsLinks(here)
+                if (!linksAreOff) goOn { account.startOwnWithApple(browser) { SignIn.openPage(here, it) } }
+            }
+            "google" -> SignIn.google?.let { client -> goOn { account.startOwn(SignIn.google(here, client)) } }
+            "test" -> if (SignIn.test) goOn { account.startOwn(SignIn.test("test@example.com")) }
+        }
+    }
+
+    /** With old keys that the other account knows they go first, and the sign-in opens when the new ones are there. */
+    private fun goOn(signIn: suspend () -> Unit) { if (account.hasLeft != null && account.own.asNew == null) account.renewKeys() else scope.launch { signIn() } }
+
     /** "Not now", also in the moments when the browser isn't open yet, or has just answered. */
     fun stop() {
         closePage()
@@ -112,7 +138,7 @@ internal fun WelcomeWords(signing: SigningIn) = Column(Modifier.padding(horizont
         PageNote(IN_BROWSER_NOTE)
         BrowserWays(signing)
     } else {
-        PageTitle("Your computers, anywhere")
+        PageTitle("Your desktops at your fingertips")
         signing.problem?.let { PageNote(it, isProblem = true) }
         if (signing.linksAreOff) LinkButton("Open settings", action = signing::openSettings)
         SignInWays(signing, Modifier.padding(top = 18.dp))
