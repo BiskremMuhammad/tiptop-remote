@@ -1345,7 +1345,7 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
             new.account.cancel_joining();
             server.network.is_down.send_replace(false);
         }
-        assert_eq!(new.state(), AccountState::default());
+        assert_eq!(new.state(), nothing(new.state().stay));
         compare(&new, &mac).await;
         assert_eq!(server.count_entries(), 4, "it left once");
         until("only the new one is off", || {
@@ -1364,6 +1364,156 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
     }
 }
 
+/// Signed out, with nothing to show.
+fn nothing(stay: u64) -> AccountState {
+    AccountState {
+        stay,
+        ..AccountState::default()
+    }
+}
+
+/// Nobody pressed a button for it, so nothing shows, whatever the answer is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_address_for_notifications_never_shows_a_problem() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    let address = || "cIdOfThisPhone-_12345A".to_string();
+    let answer = new.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed, "signed out");
+    compare(&new, &mac).await;
+    let answer = new.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed, "not on the account");
+    assert_eq!(new.account.unset_push().await, PushAnswer::Failed);
+    assert_eq!(new.state().problem, None);
+
+    // This server has no key from Google.
+    let answer = mac.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::NotHere);
+    assert_eq!(mac.account.unset_push().await, PushAnswer::Yes);
+    server.network.is_down.send_replace(true);
+    let answer = mac.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed);
+    assert_eq!(mac.account.unset_push().await, PushAnswer::Failed);
+    server.network.is_down.send_replace(false);
+    assert_eq!(mac.state().problem, None);
+    assert_eq!(mac.phase(), AccountPhase::Active);
+}
+
+/// The server forgets the address when the device leaves, so the app has to notice also when it comes back to the same account.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_stay_on_the_account_has_its_number() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&new, &mac).await;
+    let stay = new.state().stay;
+    new.account.pause();
+    new.account.resume();
+    until("it is back", || new.state().is_connected).await;
+    assert_eq!(new.state().stay, stay, "the same stay");
+    new.account.sign_out().await;
+    add(&new, &mac).await;
+    assert_ne!(new.state().stay, stay);
+}
+
+/// The app may say "Nothing needs you now" only after a look that began later than the tap and also read the requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_counts_only_when_it_got_all_the_way_through() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    until("it has looked", || mac.state().last_looked.is_some()).await;
+    // The looks after signing in are over.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let (before, news) = (mac.state(), mac.news.0.load(Ordering::SeqCst));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("a new look", || {
+        mac.state().last_looked > before.last_looked
+    })
+    .await;
+    until("the app hears it", || {
+        mac.news.0.load(Ordering::SeqCst) > news
+    })
+    .await;
+    let after = mac.state();
+    assert!(after.last_looked <= after.last_checked, "when it began");
+    let times = |state: &AccountState| (state.last_checked, state.last_looked);
+    let (last_checked, last_looked) = times(&before);
+    let same = AccountState {
+        last_checked,
+        last_looked,
+        ..after.clone()
+    };
+    assert_eq!(same, before, "nothing else is new");
+
+    // The list can be read, and the requests can't.
+    server.sql("ALTER TABLE joins RENAME TO gone");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    mac.account.look_again();
+    until("the list", || mac.state().last_checked > after.last_checked).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, after.last_looked);
+    server.sql("ALTER TABLE gone RENAME TO joins");
+    until("it looks by itself", || {
+        mac.state().last_looked > after.last_looked
+    })
+    .await;
+
+    mac.account.pause();
+    let paused = mac.state().last_looked;
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().last_looked, paused);
+    mac.account.resume();
+    until("it is back", || mac.state().last_looked > paused).await;
+
+    // The last one can't leave.
+    let other = Machine::new(&server, "Air", DevicePlatform::Mac);
+    add(&other, &mac).await;
+    mac.account.sign_out().await;
+    assert_eq!(mac.state().last_looked, None);
+    mac.account.look_again();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.state(), nothing(mac.state().stay));
+}
+
+/// Two devices ask at once, and the first one ends without a hint. The other one comes right after it, and no look in between counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_request_the_next_one_shows_at_once() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let one = Machine::new(&server, "Phone", DevicePlatform::Android);
+    one.sign_in("me").await;
+    until("the first one", || mac.state().request.is_some()).await;
+    let first = mac.state().request.unwrap().id;
+    let two = Machine::new(&server, "PC", DevicePlatform::Windows);
+    two.sign_in("me").await;
+    // From here on neither of them says anything, so the server gives no hint.
+    one.account.pause();
+    two.account.pause();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mac.state().request.unwrap().id, first);
+
+    let start = Instant::now();
+    let looked = mac.state().last_looked;
+    server.sql(&format!(
+        "UPDATE joins SET declined = 1 WHERE id = X'{first}'"
+    ));
+    let mut last = looked;
+    loop {
+        let state = mac.state();
+        match &state.request {
+            Some(request) if request.id != first => break,
+            Some(_) => last = state.last_looked,
+            None => assert_eq!(state.last_looked, last, "this look doesn't count"),
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it never shows");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Without a network nobody can say how it ended, so it goes on waiting until the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
@@ -1372,6 +1522,8 @@ async fn the_time_that_runs_out_without_a_network_counts_when_it_is_back() {
     mac.account.approve().await;
     server.network.is_down.send_replace(true);
     until("it notices", || !new.state().is_connected).await;
+    // An answer from before may still be on its way through, and that one would count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     new.account.set_join_life(Duration::ZERO);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let state = new.state();
@@ -1758,7 +1910,7 @@ async fn work_from_before_a_sign_out_has_no_say_after_it() {
     go.send(()).unwrap();
     signing_in.await.unwrap();
     let state = machine.state();
-    assert_eq!(state, AccountState::default());
+    assert_eq!(state, nothing(state.stay));
     assert_eq!(
         machine.viewer_key.used(),
         0,
