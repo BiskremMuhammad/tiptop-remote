@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.EngineAccount
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.security.Asker
@@ -51,7 +52,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
 
     companion object {
         /** Slow, and touches the security chip: not on the main thread. Fails if there is no screen lock to protect the key with. */
-        fun real(context: Context, asker: Asker, scope: CoroutineScope, restart: (hadAccount: Boolean) -> Unit): AppModel {
+        fun real(context: Context, asker: Asker, scope: CoroutineScope, asNew: AsNew?, restart: (hadAccount: Boolean) -> Unit, renew: (AsNew) -> Unit): AppModel {
             val settings = Settings(context)
             var viewer: ViewerService? = null
             val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
@@ -69,7 +70,14 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val opener = EngineOpener(tiptop) { places -> MediaScannerConnection.scanFile(context, places.toTypedArray(), null, null) }
             val service = ViewerService(opener, settings, scope)
             viewer = service
-            val account = BuildConfig.SERVER.ifEmpty { null }?.let { EngineAccount(context, tiptop, it, scope, service::refresh) }
+            val account = BuildConfig.SERVER.ifEmpty { null }?.let {
+                EngineAccount(context, tiptop, it, scope, asNew, { notMine, provider ->
+                    // They know this device by its old key, and would only say no from now on.
+                    val pairs = opener.hosts.filterNot(Opener.Host::fromAccount)
+                    for (host in pairs) try { opener.forget(host) } catch (_: Exception) {}
+                    renew(AsNew(notMine, provider, pairs.isNotEmpty()))
+                }, service::refresh)
+            }
             service.account = account
             if (account != null) scope.launch(Dispatchers.Main) { account.read() }
             val art = DeviceArt(context)

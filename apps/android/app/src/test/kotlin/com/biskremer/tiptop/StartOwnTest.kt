@@ -1,6 +1,8 @@
 package com.biskremer.tiptop
 
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.account.Account.Phase
+import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.PretendAccount
 import com.biskremer.tiptop.account.StartingOwn
 import com.biskremer.tiptop.account.Trouble
@@ -11,7 +13,6 @@ import com.biskremer.tiptop.ui.ownProblem
 import com.biskremer.tiptop.ui.ownStep
 import com.biskremer.tiptop.ui.takeOffNote
 import com.biskremer.tiptop.ui.wayRows
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,29 +26,7 @@ import org.junit.Test
 /** "Not your account? Start your own", and the ways to sign in. */
 class StartOwnTest {
     private val own = StartingOwn().apply { open() }
-
-    @Test fun `the second sign-in waits for the button`() = runBlocking {
-        var asked = 0
-        val run = launch(start = CoroutineStart.UNDISPATCHED) { own.run({ null }) { repeat(2) { own.beforeAsking(); asked++ } } }
-        assertEquals(1, asked)
-        assertTrue(own.waitsForPress && own.canLeave && own.isOnceMore)
-        assertEquals(OwnStep.Ask, ownStep(own, mayBeListed = false))
-        own.goOn()
-        run.join()
-        assertEquals(2, asked)
-        assertFalse(own.isWorking || own.waitsForPress || own.isOnceMore)
-    }
-
-    @Test fun `back instead of a second sign-in ends it`() = runBlocking {
-        var isCancelled = false
-        val run = launch(start = CoroutineStart.UNDISPATCHED) {
-            own.run({ null }) { own.beforeAsking(); try { own.beforeAsking() } catch (_: CancellationException) { isCancelled = true } }
-        }
-        own.back()
-        run.join()
-        assertTrue(isCancelled)
-        assertFalse(own.isOpen || own.isWorking || own.waitsForPress)
-    }
+    private val asNew = AsNew("other", "google", hadPairs = false)
 
     @Test fun `nobody leaves the page while it works`() = runBlocking {
         val run = launch(start = CoroutineStart.UNDISPATCHED) { own.run({ null }) { yield() } }
@@ -61,12 +40,44 @@ class StartOwnTest {
     @Test fun `it can be tried again unless it can't work`() = runBlocking {
         for (trouble in Trouble.entries) {
             val own = StartingOwn().apply { open(); run({ trouble }) {} }
-            val isOver = trouble != Trouble.Known && trouble != Trouble.Other
+            val isOver = trouble == Trouble.MadeAccount || trouble == Trouble.NoNewAccounts || trouble == Trouble.NotDone
             assertEquals("$trouble", if (isOver) OwnStep.Over else OwnStep.Ask, ownStep(own, mayBeListed = false))
-            own.left()
-            assertNull("Another account is another try", own.end)
-            assertFalse(own.isOpen)
         }
+    }
+
+    @Test fun `the page closes once this device is somewhere else`() {
+        own.phaseIs(Phase.Waiting(null))
+        assertTrue(own.isOpen)
+        own.phaseIs(Phase.Working)
+        assertFalse(own.isOpen)
+        val new = StartingOwn(asNew)
+        for (phase in listOf(Phase.SignedOut, Phase.Working)) { new.phaseIs(phase); assertTrue("With new keys it begins signed out", new.isOpen) }
+        new.phaseIs(Phase.Waiting(null))
+        assertFalse("They have an account of their own", new.isOpen)
+    }
+
+    @Test fun `with new keys the page stays until the sign-in was taken`() = runBlocking {
+        suspend fun after(trouble: Trouble?, work: StartingOwn.() -> Unit) = StartingOwn(asNew).apply { run({ trouble }) { work() } }.isOpen
+        assertTrue("No to Google", after(null) {})
+        assertTrue("No to Apple, in the browser", after(null) { answered() })
+        assertFalse("No to the biometric: it has left already", after(null) { answered(); ownerAsked() })
+        assertTrue("Offline before Google", after(Trouble.Known) {})
+        assertFalse("The answer got lost", after(Trouble.Known) { answered() })
+        assertFalse("A fault of the server", after(Trouble.Other) { answered() })
+        for (trouble in Trouble.entries.filter { it.isAnswer }) assertTrue("$trouble", after(trouble) { answered() })
+    }
+
+    @Test fun `back with new keys forgets the other account`() {
+        val new = StartingOwn(asNew)
+        new.back()
+        assertNull(new.asNew)
+        assertFalse(new.isOpen)
+    }
+
+    @Test fun `nobody leaves the page while the keys are changed`() {
+        own.renews()
+        assertFalse(own.canLeave)
+        assertEquals(OwnStep.Working, ownStep(own, mayBeListed = false))
     }
 
     @Test fun `after another account than before they can try again with the first one`() = runBlocking {
@@ -78,19 +89,13 @@ class StartOwnTest {
     }
 
     @Test fun `the words name the way they came by`() {
-        assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", "phone", false))
-        assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", "phone", false))
-        for (trouble in listOf(Trouble.NotDone, Trouble.Known, Trouble.Other)) assertEquals("x", ownProblem(trouble, "x", "Google", "phone", true))
-        assertEquals("That account had added this tablet. It’s off again. Continue with Apple once more.", ownProblem(null, null, "Apple", "tablet", true))
-        assertNull(ownProblem(null, null, "Apple", "phone", false))
-    }
-
-    @Test fun `it says why they sign in again only after they did it once`() = runBlocking {
-        own.wasUnsure()
-        assertFalse("Off that list before the first sign-in", own.isOnceMore)
-        own.run({ null }) { own.beforeAsking() }
-        own.wasUnsure()
-        assertTrue(own.isOnceMore)
+        assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", "phone", null))
+        assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", "phone", null))
+        for (trouble in listOf(Trouble.NotDone, Trouble.Known, Trouble.Other)) assertEquals("x", ownProblem(trouble, "x", "Google", "phone", null))
+        assertEquals("This tablet was on that account and has left it. Continue with Apple once more.", ownProblem(null, null, "Apple", "tablet", asNew))
+        assertEquals("This phone was on that account and has left it. Continue with Google once more, then pair your other devices again.", ownProblem(null, null, "Google", "phone", AsNew("other", "google", hadPairs = true)))
+        for (trouble in Trouble.entries) assertFalse("With new keys something has changed", ownProblem(trouble, "x", "Google", "phone", asNew)!!.contains("othing"))
+        assertNull(ownProblem(null, null, "Apple", "phone", null))
     }
 
     @Test fun `a way that was taken off stays in the list and says so`() = runBlocking {

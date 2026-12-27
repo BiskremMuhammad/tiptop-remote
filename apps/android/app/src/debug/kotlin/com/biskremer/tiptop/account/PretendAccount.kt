@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.account.Account.Device
 import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.Account.Request
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -15,7 +14,7 @@ import kotlinx.coroutines.launch
 /**
  * `back`: after how many seconds it is connected again when the app comes back. Away from the screen it isn't, and then nobody is online. Null: it always is.
  *
- * `ownEnds`: how "Start your own" and "Take off" end, `made`, `closed`, `failed`, `offline`, `unsure` or `once`. Null: well.
+ * `ownEnds`: how "Start your own" and "Take off" end, `made`, `closed`, `failed`, `offline`, `unsure`, `once` or `pairs`. Null: well.
  *
  * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account, `only`: no other device can say yes.
  */
@@ -49,25 +48,24 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override val signedInWith = "google"
     private var isClosed by mutableStateOf(false)
     override val canStartOwn get() = phase is Phase.Waiting && !isClosed
-    override val own = StartingOwn()
+    override var own by mutableStateOf(StartingOwn()); private set
     private var ways = listOf(Account.Way("apple", false), Account.Way("google", true))
     override fun problemSeen() { problem = null; trouble = null }
     private fun fails(why: Trouble, words: String = "The Tiptop server had a problem. Try again in a moment.") { trouble = why; problem = words }
 
     override suspend fun startOwn(provider: Account.Provider) = own.run({ trouble }) {
         requestEnded = true
-        own.beforeAsking()
         delay(2500)
-        when (ownEnds) {
+        when (ownEnds.takeIf { own.asNew == null }) {
             "made" -> fails(Trouble.MadeAccount)
             "closed" -> { isClosed = true; fails(Trouble.NoNewAccounts) }
             "failed" -> fails(Trouble.Other)
             "offline" -> fails(Trouble.Known, OFFLINE)
             "unsure" -> { mayBeListed = true; scope?.launch { delay(5000); mayBeListed = false } }
+            "once", "pairs" -> { mayBeListed = true; delay(1500); mayBeListed = false; phase = Phase.SignedOut; own = StartingOwn(AsNew("demo", "google", hadPairs = ownEnds == "pairs")) }
             else -> {
-                if (ownEnds == "once") try { own.beforeAsking() } catch (_: CancellationException) { return@run }
-                phase = Phase.Working; own.left(); delay(1200)
-                phase = Phase.Active; requestEnded = false; devices = devices.take(1); recoveryCode = RECOVERY
+                phase = Phase.Working; own.phaseIs(phase); delay(1200)
+                phase = Phase.Active; own.phaseIs(phase); requestEnded = false; devices = devices.take(1); recoveryCode = RECOVERY
             }
         }
     }

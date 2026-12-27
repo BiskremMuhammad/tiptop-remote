@@ -68,10 +68,10 @@ internal class SigningIn(private val account: Account, private val scope: Corout
     /** What went wrong on this side, before the engine heard of it. */
     val pageProblem get() = if (linksAreOff) "First let Tiptop open its supported links." else browser?.problem
 
-    fun openOwn() { forget(); account.own.open() }
+    /** In this order: the account may have waited for it. */
+    fun openOwn() { account.own.open(); forget() }
     fun leaveOwn() { linksAreOff = false; account.own.back(); forget() }
     fun startOwn() {
-        if (account.own.waitsForPress) return account.own.goOn()
         forget()
         linksAreOff = false
         val here = activity ?: return

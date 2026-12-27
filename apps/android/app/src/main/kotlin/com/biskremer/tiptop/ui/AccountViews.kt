@@ -83,7 +83,7 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
         account.recoveryCode != null -> Shown.RecoveryCode
         account.request != null -> Shown.Request
         // Before the six digits: whoever chose that moment there must not get a yes here.
-        phase is Phase.Waiting && account.own.isOpen -> Shown.StartOwn
+        phase != Phase.Active && account.own.isOpen -> Shown.StartOwn
         phase is Phase.Waiting -> if (recovering || stepOf(account) == WaitingStep.OnlyCode) Shown.Recover else Shown.Waiting
         signingIn && phase != Phase.Active -> Shown.SignIn
         phase == Phase.Active && account.needsNewRecoveryCode && !codeCanWait -> Shown.UnsavedCode

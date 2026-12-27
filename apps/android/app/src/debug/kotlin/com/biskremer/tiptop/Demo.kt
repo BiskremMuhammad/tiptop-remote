@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
  * | `new` | what the new computer is called on the page instead of "Tower PC" |
  * | `forgets` | after how many seconds the first computer is no longer paired, whatever a finger does then |
  * | `room` | `much` or `little`: draws the computers as on a phone with 3 GB of memory or more, or with less |
- * | `own` | how "Start your own" and "Take off" end: `made`, `closed`, `failed`, `offline`, `unsure`, `once`. Without it they work |
+ * | `own` | how "Start your own" and "Take off" end: `made`, `closed`, `failed`, `offline`, `unsure`, `once`, `pairs`. Without it they work |
  * | `slow` | `1`: the connection to an open computer is slow |
  * | `name` | what the first computer is called instead of "MacBook Air" |
  */

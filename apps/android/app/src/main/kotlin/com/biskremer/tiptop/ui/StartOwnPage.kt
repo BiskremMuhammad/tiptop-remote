@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.StartingOwn
 import com.biskremer.tiptop.account.Trouble
 import kotlinx.coroutines.delay
@@ -33,19 +34,20 @@ internal enum class OwnStep { Ask, Working, Unsure, Over }
 
 internal fun ownStep(own: StartingOwn, mayBeListed: Boolean) = when {
     own.end != null -> OwnStep.Over
-    own.isWorking && !own.waitsForPress -> OwnStep.Working
+    own.isWorking || own.isRenewing -> OwnStep.Working
     mayBeListed -> OwnStep.Unsure
     else -> OwnStep.Ask
 }
 
 internal fun ownNote(name: String) = "You get a new, empty account. $name then opens that one, not the account it leads to now."
 
-/** `problem`: the words of every other page. */
-internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, device: String, isOnceMore: Boolean) = when (trouble) {
+/** `problem`: the words of every other page. With new keys nobody may say that nothing changed: the computers paired by hand are gone. */
+internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, device: String, asNew: AsNew?) = when (trouble) {
     Trouble.MadeAccount -> "This account was made with your $name sign-in, so $name can’t leave it."
-    Trouble.NoNewAccounts -> "New accounts aren’t open yet. Nothing has changed."
-    Trouble.NotDone, Trouble.Known, Trouble.Other -> problem
-    null -> if (isOnceMore) "That account had added this $device. It’s off again. Continue with $name once more." else null
+    Trouble.NoNewAccounts -> if (asNew == null) "New accounts aren’t open yet. Nothing has changed." else "New accounts aren’t open yet."
+    Trouble.NotDone -> if (asNew == null) problem else "That didn’t work."
+    Trouble.Refused, Trouble.Known, Trouble.Other -> problem
+    null -> asNew?.let { "This $device was on that account and has left it. Continue with $name once more" + if (it.hadPairs) ", then pair your other devices again." else "." }
 }
 
 /** The account that this device waits at isn't theirs. Only the way they signed in with is offered: another one wouldn't free this sign-in. */
@@ -63,7 +65,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
     }
     if (step == OwnStep.Unsure) {
         // What went wrong before that has nothing to say afterwards.
-        LaunchedEffect(Unit) { account.problemSeen(); own.wasUnsure() }
+        LaunchedEffect(Unit) { account.problemSeen() }
         return StepPage(WaitingStep.Unsure.title) {
             AfterASecond {
                 Busy(Modifier.padding(bottom = 12.dp))
@@ -73,7 +75,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
             LinkButton("Back", Modifier.padding(top = 16.dp), action = back)
         }
     }
-    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, thisDevice, own.isOnceMore)
+    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, thisDevice, own.asNew)
     StepPage(TITLE) {
         PageTitle(TITLE)
         if (step != OwnStep.Over) PageNote(ownNote(name))

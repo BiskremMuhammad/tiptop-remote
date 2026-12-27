@@ -74,7 +74,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
     /** A page or card of the account is in front of everything, also of the other cards. */
-    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting ||
+    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || account.own.isOpen ||
         if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn)
     val asks = accountAsks || viewer.codeCheck != null || removing != null
     LaunchedEffect(isSecret) { secret(isSecret) }
