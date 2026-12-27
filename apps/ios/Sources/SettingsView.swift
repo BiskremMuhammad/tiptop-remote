@@ -36,8 +36,6 @@ struct SettingsView: View {
                     Line()
                     Row("Alt works as Command", "For a Windows keyboard on this \(ThisDevice.name)") { Switch("Alt works as Command", $altIsCommand) }
                 }
-                Text("Tiptop Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                    .font(.system(size: Theme.text(13))).foregroundStyle(Theme.soft)
             }
             .frame(maxWidth: 560).padding(.horizontal, 16).padding(.top, 52).padding(.bottom, 32).frame(maxWidth: .infinity)
         }

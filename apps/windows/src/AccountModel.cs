@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Dispatching;
 using Tiptop.Engine;
@@ -149,21 +148,14 @@ sealed class AccountModel : Observable, AccountEvents
     public async Task SignInWithGoogle(Action answered)
     {
         if (Built("TiptopGoogleClient") is not { } client) return;
-        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Open);
+        var google = new GoogleSignIn(client, Built("TiptopGoogleSecret") ?? "", Web.Open);
         await InBrowser("Google", answered, asking => service?.SignIn("google", new GoogleTokens(google, asking)));
     }
 
     public async Task SignInWithApple(Action answered)
     {
-        using var apple = new AppleSignIn(Open);
+        using var apple = new AppleSignIn(Web.Open);
         await InBrowser("Apple", answered, asking => service?.SignInWithApple(new AppleWay.Windows(apple.Port), new AppleAnswers(apple, asking)));
-    }
-
-    /// Windows would start any program for another kind of address.
-    static void Open(Uri page)
-    {
-        if (page.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("Only web pages.");
-        Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
     }
 
     /// One question in the browser. `Show`: it is open now, or not any more. `Late`: nobody answered in time.

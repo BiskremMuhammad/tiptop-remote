@@ -33,6 +33,30 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tiptop Remote finds and connects to your other devices on this network.</string>
+	<key>SUAllowsKeyRotationBeforeExtraction</key>
+	<false/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUFeedURL</key>
+	<string>$(TIPTOP_UPDATES)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(TIPTOP_UPDATE_KEY)</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUShowReleaseNotes</key>
+	<false/>
+	<key>SUSignedFeedFailureExpirationInterval</key>
+	<integer>0</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>TiptopAppleSignIn</key>
 	<string>$(TIPTOP_APPLE_SIGN_IN)</string>
 	<key>TiptopGoogleClient</key>

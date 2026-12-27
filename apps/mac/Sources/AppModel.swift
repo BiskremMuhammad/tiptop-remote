@@ -95,6 +95,14 @@ final class AppModel {
         #endif
     }
 
+    /// Quitting now would cut somebody off, or undo something: this Mac is open, it has another one open, or somebody is adding a device.
+    var isBusy: Bool {
+        if host.viewerName != nil || host.isPairing || host.request != nil { return true }
+        if viewer.session != nil || viewer.opening != nil || viewer.codeCheck != nil || isUnsaved { return true }
+        guard let account else { return false }
+        return account.request != nil || account.recoveryCode != nil || ![.active, .signedOut].contains(account.phase)
+    }
+
     private func askForWallpapersInFront() {
         viewer.pictures.isInUse(NSApp?.isActive == true)
         for (name, isInUse) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {

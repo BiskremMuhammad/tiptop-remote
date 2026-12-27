@@ -4,38 +4,65 @@ import SwiftUI
 @main
 struct TiptopApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var starting = Starting { try AppModel() }
+    @State private var starting: Starting<AppModel>
+    /// Beside the app itself, so that a version that can't start can still be replaced.
+    @State private var updates: Updates?
     @AppStorage("appearance") private var appearance = "auto"
     private var model: AppModel? { try? starting.result.get() }
+
+    init() {
+        let starting = Starting { try AppModel() }
+        _starting = State(initialValue: starting)
+        let isBusy = { (try? starting.result.get())?.isBusy ?? false }
+        #if DEBUG
+        _updates = State(initialValue: Demo.updates(isBusy))
+        #else
+        _updates = State(initialValue: Updates(isBusy: isBusy))
+        #endif
+    }
 
     var body: some Scene {
         Window("Tiptop Remote", id: "main") {
             Group {
                 switch starting.result {
-                case .success(let model): MainWindow().environment(model)
+                case .success(let model): MainWindow(updates: updates).environment(model)
                 case .failure(ListError.refused): LockedView { starting.tryAgain { try AppModel(.newLists) } }
                 case .failure(let error as OldFileError): OldKeyView(error: error) { way in starting.tryAgain { try AppModel(way) } }
                 case .failure(let error): CannotStart(error: error) { starting.tryAgain() }
                 }
             }
+            .overlay(alignment: .bottom) { if model == nil, let updates, updates.wantsHelp { UpdateCard(updates: updates) } }
             .frame(minWidth: 820, minHeight: 600)
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 700)
+        .commands { if let updates { CommandGroup(after: .appInfo) { LookForUpdates(updates: updates) } } }
 
         MenuBarExtra("Tiptop Remote", systemImage: model?.host.viewerName == nil ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle") {
-            StatusMenu(model: model)
+            StatusMenu(model: model, updates: updates)
+        }
+    }
+}
+
+private struct LookForUpdates: View {
+    let updates: Updates
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Check for updates") {
+            openWindow(id: "main")
+            updates.lookInHelp()
         }
     }
 }
 
 private struct MainWindow: View {
+    let updates: Updates?
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(spacing: 0) {
-            MainView()
+            MainView(updates: updates)
             if model.isUnsaved {
                 Text("Tiptop couldn’t save your last change, and keeps trying. Until then, a restart could undo it, and a device you removed could open this Mac again.")
                     .font(.system(size: 13)).foregroundStyle(Theme.accent).multilineTextAlignment(.center).frame(maxWidth: 460).padding(16)
@@ -48,6 +75,7 @@ private struct MainWindow: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Closing the window must not cut off a device that is connected to this Mac.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken address: Data) { SystemNotices.current?.got(address) }
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { SystemNotices.current?.got(nil) }
@@ -55,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct StatusMenu: View {
     let model: AppModel?
+    let updates: Updates?
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -71,6 +100,10 @@ private struct StatusMenu: View {
         }
         if model?.isUnsaved == true { Text("Your last change isn’t saved yet") }
         Divider()
+        if let updates, updates.isOffered {
+            if case .ready = updates.state { Button("Restart Tiptop", action: updates.press) }
+            else { Button("Update Tiptop") { openWindow(id: "main"); NSApp.activate(); updates.wantsHelp = true } }
+        }
         Button("Open Tiptop Remote") { openWindow(id: "main"); NSApp.activate() }
         Button("Quit Tiptop Remote") { NSApp.terminate(nil) }
     }

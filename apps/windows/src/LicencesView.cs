@@ -1,4 +1,3 @@
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -56,29 +55,5 @@ sealed partial class LicencesView : UserControl
         }
 
         public void RecycleElement(ElementFactoryRecycleArgs args) { if (args.Element is TextBlock text) free.Push(text); }
-    }
-}
-
-/// The word beside the version. Only the line under it says that it can be pressed.
-sealed partial class LicencesLink : Button
-{
-    public LicencesLink(Action pressed)
-    {
-        var word = Ui.Text("Licences", 12, Theme.Soft);
-        // As high as its line of text, this leaves 3 between the letters and the line.
-        var line = new Border { Height = 1, Background = Theme.Soft, Opacity = 0.45, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, -1) };
-        var both = new Grid();
-        both.Children.Add(word);
-        both.Children.Add(line);
-        Ui.Bare(this, both, pressed, 6).Named("Licences");
-        // More room to click than what you see. It takes no space from anything.
-        (Padding, MinHeight, Margin) = (new Thickness(10, 0, 10, 0), 32, new Thickness(0, -8, -10, -8));
-        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
-        void Over(bool isOver) => (word.Foreground, line.Background, line.Opacity) = (isOver ? Theme.Text : Theme.Soft, isOver ? Theme.Text : Theme.Soft, isOver ? 1 : 0.45);
-        PointerEntered += (_, _) => Over(true);
-        PointerExited += (_, _) => Over(false);
-        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => word.Opacity = 0.6), true);
-        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => word.Opacity = 1), true);
-        PointerCaptureLost += (_, _) => word.Opacity = 1;
     }
 }

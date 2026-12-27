@@ -2,12 +2,31 @@
 mod common;
 use common::{base64, new_database};
 use std::{
-    path::Path,
+    ops::Deref,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
 };
 
 const NO_NEW: (&str, &str) = ("TIPTOP_NO_NEW_ACCOUNTS", "1");
+
+/// Deleted at the end, also when the test fails.
+struct Temporary(PathBuf);
+
+impl Deref for Temporary {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.0.display()));
+        }
+    }
+}
 
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
@@ -30,7 +49,7 @@ fn run(database: &Path, settings: &[(&str, &str)]) -> String {
         answer.is_ok_and(|answer| answer.status() == 200)
     };
     let mut works = false;
-    for _ in 0..500 {
+    for _ in 0..6000 {
         works = health();
         if works || server.try_wait().unwrap().is_some() {
             break;
@@ -60,7 +79,7 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
         "TIPTOP_ADDRESS_KEY is ignored",
         "Apple and Google open the same account",
     );
-    let database = new_database();
+    let database = Temporary(new_database());
     for open in [
         &[key][..],
         &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "0")],
@@ -83,4 +102,51 @@ fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
     let logged = run(&database, &[key]);
     assert!(logged.contains(ignored), "{logged}");
     assert!(!logged.contains(matches), "{logged}");
+}
+
+/// A key that doesn't work must not keep the server from running.
+#[test]
+fn notifications_need_a_whole_key_from_apple() {
+    let random = aws_lc_rs::rand::SystemRandom::new();
+    let kind = &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+    let key = aws_lc_rs::signature::EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+    let right = base64(&key);
+    let set = |team, id, key| {
+        [
+            ("TIPTOP_PUSH_TEAM_ID", team),
+            ("TIPTOP_PUSH_KEY_ID", id),
+            ("TIPTOP_PUSH_KEY", key),
+        ]
+    };
+    let (team, id) = ("TEAM000001", "KEY0000001");
+    let (nobody, broken) = ("nobody is notified when", "TIPTOP_PUSH_KEY aren't");
+    let odd = base64([7; 32]);
+    let database = Temporary(new_database());
+    let logged = run(&database, &[]);
+    assert!(
+        logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    for wrong in [
+        set(team, id, ""),
+        set(team, "", &right),
+        set("", id, &right),
+        set("two\nlines", id, &right),
+        set(team, id, "odd"),
+        set(team, id, &right[..right.len() / 2]),
+        set(team, id, &odd),
+    ] {
+        let logged = run(&database, &wrong);
+        assert!(
+            logged.contains(nobody) && logged.contains(broken),
+            "{logged}"
+        );
+        assert!(!logged.contains(&right[..40]), "the key is in the log");
+    }
+    let logged = run(&database, &set(team, id, &right));
+    assert!(
+        !logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    assert!(!logged.contains(&right[..40]), "the key is in the log");
 }

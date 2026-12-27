@@ -2,26 +2,36 @@ import RemoteKit
 import SwiftUI
 
 struct MainView: View {
-    enum Page { case home, look, settings }
+    enum Page { case home, look, settings, help }
+    let updates: Updates?
     @Environment(AppModel.self) private var model
     @State private var page = Page.home
     @State private var signingIn = false
     @State private var asksAccount = false
+    /// Over the computers, instead of them.
+    private var isOther: Bool { page == .settings || page == .help }
     private var asksPairing: Bool { model.viewer.codeCheck != nil || model.host.request != nil }
     private var isAtHome: Bool { page == .home && !asksPairing && model.viewer.pressed == nil && model.viewer.opening == nil && model.viewer.session == nil }
 
     var body: some View {
         ZStack {
             Backdrop()
-            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, page: $page) { signingIn = true }
-                .opacity(page == .settings ? 0 : 1).allowsHitTesting(page != .settings)
+            HomeView(viewer: model.viewer, host: model.host, account: model.account, memory: model.firstStart, isCovered: asksAccount || model.host.request != nil, hasUpdate: updates?.isOffered == true, page: $page) { signingIn = true }
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).accessibilityHidden(isOther)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
+            if page == .help { HelpPage(done: { page = .home }, licences: Bundle.main.url(forResource: "mac", withExtension: "txt")) { UpdateRows(updates: updates) }.disabled(asksAccount || asksPairing).transition(.opacity.combined(with: .scale(scale: 1.015))) }
             PairingCards(viewer: model.viewer, host: model.host).disabled(asksAccount)
             if let account = model.account { AccountCards(account: account, signingIn: $signingIn, isUp: $asksAccount, notices: model.notices, isAtHome: isAtHome) }
         }
         .animation(.easeOut(duration: 0.3), value: page)
+        .onChange(of: updates?.wantsHelp, initial: true) {
+            guard updates?.wantsHelp == true else { return }
+            updates?.wantsHelp = false
+            // Not over an open computer. It looks all the same, and the dot says so afterwards.
+            if model.viewer.pressed == nil { page = .help }
+        }
         .foregroundStyle(Theme.text)
         .font(.system(size: 15))
         .onAppear { [weak model] in model?.host.needsWindow = { [weak model] in model?.showWindow?() } }
@@ -37,6 +47,7 @@ private struct HomeView: View {
     let memory: FirstStartMemory
     /// By a question. Then no key does anything here.
     let isCovered: Bool
+    let hasUpdate: Bool
     @Binding var page: MainView.Page
     let signIn: () -> Void
     @State private var chosen: String?
@@ -126,7 +137,10 @@ private struct HomeView: View {
                     if devices.count > 1, page == .home { HomeStyleButton(isList: $wantsList) }
                     ThemeSwitch()
                     if first == .welcome { Button("Not now") { memory.skipWelcome(account) }.keyboardShortcut(.cancelAction) }
-                    else if first == nil { Button("Settings") { page = .settings } }
+                    else if first == nil {
+                        HelpButton(hasDot: hasUpdate) { page = .help }
+                        Button("Settings") { page = .settings }
+                    }
                 }
                 .buttonStyle(QuietButton()).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
             }
