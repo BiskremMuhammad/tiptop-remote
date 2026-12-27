@@ -441,6 +441,22 @@ struct OwnAccountTests {
         #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
     }
 
+    /// A "no" after they had added this device, and then they left: it stops trying, takes nothing over, and "Ask again" is there.
+    @Test func aNoWhenAloneThereEnds() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", true), ("google", false)] }
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        mine.account.refuse()
+        try await until("it doesn't go on trying") { mine.account.requestEnded && !mine.account.mayBeListed }
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == .waiting(code: nil) && !mine.account.mayBeListed && !mine.account.onlyCodeHelps && mine.account.problem == nil)
+        #expect(mine.owner.asked == 0 && server.list(theirs) == list && mine.id == id)
+        await mine.account.askAgain()
+        #expect(mine.account.onlyCodeHelps && mine.account.canStartOwn && mine.owner.asked == 0 && server.list(theirs) == list)
+    }
+
     /// Whoever made the account with this sign-in has it back. Without an answer nothing is taken over and nothing is offered.
     @Test(arguments: [true, false]) func aloneOnItsOwnList(isKnown: Bool) async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id

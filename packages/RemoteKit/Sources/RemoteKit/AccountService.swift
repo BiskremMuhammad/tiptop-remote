@@ -672,14 +672,14 @@ public final class AccountService {
                     do {
                         try await takeBackOnce(account, refused, era)
                         mayBeListed = false
-                    } catch AccountError.onlyDevice where needsNewKeys {
+                    } catch AccountError.onlyDevice {
                         // They typed its recovery code before, and only the answer was missing. Then it is theirs.
                         if let list = try await readList(account), unsavedCodes.contains(list.recoveryKey) {
                             // After "Back" nobody is asked for anything. The next press on the button gets here again.
                             if ownStart?.step != .takingOff { needsNewKeys = false } else if try await takeOwnList(list, era) { return }
                         }
                         guard era == self.era else { return }
-                        // An empty list helps nobody, so it stays as it is, and nothing is left to do there, also after "Back".
+                        // An empty list helps nobody, so it stays as it is, and nothing is left to do there, also after a "no" or "Back".
                         self.refused = nil
                         mayBeListed = false
                     }
