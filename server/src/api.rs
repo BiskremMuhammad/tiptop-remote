@@ -125,8 +125,8 @@ pub async fn sign_in(
     if !app.config.hosts.iter().any(signed) {
         return Err(Fail::SIGN_IN);
     }
-    let subject = app
-        .subject(&request.provider, &request.id_token, &request.nonce)
+    let person = app
+        .person(&request.provider, &request.id_token, &request.nonce)
         .await?;
     app.challenges.spend(&request.nonce)?;
 
@@ -139,15 +139,7 @@ pub async fn sign_in(
     let new_account = app.config.new_accounts.then(|| Id(random()));
     let signed_in = app.store.run(move |db| {
         let (id, key) = (record.id(), &record.device_key);
-        let signed_in = store::sign_in(
-            db,
-            &request.provider,
-            &subject,
-            id,
-            key,
-            &platform,
-            new_account,
-        )?;
+        let signed_in = store::sign_in(db, &person, id, key, &platform, new_account)?;
         // An error here undoes the sign-in, so a stranger can't push out the owner's own new device with made-up ones.
         if signed_in.is_new {
             limits
