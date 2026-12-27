@@ -155,14 +155,28 @@ import Testing
         await #expect(throws: StreamError.self) { try await viewer().reach(picked, by: Ways(direct: nil)) }
     }
 
-    /// The person took longer than a computer may, and the connection is still the same one.
+    /// The person takes longer than a computer may, and the connection is still the same one.
     @Test func afterTheProofItStays() async throws {
-        let near = End(), far = End(), direct = try right(near)
-        var slow = viewerKey
-        slow.meanwhile = { try? await Task.sleep(for: .seconds(3)) }
-        try await open(Ways(direct: { _ in try await direct() }, relay: right(far), directLimit: .seconds(2)), viewer(slow))
-        _ = await near.heard()
-        #expect(near.opened.value == 1 && far.calls.value == 0 && viewerKey.used.value == 1)
+        // On a slow machine the proof may miss the short limit, and then the relay is right. That says nothing about the time after the proof, so the long one follows.
+        for limit in [Duration.seconds(2), .seconds(15)] {
+            let near = End(), far = End(), direct = try right(near)
+            var slow = viewerKey
+            slow.meanwhile = { try? await Task.sleep(for: limit + .seconds(1)) }
+            let viewer = try viewer(slow), ways = Ways(direct: { _ in try await direct() }, relay: { far.calls.increment(); throw StreamError.closed }, directLimit: limit)
+            guard let proved = try? await viewer.reach(picked, by: ways) else {
+                #expect(far.calls.value == 1, "Too late for the direct way, so the relay was asked")
+                #expect(viewerKey.used.value == 0, "Nobody was asked yet")
+                continue
+            }
+            let (channel, _) = try await viewer.authenticate(proved)
+            _ = await near.heard()
+            channel.close()
+            #expect(near.opened.value == 1)
+            #expect(far.calls.value == 0)
+            #expect(viewerKey.used.value == 1)
+            return
+        }
+        Issue.record("It never proved itself in time")
     }
 
     @Test func aNoFromThePersonIsFinal() async throws {
