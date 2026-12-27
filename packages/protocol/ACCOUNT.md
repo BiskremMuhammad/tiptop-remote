@@ -158,7 +158,7 @@ Limits are counted per device, and per address for sign-ins and for devices that
 
 The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
 
-`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. With `"email": "sam@gmail.com", "email_verified": true` in it as well, it has an address, and `test2` is a second one of the same kind, so that joining can be tried: only in a debug build. Both exist only when the server is started with them, on a private address, and never together with a proxy, Google or Apple.
 
 ### One account, by Apple and by Google
 

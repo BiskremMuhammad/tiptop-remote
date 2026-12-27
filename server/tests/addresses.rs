@@ -563,6 +563,42 @@ async fn whoever_only_waits_by_address_starts_their_own() {
     assert_eq!(later.log.account(), mine);
 }
 
+/// What the apps can try against `make server`.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn the_test_providers_have_addresses_too() {
+    let server = Server::start_with(|config| config.address_key = Some(AddressKey(KEY))).await;
+    let sign_in = async |app: &mut App, provider: &str, email: &str, not_mine: Option<Id>| {
+        let nonce = server.challenge().await;
+        let mut request = app.sign_in_request(HOST, "", &nonce);
+        let token =
+            json!({ "sub": "sam", "nonce": base64(nonce), "email": email, "email_verified": true });
+        request["provider"] = json!(provider);
+        request["idToken"] = json!(token.to_string());
+        request["insteadOf"] = json!(not_mine);
+        let (status, answer) = server.send("POST", "signin", "", Some(request)).await;
+        assert_eq!(status, OK, "{answer}");
+        app.token = answer["token"].as_str().unwrap().into();
+        app.state = answer["state"].as_str().unwrap().into();
+        app.log = AccountLog::new(answer["account"].as_str().unwrap().parse().unwrap());
+        app.state.clone()
+    };
+    let mut mac = new();
+    assert_eq!(sign_in(&mut mac, "test", SAM, None).await, "new");
+    let record = mac.record.clone();
+    let start = Change::Start {
+        record: &record,
+        recovery_key: &RecoveryCode::new(&random()).key().public(),
+    };
+    mac.change(&server, start).await;
+    let mut phone = new();
+    assert_eq!(sign_in(&mut phone, "test2", SAM, None).await, "pending");
+    assert!(is_same(&mac, &phone));
+    let theirs = Some(mac.log.account());
+    assert_eq!(sign_in(&mut phone, "test2", SAM, theirs).await, "new");
+    assert!(!is_same(&mac, &phone));
+}
+
 #[tokio::test]
 async fn the_sign_in_that_made_an_account_cant_leave_it() {
     let world = World::start().await;
