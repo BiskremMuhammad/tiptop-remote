@@ -207,6 +207,9 @@ private fun Unsure(account: Account, title: String, busy: Boolean, askAgain: () 
     }
 }
 
+/** What the code does. It always stands above the field, however the person came there: nobody types it without knowing. */
+internal fun recoverNote(device: String) = "This $device becomes your only device. The others are removed, and you get a new code."
+
 /** Every other device is lost. `back`: null when there is no other way, because no other device can say yes. */
 @Composable
 private fun RecoverPage(account: Account, back: (() -> Unit)?) {
@@ -222,7 +225,7 @@ private fun RecoverPage(account: Account, back: (() -> Unit)?) {
     BackHandler { if (!busy && back != null) back() else if (canLeave) account.cancelJoining() }
     StepPage(title, if (back == null && canLeave) account::cancelJoining else null) {
         PageTitle(title)
-        PageNote(if (back == null) "No other device can let this one in." else "This $thisDevice becomes your only device. The others are removed, and you get a new code.")
+        PageNote(recoverNote(thisDevice))
         Trouble(account)
         BasicTextField(
             typed, { typed = it.take(60) },
