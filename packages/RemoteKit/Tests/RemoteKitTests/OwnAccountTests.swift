@@ -441,6 +441,55 @@ struct OwnAccountTests {
         #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
     }
 
+    /// A "no" after they had added this device, and then they left: it stops trying and takes nothing over. "Ask again" and "Start your own" go on.
+    @Test(arguments: [true, false]) func aNoWhenAloneThereEnds(asksAgain: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", true), ("google", false)] }
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        // As long as the list can't be read, it goes on.
+        server.set { $0.drops = "GET entries?after=-1" }
+        mine.account.refuse()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.mayBeListed)
+        server.set { $0.drops = nil }
+        try await until("it doesn't go on trying") { mine.account.requestEnded && !mine.account.mayBeListed }
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == .waiting(code: nil) && !mine.account.mayBeListed && !mine.account.onlyCodeHelps && mine.account.problem == nil)
+        #expect(mine.owner.asked == 0 && server.list(theirs) == list && mine.id == id)
+        if asksAgain {
+            await mine.account.askAgain()
+            #expect(mine.account.onlyCodeHelps && mine.account.canStartOwn && mine.owner.asked == 0 && server.list(theirs) == list)
+        } else {
+            mine.account.openOwnStart()
+            await mine.account.startOwn(google)
+            try await until("it knows") { mine.account.ownStart?.step == .onceMore }
+            #expect(mine.id == id)
+            await mine.account.startOwn(google)
+            #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
+        }
+    }
+
+    /// The same with a code made here that nobody has seen: nobody is asked before the press, and then it ends on their account.
+    @Test func aNoAfterALostRecoveryKeepsTheAccount() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.drops = "GET entries?after=-1" }
+        await mine.account.recover(with: other.code)
+        try #require(server.list(theirs)?.devices.map(\.id) == [id])
+        server.set { $0.drops = nil }
+        let list = server.list(theirs), asked = mine.owner.asked
+        mine.account.refuse()
+        try await until("it doesn't go on trying") { mine.account.requestEnded && !mine.account.mayBeListed }
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == .waiting(code: nil) && !mine.account.mayBeListed && mine.owner.asked == asked && server.list(theirs) == list)
+        mine.account.openOwnStart()
+        await mine.account.startOwn(google)
+        try await until("it is on the account") { mine.account.phase == .active }
+        #expect(mine.id == id && server.leadsTo == theirs && mine.account.recoveryCode != nil)
+    }
+
     /// Whoever made the account with this sign-in has it back. Without an answer nothing is taken over and nothing is offered.
     @Test(arguments: [true, false]) func aloneOnItsOwnList(isKnown: Bool) async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
