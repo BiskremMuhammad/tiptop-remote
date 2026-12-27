@@ -126,6 +126,9 @@ public final class PeerStore: @unchecked Sendable {
         try update { peers in if let index = peers.firstIndex(where: { $0.key == key && $0.fromAccount != true }) { peers[index].name = name } }
     }
 
+    /// Also when there is nobody: an earlier try may not have been saved.
+    public func removeAll() throws { try update { $0 = [] } }
+
     public func remove(key: Data) throws { try update { $0.removeAll { $0.key == key } } }
 
     private func update(_ change: (inout [Peer]) -> Void) throws {

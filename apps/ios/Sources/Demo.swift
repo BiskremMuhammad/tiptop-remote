@@ -36,7 +36,7 @@ struct Demo {
         if let port = Self.environment["TIPTOP_HOST"].flatMap(UInt16.init).flatMap(NWEndpoint.Port.init) {
             found = [.init(id: "test", name: "Test Mac", look: "laptop-pro") { .hostPort(host: "127.0.0.1", port: port) }]
         } else { found = mode == "empty" ? [] : mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts) }
-        viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, ownHostID: "", wallpapers: DemoComputers.store(folder, secret, hosts))
+        viewer = ViewerService(key: SoftKey(me.key, refuses: mode == "pin", asks: Self.environment["TIPTOP_ASKS"] != nil), deviceKey: mine, name: "iPhone", hosts: hosts, pin: pin, wallpapers: DemoComputers.store(folder, secret, hosts))
         viewer.account = account
         DemoComputers.account = account
         let viewer = viewer
@@ -47,6 +47,6 @@ struct Demo {
 /// TIPTOP_COPY=<name> runs the app with software keys and its own folder, so accounts can be tested in the simulator against a development server.
 enum SoftCopy {
     static let ifAsked = ProcessInfo.processInfo.environment["TIPTOP_COPY"].map { URL.applicationSupportDirectory.appending(path: "Copy-" + $0) }
-    static func key(_ file: String) throws -> (any SigningKey)? { try ifAsked.map { try SoftKey(file: $0.appending(path: file)) } }
+    @MainActor static func keys(viewer: String, device: String) throws -> DeviceKeys? { try ifAsked.map { try SoftKey.keys(viewer: $0.appending(path: viewer), device: $0.appending(path: device)) } }
 }
 #endif
