@@ -58,7 +58,12 @@ sealed partial class MainWindow : Window
         };
         Activated += (_, e) => { Front.Activated(e.WindowActivationState != WindowActivationState.Deactivated); Seen(); };
         AppWindow.Changed += (_, _) => Seen();
-        void Seen() => Front.Shown(Native.IsWindowVisible(Handle) && !Native.IsIconic(Handle));
+        void Seen()
+        {
+            Front.Shown(IsSeen);
+            // What was drawn meanwhile had to do with the last answer.
+            if (IsSeen && captions.Width.Value != CaptionWidth) DispatcherQueue.TryEnqueue(Layout);
+        }
 
         // Also what a button or a text field keeps for itself.
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Front.Touched()), true);
@@ -133,7 +138,10 @@ sealed partial class MainWindow : Window
     public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }
 
     /// How much of the bar belongs to Windows' own buttons.
-    public double CaptionWidth => IsFull ? 0 : AppWindow.TitleBar.RightInset / (root.XamlRoot?.RasterizationScale ?? 1) + 4;
+    public double CaptionWidth => IsFull ? 0 : captionRoom.Look(IsSeen, AppWindow.TitleBar.RightInset, root.XamlRoot?.RasterizationScale ?? 1);
+    readonly CaptionRoom captionRoom = new();
+    /// Not minimised, and not closed to the icon near the clock.
+    bool IsSeen => Native.IsWindowVisible(Handle) && !Native.IsIconic(Handle);
 
     /// Everything around the stage follows from the state.
     public void Layout()
