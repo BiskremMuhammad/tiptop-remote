@@ -3,10 +3,7 @@
 
 use std::{
     ffi::c_void,
-    sync::{
-        Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering::Relaxed},
-    },
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -44,7 +41,6 @@ pub struct Glass {
     gpu: Gpu,
     chain: IDXGISwapChain1,
     paint: Mutex<Paint>,
-    shown: AtomicU32,
 }
 
 struct Paint {
@@ -104,7 +100,6 @@ impl Glass {
                 target: None,
                 last: None,
             }),
-            shown: AtomicU32::new(0),
         })
     }
 
@@ -125,11 +120,6 @@ impl Glass {
         }
     }
 
-    /// Pictures shown since the last call.
-    pub fn count(&self) -> u32 {
-        self.shown.swap(0, Relaxed)
-    }
-
     pub fn resize(&self, shape: Shape) {
         let mut paint = self.lock();
         if paint.shape != shape {
@@ -143,7 +133,6 @@ impl Glass {
     fn show(&self, picture: Decoded, size: (u32, u32)) -> Result<()> {
         let mut paint = self.lock();
         paint.last = Some((picture, size));
-        self.shown.fetch_add(1, Relaxed);
         self.draw(&mut paint)
     }
 

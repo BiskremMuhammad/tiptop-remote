@@ -8,12 +8,17 @@ namespace Tiptop;
 sealed class Settings
 {
     public string Appearance { get; set; } = "auto";
+    /// The home screen shows the computers as a list. Only its button changes this.
+    public bool HomeIsList { get; set; }
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
     /// Minutes, or 0 for never.
     public int IdleMinutes { get; set; } = 15;
     public bool StaysAwake { get; set; } = true;
     public bool HostEnabled { get; set; }
+    /// What was answered on the pages of the first start. Only about which one to show: they turn nothing on. See `FirstStart`.
+    public bool SkippedWelcome { get; set; }
+    public bool WasAsked { get; set; }
     /// For this PC's picture on the owner's other devices.
     public bool ShareWallpaper { get; set; } = true;
     /// The style the person chose for a computer, by its id.

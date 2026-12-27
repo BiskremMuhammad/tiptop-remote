@@ -18,6 +18,8 @@ use tiptop_engine::*;
 pub struct SoftwareKey {
     key: p256::ecdsa::SigningKey,
     used: AtomicUsize,
+    /// Which device the system's question named, each time it named one.
+    pub named: Mutex<Vec<String>>,
     /// The person dismisses the prompt.
     pub is_dismissed: AtomicBool,
     /// Happens once, while someone is asked.
@@ -34,6 +36,7 @@ impl SoftwareKey {
         Arc::new(Self {
             key: p256::ecdsa::SigningKey::from_slice(secret).unwrap(),
             used: AtomicUsize::new(0),
+            named: Mutex::default(),
             is_dismissed: AtomicBool::new(false),
             meanwhile: Mutex::new(None),
         })
@@ -60,8 +63,11 @@ impl SigningKey for SoftwareKey {
     fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
         Ok(self.public())
     }
-    async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>, PlatformError> {
+    async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
         self.used.fetch_add(1, Ordering::SeqCst);
+        if let SignReason::Open { device } | SignReason::Pair { device } = reason {
+            self.named.lock().unwrap().push(device);
+        }
         let meanwhile = self.meanwhile.lock().unwrap().take();
         if let Some(meanwhile) = meanwhile {
             meanwhile.await;
@@ -71,6 +77,12 @@ impl SigningKey for SoftwareKey {
         }
         Ok(self.signature(&message))
     }
+}
+
+/// What a computer with this key announces.
+pub fn id_of(key: &[u8]) -> String {
+    let hosts = no_devices();
+    hosts.trust(key, String::new(), None, None).unwrap().id()
 }
 
 /// Knows a public key and answers with whatever the test wants.
@@ -212,6 +224,8 @@ pub struct Person {
     pub pins: Mutex<VecDeque<PinAnswer>>,
     pub questions: Mutex<Vec<PinQuestion>>,
     pub codes: Mutex<Vec<String>>,
+    /// Which computer each question was about.
+    pub named: Mutex<Vec<String>>,
 }
 
 impl Person {
@@ -223,6 +237,7 @@ impl Person {
             pins: Mutex::new(pins.into_iter().collect()),
             questions: Mutex::default(),
             codes: Mutex::default(),
+            named: Mutex::default(),
         })
     }
     pub fn typing(pins: &[&str]) -> Arc<Self> {
@@ -240,7 +255,12 @@ impl Person {
 
 #[async_trait::async_trait]
 impl ViewerPrompts for Person {
-    async fn ask_pin(&self, _: String, question: PinQuestion) -> Result<PinAnswer, PlatformError> {
+    async fn ask_pin(
+        &self,
+        host: String,
+        question: PinQuestion,
+    ) -> Result<PinAnswer, PlatformError> {
+        self.named.lock().unwrap().push(host);
         self.questions.lock().unwrap().push(question);
         Ok(self
             .pins
@@ -249,7 +269,8 @@ impl ViewerPrompts for Person {
             .pop_front()
             .unwrap_or(PinAnswer::Cancel))
     }
-    async fn confirm_code(&self, _: String, code: String) -> Result<bool, PlatformError> {
+    async fn confirm_code(&self, host: String, code: String) -> Result<bool, PlatformError> {
+        self.named.lock().unwrap().push(host);
         self.codes.lock().unwrap().push(code);
         tokio::time::sleep(self.thinks_for).await;
         match self.codes_match {

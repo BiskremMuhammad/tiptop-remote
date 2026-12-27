@@ -45,10 +45,12 @@ To turn it off, take the line with `TIPTOP_APPLE_SERVICES_ID` out of `server.env
 
 With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same account for the same Gmail address. The key is only on the machine and in the owner's password manager: never here, in a backup, in a log or in a message. It works only next to `TIPTOP_NO_NEW_ACCOUNTS=1`. Without that line the server ignores it and says so.
 
+**Only while the owner of this server knows everybody who has an account on it.** Before anybody else gets one, people must be able to start their own account when their sign-in was kept at another one (the last open point in `THREATS.md`), or the key goes out.
+
 **Set it,** once the version that knows it runs well without it:
 
-1. `grep -c '^TIPTOP_NO_NEW_ACCOUNTS=1$' /opt/tiptop/server.env` says 1, and `grep -c '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env` says 0. If there is a key already, stop: another one would be refused.
-2. Nobody has an account who shouldn't: a stranger's account could keep the sign-in of the person whose address it has. `/opt/tiptop/tiptop-backup by-hand && sqlite3 -readonly /opt/tiptop/backups/by-hand.db 'SELECT provider, id IN (SELECT account FROM entries), count(*) FROM accounts GROUP BY 1, 2'` counts the accounts for each provider, on a fresh copy: `google|1|1` is one by Google with a list, `apple|0|1` one by Apple without. A sign-in that has an account without a list always leads there and is never matched. Such an account goes by itself 30 days after its last device was here.
+1. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line. Only that shows that the running server takes nobody new; the line in `server.env` may not be applied yet. And `grep -c '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env` says 0. If there is a key already, stop: another one would be refused.
+2. Only now count, because until then somebody could still start one. Nobody has an account who shouldn't: a stranger's account could keep the sign-in of the person whose address it has. `/opt/tiptop/tiptop-backup by-hand && sqlite3 -readonly /opt/tiptop/backups/by-hand.db 'SELECT provider, id IN (SELECT account FROM entries), count(*) FROM accounts GROUP BY 1, 2'` counts the accounts for each provider, on a fresh copy: `google|1|1` is one by Google with a list, `apple|0|1` one by Apple without. A sign-in that has an account without a list always leads there and is never matched. Such an account goes by itself 30 days after its last device was here.
 3. `printf '\nTIPTOP_ADDRESS_KEY=%s\n' "$(openssl rand -base64 32)" >> /opt/tiptop/server.env`. This shows nothing. `stat -c '%U %a' /opt/tiptop/server.env` still says `root 600`.
 4. Show it once in your own terminal and put it into the password manager, all 44 characters after the first `=`, with the `=` at the end: `grep '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env`. Never in a terminal that is recorded, and close that window afterwards.
 5. Apply it, as in "Change a setting". `docker logs --tail 20 tiptop-server` says `Apple and Google open the same account for the same address`.
@@ -68,8 +70,15 @@ With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same accoun
 `tiptop-restore <copy>` stops the server, keeps what is there now as `backups/set-aside-<time>`, puts the copy in place, starts the server and waits until it answers. A copy that is damaged or not our database is refused before anything is stopped. If the server doesn't work with the copy, it says so and names what was set aside. If it is cut off halfway, no update starts anything until it has been run again. Then:
 
 1. An app that is signed in still shows its computers.
-2. What apps did since that copy is gone, and accounts deleted since then are back. A device added since then has to sign in and be added again. A device that has seen a longer list of its account than the copy holds keeps that one and can't change it any more, because a cheating server would look the same to it. For that person only deleting the account and starting again surely helps. With `TIPTOP_NO_NEW_ACCOUNTS=1` they, and everyone whose account is newer than the copy, count as new and are refused. So first take that line out of `server.env` and apply it (see "Change a setting"), and put it back when they have signed in. Meanwhile the key for addresses is ignored, but anybody can start an account. Before the line is back, look that nobody did: step 2 of "The key for addresses". If somebody did, leave the key out. Take the newest copy that works, and there are fewest of them.
+2. What apps did since that copy is gone, and accounts deleted since then are back. A device added since then has to sign in and be added again. A device that has seen a longer list of its account than the copy holds keeps that one and can't change it any more, because a cheating server would look the same to it. For that person only deleting the account and starting again surely helps. With `TIPTOP_NO_NEW_ACCOUNTS=1` they, and everyone whose account is newer than the copy, count as new and are refused. To let them in, see below. Take the newest copy that works, and there are fewest of them.
 3. If it was the wrong copy: `tiptop-restore set-aside-<time>`.
+
+**To let them in,** in this order, because meanwhile anybody can start an account. "Apply" is "Change a setting" above:
+
+1. Take `TIPTOP_NO_NEW_ACCOUNTS=1` out of `server.env`, and `TIPTOP_ADDRESS_KEY` in the same step. Look first that the password manager has the key. Apply. They sign in.
+2. Put `TIPTOP_NO_NEW_ACCOUNTS=1` back, without the key, and apply. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line.
+3. Only now count the accounts: step 2 of "Set it" above.
+4. Only if nobody has one who shouldn't: put the same key back, from the password manager, and apply. Otherwise the key stays out.
 
 ## When an update changed the database
 
@@ -99,5 +108,5 @@ The machine updates only the server, never the files of this folder. When they c
 ## Set it up again
 
 1. DNS: an `A` record for `api.tiptop.biskremer.com`, not proxied. A proxy in front would see less of the caller and slow the screen.
-2. Look over `server.env`: with `TIPTOP_NO_NEW_ACCOUNTS=1` an empty server lets nobody in. `./install.sh <image>` copies the files of this folder and starts the server. It never changes a `server.env` that is there already. Then `systemctl start tiptop-update`, so that it knows what `main` is, and `systemctl enable --now tiptop-backup.timer tiptop-update.timer`.
+2. Look over `server.env`: with `TIPTOP_NO_NEW_ACCOUNTS=1` an empty server lets nobody in. `./install.sh <image>` copies the files of this folder and starts the server. `<image>` is one that `./tiptop-verify` accepted, fetched with `docker pull` by the digest it printed: `install.sh` itself checks nothing. It never changes a `server.env` that is there already. Then `systemctl start tiptop-update`, so that it knows what `main` is, and `systemctl enable --now tiptop-backup.timer tiptop-update.timer`.
 3. The certificate: `certbot certonly --webroot -w /opt/tiptop/web -d api.tiptop.biskremer.com --deploy-hook "systemctl reload nginx"`. nginx needs the first half of `nginx.conf` for that; the second half comes after.

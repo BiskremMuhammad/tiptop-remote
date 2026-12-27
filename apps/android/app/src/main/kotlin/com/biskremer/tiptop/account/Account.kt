@@ -31,10 +31,16 @@ interface Account {
     val phase: Phase
     val devices: List<Device>
     val request: Request?
-    /** This device still waits, but nobody can add it any more. The recovery code still works. After `cancelJoining` it can sign in and ask again. */
+    /** The person here has said that the codes are the same. Now the other device has to say yes. */
+    val hasAgreed: Boolean
+    /** This device still waits, but nobody can add it any more. The recovery code still works, and `askAgain` makes a new request. */
     val requestEnded: Boolean
-    /** Another device said no, or it took too long. Null with `requestEnded`: this device took it back itself. */
-    val endReason: String?
+    /** With `requestEnded`: no other device can say yes, so asking again doesn't help. Only the recovery code does. */
+    val needsRecoveryCode: Boolean
+    /** After a request ended: it isn't known yet that this device is off the account's list. It goes on trying. */
+    val mayBeListed: Boolean
+    /** `approve` runs, from the yes to its end. A no may come too late then. */
+    val isAdding: Boolean
     /** This device asks its owner something right now. Leaving can wait until they answered. */
     val isOwnerAsked: Boolean
     /** Five groups of five characters, set once, right after it is made. Forgotten when the person says they saved it. */
@@ -56,10 +62,13 @@ interface Account {
     suspend fun signIn(provider: Provider)
     /** `open` shows a page in the browser. */
     suspend fun signInWithApple(browser: AppleInBrowser, open: (String) -> Unit)
-    /** The person says the other device shows the same code. */
-    /** Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
+    /** The person says the other device shows the same code. Asks for the owner of this device. False when it didn't come to that, so that they can try again. */
     suspend fun codesMatch(): Boolean
-    /** Also stops a sign-in that isn't done yet. */
+    /** The person here says no to this request. This device stays signed in. */
+    fun refuse()
+    /** A new request with a new code, after the last one ended. Nobody has to sign in again for it. */
+    suspend fun askAgain()
+    /** Signs out. Also stops a sign-in that isn't done yet. */
     fun cancelJoining()
     /** Whether what was typed can be a recovery code at all. */
     fun isRecoveryCode(typed: String): Boolean

@@ -8,7 +8,7 @@ private final class End: @unchecked Sendable {
     let channel: SecureChannel, inbox: URL
     private(set) var files: FileTransfers!
     private let lock = NSLock()
-    private var log: [FileProgress] = [], copies: [(id: UInt32, count: Int, name: String)] = []
+    private var log: [FileProgress] = [], ended: ContinuousClock.Instant?, copies: [(id: UInt32, count: Int, name: String)] = []
     var reader: Task<Void, Never>?
 
     init(_ channel: SecureChannel, isHost: Bool, free: UInt64 = .max, answerTime: DispatchTimeInterval = .seconds(10), stallTime: Duration = .seconds(60)) throws {
@@ -16,7 +16,7 @@ private final class End: @unchecked Sendable {
         inbox = try temporaryFolder()
         files = FileTransfers(channel: channel, isHost: isHost, inbox: inbox, answerTime: answerTime, stallTime: stallTime, freeSpace: { _ in free },
                               onCopied: { [weak self] id, count, name in self?.lock.withLock { self?.copies.append((id, count, name)) } },
-                              onChange: { [weak self] progress in self?.lock.withLock { self?.log.append(progress) } })
+                              onChange: { [weak self] progress in self?.lock.withLock { self?.log.append(progress); if progress.state != .moving { self?.ended = .now } } })
     }
 
     /// `false` leaves the reading to the test.
@@ -32,6 +32,8 @@ private final class End: @unchecked Sendable {
     }
 
     var last: FileProgress? { lock.withLock { log.last } }
+    /// When the last one was over.
+    var whenOver: ContinuousClock.Instant? { lock.withLock { ended } }
     var copied: Int? { lock.withLock { copies.last?.count } }
     var offers: [String] { lock.withLock { copies.map { "\($0.name) \($0.count)" } } }
     /// Presses the button for what was last copied.
@@ -69,20 +71,53 @@ private func noise(_ count: Int) -> Data {
     return data
 }
 
+/// Full of nothing, so it takes no time to make and no room on the disk.
+private func emptyFile(_ size: UInt64) throws -> URL {
+    let file = try temporaryFolder().appending(path: "big.bin")
+    FileManager.default.createFile(atPath: file.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: file); try handle.truncate(atOffset: size); try handle.close()
+    return file
+}
+
 /// A narrow line: so many bytes a second, everything in order.
 private final class SlowStream: ByteStream, @unchecked Sendable {
     private let inner: ByteStream, rate: Double
-    private let queue = DispatchQueue(label: "slow")
+    private let queue = DispatchQueue(label: "slow"), waits = OSAllocatedUnfairLock(initialState: 0)
+    /// What is sent now comes after so many bytes.
+    var ahead: Int { waits.withLock { $0 } }
     init(_ inner: ByteStream, bytesPerSecond: Double) { self.inner = inner; rate = bytesPerSecond }
-    func send(_ data: Data) { queue.async { [self] in Thread.sleep(forTimeInterval: Double(data.count) / rate); inner.send(data) } }
+    func send(_ data: Data) {
+        waits.withLock { $0 += data.count }
+        queue.async { [self] in Thread.sleep(forTimeInterval: Double(data.count) / rate); inner.send(data); waits.withLock { $0 -= data.count } }
+    }
+    func receive(exactly count: Int) async throws -> Data { try await inner.receive(exactly: count) }
+    func close() { inner.close() }
+}
+
+/// A line that stands still after so many bytes, until it may go on.
+private final class HeldStream: ByteStream, @unchecked Sendable {
+    private let inner: ByteStream, lock = NSLock()
+    private var left: Int, kept: [Data] = [], isFree = false
+    init(_ inner: ByteStream, after bytes: Int) { self.inner = inner; left = bytes }
+    var isHeld: Bool { lock.withLock { !kept.isEmpty } }
+    func goOn() { lock.withLock { isFree = true; for data in kept { inner.send(data) }; kept = [] } }
+    func send(_ data: Data) {
+        lock.withLock {
+            left -= data.count
+            if isFree || left >= 0 { inner.send(data) } else { kept.append(data) }
+        }
+    }
     func receive(exactly count: Int) async throws -> Data { try await inner.receive(exactly: count) }
     func close() { inner.close() }
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct FileTests {
     private func pair(slow: Double? = nil) async throws -> (viewer: SecureChannel, host: SecureChannel) {
-        let (near, far) = try await connectedPair()
-        async let v = SecureChannel.connect(over: slow.map { SlowStream(near, bytesPerSecond: $0) } ?? near)
+        try await pair { near in slow.map { SlowStream(near, bytesPerSecond: $0) } ?? near }
+    }
+    private func pair(over line: (any ByteStream) -> any ByteStream) async throws -> (viewer: SecureChannel, host: SecureChannel) {
+        let (near, far) = try await connectedPair(), viewers = line(near)
+        async let v = SecureChannel.connect(over: viewers)
         async let h = SecureChannel.accept(over: far)
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
@@ -203,7 +238,8 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
     enum Change: CaseIterable { case shrinks, grows, isSavedAgain, isReplaced, becomesALink, isInAFolderThatBecomesALink, emptyOneGrows }
     /// Better nothing than a broken copy, and never a file that nobody chose.
     @Test(arguments: Change.allCases) func aFileThatChangesIsNotSent(_ change: Change) async throws {
-        let (v, h) = try await pair(slow: 4_000_000)
+        var line: HeldStream!
+        let (v, h) = try await pair { line = HeldStream($0, after: 300_000); return line }
         let viewer = try End(v, isHost: false).listen(), host = try End(h, isHost: true).listen()
         let manager = FileManager.default, place = try temporaryFolder(), secrets = try temporaryFolder()
         let first = place.appending(path: "first.bin"), folder = place.appending(path: "folder"), later = folder.appending(path: "later.bin"), empty = place.appending(path: "empty")
@@ -213,7 +249,8 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
         try Data(repeating: 2, count: 1000).write(to: secrets.appending(path: "later.bin"))
         try Data().write(to: empty)
         viewer.files.send([first, folder, empty])
-        try await until { (host.last?.bytes ?? 0) > 100_000 }
+        // In the middle of the first one, and it stays there until the change is made.
+        try await until { [line] in line!.isHeld }
         func write(_ url: URL, _ work: (FileHandle) throws -> Void) throws { let handle = try FileHandle(forWritingTo: url); try work(handle); try handle.close() }
         switch change {
         case .shrinks: try write(first) { try $0.truncate(atOffset: 100) }
@@ -228,6 +265,7 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
             try manager.createSymbolicLink(at: folder, withDestinationURL: secrets)
         case .emptyOneGrows: try write(empty) { try $0.write(contentsOf: noise(10)) }
         }
+        line.goOn()
         #expect(try await viewer.finished().state == .stopped(.changed))
         #expect(try await host.finished().state == .stopped(.changed))
         #expect(host.saved.isEmpty && host.hidden.isEmpty)
@@ -463,17 +501,24 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
 
     @Test func whoStopsAnsweringIsGivenUpOn() async throws {
         let (v, h) = try await pair()
-        let viewer = try End(v, isHost: false, stallTime: .milliseconds(400)).listen()
-        let file = try temporaryFolder().appending(path: "a.bin")
-        try noise(1_000_000).write(to: file)
-        viewer.files.send([file])
+        let limit = Duration.milliseconds(300), viewer = try End(v, isHost: false, stallTime: limit).listen()
+        viewer.files.send([try emptyFile(4_000_000)])
         #expect(try await h.receive().type == .fileOffer)
-        for bytes in [0, 65_536, 131_072] as [UInt64] {   // slow is fine
+        var answered = ContinuousClock.now
+        try h.send(.fileAck, json: FileAck(id: 1, bytes: 0))
+        while try await h.receive().type != .fileData {}
+        // Slow is fine: all of these together take twice the limit. On a slow machine one of them alone may take longer, and then giving up is right.
+        for bytes in stride(from: 65_536, through: 6 * 65_536, by: 65_536) as StrideThrough<UInt64> {
+            try await Task.sleep(for: .milliseconds(100))
+            let now = ContinuousClock.now
             try h.send(.fileAck, json: FileAck(id: 1, bytes: bytes))
-            try await Task.sleep(for: .milliseconds(200))
-            #expect(viewer.last?.state == .moving)
+            try await until { viewer.last.map { $0.bytes == bytes || $0.state != .moving } ?? false }
+            guard viewer.last?.state == .moving else { break }
+            answered = now
         }
         #expect(try await viewer.finished().state == .stopped(.stalled))
+        // At whatever speed: never sooner than this after an answer that arrived.
+        #expect(try #require(viewer.whenOver) - answered >= limit)
         v.close(); h.close()
     }
 
@@ -531,45 +576,39 @@ private final class SlowStream: ByteStream, @unchecked Sendable {
     }
 
     /// On a line of about 40 Mbit a second, a key press must still get through quickly while a big file goes the same way.
+    /// It counts what is on the line before the key press, because the time itself also says how busy this machine is.
     @Test func aBigFileDoesNotHoldUpTheKeyboard() async throws {
-        let (v, h) = try await pair(slow: 5_000_000)
+        var line: SlowStream!
+        let (v, h) = try await pair { line = SlowStream($0, bytesPerSecond: 5_000_000); return line }
         let host = try End(h, isHost: true).listen()
         let viewer = try End(v, isHost: false)
-        let file = try temporaryFolder().appending(path: "big.bin")
-        try noise(20_000_000).write(to: file)
-        let times = Times()
+        // Far more than leaves while this measures.
+        let file = try emptyFile(400_000_000), answers = Counter()
         viewer.reader = Task {
             while let (type, payload) = try? await v.receive() {
-                if type == .pong { times.add(ContinuousClock.now); continue }
+                if type == .pong { answers.increment(); continue }
                 _ = try? viewer.files.receive(type, payload)
             }
         }
         viewer.files.send([file])
         try await until { (host.last?.bytes ?? 0) > 1_000_000 }
-        var waits: [Duration] = []
+        var waits: [Int] = []
         for number in 1...20 {
-            let start = ContinuousClock.now
+            waits.append(line.ahead)
             try v.send(.ping, Data("x".utf8))
-            try await until { times.all.count == number }
-            waits.append(times.all[number - 1] - start)
+            try await until { answers.value == number }
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(host.last?.state == .moving, "still sending while we measured")
         waits.sort()
-        print("key press while sending: median \(waits[10]), worst \(waits[19])")
-        #expect(waits[10] < .milliseconds(120))
+        print("bytes before a key press while sending: median \(waits[10]), worst \(waits[19])")
+        #expect(waits[10] < 600_000, "120 ms on this line")
         // Measured. The rest of the file would only keep a busy computer waiting.
         viewer.files.cancel(1)
         #expect(try await host.finished().state == .stopped(.cancelled))
         #expect(host.saved.isEmpty)
         v.close()
     }
-}
-
-private final class Times: @unchecked Sendable {
-    private let lock = NSLock(); private var times: [ContinuousClock.Instant] = []
-    var all: [ContinuousClock.Instant] { lock.withLock { times } }
-    func add(_ time: ContinuousClock.Instant) { lock.withLock { times.append(time) } }
 }
 
 private func until(_ what: @Sendable () -> Bool, _ location: SourceLocation = #_sourceLocation) async throws {

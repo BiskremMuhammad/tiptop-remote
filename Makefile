@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: licences chip-guard test-looks profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts
+.PHONY: licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -25,6 +25,16 @@ chip-guard:
 
 test: chip-guard test-looks
 	cd packages/RemoteKit && swift test --scratch-path $(CACHE)/swiftpm
+	@$(MAKE) speed
+
+# How fast a picture gets through, with nothing else running, after the tests were built. GitHub builds them elsewhere and sets TESTS.
+# It counts what was measured, because a filter that finds no test passes.
+TESTS ?= $(CACHE)/swiftpm
+SPEED_TESTS ?= VideoTests/(picturesSurviveTheWholeTripQuickly|aSlowSenderIsNoticed)
+speed:
+	@mkdir -p $(CACHE)
+	@cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path "$(TESTS)" --filter '$(SPEED_TESTS)' > $(CACHE)/speed.txt 2>&1; ended=$$?; cat $(CACHE)/speed.txt; exit $$ended
+	@[ `grep -o 'SPEED ' $(CACHE)/speed.txt | wc -l` -eq 4 ] || { echo "Not all four speeds were measured."; exit 1; }
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
 test-looks:
@@ -35,6 +45,7 @@ test-looks:
 # Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
 -include google.local.mk
 comma := ,
+space := $(subst ,, )
 
 # A development server for this network. With Google's client ids it takes real Google accounts. Without them anyone can sign in as anyone, so never use that for real devices.
 LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
@@ -45,12 +56,22 @@ server:
 	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 CARGO_TARGET_DIR=$(CACHE)/cargo \
 		$(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT_IDS=$(GOOGLE_APPLE)$(comma)$(GOOGLE_WEB)$(comma)$(GOOGLE_DESKTOP) TIPTOP_APPLE_CLIENT_IDS=com.biskremer.tiptop TIPTOP_DATABASE=$(CACHE)/google-server.db cargo run -p tiptop-server,TIPTOP_DATABASE=$(CACHE)/dev-server.db cargo run -p tiptop-server -- --test-provider)
 
-# The app's account code against a real server, on this Mac only.
+# The app's account code against a real server, and Swift against Rust, on this Mac only.
+# The tests take the newest Rust program they find in any of our build folders. Cargo leaves the date alone when nothing changed, so
+# touch makes sure that it is the one from this folder and not an old one from elsewhere.
 test-accounts: chip-guard
-	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q -p tiptop-server --bins --example apple
-	@rm -f $(CACHE)/test-server.db*; \
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q --locked -p tiptop-server --bins --example apple
+	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q --locked -p tiptop-engine --example peer --example member
+	@cd $(CACHE)/cargo/debug/examples && touch apple peer member
+	@set -o pipefail; rm -f $(CACHE)/test-server.db*; \
 	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
-	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter 'AccountServerTests|AppleSignInTests'
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && env -u CARGO_TARGET_DIR -u TIPTOP_ENGINE_PEER TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter '$(subst $(space),|,$(RUST_SUITES))' 2>&1 | tee $(CACHE)/test-accounts.txt
+	@$(MAKE) suites-ran TESTED=$(CACHE)/test-accounts.txt
+
+# These need a Rust program or the server, and are skipped without it. That counts as passed, so this looks whether they really ran.
+RUST_SUITES := AccountServerTests AppleSignInTests RustAccountTests RustInteropTests
+suites-ran:
+	@for suite in $(RUST_SUITES); do grep -q "Suite $$suite passed" "$(TESTED)" || { echo "$$suite didn't run, or didn't pass."; exit 1; }; done
 
 # The team, certificate and profile that sign the Mac app, from Signing.local.xcconfig.
 signing = $(shell sed -nE 's/^$(1) *= *(.*[^ ]) *$$/\1/p' apps/mac/Config/Signing.local.xcconfig 2>/dev/null)
@@ -74,6 +95,12 @@ mac: profile
 # Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
+
+# The computer that was pressed is the one that opens, in the Mac app itself. It opens its window behind the others for a few minutes.
+test-opening:
+	cd apps/mac && xcodegen generate --quiet
+	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Debug -destination "platform=macOS" -derivedDataPath $(CACHE)/mac-debug -quiet build
+	apps/mac/Tests/opening.sh "$(CACHE)/mac-debug/Build/Products/Debug/Tiptop Remote.app"
 
 # Checks that the iPhone and iPad app builds, unsigned. To run it, open apps/ios/Tiptop.xcodeproj.
 ios:

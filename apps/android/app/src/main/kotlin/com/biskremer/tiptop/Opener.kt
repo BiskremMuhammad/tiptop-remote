@@ -22,8 +22,10 @@ interface Opener : PhonePin {
     fun forget(host: Host)
     /** One that was paired by hand. */
     fun rename(host: Host, name: String)
-    /** Opens `host`, on this network at `nearby` or else through the account's server. Without a `host`, pairs with what answers at `nearby`. */
-    suspend fun open(host: Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer
+    /** Opens `host`, on this network at `nearby` or else through the account's server. Never pairs. */
+    suspend fun open(host: Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer
+    /** Pairs with a new computer. Never opens one of `hosts`, nor one that doesn't fit the id in `nearby`. */
+    suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer
 }
 
 class EngineOpener(private val tiptop: Tiptop, private val saved: (List<String>) -> Unit) : Opener {
@@ -38,10 +40,13 @@ class EngineOpener(private val tiptop: Tiptop, private val saved: (List<String>)
     override fun forget(host: Opener.Host) = tiptop.forget(host.key)
     override fun rename(host: Opener.Host, name: String) = tiptop.renameHost(host.key, name)
 
-    override suspend fun open(host: Opener.Host?, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
+    override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
         val events = EngineEvents(saved)
-        val port = (nearby?.port ?: 0).toUShort()
-        val session = if (host != null) tiptop.openHost(host.key, nearby?.address, port, prompts, events) else tiptop.open(nearby!!.address, port, null, prompts, events)
-        return EngineComputer(session, events, listener)
+        return EngineComputer(tiptop.openHost(host.key, nearby?.address, (nearby?.port ?: 0).toUShort(), prompts, events), events, listener)
+    }
+
+    override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener): Computer {
+        val events = EngineEvents(saved)
+        return EngineComputer(tiptop.pair(nearby.id, nearby.address, nearby.port.toUShort(), prompts, events), events, listener)
     }
 }

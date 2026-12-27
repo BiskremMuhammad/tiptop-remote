@@ -76,24 +76,24 @@ struct FileStatus: View {
         HStack(spacing: 8) {
             if let now = files.moving.first {
                 ProgressView(value: now.total > 0 ? Double(now.bytes) / Double(now.total) : 0).progressViewStyle(Ring())
-                Text("\(now.isSending ? "Sending" : "Saving") \(what(now))").lineLimit(1).truncationMode(.middle)
+                Text("\(now.isSending ? "Sending" : "Saving") \(what(now))").lineLimit(Theme.lines(1)).truncationMode(.middle)
                 Button { files.transfers.cancel(now.id) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(minWidth: 22, minHeight: max(22, Theme.tap)).contentShape(.rect) }
                     .buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Stop")
             } else if files.preparing > 0 {
                 ProgressView().controlSize(.small)
-                Text(files.preparing > 1 ? "Getting \(files.preparing) photos ready" : "Getting the photo ready").lineLimit(1)
+                Text(files.preparing > 1 ? "Getting \(files.preparing) photos ready" : "Getting the photo ready").lineLimit(Theme.lines(1))
             } else if let ended = files.ended {
                 switch ended.state {
                 case .done(let places):
-                    Text("\(what(ended)) \(ended.count > 1 ? "are" : "is") in \(ended.isSending ? "Downloads on \(files.computer)" : Inbox.name)\(without(ended.leftOut))").lineLimit(1).truncationMode(.middle)
+                    Text("\(what(ended)) \(ended.count > 1 ? "are" : "is") in \(ended.isSending ? "Downloads on \(files.computer)" : Inbox.name)\(without(ended.leftOut))").lineLimit(Theme.lines(1)).truncationMode(.middle)
                     if !places.isEmpty, Inbox.canShow { Button("Show") { Inbox.show(places) }.buttonStyle(LinkButton()) }
-                case .stopped(let why): Text("\(what(ended)): \(why.localizedDescription)").foregroundStyle(Theme.accent).lineLimit(1)
+                case .stopped(let why): Text("\(what(ended)): \(why.localizedDescription)").foregroundStyle(Theme.accent).lineLimit(Theme.lines(1))
                 case .moving: EmptyView()
                 }
             } else if let note = files.note {
-                Text(note).foregroundStyle(Theme.accent).lineLimit(1)
+                Text(note).foregroundStyle(Theme.accent).lineLimit(Theme.lines(1))
             } else if let copied = files.copied {
-                Button { files.save(copied.id) } label: { Label("Save \(copied.count > 1 ? "\(copied.count) copied files" : "“\(copied.name)”") here", systemImage: "arrow.down.circle").lineLimit(1).truncationMode(.middle) }
+                Button { files.save(copied.id) } label: { Label("Save \(copied.count > 1 ? "\(copied.count) copied files" : "“\(copied.name)”") here", systemImage: "arrow.down.circle").lineLimit(Theme.lines(1)).truncationMode(.middle) }
                     .buttonStyle(LinkButton())
             }
         }

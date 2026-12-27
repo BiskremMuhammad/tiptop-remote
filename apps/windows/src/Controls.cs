@@ -1,8 +1,10 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -58,6 +60,38 @@ static class Ui
     /// From Windows' own set of icons.
     public static FontIcon Glyph(string glyph, double size, Brush? color = null) => new() { Glyph = glyph, FontSize = size, Foreground = color ?? Theme.Soft };
     public static ProgressRing Busy() => new() { Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Foreground = Theme.Soft, IsActive = true };
+
+    // MARK: Pages with one question
+
+    /// So high at least, and from the top: then the title is at the same place on all of them.
+    public const double PageHeight = 152;
+
+    public static TextBlock Title(string words)
+    {
+        var title = Text(words, Theme.Title, null, FontWeights.SemiBold);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        return title;
+    }
+
+    public static TextBlock Note(string words, bool isProblem = false) => Text(words, Theme.Body, isProblem ? Theme.Accent : Theme.Soft, maxWidth: 420).With(new Thickness(0, 4, 0, 0));
+
+    /// For what is mostly over before anybody has to read anything: nothing shows for a second, and then it comes in softly. Its keys work at once.
+    public static Grid Later(FrameworkElement all, TextBlock title, string spoken, Button button)
+    {
+        (all.Opacity, all.IsHitTestVisible, button.IsTabStop) = (0, false, false);
+        AutomationProperties.SetAccessibilityView(title, AccessibilityView.Raw);
+        all.Loaded += async (_, _) =>
+        {
+            await Task.Delay(1000);
+            if (!all.IsLoaded) return;
+            (all.IsHitTestVisible, button.IsTabStop) = (true, true);
+            AutomationProperties.SetAccessibilityView(title, AccessibilityView.Content);
+            Motion.To(all, "Opacity", 1, Motion.Soon, start: 0);
+            Say(title, spoken);
+        };
+        // The way content comes in belongs to what is around it.
+        return new Grid { Children = { all } };
+    }
 
     // MARK: Buttons
 
@@ -190,8 +224,12 @@ static class Ui
         var button = Bare(text, pressed, 6);
         (button.Foreground, button.FontSize, button.Padding, button.HorizontalAlignment) = (Theme.Accent, 13, new Thickness(10, 5, 10, 5), HorizontalAlignment.Center);
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => button.Opacity = 0.6), true);
-        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => button.Opacity = 1), true);
-        button.PointerCaptureLost += (_, _) => button.Opacity = 1;
+        // Pressing it may have turned it off.
+        void Dim() => button.Opacity = button.IsEnabled ? 1 : 0.35;
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => Dim()), true);
+        button.PointerCaptureLost += (_, _) => Dim();
+        button.IsEnabledChanged += (_, _) => Dim();
+        button.Loaded += (_, _) => Dim();
         return button;
     }
 
@@ -204,30 +242,53 @@ static class Ui
         return button;
     }
 
-    /// Presses the button when this key is pressed anywhere on the same screen.
     /// The question that is open. Until it is answered, no key presses anything behind it.
     public static UIElement? InFront;
 
-    static bool IsInside(DependencyObject? element, UIElement place)
+    public static bool IsInside(DependencyObject? element, UIElement place)
     {
         while (element != null && element != place) element = VisualTreeHelper.GetParent(element);
         return element != null;
     }
 
+    /// Those on the screen that have a key.
+    static readonly List<(Button Button, VirtualKey Key)> keyed = [];
+
+    /// Presses the button when this key is pressed anywhere on the same screen.
     public static Button On(this Button button, VirtualKey key)
     {
+        // One that is off, hidden or behind a question takes nothing.
+        static bool Takes(Button one) => one.IsEnabled && one.IsLoaded && one.IsHitTestVisible && (InFront is not { } front || IsInside(one, front));
+        button.Loaded += (_, _) => { keyed.Remove((button, key)); keyed.Add((button, key)); };
+        button.Unloaded += (_, _) => { if (!button.IsLoaded) keyed.Remove((button, key)); };
         var shortcut = new KeyboardAccelerator { Key = key };
         shortcut.Invoked += (_, e) =>
         {
-            // Another button that is focused takes Enter itself, and a hidden one takes nothing.
-            if (NameField.IsOpen || !button.IsEnabled || !button.IsLoaded || !button.IsHitTestVisible || InFront is { } front && !IsInside(button, front)) return;
-            if (key == VirtualKey.Enter && FocusManager.GetFocusedElement(button.XamlRoot) is ButtonBase other && other != button) return;
+            // Always, or Windows itself presses the button that it asked, whether that is behind something or not. It asks only one of them,
+            // so this finds the right one.
             e.Handled = true;
-            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+            if (NameField.IsOpen) return;
+            // Enter belongs to the button that has the keyboard. Windows may ask here before that one hears of it, and then it no longer does.
+            var focused = key == VirtualKey.Enter ? FocusManager.GetFocusedElement(button.XamlRoot) as ButtonBase : null;
+            var right = focused != null ? focused is Button own && Takes(own) ? own : null : Takes(button) ? button : keyed.LastOrDefault(one => one.Key == key && Takes(one.Button)).Button;
+            if (right != null) new ButtonAutomationPeer(right).Invoke();
         };
         button.KeyboardAccelerators.Add(shortcut);
         button.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         return button;
+    }
+
+    /// `change` turns the buttons of this page off while something works, and on again. Meanwhile the page keeps the keyboard, which Windows would
+    /// take to any other button.
+    public static void Hold(UIElement page, bool isBusy, Button first, Action change)
+    {
+        var wasBusy = page.IsTabStop;
+        var isHere = page.XamlRoot is { } root && IsInside(FocusManager.GetFocusedElement(root) as DependencyObject, page);
+        if (isBusy) (page.IsTabStop, page.UseSystemFocusVisuals) = (true, false);
+        change();
+        if (isHere && isBusy && !wasBusy) page.Focus(FocusState.Programmatic);
+        if (isHere && wasBusy && !isBusy) first.Focus(FocusState.Programmatic);
+        if (!isBusy) page.IsTabStop = false;
     }
 
     // MARK: Choices
@@ -380,14 +441,82 @@ static class Ui
     {
         var inside = Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft));
         foreach (var item in content) if (item != null) inside.Children.Add(item);
+        return Card(title, inside);
+    }
+
+    /// The same for long names: they are never cut. When the window is too low for all of it, only the title and the note scroll,
+    /// and a small arrow says so. What is below them always shows.
+    public static Grid TallCard(string title, string note, params UIElement?[] content)
+    {
+        var words = Column(14, Text(title, 20, null, FontWeights.SemiBold), note == "" ? null : Text(note, 15, Theme.Soft));
+        // Also inside a word that is longer than the line.
+        foreach (var text in words.Children.OfType<TextBlock>()) text.TextWrapping = TextWrapping.Wrap;
+        var scroll = new ScrollViewer { Content = words, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, UseSystemFocusVisuals = false, IsTabStop = false };
+        var arrow = Glyph("\uE70D", 11).With(across: HorizontalAlignment.Center, down: VerticalAlignment.Center);
+        AutomationProperties.SetAccessibilityView(arrow, AccessibilityView.Raw);
+        arrow.IsTextScaleFactorEnabled = false;
+        var more = new Border { Background = Theme.Panel, Height = 20, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Child = arrow };
+        void Follow()
+        {
+            // The arrow has its place below the words, and the last line above it is a whole one.
+            var room = scroll.ActualHeight + scroll.Margin.Bottom;
+            var free = words.ActualHeight > room + 1 ? room - LastLine(words, room - more.Height) : 0;
+            if (Math.Abs(free - scroll.Margin.Bottom) > 0.5) scroll.Margin = new Thickness(0, 0, 0, free);
+            scroll.IsTabStop = scroll.ScrollableHeight > 1;
+            more.Visibility = scroll.VerticalOffset < scroll.ScrollableHeight - 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        scroll.ViewChanged += (_, _) => Follow();
+        scroll.SizeChanged += (_, _) => Follow();
+        words.SizeChanged += (_, _) => Follow();
+        var rest = Column(14, content);
+        Grid.SetRow(rest, 1);
+        var inside = new Grid { RowSpacing = 14, Children = { scroll, more, rest } };
+        inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // It ends before the window does.
+        return Card(title, inside, around: 24);
+    }
+
+    /// Where the last line ends that fits into this height completely.
+    public static double LastLine(Panel words, double height)
+    {
+        var last = 0.0;
+        foreach (var text in words.Children.OfType<TextBlock>())
+            for (var i = 0; i <= text.Text.Length + 1; i++)
+                if (text.ContentStart.GetPositionAtOffset(i, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward) is { } place)
+                {
+                    var end = text.ActualOffset.Y + place.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward).Bottom;
+                    if (end <= height && end > last) last = end;
+                }
+        return last > 0 ? last : height;
+    }
+
+    /// `panel` with a shadow under it, by itself the one of cards, `lift`: 20 down, 90 wide. The one Windows draws by itself is narrow and has an edge.
+    public static Grid Lift(Border panel, float down = 20, float blur = 90)
+    {
+        var under = new Border { IsHitTestVisible = false };
+        var compositor = ElementCompositionPreview.GetElementVisual(under).Compositor;
+        var (shape, shadow) = (compositor.CreateSpriteVisual(), compositor.CreateDropShadow());
+        (shadow.BlurRadius, shadow.Offset, shape.Shadow) = (blur, new System.Numerics.Vector3(0, down, 0), shadow);
+        ElementCompositionPreview.SetElementChildVisual(under, shape);
+        under.SizeChanged += (_, e) => shape.Size = new((float)e.NewSize.Width, (float)e.NewSize.Height);
+        void Colour() => (shadow.Color, shadow.Opacity) = Theme.Shade;
+        Colour();
+        under.Loaded += (_, _) => { Theme.Changed += Colour; Colour(); };
+        under.Unloaded += (_, _) => Theme.Changed -= Colour;
+        return new Grid { Children = { under, panel } };
+    }
+
+    static Grid Card(string title, FrameworkElement inside, double around = 0)
+    {
         var panel = new Border
         {
-            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Width = 400, Child = inside,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 64),
+            Background = Theme.Panel, CornerRadius = new CornerRadius(24), Padding = new Thickness(32), Child = inside,
         };
+        var lifted = Lift(panel);
+        (lifted.Width, lifted.Margin, lifted.HorizontalAlignment, lifted.VerticalAlignment) = (400, new Thickness(around), HorizontalAlignment.Center, VerticalAlignment.Center);
         // The keyboard stays in the card, and no button is ready to be pressed by a key that was meant for something else.
-        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { panel } };
+        var card = new Grid { Background = Theme.Veil, TabFocusNavigation = KeyboardNavigationMode.Cycle, IsTabStop = true, UseSystemFocusVisuals = false, Children = { lifted } };
         card.Loaded += (_, _) => { if (!IsInside(FocusManager.GetFocusedElement(card.XamlRoot) as DependencyObject, card)) card.Focus(FocusState.Programmatic); };
         card.Tapped += (_, e) => e.Handled = true;
         AutomationProperties.SetName(panel, title);
@@ -401,6 +530,10 @@ static class Ui
         (text.FontFamily, text.Margin) = (new FontFamily("Cascadia Mono, Consolas"), new Thickness(0, 6, 0, 8));
         return text.Named(string.Join(' ', code.ToCharArray()));
     }
+
+    /// A screen reader says this at once, wherever the keyboard is.
+    public static void Say(UIElement on, string words) => FrameworkElementAutomationPeer.CreatePeerForElement(on)?
+        .RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantAll, words, "Tiptop");
 
     public static TextBlock? Problem(string? text) => text == null ? null : Text(text, 13, Theme.Accent);
 }

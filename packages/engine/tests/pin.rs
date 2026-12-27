@@ -109,11 +109,9 @@ impl Pair {
             timeout: WAIT,
         };
         let (near, far) = tcp_pair().await;
-        let expected = self.host_key.public();
-        let (host, viewer) = tokio::join!(
-            host.authenticate(far),
-            viewer.authenticate(near, Some(&expected))
-        );
+        let picked = Picked::Known(self.host_key.public());
+        let (host, viewer) =
+            tokio::join!(host.authenticate(far), viewer.authenticate(near, &picked));
         (host.err(), viewer.err())
     }
 }
@@ -466,7 +464,8 @@ async fn a_fake_computer_cannot_plant_a_pin() {
             .unwrap();
         let _ = channel.receiver.receive().await;
     };
-    let (viewer, ()) = tokio::join!(viewer.authenticate(near, None), attacker);
+    let picked = Picked::New(id_of(&fake.public()));
+    let (viewer, ()) = tokio::join!(viewer.authenticate(near, &picked), attacker);
     assert!(matches!(viewer.err(), Some(Error::Broken { .. })));
     assert!(
         !own.is_set() && pair.hosts.peer(&fake.public()).is_none() && pair.viewer_key.used() == 0
@@ -512,11 +511,8 @@ async fn a_device_removed_while_it_types_stays_out() {
         timeout: WAIT,
     };
     let (near, far) = tcp_pair().await;
-    let expected = pair.host_key.public();
-    let (host, viewer) = tokio::join!(
-        host.authenticate(far),
-        viewer.authenticate(near, Some(&expected))
-    );
+    let picked = Picked::Known(pair.host_key.public());
+    let (host, viewer) = tokio::join!(host.authenticate(far), viewer.authenticate(near, &picked));
     let reason = DenialReason::UnknownDevice;
     assert_eq!(host.err(), Some(Error::Denied { reason }));
     assert_eq!(viewer.err(), Some(Error::Denied { reason }));

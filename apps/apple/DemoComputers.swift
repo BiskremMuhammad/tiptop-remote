@@ -17,30 +17,75 @@ enum DemoComputers {
     static func gone(hosts: PeerStore) throws -> [ViewerService.Nearby] { _ = try hosts.trust(key: SoftKey().publicKey, name: "Old Mac", look: "desktop-studio", system: .mac); return [] }
 
     /// TIPTOP_WALLPAPERS=1: they have wallpapers, and send them as real computers do. Together with TIPTOP_DEVICES, until the app has pictures with black screens.
-    static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
+    nonisolated static let haveWallpapers = ProcessInfo.processInfo.environment["TIPTOP_WALLPAPERS"] != nil
+
+    /// TIPTOP_COMPUTERS=8, or any other number: that many of them, some away and one new.
+    private static let many = ProcessInfo.processInfo.environment["TIPTOP_COMPUTERS"].flatMap(Int.init).map { min(max($0, 0), 40) }
+    private static let more: [(String, String, Bool, HostSystem)] = [
+        ("Home server", "tower-mini", true, .windows), ("MacBook Air", "laptop-slim", true, .mac), ("MacBook Pro", "laptop-pro", true, .mac), ("Office PC", "desktop-curved", true, .windows),
+        ("Studio Mac", "desktop-studio", true, .mac), ("Travel laptop", "laptop-classic", true, .windows), ("Workshop PC", "tower-classic", true, .windows), ("Attic Mac", "laptop-fold", false, .mac)]
+    /// TIPTOP_LOOKS=laptop-tent,desktop-desk: these shapes, all paired, each named after its own.
+    private static let shapes: [(String, String, Bool, HostSystem)]? = ProcessInfo.processInfo.environment["TIPTOP_LOOKS"].map { list in
+        zip(list.split(separator: ",").map(String.init), 0...).map { look, i in (look.split(separator: "-").last!.capitalized, look, true, [.mac, .windows, .linux][i % 3]) }
+    }
+    /// TIPTOP_HEARD=<file>: the keys that reach the open computer, one in a line. On P there, somebody new asks for the account, and on O `asksHere` is called.
+    private nonisolated static let heard = ProcessInfo.processInfo.environment["TIPTOP_HEARD"].map { URL(filePath: $0) }
+    static weak var account: AccountService?
+    static var asksHere: (() -> Void)?
+    private nonisolated static func hear(_ type: MessageType, _ payload: Data) {
+        guard let heard else { return }
+        var line: String?
+        if type == .releaseAll { line = "all up" }
+        if type == .text { line = "text" }
+        if type == .key, let key = try? JSONDecoder().decode(Key.self, from: payload) {
+            line = "\(key.usage) \(key.down ? "down" : "up")"
+            if key.down, key.usage == 0x13 { Task { @MainActor in account?.show(.request, name: "This one", platform: .mac) } }
+            if key.down, key.usage == 0x12 { Task { @MainActor in asksHere?() } }
+        }
+        guard let line else { return }
+        let before = (try? Data(contentsOf: heard)) ?? Data()
+        try? (before + Data((line + "\n").utf8)).write(to: heard)
+    }
+    private static let away = ["Studio Mac", "Travel laptop"]
 
     /// `viewers` and `pin` are what these computers trust; the paired ones are added to `hosts`.
     static func start(viewers: PeerStore, pin: PINStore, hosts: PeerStore) throws -> [ViewerService.Nearby] {
-        let mac = HostSystem.mac, all = [("MacBook Air", "laptop-slim", true, mac), haveWallpapers ? ("Office PC", "desktop-curved", true, .windows) : ("Studio Mac", "desktop-studio", true, mac), ("Tower Mac", "tower-classic", false, mac)]
+        let mac = HostSystem.mac, usual = [("MacBook Air", "laptop-slim", true, mac), haveWallpapers ? ("Office PC", "desktop-curved", true, .windows) : ("Studio Mac", "desktop-studio", true, mac), ("Tower Mac", "tower-classic", false, mac)]
+        let all = shapes ?? many.map { many in (0..<many).map { more[$0 % more.count] }.enumerated().map { i, one in (i < more.count ? one.0 : "\(one.0) \(i / more.count + 1)", one.1, one.2, one.3) } } ?? usual
         return try all.map { name, look, paired, system in
-            let key = SoftKey(), visits = WallpaperVisits()
+            let key = SoftKey(), visits = WallpaperVisits(), isAway = many != nil && away.contains(where: name.hasPrefix)
             if haveWallpapers { visits.show(wallpaper(system)) }
             // With wallpapers they say it themselves on the first visit, as real ones do.
-            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look, system: haveWallpapers ? nil : system) }
+            if paired { _ = try hosts.trust(key: key.publicKey, name: name, look: look, system: haveWallpapers && !isAway ? nil : system) }
+            // Paired, and away right now.
+            if isAway { return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { nil } }
+            // An address that is kept free for examples, so nobody is there.
+            if ProcessInfo.processInfo.environment["TIPTOP_DEMO"] == "silent" { return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { .hostPort(host: "192.0.2.1", port: LocalService.port) } }
             let listener = try NWListener(using: NetworkStream.parameters, on: .any)
             listener.newConnectionHandler = { connection in
                 _ = Task {
                     let stream = NetworkStream(connection)
                     try await stream.start()
-                    let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in true }
+                    let authenticator = HostAuthenticator(key: key, name: name, look: look, system: system, devices: viewers, pin: pin, visits: haveWallpapers ? visits : nil) { _ in ProcessInfo.processInfo.environment["TIPTOP_DEMO"] != "leaves" }
                     let (channel, _) = try await authenticator.authenticate(stream)
-                    try await play(on: channel)
+                    try await play(on: channel, heard: hear)
                 }
             }
             listener.start(queue: .main)
             listeners.append(listener)
-            return .init(id: Peer.id(of: key.publicKey), name: name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
+            // TIPTOP_ANNOUNCED=<name>: the new one announces itself under another name than its own.
+            let announced = paired ? nil : ProcessInfo.processInfo.environment["TIPTOP_ANNOUNCED"]
+            return .init(id: Peer.id(of: key.publicKey), name: announced ?? name, look: look) { listener.port.map { .hostPort(host: "127.0.0.1", port: $0) } }
         }
+    }
+
+    /// TIPTOP_DEMO=leaves: as with =forgotten, a new one says no, and the computer that couldn't be opened is then gone from the network too.
+    static func leave(_ viewer: ViewerService) async {
+        while viewer.opening == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        let id = viewer.opening
+        while viewer.opening != nil { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .seconds(1))
+        if let id { viewer.pretendGone(id) }
     }
 
     /// Stripes from top to bottom, so that it is easy to see whether they stay straight on a screen that turns.
@@ -108,7 +153,10 @@ enum DemoComputers {
             case .videoAck: sender.confirm(try JSONDecoder().decode(VideoAck.self, from: payload).sequence)
             case .keyframeRequest: sender.requestKeyframe()
             case .videoRequest: try sender.use(try JSONDecoder().decode(VideoRequest.self, from: payload))
-            case .ping: try channel.send(.pong, payload)
+            // TIPTOP_LATE=300: it answers that many milliseconds late.
+            case .ping:
+                if let late = ProcessInfo.processInfo.environment["TIPTOP_LATE"].flatMap(Int.init) { Task { try? await Task.sleep(for: .milliseconds(late)); try? channel.send(.pong, payload) } }
+                else { try channel.send(.pong, payload) }
             case .pointer:
                 let to = try JSONDecoder().decode(Pointer.self, from: payload)
                 pointer.withLock { ($0.x, $0.y) = (inside(to.x), inside(to.y)) }

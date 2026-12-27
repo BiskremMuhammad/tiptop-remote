@@ -19,11 +19,11 @@ struct InsteadOfTheApp<Buttons: View>: View {
         ZStack {
             Backdrop()
             VStack(spacing: 14) {
-                Text(title).font(.system(size: 28, weight: .semibold))
+                Text(title).font(.system(size: Theme.text(28), weight: .semibold)).multilineTextAlignment(Theme.isLarge ? .center : .leading)
                 Text(text).foregroundStyle(Theme.soft).multilineTextAlignment(.center).frame(maxWidth: 460)
                 VStack(spacing: 4) { buttons }.padding(.top, 8)
             }
-            .padding(24)
+            .padding(24).scrollsWhenLarge()
         }
         .foregroundStyle(Theme.text).font(.system(size: Theme.body))
     }

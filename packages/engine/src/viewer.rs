@@ -4,13 +4,14 @@ use crate::{
     Opened, PATIENCE,
     channel::{Channel, decode},
     error::{Error, PlatformError},
-    keys::{SignReason, SigningKey, is_valid, proof},
+    keys::{SignReason, SigningKey, proof},
     message::{
         Accepted, Denied, HostAuth, MessageType, PairConfirm, PairRequest, PinChallenge, PinProof,
         PinRequest, PinWrong, Unlock,
     },
-    peers::{Peer, PeerStore, device_name},
+    peers::{Peer, PeerStore, device_name, id},
     pin::{PinRecord, PinStore},
+    reach::Met,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -50,6 +51,15 @@ pub trait ViewerPrompts: Send + Sync {
     async fn confirm_code(&self, host: String, code: String) -> Result<bool, PlatformError>;
 }
 
+/// What the person picked. Exactly that opens, or nothing does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picked {
+    /// One on the list, by its key. Never pairs.
+    Known(Vec<u8>),
+    /// A new one, by the id it announced. Never unlocks.
+    New(String),
+}
+
 /// Runs on the device in your hands.
 pub struct ViewerAuthenticator {
     /// Must need a person for every signature.
@@ -65,46 +75,46 @@ pub struct ViewerAuthenticator {
 }
 
 impl ViewerAuthenticator {
-    /// `expected` pins the host: pass the stored key whenever the person picked a device they already paired.
+    /// Whoever answers has to be the one that was `picked`, and that is settled before anybody is asked anything.
     /// Dropping the future cancels everything: prompts go away and the connection closes.
-    pub async fn authenticate<S>(&self, stream: S, expected: Option<&[u8]>) -> Result<Opened, Error>
+    pub async fn authenticate<S>(&self, stream: S, picked: &Picked) -> Result<Opened, Error>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        tokio::time::timeout(self.timeout, self.open(stream, expected))
+        let all = async { self.go_on(Met::over(stream).await?, picked).await };
+        tokio::time::timeout(self.timeout, all)
             .await
             .unwrap_or(Err(Error::TimedOut))
     }
 
-    async fn open<S>(&self, stream: S, expected: Option<&[u8]>) -> Result<Opened, Error>
-    where
-        S: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        let (mut channel, (kind, payload)) = soon(async {
-            let mut channel = Channel::connect(stream).await?;
-            let hello = channel.receiver.receive().await?;
-            Ok((channel, hello))
-        })
-        .await?;
-        if kind != MessageType::HostAuth {
-            return Err(Error::unexpected(kind));
-        }
-        let host: HostAuth = decode(&payload)?;
-        // Settle who the host is before asking for a fingerprint.
-        if !is_valid(&host.signature, &proof::host(&channel), &host.key) {
-            return Err(Error::HostNotGenuine);
-        }
-        if expected.is_some_and(|expected| expected != host.key) {
-            return Err(Error::HostChanged);
-        }
-        self.hosts.note_system(&host.key, host.system);
+    /// The same over a connection from [`crate::reach`].
+    pub async fn open(&self, met: Met, picked: &Picked) -> Result<Opened, Error> {
+        tokio::time::timeout(self.timeout, self.go_on(met, picked))
+            .await
+            .unwrap_or(Err(Error::TimedOut))
+    }
 
-        let host_name = device_name(&host.name);
-        let peer = if let Some(known) = self.hosts.peer(&host.key) {
-            self.unlock(&mut channel, &known.key, &host_name).await?;
-            known
-        } else {
-            self.pair(&mut channel, &host, host_name).await?
+    async fn go_on(&self, met: Met, picked: &Picked) -> Result<Opened, Error> {
+        let Met { mut channel, host } = met;
+        if matches!(picked, Picked::Known(key) if *key == host.key) {
+            self.hosts.note_system(&host.key, host.system);
+        }
+        let known = self.hosts.peer(&host.key);
+        let peer = match (picked, known) {
+            (Picked::Known(key), Some(known)) if *key == host.key => {
+                // By the name on the list, whatever it calls itself.
+                self.unlock(&mut channel, &known.key, &known.name).await?;
+                known
+            }
+            // Another one, or it was removed since.
+            (Picked::Known(_), _) => return Err(Error::HostChanged),
+            // Before the id, so that the person hears this wherever it is true.
+            (Picked::New(_), Some(_)) => return Err(Error::AlreadyKnown),
+            (Picked::New(announced), None) if id(&host.key).eq_ignore_ascii_case(announced) => {
+                let host_name = device_name(&host.name);
+                self.pair(&mut channel, &host, host_name).await?
+            }
+            (Picked::New(_), None) => return Err(Error::OtherHost),
         };
         // People take their time, and the device may have been removed meanwhile.
         self.check_trust(&peer.key)?;

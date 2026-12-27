@@ -48,9 +48,16 @@ impl Bar {
         })
     }
 
+    #[inline]
     fn over(&self, below: [f64; 3], u: f64, v: f64) -> [f64; 3] {
-        let (colour, cover) = (self.colour.at(u, v), self.cover.at(u, v));
-        std::array::from_fn(|part| colour[part] + below[part] * (1.0 - cover[part] / 255.0))
+        let around = self.cover.around(u, v);
+        let [cover] = self.cover.mixed(&around);
+        // Most of it is empty.
+        if cover == 0.0 {
+            return below;
+        }
+        let colour: [f64; 3] = self.colour.mixed(&around);
+        std::array::from_fn(|part| colour[part] + below[part] * (1.0 - cover / 255.0))
     }
 }
 
@@ -58,6 +65,13 @@ impl Bar {
 const BRIGHTNESS: f64 = 0.94;
 /// Looks at so many places in each pixel, across and down.
 const SAMPLES: usize = 3;
+/// The ones in the corners of the pixel.
+const OUTERMOST: [usize; 4] = [
+    0,
+    SAMPLES - 1,
+    SAMPLES * (SAMPLES - 1),
+    SAMPLES * SAMPLES - 1,
+];
 
 type Point = (f64, f64);
 
@@ -94,13 +108,18 @@ pub fn light(
         let small = wallpaper.and_then(|full| full.within(most(full.ratio())));
         let bar = bars.get(number).copied().flatten();
         let small_bar = bar.and_then(|full| full.within(most(full.colour.ratio())));
+        let wallpaper = small.as_ref().or(wallpaper);
+        let ratio = f64::from(screen.ratio);
+        let own = wallpaper.map_or(ratio, Pixels::ratio);
         let shown = Shown {
-            ratio: f64::from(screen.ratio),
+            ratio,
             corner: f64::from(screen.corner),
-            wallpaper: small.as_ref().or(wallpaper),
+            wallpaper,
+            share: ((ratio / own).min(1.0), (own / ratio).min(1.0)),
             bar: small_bar.as_ref().or(bar),
         };
         let columns = points.as_chunks::<2>().0;
+        let pieces = (columns.len() - 1) as f64;
         let mut light = vec![[0.0; 3]; (right - left) * (bottom - top)];
         for (number, pair) in columns.windows(2).enumerate() {
             let [[top_left, bottom_left], [top_right, bottom_right]] = [pair[0], pair[1]];
@@ -112,18 +131,29 @@ pub fn light(
             for y in top..bottom {
                 for x in from.max(left)..to.min(right) {
                     let sum = &mut light[(y - top) * (right - left) + x - left];
-                    for sample in 0..SAMPLES * SAMPLES {
+                    let colour = |sample: usize| {
                         let part = |number: usize| (number as f64 + 0.5) / SAMPLES as f64;
-                        let at = (
+                        let (u, v) = way.to((
                             x as f64 + part(sample % SAMPLES),
                             y as f64 + part(sample / SAMPLES),
+                        ))?;
+                        shown.colour((number as f64 + u) / pieces, v)
+                    };
+                    let mut add = |colour: [f64; 3], weight: f64| {
+                        for (sum, colour) in sum.iter_mut().zip(colour) {
+                            *sum += colour * weight;
+                        }
+                    };
+                    // With its outermost places on the screen, all of the pixel is, and these four are enough.
+                    if let [Some(a), Some(b), Some(c), Some(d)] = OUTERMOST.map(colour) {
+                        let weight = (SAMPLES * SAMPLES) as f64 / OUTERMOST.len() as f64;
+                        add(
+                            std::array::from_fn(|part| a[part] + b[part] + c[part] + d[part]),
+                            weight,
                         );
-                        let Some((u, v)) = way.to(at) else { continue };
-                        let across = (number as f64 + u) / (columns.len() - 1) as f64;
-                        if let Some(colour) = shown.colour(across, v) {
-                            for (sum, colour) in sum.iter_mut().zip(colour) {
-                                *sum += colour;
-                            }
+                    } else {
+                        for colour in (0..SAMPLES * SAMPLES).filter_map(colour) {
+                            add(colour, 1.0);
                         }
                     }
                 }
@@ -156,27 +186,29 @@ struct Shown<'a> {
     ratio: f64,
     corner: f64,
     wallpaper: Option<&'a Pixels>,
+    /// How much of the wallpaper's width and height it shows. It fills the screen, and what doesn't fit is cut off on both sides.
+    share: (f64, f64),
     bar: Option<&'a Bar>,
 }
 
 impl Shown<'_> {
     /// `None` outside its round corners. `u` and `v`: parts of its width and height.
+    #[inline]
     fn colour(&self, u: f64, v: f64) -> Option<[f64; 3]> {
         let into = |place: f64, side: f64| {
             let nearest = place.min(side - place);
             (self.corner - nearest).max(0.0)
         };
         let (x, y) = (into(u * self.ratio, self.ratio), into(v, 1.0));
-        if x.hypot(y) > self.corner {
+        if x > 0.0 && y > 0.0 && x.hypot(y) > self.corner {
             return None;
         }
         let Some(wallpaper) = self.wallpaper else {
             return Some(off(u, v));
         };
-        // It fills the screen, and what doesn't fit is cut off on both sides.
-        let own = wallpaper.ratio();
-        let cut = |place: f64, share: f64| 0.5 + (place - 0.5) * share.min(1.0);
-        let below = wallpaper.at(cut(u, self.ratio / own), cut(v, own / self.ratio));
+        let cut = |place: f64, share: f64| 0.5 + (place - 0.5) * share;
+        let around = wallpaper.around(cut(u, self.share.0), cut(v, self.share.1));
+        let below = wallpaper.mixed(&around);
         Some(self.bar.map_or(below, |bar| bar.over(below, u, v)))
     }
 }
@@ -222,10 +254,11 @@ impl Way {
     }
 
     /// `None` outside of it.
+    #[inline]
     fn to(&self, (x, y): Point) -> Option<Point> {
         let [a, b, c, d, e, f, g, h, i] = self.0;
-        let scale = g * x + h * y + i;
-        let place = ((a * x + b * y + c) / scale, (d * x + e * y + f) / scale);
+        let scale = 1.0 / (g * x + h * y + i);
+        let place = ((a * x + b * y + c) * scale, (d * x + e * y + f) * scale);
         let is_on = |part: f64| (0.0..1.0).contains(&part);
         (is_on(place.0) && is_on(place.1)).then_some(place)
     }

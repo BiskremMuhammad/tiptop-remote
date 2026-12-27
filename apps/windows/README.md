@@ -26,18 +26,23 @@ Windows Hello can't make the kind of key the protocol needs (P-256; it answers "
 
 So it is Windows and the chip that ask, not the app. What this doesn't stop: a program that already runs as you and reads Tiptop's memory in the moment of signing could keep the secret and use the key on this PC without asking. The key itself still can't leave the PC. If the protocol accepted RSA keys from Windows, the key of Windows Hello could sign by itself, and this gap would close.
 
+The first key is made when somebody first signs in or opens a computer, not when the app starts. Is the key gone, such as after Windows Hello was set up again, then the app doesn't know the account until somebody signs in, and until then this PC doesn't listen if any device of the account is saved. With a new key it has to be added again, and until then it listens only if a device was paired without an account. `FirstStart.cs` says which page the first start shows.
+
+Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
+
 Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
 ## Known limits
 
 - Windows shows its lock screen, its administrator questions and Ctrl+Alt+Del only to itself. A viewer sees nothing there and can't click it. That needs a Windows service.
 - Windows Hello's window can't be closed by the app. To use the Tiptop PIN, close that window.
+- The very first opening on a PC makes the key, and Windows Hello asks for that too. The engine doesn't say so, and the page says "Connecting…" meanwhile.
 - While the PIN is typed, other programs of the same person could read the keyboard. Windows has nothing like macOS' secure keyboard entry.
 - The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
 - Files can be dropped on the picture or copied, not picked from a list. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
 - Windows Firewall asks once, the first time this PC is made openable.
-- The wallpaper it shares is the copy Windows keeps, looked at every 30 seconds. It never opens the original, which may be on another computer. Windows offers its Start sign to programs in no documented way, so none is sent.
-- The other computers' own wallpapers aren't fetched yet, and their switches are hidden, until the devices' pictures have empty screens to put them on. In the demo the switches are there. Then a computer whose system is known also gets that system's bar (`bar-*.webp`), and a Mac without a wallpaper our copper one (`wall-mac.webp`). Any other screen stays dark.
+- The wallpaper it shares is the copy Windows keeps, looked at every 30 seconds. It never opens the original, which may be on another computer. Windows offers its Start sign to programs in no documented way, so none is sent. Whether the taskbar is light or dark is sent, as chosen under Settings, Personalisation, Colours.
+- The devices' pictures have black screens. On them goes the wallpaper that each computer really has, with the bar of its system (`bar-*.webp`), for a Windows PC the light or the dark one, as it says. A Mac without a wallpaper gets our copper one (`wall-mac.webp`). Any other screen stays dark. The engine asks the other computers by itself, but only while the window is in front and this PC isn't locked (`Front.cs`). Asking uses the PC's own key, never the one behind Windows Hello, and opens nothing. Nobody has seen this between two real computers yet.
 - Signing in with Apple isn't there yet: outside Apple's own systems it needs a page on our server.

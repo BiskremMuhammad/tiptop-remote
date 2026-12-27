@@ -1,11 +1,14 @@
 package com.biskremer.tiptop.screen
 
 import android.view.Surface
+import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.PickedFile
 
 /** One open computer, as the screen needs it: the engine's session, or the demo's. Letting go of it means opening it again, which asks again. */
 interface Computer {
+    /** The one it proved to have. Nothing else says for certain which computer this is. */
+    val key: ByteArray
     val name: String
     val listener: Listener
 
@@ -18,7 +21,7 @@ interface Computer {
         /** Files were copied over there and can be fetched. 0: no longer. */
         fun filesCopied(now: SharedFiles.Copied)
         fun filesMoved(progress: FileProgress)
-        fun ended(why: String?)
+        fun ended(why: OpeningProblem)
     }
 
     /** Where to draw. Null takes it away, and returns once nothing draws there any more. */

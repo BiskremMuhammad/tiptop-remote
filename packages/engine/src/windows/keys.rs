@@ -16,7 +16,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicIsize, Ordering::Relaxed},
     },
 };
@@ -391,6 +391,8 @@ struct Guarded {
     storage: Arc<dyn Storage>,
     /// Hello's dialog appears over it.
     window: AtomicIsize,
+    /// One at a time finds the key or makes it. A new one replaces the old one in Windows' key store.
+    making: Mutex<()>,
 }
 
 const VIEWER_FILE: &str = "viewer";
@@ -404,6 +406,7 @@ impl ViewerKey {
             hello_name: format!("{}//{name}//viewer", user()?).into(),
             storage,
             window: AtomicIsize::new(0),
+            making: Mutex::default(),
         })))
     }
 
@@ -411,12 +414,14 @@ impl ViewerKey {
         self.0.window.store(window, Relaxed);
     }
 
+    /// Whether there is a key to use. Asks nobody, and doesn't wait for one that is being made.
+    pub fn is_there(&self) -> bool {
+        matches!(self.0.stored(), Ok(Some(_)))
+    }
+
     /// Makes the key if there is none yet, which already asks for Windows Hello once. Slow: never on the network's threads.
     pub fn prepare(&self) -> Result<()> {
-        if self.0.stored()?.is_none() {
-            self.0.create()?;
-        }
-        Ok(())
+        self.0.public_or(|| self.0.create()).map(|_| ())
     }
 }
 
@@ -433,6 +438,16 @@ impl Guarded {
         Ok(Some((public, locked)))
     }
 
+    /// The public key of the one there is, or of the one that `make` makes and saves.
+    fn public_or(&self, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.stored()? {
+            Some((public, _)) => Ok(public),
+            None => make(),
+        }
+    }
+
+    /// Only through `public_or`.
     fn create(&self) -> Result<Vec<u8>> {
         let (chip, hello) = (Provider::open(CHIP)?, Provider::open(HELLO)?);
         let guard = hello.create(
@@ -520,10 +535,7 @@ impl Guarded {
 #[async_trait::async_trait]
 impl SigningKey for ViewerKey {
     fn public_key(&self) -> Result<Vec<u8>> {
-        match self.0.stored()? {
-            Some((public, _)) => Ok(public),
-            None => self.0.create(),
-        }
+        self.0.public_or(|| self.0.create())
     }
 
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>> {
@@ -748,6 +760,71 @@ mod tests {
         let expected = format!("a7{}0c", "00".repeat(30));
         assert_eq!(*text, super::text(&expected));
         assert_eq!(text.capacity(), text.len());
+    }
+
+    #[derive(Default)]
+    struct Memory(Mutex<Option<Vec<u8>>>);
+
+    impl Storage for Memory {
+        /// An emptied file counts as none, as in `SealedFiles`.
+        fn load(&self, _: String) -> Result<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().clone().filter(|all| !all.is_empty()))
+        }
+        fn save(&self, _: String, bytes: Vec<u8>) -> Result<()> {
+            *self.0.lock().unwrap() = Some(bytes);
+            Ok(())
+        }
+        fn remove(&self, _: String) -> Result<()> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    /// With a key of Windows' own in place of the chip's and Hello's. Making another one would replace the first.
+    #[test]
+    fn asked_twice_at_once_there_is_one_key_and_it_signs() {
+        let name = HSTRING::from(format!("tiptop viewer test {}", std::process::id()));
+        let key = ViewerKey(Arc::new(Guarded {
+            name: name.clone(),
+            hello_name: HSTRING::new(),
+            storage: Arc::new(Memory::default()),
+            window: AtomicIsize::new(0),
+            making: Mutex::default(),
+        }));
+        assert!(!key.is_there());
+        let made = Mutex::new(0);
+        let make = || {
+            *made.lock().unwrap() += 1;
+            let settings: &[(PCWSTR, &[u8])] = &[(KEY_USAGE, &number(ONLY_SIGN))];
+            let store = Provider::open(SOFTWARE)?;
+            let public = (store.create(ALGORITHM_P256, &name, settings, SILENT, 0)?).public()?;
+            // Long enough for the other one to look meanwhile.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let all = [&public[..], b"locked"].concat();
+            key.0.storage.save(VIEWER_FILE.into(), all)?;
+            Ok(public)
+        };
+        let start = std::sync::Barrier::new(2);
+        let ask = || {
+            start.wait();
+            key.0.public_or(make).unwrap()
+        };
+        let (one, other) = std::thread::scope(|threads| {
+            let (one, other) = (threads.spawn(ask), threads.spawn(ask));
+            (one.join().unwrap(), other.join().unwrap())
+        });
+        assert_eq!((&one, *made.lock().unwrap()), (&other, 1));
+        assert!(key.is_there());
+        assert_eq!(key.public_key().unwrap(), one);
+        let kept = Provider::open(SOFTWARE).unwrap().key(&name).unwrap();
+        let signature = kept.unwrap().sign(b"open").unwrap();
+        assert!(is_valid(&signature, b"open", &one));
+
+        // Emptied after Windows Hello was set up again, or damaged: nothing to use.
+        for bytes in [vec![], vec![4; 65]] {
+            key.0.storage.save(VIEWER_FILE.into(), bytes).unwrap();
+            assert!(!key.is_there());
+        }
     }
 
     #[test]

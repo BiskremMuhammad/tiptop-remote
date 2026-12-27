@@ -57,6 +57,32 @@ import Testing
         try #require(what())
     }
 
+    /// A restart in the middle of the first start: the remembered step chooses the page, and only the owner's yes makes this Mac listen.
+    @Test func aRememberedStepTurnsNothingOn() async throws {
+        let name = "tiptop-tests-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        FirstStartMemory(defaults).isAllowing = true
+        // They pressed "Turn on", and then no.
+        await turnOn { false }.value
+
+        let memory = FirstStartMemory(defaults)
+        #expect(memory.isAllowing && !memory.wasAsked)
+        control.startIfChosen()
+        func page() -> FirstStart? {
+            var facts = FirstStart.Facts()
+            facts.isSignedOut = false; facts.isOnAccount = true; facts.canBeOpened = true; facts.isAllowed = false
+            facts.isOn = control.isChosen; facts.wasAsked = memory.wasAsked; facts.isAllowing = memory.isAllowing
+            return FirstStart.now(facts)
+        }
+        #expect(page() == .question, "It asks again")
+        memory.wasAsked = true
+        #expect(page() == nil)
+        try await aWhile()
+        #expect(!control.isChosen && !control.isOpen && !isSaved && !app.listens && app.tries == 0 && app.heard.isEmpty)
+        await turnOn().value
+        #expect(page() == .permissions && app.listens && isSaved)
+    }
+
     /// After a restart too.
     @Test func whatWasChosenIsShownWhenItDoesNotStart() async throws {
         await turnOn().value
@@ -137,12 +163,13 @@ import Testing
         #expect(app.tries == tries && control.problem == nil)
     }
 
-    /// 0.2, 0.4 and 0.8 seconds later. A very slow computer only makes it fewer.
+    /// 0.2, 0.4 and 0.8 seconds later. A slow computer only makes it later.
     @Test func itTriesLessOften() async throws {
-        app.isTaken = true
+        var tries: [ContinuousClock.Instant] = []
+        control.listen = { tries.append(.now); throw Taken() }
         await turnOn().value
-        try await Task.sleep(for: .seconds(2))
-        #expect((2...4).contains(app.tries))
+        try await until { tries.count >= 4 }
+        for (number, wait) in [200, 400, 800].enumerated() where tries.count > number + 1 { #expect(tries[number + 1] - tries[number] >= .milliseconds(wait)) }
     }
 
     @Test func theNewerMessageWins() async throws {
@@ -186,7 +213,7 @@ import Testing
         var strangers = Strangers()
         strangers.add(far, from: "relay")
         let hosting = Task { try await host.authenticate(far) }
-        let viewing = Task { try await viewer.authenticate(near, expected: hostKey.publicKey) }
+        let viewing = Task { try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air")) }
         try await until { key.asked.value == 1 }
         await turnOn().value
         control.turnOff()
@@ -216,7 +243,7 @@ import Testing
             let (near, far) = try await connectedPair()
             async let answered: Void = { @MainActor [control] in if control.letsIn(far) { _ = try? await host.authenticate(far) } }()
             defer { near.close() }
-            let (_, peer) = try await viewer.authenticate(near, expected: hostKey.publicKey)
+            let (_, peer) = try await viewer.authenticate(near, picked: .known(hostKey.publicKey, name: "Air"))
             await answered
             return peer.name
         }

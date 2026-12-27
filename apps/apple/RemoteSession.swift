@@ -8,13 +8,13 @@ import SwiftUI
 final class RemoteSession {
     let name: String
     private(set) var hasPicture = false
-    private(set) var status = ""
+    private(set) var isSlow = false
     /// Draws the picture and turns the person's hands into messages. Each platform has its own.
     let screen: RemoteScreenView
     let clipboard: ClipboardSync
     let files: SharedFiles
 
-    @ObservationIgnored var onEnd: ((String?) -> Void)?
+    @ObservationIgnored var onEnd: ((OpeningProblem?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
     @ObservationIgnored private let meter = Meter()
     @ObservationIgnored private var reader: Task<Void, Never>?
@@ -23,6 +23,7 @@ final class RemoteSession {
     @ObservationIgnored private var idle: IdleClose?
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var patience = Patience()
+    @ObservationIgnored private var slowness = Slowness()
     @ObservationIgnored private let whole = WholePicture()
 
     init(channel: SecureChannel, name: String) {
@@ -48,7 +49,7 @@ final class RemoteSession {
 
     func leave() { end(nil) }
 
-    private func end(_ reason: String?) {
+    private func end(_ reason: OpeningProblem?) {
         guard !ended else { return }
         ended = true
         ticker?.invalidate()
@@ -90,10 +91,9 @@ final class RemoteSession {
                             if !shown { shown = true; await self?.pictureArrived() }
                         }
                         try channel.send(.videoAck, json: VideoAck(sequence: frame.sequence))
-                        meter.countFrame()
                     case .noPicture:
                         let why = try JSONDecoder().decode(NoPicture.self, from: payload)
-                        await self?.end(why.isAllowed ? "That computer couldn’t show its screen. Try again." : "Tiptop isn’t allowed to show that computer’s screen. Allow it there, in Tiptop’s settings.")
+                        await self?.end(why.isAllowed ? .noPicture : .pictureNotAllowed)
                         return
                     case .pong: meter.countPong(payload)
                     case .clipboard: await self?.clipboard.receive(try JSONDecoder().decode(Clipboard.self, from: payload))
@@ -101,7 +101,7 @@ final class RemoteSession {
                     }
                 }
             } catch {
-                await self?.end("The connection to that computer ended.")
+                await self?.end(.ended)
             }
         }
     }
@@ -113,18 +113,19 @@ final class RemoteSession {
         // On a still screen no other picture comes by itself.
         switch whole.look(at: channel, isStuck: isStuck) {
         case .ask: try? channel.send(.keyframeRequest)
-        case .giveUp: return end("That computer couldn’t show its screen. Try again.")
+        case .giveUp: return end(.noPicture)
         case .wait: break
         }
         // Asking forgets it, so always ask.
         let hasFailed = meter.hasFailed()
         switch patience.look(at: channel, hasPicture: hasPicture, isFailing: isStuck || hasFailed || whole.isMissing) {
-        case .noPicture?: return end("That computer couldn’t show its screen. Try again.")
-        case .noAnswer?: return end("That computer stopped answering. Try again.")
+        case .noPicture?: return end(.noPicture)
+        case .noAnswer?: return end(.stoppedAnswering)
         case nil: break
         }
         try? channel.send(.ping, Meter.stamp())
-        status = meter.summary()
+        let newest = meter.newest(), slow = slowness.look(roundTrip: newest.roundTrip, silence: newest.silence)
+        if slow != isSlow { isSlow = slow }
     }
 }
 
@@ -135,7 +136,7 @@ struct WayOut: View {
     var body: some View {
         VStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text("Waiting for \(session.name)’s screen").font(.system(size: 15))
+            Text("Waiting for \(session.name)’s screen").font(.system(size: Theme.text(15))).multilineTextAlignment(Theme.isLarge ? .center : .leading)
             Button("Leave") { session.leave() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 8).background(Theme.panel, in: .rect(cornerRadius: 18)).shadow(color: Theme.shadow, radius: 18, y: 8)
@@ -145,29 +146,36 @@ struct WayOut: View {
     }
 }
 
-/// Frames per second and network round trip, for the bar above the picture.
+/// In the bar above the picture: nothing while all is well.
+struct SlowConnection: View {
+    let session: RemoteSession
+    private static let words = "Slow connection"
+    var body: some View {
+        ZStack { if session.isSlow { Text(Self.words).font(.system(size: Theme.bar)).lineLimit(1).foregroundStyle(Theme.soft).transition(.opacity) } }
+            .animation(.easeOut(duration: 0.25), value: session.isSlow)
+            .onChange(of: session.isSlow) { if session.isSlow { AccessibilityNotification.Announcement(Self.words).post() } }
+    }
+}
+
+/// How long the answers take, and whether the system could show the pictures.
 private final class Meter: @unchecked Sendable {
     private let lock = NSLock()
-    private var frames = 0, failures = 0
-    private var roundTrip: Double?
+    private var failures = 0
+    private var roundTrip: Duration?
+    private var answered = ContinuousClock.now
 
     static func stamp() -> Data { withUnsafeBytes(of: DispatchTime.now().uptimeNanoseconds) { Data($0) } }
     /// The system couldn't show a picture.
     func countFailure() { lock.withLock { failures += 1 } }
     /// Whether that happened since the last time this was asked.
     func hasFailed() -> Bool { lock.withLock { defer { failures = 0 }; return failures > 0 } }
-    func countFrame() { lock.withLock { frames += 1 } }
     func countPong(_ payload: Data) {
         guard payload.count == 8 else { return }
         let sent = payload.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }, now = DispatchTime.now().uptimeNanoseconds
-        if now > sent { lock.withLock { roundTrip = Double(now - sent) / 1_000_000 } }
+        if now > sent { lock.withLock { roundTrip = .nanoseconds(Int64(clamping: now - sent)); answered = .now } }
     }
-    func summary() -> String {
-        lock.withLock {
-            defer { frames = 0 }
-            return roundTrip.map { String(format: "%d fps · %.0f ms", frames, $0) } ?? ""
-        }
-    }
+    /// Of the newest answer, and how long ago that came.
+    func newest() -> (roundTrip: Duration?, silence: Duration) { lock.withLock { (roundTrip, ContinuousClock.now - answered) } }
 }
 
 /// "Alt works as Command": on a Windows keyboard, Alt sits where Command does on a Mac.

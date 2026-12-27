@@ -12,11 +12,21 @@ namespace Tiptop;
 static class Theme
 {
     public static readonly SolidColorBrush Base = new(), Text = new(), Soft = new(), Line = new(), Fill = new(), Button = new(),
-        ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), AppleFill = new(), AppleText = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0xA4583A)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
+        ButtonText = new(), Panel = new(), Accent = new(), Raised = new(), GoogleLine = new(), AppleFill = new(), AppleText = new(), Online = new(Hex(0x6FA36B)), White = new(Hex(0xFFFFFF)), Selection = new(Hex(0x9F5437)), GoogleText = new(Hex(0x1F1F1F)), Knob = new(Hex(0xFFFFFF)), Clear = new(Hex(0, 0)), Black = new(Hex(0)), Veil = new();
     /// Of a switch that is off.
     public static readonly SolidColorBrush Track = new();
     public static readonly RadialGradientBrush Glow = Radial(0.5, 0.38, 0.72), Shadow = Radial(0.5, 0.5, 0.5);
+    /// What scrolls out of a list fades away, at its top and at its bottom.
+    public static readonly LinearGradientBrush FadeAbove = Down(), FadeBelow = Down();
+    /// The sizes of text and the corners, by the names in `design/DESIGN.md`.
+    public const double Title = 28, Heading = 20, Body = 15, Small = 13;
+    public static class Corner { public const double Inner = 10, Field = 14, Group = 20, Card = 26; }
+    /// Of every shadow.
+    public static (Color Color, float Strength) Shade { get; private set; }
     static readonly UISettings system = new();
+
+    /// How much bigger the person has made all text in Windows. 1 is normal.
+    public static double TextScale => system.TextScaleFactor;
 
     /// Told after the colours changed.
     public static event Action? Changed;
@@ -30,7 +40,7 @@ static class Theme
         Set(Base, Hex(0xEFEAE4), Hex(0x171210));
         Set(Veil, Hex(0xEFEAE4, 0.7), Hex(0x171210, 0.7));
         Set(Text, Hex(0x241D19), Hex(0xF5EEE7));
-        Set(Soft, Hex(0x756A62), Hex(0xAB9D92));
+        Set(Soft, Hex(0x695E56), Hex(0xAB9D92));
         Set(Line, Hex(0x3C281C, 0.1), Hex(0xFFEBDC, 0.09));
         Set(Fill, Hex(0x463022, 0.07), Hex(0xFFEBDC, 0.08));
         Set(Track, Hex(0xD9D6D2), Hex(0x4A423D));
@@ -41,9 +51,14 @@ static class Theme
         Set(GoogleLine, Hex(0x747775), Hex(0, 0));
         Set(AppleFill, Hex(0), Hex(0xFFFFFF));
         Set(AppleText, Hex(0xFFFFFF), Hex(0));
-        Set(Accent, Hex(0xA4583A), Hex(0xDD9A76));
-        Fade(Glow, IsDark ? Hex(0x241C18) : Hex(0xF8F5F1), 1);
-        Fade(Shadow, IsDark ? Hex(0) : Hex(0x4A3020), IsDark ? 0.42 : 0.2);
+        Set(Accent, Hex(0x9F5437), Hex(0xDD9A76));
+        var glow = IsDark ? Hex(0x241C18) : Hex(0xF8F5F1);
+        Fade(Glow, glow, 1);
+        // The ground up there, where a third of the light behind the computer is left. Slow at its end, or a dark device would show a straight edge there.
+        Fade(FadeAbove, Mix(Base.Color, glow, 0.33), (0, 1), (0.3, 0.88), (0.65, 0.45), (1, 0));
+        Fade(FadeBelow, Base.Color, (0, 0), (1, 0.9));
+        Shade = IsDark ? (Hex(0), 0.42f) : (Hex(0x4A3020), 0.2f);
+        Fade(Shadow, Shade.Color, Shade.Strength);
         Changed?.Invoke();
     }
 
@@ -58,6 +73,20 @@ static class Theme
     {
         Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = radius, RadiusY = radius,
     };
+
+    static LinearGradientBrush Down() => new() { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+
+    static Color Mix(Color one, Color other, double share)
+    {
+        byte Part(byte from, byte to) => (byte)Math.Round(from + (to - from) * share);
+        return Color.FromArgb(255, Part(one.R, other.R), Part(one.G, other.G), Part(one.B, other.B));
+    }
+
+    static void Fade(LinearGradientBrush brush, Color color, params (double At, double Strength)[] stops)
+    {
+        brush.GradientStops.Clear();
+        foreach (var (at, strength) in stops) brush.GradientStops.Add(new GradientStop { Offset = at, Color = Color.FromArgb((byte)(255 * strength), color.R, color.G, color.B) });
+    }
 
     static void Fade(RadialGradientBrush brush, Color color, double strength)
     {
@@ -75,7 +104,7 @@ static class Theme
 /// Movement with the same curves as on the Mac.
 static class Motion
 {
-    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Light = (0, 0, 0.58, 1, 600);
+    public static readonly (double X1, double Y1, double X2, double Y2, int Ms) Settle = (0.3, 0.9, 0.3, 1, 600), Glide = (0.3, 0.9, 0.3, 1, 500), Dive = (0.65, 0, 0.2, 1, 800), Quick = (0, 0, 0.58, 1, 300), Soon = (0, 0, 0.58, 1, 250), Light = (0, 0, 0.58, 1, 600);
 
     public static CompositeTransform Transform(UIElement element)
     {
@@ -84,13 +113,22 @@ static class Motion
         return (CompositeTransform)(element.RenderTransform = new CompositeTransform());
     }
 
-    /// Moves `path` of `target` to a value, from where it is now or from `start`.
-    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false, double? start = null)
+    /// Moves `path` of `target` to a value, from where it is now or from `start`. With a `start` it can also `wait` there for some milliseconds.
+    public static void To(DependencyObject target, string path, double value, (double, double, double, double, int) curve, bool still = false, double? start = null, int wait = 0)
     {
         var (x1, y1, x2, y2, ms) = curve;
         var move = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = false };
         var time = TimeSpan.FromMilliseconds(still || Theme.IsStill ? 0 : ms);
-        if (start is { } first && time > TimeSpan.Zero) move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = first });
+        if (start is { } first && time > TimeSpan.Zero)
+        {
+            move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = first });
+            if (wait > 0)
+            {
+                var begin = TimeSpan.FromMilliseconds(wait);
+                move.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = begin, Value = first });
+                time += begin;
+            }
+        }
         move.KeyFrames.Add(new SplineDoubleKeyFrame
         {
             KeyTime = time, Value = value, KeySpline = new KeySpline { ControlPoint1 = new Point(x1, y1), ControlPoint2 = new Point(x2, y2) },
