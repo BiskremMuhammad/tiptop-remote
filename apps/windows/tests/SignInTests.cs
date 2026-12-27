@@ -347,7 +347,7 @@ await Test("what went wrong is said in a few words, at the right computer", () =
         Same(problem == OpeningProblem.Failed, words == "Something went wrong.");
         Same(problem is not (OpeningProblem.AlreadyKnown or OpeningProblem.NotSaved or OpeningProblem.Unused), problem.CanTryAgain());
     }
-    Same("That computer couldn't prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
+    Same("That computer couldn’t prove who it is, so it was not opened.", OpeningProblem.NotProved.Words());
     var trouble = new Trouble(OpeningProblem.NotRunning, "a", "Studio PC");
     Same(new Trouble("Tiptop isn’t running there. Open it.", "a", "Studio PC", true), trouble);
     Same("Studio PC. Tiptop isn’t running there. Open it.", trouble.Spoken);
