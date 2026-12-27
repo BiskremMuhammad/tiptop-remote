@@ -250,9 +250,9 @@ extension Updates: SPUUpdaterDelegate {
 
     private func takeAway() {
         do { try FileManager.default.removeItem(at: UpdateCheck.downloads) } catch {
-            // It must not go on with it.
+            // It must not go on with it, whatever the reason. Also if there was nothing to remove, because then the file is somewhere else.
             NSLog("The update can't be removed: %@", error.localizedDescription)
-            if FileManager.default.fileExists(atPath: UpdateCheck.downloads.path) { exit(1) }
+            exit(1)
         }
     }
 

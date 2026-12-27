@@ -11,6 +11,7 @@ server= app=
 finish() {
     [ -z "$app" ] || kill "$app" 2>/dev/null || true
     [ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/null || true
+    chflags -R nouchg "$HOME/Library/Caches/$id" 2>/dev/null || true
     rm -rf "$work" "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id"
     defaults delete $id 2>/dev/null || true
 }
@@ -71,6 +72,7 @@ XML
 installed() { plutil -extract CFBundleVersion raw run/Try.app/Contents/Info.plist; }
 # What the row says right now.
 says() { [ "$(cat run/state 2>/dev/null)" = "$1" ]; }
+gone() { ! kill -0 "$app" 2>/dev/null; }
 # $1: how its name ends.
 fetched() { grep -qE "GET /[^ ]*$1 " server.log; }
 # What has to become true. A busy Mac may take its time, so the limit is only there for what never comes.
@@ -148,6 +150,14 @@ if until_true says 'ready("0.0.6") dot' && sleep 3 && [ "$(installed)" = 5 ]; th
 touch run/press
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "with that it goes in and starts"; else say no "with that it goes in and starts"; fi
 stop
+
+# Something that can't be removed lies beside the file.
+touch slow; start away
+until_true fetched .zip || true
+held="$HOME/Library/Caches/$id/org.sparkle-project.Sparkle/PersistentDownloads/held"
+mkdir -p "${held%/*}" && touch "$held" && chflags uchg "$held"; rm slow
+if until_true grep -q "The update can't be removed" run/log && until_true gone && sleep 3 && [ "$(installed)" = 5 ] && [ ! -e run/started-6 ]; then say ok "what can't be taken away ends the app"; else say no "what can't be taken away ends the app"; fi
+chflags nouchg "$held"; stop
 
 touch slow; start manual
 until_true says "$found dot" || true; touch run/press
