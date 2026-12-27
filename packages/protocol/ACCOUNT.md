@@ -211,6 +211,8 @@ The new account starts without a noted address. The sign-in belongs to it from t
 
 **The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. They go on without signing in. If one of them does sign in again by it, and the address doesn't match, it lands in a new, empty account (`new`), or gets `403 noNewAccounts`: to come back, its owner signs in the other way. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
 
+**The new keys on a Mac or iPhone.** A key that was there is never replaced, with this one exception (`DeviceKeys.renew`): the person pressed the button after `onList`, or after a sign-in that found this device on such a list. Both new keys are first written down together, on the Mac in the keychain and on the iPhone in the app's own folder. Cut off before that, it is still the old device, with both old keys. Cut off after it, it is the new one: the next start puts both in their places before it uses any key. If they can't be read then, the app doesn't start with keys and deletes nothing.
+
 ### Signing in with Apple in a browser
 
 For devices without Apple's own button. Apple gives its answer only to a server, so ours passes it on. A server without this setting answers both calls, and `/apple/app`, like any unknown address.
