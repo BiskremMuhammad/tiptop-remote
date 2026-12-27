@@ -607,11 +607,12 @@ struct AccountServerTests {
         one.account.pause(); two.account.pause()
         try await Task.sleep(for: .milliseconds(500))
         try #require(mac.account.request?.id == first)
-        let looked = mac.account.lastLooked
         try change("UPDATE joins SET declined = 1 WHERE id = X'\(first)';")
+        // A look that began before this doesn't count.
+        let changed = Date.now
         // As after a tap on the notification.
         mac.account.lookAgain()
-        try await until("a look that counts") { mac.account.lastLooked != looked && mac.account.request?.id != first }
+        try await until("a look that counts") { (mac.account.lastLooked ?? .distantPast) >= changed && mac.account.request?.id != first }
         #expect(mac.account.request != nil, "The second one is there with it")
     }
 
