@@ -44,6 +44,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
     override val devices get() = state.devices.map { Account.Device(it.id, it.name, it.ownName, it.platform.name.lowercase(), it.look, it.isThis, it.isOnline, it.isHosting, it.lastSeen) }
     override val request get() = state.request?.let { Account.Request(it.id, it.platform, it.name, it.code) }
     override val requestEnded get() = state.requestEnded
+    override val needsRecoveryCode get() = state.endReason == AccountProblem.NeedsRecoveryCode
     override val hasAgreed get() = state.hasAgreed
     override val mayBeListed get() = state.mayBeListed
     override val isAdding get() = state.isAdding
@@ -70,6 +71,7 @@ class EngineAccount(context: Context, tiptop: Tiptop, server: String, private va
         AccountProblem.Expired -> "That took too long. Try again."
         AccountProblem.WrongRecoveryCode -> "That recovery code isn’t right. Check it and try again."
         AccountProblem.OnlyDevice -> "This is now your only device. Signing out deletes your account."
+        AccountProblem.NeedsRecoveryCode -> "No other device can let this one in. Use your recovery code."
         AccountProblem.Busy -> "Too many tries. Wait a minute, then try again."
         AccountProblem.Offline -> "Can’t reach the Tiptop server. Check your internet connection."
         AccountProblem.NoAppleHere -> "Signing in with Apple doesn’t work here yet. Try another way."

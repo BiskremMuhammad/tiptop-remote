@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
  * | Extra | |
  * |---|---|
  * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
- * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
+ * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved`, `only` or `devices` |
  * | `asks` | with `account devices`: after how many seconds a new iPhone asks to be added, whatever is on the screen then |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `first` | `welcome`: the first start is still to come, with `demo empty` and `account signin`. Without it the demo is past it |

@@ -14,10 +14,10 @@ import kotlinx.coroutines.launch
 /**
  * `back`: after how many seconds it is connected again when the app comes back. Away from the screen it isn't, and then nobody is online. Null: it always is.
  *
- * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account.
+ * Every account screen without a server. The same scenes as `AccountService.Scene` in Swift, and `lost`: taken off the account, `only`: no other device can say yes.
  */
 class PretendAccount(scene: Scene, private val back: Long? = null, private val scope: CoroutineScope? = null, private val changed: () -> Unit = {}) : Account {
-    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, agreed, ended, unsure, request, approve, recovery, unsaved, devices, lost }
+    @Suppress("EnumEntryName") enum class Scene { signin, waiting, code, agreed, ended, unsure, request, approve, recovery, unsaved, devices, lost, only }
 
     override var phase by mutableStateOf<Phase>(Phase.Active); private set
     override var devices by mutableStateOf(listOf(
@@ -28,6 +28,7 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override var request by mutableStateOf<Request?>(null); private set
     override var hasAgreed by mutableStateOf(false); private set
     override var requestEnded by mutableStateOf(false); private set
+    override var needsRecoveryCode by mutableStateOf(false); private set
     override var mayBeListed by mutableStateOf(false); private set
     override var isAdding by mutableStateOf(false); private set
     override val isOwnerAsked = false
@@ -51,6 +52,7 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
             Scene.agreed -> { phase = Phase.Waiting(CODE); hasAgreed = true }
             Scene.ended -> { phase = Phase.Waiting(null); requestEnded = true }
             Scene.unsure -> { phase = Phase.Waiting(null); requestEnded = true; mayBeListed = true }
+            Scene.only -> { phase = Phase.Waiting(null); requestEnded = true; needsRecoveryCode = true }
             Scene.request -> request = Request("demo", "ios", null, null)
             Scene.approve -> request = Request("demo", "ios", "New iPhone", CODE)
             Scene.recovery -> recoveryCode = RECOVERY
@@ -74,7 +76,7 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override suspend fun askAgain() { delay(500); scope?.launch { wait() } }
     override fun cancelJoining() { phase = Phase.SignedOut }
     override fun isRecoveryCode(typed: String) = typed.count(Char::isLetterOrDigit) == 25
-    override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; devices = devices.take(1); recoveryCode = RECOVERY }
+    override suspend fun recover(code: String) { delay(1000); phase = Phase.Active; requestEnded = false; needsRecoveryCode = false; devices = devices.take(1); recoveryCode = RECOVERY }
     /** Another device signs in, whatever is on the screen here. */
     fun requestArrives() { request = Request("demo", "ios", null, null) }
     override suspend fun look(request: Request) { delay(500); this.request = request.copy(name = "New iPhone", code = CODE) }
