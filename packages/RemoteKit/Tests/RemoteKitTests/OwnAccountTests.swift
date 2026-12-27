@@ -485,6 +485,28 @@ struct OwnAccountTests {
         #expect(mine.id == id && server.leadsTo == theirs && server.signIns.count == 1 && mine.account.recoveryCode != nil)
     }
 
+    /// The same where new keys were due already, because it was on that list before without a yes here. It looks first, however long that takes.
+    @Test(arguments: [true, false]) func afterALostRecoveryItLooksBeforeNewKeys(isAlone: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", true), ("google", false)] }
+        if isAlone { try await leaveAlone(mine, on: theirs) } else { try await sayYes(theirs, to: mine) }
+        try mine.open()
+        await mine.account.signIn(google)
+        try #require(mine.account.phase == .waiting(code: nil) && mine.account.canStartOwn && mine.account.onlyCodeHelps == isAlone)
+        server.set { $0.drops = "POST entries" }
+        await mine.account.recover(with: other.code)
+        try #require(mine.account.phase == .waiting(code: nil) && server.list(theirs)?.devices.map(\.id) == [id] && server.list(theirs)?.recoveryKey != other.code.key.publicKey)
+        server.set { $0.drops = "GET entries?after=-1" }
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .takingOff)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.ownStart?.step == .takingOff && mine.account.mayBeListed)
+        server.set { $0.drops = nil }
+        try await until("it is on the account") { mine.account.phase == .active }
+        #expect(mine.id == id && server.leadsTo == theirs && mine.account.recoveryCode != nil)
+        #expect(server.list(theirs)?.recoveryKey == mine.account.recoveryCode?.key.publicKey)
+    }
+
     /// "Not now" to that question, then "Back": it doesn't go on trying, and the next press asks again.
     @Test func notNowToTheirOwnListEnds() async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id

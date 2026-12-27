@@ -310,7 +310,12 @@ public final class AccountService {
         ownStart = OwnStart(provider: notMine.provider, step: .asks)
         guard needsNewKeys else { return }
         // New keys only once it is certain whose list it is. Their own, with a code that nobody has seen, would be locked for good.
-        if mayBeListed { ownStart?.step = .takingOff; takeBack() } else { sayOnceMore() }
+        // A recovery may have worked without us hearing of it.
+        guard mayBeListed || !unsavedCodes.isEmpty else { return sayOnceMore() }
+        ownStart?.step = .takingOff
+        // Or it would stop at the first lost answer.
+        mayBeListed = true
+        takeBack()
     }
     /// "Back". Not while the server may be at it. With new keys this device waits nowhere any more, so it is signed out.
     public func closeOwnStart() {
