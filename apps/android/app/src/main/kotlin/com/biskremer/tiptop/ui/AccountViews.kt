@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -80,7 +83,7 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
     val shown = when {
         account.recoveryCode != null -> Shown.RecoveryCode
         account.request != null -> Shown.Request
-        phase is Phase.Waiting -> if (recovering) Shown.Recover else Shown.Waiting
+        phase is Phase.Waiting -> if (recovering || stepOf(account) == WaitingStep.OnlyCode) Shown.Recover else Shown.Waiting
         signingIn && phase != Phase.Active -> Shown.SignIn
         phase == Phase.Active && account.needsNewRecoveryCode && !codeCanWait -> Shown.UnsavedCode
         else -> Shown.Nothing
@@ -90,7 +93,7 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
             Shown.RecoveryCode -> RecoveryCodeCard(remember { account.recoveryCode.orEmpty() }) { account.recoveryCodeSaved() }
             Shown.Request -> RequestPage(account, account.request ?: return@AnimatedContent)
             Shown.Waiting -> WaitingPage(account, (account.phase as? Phase.Waiting)?.code) { recover(true) }
-            Shown.Recover -> RecoverPage(account) { recover(false) }
+            Shown.Recover -> RecoverPage(account, if (stepOf(account) == WaitingStep.OnlyCode) null else fun() { recover(false) })
             Shown.SignIn -> SignInCard(signing) { close(); signing.stop() }
             Shown.UnsavedCode -> UnsavedCodeCard(account, codeLater)
             Shown.Nothing -> {}
@@ -141,7 +144,7 @@ private fun WaitingPage(account: Account, code: String?, recover: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun askAgain() { busy = true; scope.launch { account.askAgain(); busy = false } }
-    val step = waitingStep(code != null, account.hasAgreed, account.mayBeListed, account.requestEnded)
+    val step = stepOf(account)
     BackHandler { account.cancelJoining() }
     StepPage(step.title, account::cancelJoining) {
         val lost = @Composable { LinkButton("I don’t have my other devices", Modifier.padding(top = 8.dp), enabled = !busy, action = recover) }
@@ -163,6 +166,8 @@ private fun WaitingPage(account: Account, code: String?, recover: () -> Unit) {
                 MainButton("Ask again", Modifier.padding(top = 16.dp), enabled = !busy, action = ::askAgain)
                 lost()
             }
+            // Has a page of its own: RecoverPage.
+            WaitingStep.OnlyCode -> {}
             WaitingStep.Open -> {
                 Busy(Modifier.padding(bottom = 12.dp))
                 PageTitle(step.title)
@@ -174,13 +179,15 @@ private fun WaitingPage(account: Account, code: String?, recover: () -> Unit) {
     }
 }
 
-internal enum class WaitingStep(val title: String) { Open("Open Tiptop on your other device"), Compare("Same code there?"), Agreed("Now say yes there"), Unsure("Not finished yet"), Ended("Not added") }
+internal enum class WaitingStep(val title: String) { Open("Open Tiptop on your other device"), Compare("Same code there?"), Agreed("Now say yes there"), Unsure("Not finished yet"), Ended("Not added"), OnlyCode("Use your recovery code") }
+
+private fun stepOf(account: Account) = waitingStep((account.phase as? Phase.Waiting)?.code != null, account.hasAgreed, account.mayBeListed, account.requestEnded, account.needsRecoveryCode)
 
 /** "Not added" is said only once it is known, however the request ended. */
-internal fun waitingStep(hasCode: Boolean, hasAgreed: Boolean, mayBeListed: Boolean, hasEnded: Boolean) = when {
+internal fun waitingStep(hasCode: Boolean, hasAgreed: Boolean, mayBeListed: Boolean, hasEnded: Boolean, needsCode: Boolean) = when {
     hasCode -> if (hasAgreed) WaitingStep.Agreed else WaitingStep.Compare
     mayBeListed -> WaitingStep.Unsure
-    hasEnded -> WaitingStep.Ended
+    hasEnded -> if (needsCode) WaitingStep.OnlyCode else WaitingStep.Ended
     else -> WaitingStep.Open
 }
 
@@ -200,38 +207,44 @@ private fun Unsure(account: Account, title: String, busy: Boolean, askAgain: () 
     }
 }
 
-/** Every other device is lost. */
+/** What the code does. It always stands above the field, however the person came there: nobody types it without knowing. */
+internal fun recoverNote(device: String) = "This $device becomes your only device. The others are removed, and you get a new code."
+
+/** Every other device is lost. `back`: null when there is no other way, because no other device can say yes. */
 @Composable
-private fun RecoverPage(account: Account, back: () -> Unit) {
+private fun RecoverPage(account: Account, back: (() -> Unit)?) {
     // Not in saved state: the code opens the whole account.
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var hasKeyboard by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     // Their own question has its own way out.
     val canLeave = !account.isOwnerAsked
-    val title = "Enter your recovery code"
-    BackHandler { if (!busy) back() else if (canLeave) account.cancelJoining() }
-    StepPage(title) {
+    val title = if (back == null) WaitingStep.OnlyCode.title else "Enter your recovery code"
+    BackHandler { if (!busy && back != null) back() else if (canLeave) account.cancelJoining() }
+    StepPage(title, if (back == null && canLeave) account::cancelJoining else null) {
         PageTitle(title)
-        PageNote("This $thisDevice becomes your only device. The others are removed, and you get a new code.")
+        PageNote(recoverNote(thisDevice))
         Trouble(account)
         BasicTextField(
             typed, { typed = it.take(60) },
-            Modifier.padding(top = 24.dp).widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
+            Modifier.padding(top = 24.dp).widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus).semantics { contentDescription = "Recovery code" }.onFocusChanged { hasKeyboard = it.isFocused }.background(Theme.colors.fill, RoundedCornerShape(14.dp)).border(1.5.dp, if (hasKeyboard) Theme.colors.accent else Color.Transparent, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
             enabled = !busy, textStyle = TextStyle(Theme.colors.text, Theme.small, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center, textDirection = ownDirection), cursorBrush = SolidColor(Theme.colors.accent),
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             decorationBox = { field ->
-                if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)
-                field()
+                Box(contentAlignment = Alignment.Center) {
+                    if (typed.isEmpty()) Text("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", Modifier.fillMaxWidth(), size = Theme.small, color = Theme.colors.soft.copy(alpha = 0.55f), align = TextAlign.Center, lines = 1, mono = true, shrinks = true)
+                    field()
+                }
             },
         )
         if (busy) {
             Working(Modifier.padding(top = 16.dp))
-            LinkButton("Cancel", Modifier.padding(top = 8.dp), enabled = canLeave, action = account::cancelJoining)
+            if (back != null) LinkButton("Cancel", Modifier.padding(top = 8.dp), enabled = canLeave, action = account::cancelJoining)
         } else {
             MainButton("Continue", Modifier.padding(top = 16.dp), enabled = account.isRecoveryCode(typed)) { busy = true; scope.launch { account.recover(typed); busy = false } }
-            LinkButton("Back", Modifier.padding(top = 8.dp), action = back)
+            if (back != null) LinkButton("Back", Modifier.padding(top = 8.dp), action = back)
         }
     }
     LaunchedEffect(busy) { if (!busy) focus.requestFocus() }

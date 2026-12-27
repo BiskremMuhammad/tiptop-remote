@@ -21,6 +21,7 @@ import com.biskremer.tiptop.engine.KeptWallpaper
 import com.biskremer.tiptop.engine.NearHost
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
+import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.Verdict
 import com.biskremer.tiptop.engine.ViewerPrompts
 import com.biskremer.tiptop.engine.WallpaperEvents
@@ -42,7 +43,7 @@ import kotlinx.coroutines.launch
  * | Extra | |
  * |---|---|
  * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
- * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved` or `devices` |
+ * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved`, `only` or `devices` |
  * | `asks` | with `account devices`: after how many seconds a new iPhone asks to be added, whatever is on the screen then |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
  * | `first` | `welcome`: the first start is still to come, with `demo empty` and `account signin`. Without it the demo is past it |
@@ -79,7 +80,7 @@ object Demo {
         val mode = intent.getStringExtra("demo") ?: return null
         val settings = Settings(context, "demo").apply { skippedWelcome = !intent.hasExtra("first") }
         lateinit var viewer: ViewerService
-        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }, intent.getStringExtra("problem")?.let(OpeningProblem::valueOf), intent.getStringExtra("wait")?.toLong() ?: 0) { viewer.asks(it) }
+        val opener = DemoOpener(mode, intent.getStringExtra("name") ?: "MacBook Air", intent.hasExtra("far"), intent.getStringExtra("calls"), intent.getStringExtra("new") ?: "Tower PC", { viewer.found(emptyList()) }, intent.getStringExtra("problem")?.let(OpeningProblem::valueOf), intent.getStringExtra("wait")?.toLong() ?: 0) { viewer.asks(it, SignReason.Open("")) }
         viewer = ViewerService(opener, settings, scope)
         val account = intent.getStringExtra("account")?.let { PretendAccount(PretendAccount.Scene.valueOf(it), intent.getStringExtra("far")?.toLong(), scope) { viewer.refresh() } }
         viewer.account = account

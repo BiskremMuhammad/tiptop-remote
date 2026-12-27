@@ -73,7 +73,8 @@ sealed class Viewer : Observable, NearbyEvents, HelloEvents
 
     void HelloEvents.Asking(bool isAsking) => Queue.TryEnqueue(() =>
     {
-        if (Opening == null) return;
+        // News from before the PIN question may come after it, and must not take it away.
+        if (Opening == null || pin != null) return;
         Stage = OpeningSteps.After(isAsking, saidYes);
         Notify();
     });

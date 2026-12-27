@@ -63,6 +63,8 @@ foreach ($look in 'light', 'dark') {
 }
 # The key is gone, and the account with it. No device of the account can open this PC until somebody signs in.
 foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--account', 'held') "press:Settings wait:700 press:This_PC wait:700 shot:held-$look held shot:held-over-$look" }
+# The same when only the key is new. The account's devices are gone from the list then, and signing in brings them back.
+foreach ($look in 'light', 'dark') { See "left-out-$look" @('--look', $look, '--account', 'leftout') "press:Settings wait:700 press:This_PC wait:700 shot:left-out-$look held" }
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
@@ -126,9 +128,11 @@ foreach ($scene in 'signin', 'recovery', 'unsaved') {
 foreach ($look in 'light', 'dark') {
     See "adding-new-$look" @('--look', $look, '--account', 'waiting') "says:Open_Tiptop_on_your_other_device shot:adding-waiting-$look scene:code says:Same_code_there? shot:adding-code-$look press:Yes,_same_code says:Now_say_yes_there shot:adding-agreed-$look press:No says:Not_added shot:adding-ended-$look press:Ask_again says:Open_Tiptop_on_your_other_device scene:unsure silent:Not_added says:Not_finished_yet shot:adding-unsure-$look"
     See "adding-recover-$look" @('--look', $look, '--account', 'ended') "press:I_don’t_have_my_other_devices wait:900 enter:K7Q2M-9XTRA shot:adding-recover-$look scene:wrongcode says:That_recovery_code_isn’t_right._Check_it_and_try_again. kept:K7Q2M-9XTRA shot:adding-wrong-code-$look press:Back wait:900"
+    See "adding-only-$look" @('--look', $look, '--account', 'only') "says:Use_your_recovery_code says:This_PC_becomes_your_only_device._The_others_are_removed,_and_you_get_a_new_code. silent:Not_added silent:Ask_again silent:Back enter:K7Q2M-9XTRA wait:500 shot:adding-only-$look"
     See "adding-yes-$look" @('--look', $look, '--account', 'request') "says:Is_this_new_Android_device_yours? shot:adding-request-$look scene:approve wait:500 shot:adding-approve-$look scene:adding shot:adding-sending-$look"
 }
 See 'adding-covered' @('--look', 'light', '--account', 'approve') 'wait:900 covered'
+See 'card-covered' @('--look', 'light', '--account', 'devices') 'coveredcard'
 See 'adding-open' @('--look', 'light', '--account', 'devices') 'press:Open open overopen press:Leave wait:1500'
 See 'adding-once' @('--look', 'light', '--account', 'code') 'wait:900 pressonce:Yes,_same_code says:Now_say_yes_there'
 See 'adding-small' @('--look', 'light', '--account', 'approve') 'small wait:900 shot:adding-approve-small scene:code wait:500 shot:adding-code-small'

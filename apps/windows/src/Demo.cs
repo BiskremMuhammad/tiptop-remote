@@ -20,6 +20,8 @@ static partial class Demo
     public static bool IsOn => Has("--demo");
     /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.
     public static bool IsHeld => Option("--account") == "held";
+    /// As if this PC had a new key since it was added to the account: it may be opened, and none of the account's devices can.
+    public static bool IsLeftOut => Option("--account") == "leftout";
     public static bool Has(string name) => arguments.Contains(name);
     public static string? Option(string name) => Array.IndexOf(arguments, name) is >= 0 and var i && i + 1 < arguments.Length ? arguments[i + 1] : null;
     static string Folder => Option("--shots") ?? Path.GetTempPath();
@@ -45,10 +47,11 @@ static partial class Demo
             "agreed" => outside with { Phase = new AccountPhase.Waiting("482913"), HasAgreed = true },
             "unsure" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, MayBeListed = true },
             "ended" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true },
+            "only" => outside with { Phase = new AccountPhase.Waiting(null), RequestEnded = true, EndReason = new AccountProblem.NeedsRecoveryCode() },
             "wrongcode" => outside with { Phase = new AccountPhase.Waiting(null), Problem = new AccountProblem.WrongRecoveryCode() },
             "recovery" => active with { RecoveryCode = ["K7Q2M", "9XTRA", "4HWPD", "ZC81N", "VB36E"] },
             "unsaved" => active with { IsRecoveryCodeUnsaved = true },
-            "lost" => outside with { Problem = new AccountProblem.NotOnAccount() },
+            "lost" or "leftout" => outside with { Problem = new AccountProblem.NotOnAccount() },
             "offline" => active with { IsConnected = false, LastChecked = ago(26) },
             "devices" => active,
             "working" => outside with { Phase = new AccountPhase.Working() },
@@ -136,6 +139,7 @@ static partial class Demo
                     case "held": await Held(window, model); break;
                     case "overopen": await OverOpen(window, model); break;
                     case "covered": await Covered(window, model); break;
+                    case "coveredcard": await CoveredByCard(window, model); break;
                     // Presses it with the keyboard. It goes off, and the keyboard mustn't end on another button.
                     case "pressonce":
                         window.ComeForward();
@@ -607,6 +611,10 @@ static partial class Demo
         Press(beside);
         await Task.Delay(300);
         await Asked(one, "nor one that is pressed while the question is open");
+        var field = Find<PinField>(window).Single();
+        ((HelloEvents)viewer).Asking(false);
+        await Task.Delay(300);
+        Must(viewer.Stage == OpeningStep.Pin && ReferenceEquals(Find<PinField>(window).SingleOrDefault(), field), "late news about Windows Hello doesn't take the question for the PIN away");
         viewer.Rename(one, "Zebra");
         await Task.Delay(300);
         Must(home.Device?.Name == one.Name, "renamed meanwhile, it keeps the name it was pressed under");
@@ -699,6 +707,37 @@ static partial class Demo
         Press(window, "No");
         await Task.Delay(900);
         Must(!behind.IsCovered && Read() > 0 && Ui.InFront == null, "and everything again after the answer");
+    }
+
+    /// The same for a card: only Esc means its "Cancel".
+    static async Task CoveredByCard(MainWindow window, AppModel model)
+    {
+        var (home, behind, isDone) = (Find<Home>(window).Single(), Find<Cover>(window).Single(), false);
+        bool IsOnCard() => Ui.InFront is { } front && Ui.IsInside(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as DependencyObject, front);
+        int Read() => FrameworkElementAutomationPeer.CreatePeerForElement(behind).GetChildren()?.Count ?? 0;
+        window.ComeForward();
+        await Task.Delay(700);
+        // The keyboard is on a button that would open a computer.
+        Find<Button>(window).First(button => NameOf(button) == "Open").Focus(FocusState.Keyboard);
+        window.Confirm("Remove Studio PC?", "To open it again, pair with it again.", "Remove", () => isDone = true);
+        await Task.Delay(700);
+        var before = (window.Page, home.Device?.Id, Theme.IsDark);
+        bool IsAsBefore() => IsOnCard() && !isDone && before == (window.Page, home.Device?.Id, Theme.IsDark) && model.Viewer.Opening == null;
+        Must(IsOnCard(), "the keyboard is on the card");
+        foreach (var key in (Windows.System.VirtualKey[])[Windows.System.VirtualKey.Enter, Windows.System.VirtualKey.Space, Windows.System.VirtualKey.Left, Windows.System.VirtualKey.Right, Windows.System.VirtualKey.Up, Windows.System.VirtualKey.Down])
+        {
+            await Key(window, key);
+            Must(IsAsBefore(), $"{key} changes nothing (on the card: {IsOnCard()}, done: {isDone}, {window.Page}, {home.Device?.Id}, opening: {model.Viewer.Opening})");
+        }
+        for (var i = 0; i < 5; i++)
+        {
+            await Key(window, Windows.System.VirtualKey.Tab);
+            Must(IsAsBefore(), "Tab stays on the card");
+        }
+        Must(behind.IsCovered && Read() == 0, "a screen reader finds nothing behind it");
+        await Key(window, Windows.System.VirtualKey.Escape);
+        await Task.Delay(600);
+        Must(!isDone && Ui.InFront == null && !behind.IsCovered && Read() > 0 && model.Viewer.Opening == null, "Esc cancels, and everything is there again");
     }
 
     /// A page comes while a computer is open and a key is held there.

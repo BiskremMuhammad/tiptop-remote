@@ -12,6 +12,7 @@ import com.biskremer.tiptop.engine.EngineException
 import com.biskremer.tiptop.engine.HostSystem
 import com.biskremer.tiptop.engine.PinAnswer
 import com.biskremer.tiptop.engine.PinQuestion
+import com.biskremer.tiptop.engine.SignReason
 import com.biskremer.tiptop.engine.ViewerPrompts
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.max
@@ -258,9 +259,10 @@ class ViewerService(
 
     // MARK: Questions
 
-    /** The system begins to ask for the person, or has stopped. From any thread, as is the next one. */
-    fun asks(isAsking: Boolean) { scope.launch(main) { if (opening != null) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
-    fun refused(why: OpeningProblem) { scope.launch(main) { refusal = why } }
+    /** The system begins to ask for the person, or has stopped. From any thread, as is the next one. Anything else that it asks for meanwhile, such as adding a device, changes nothing here. */
+    fun asks(isAsking: Boolean, reason: SignReason?) { scope.launch(main) { if (opening != null && reason.opens) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
+    fun refused(why: OpeningProblem, reason: SignReason?) { scope.launch(main) { if (reason.opens) refusal = why } }
+    private val SignReason?.opens get() = this is SignReason.Open || this is SignReason.Pair
 
     fun answerPin(reply: PinAnswer) {
         val waiting = pinAnswer ?: return

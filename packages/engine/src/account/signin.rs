@@ -138,7 +138,8 @@ impl Inner {
             // the list stays as it is until that code was typed.
             return self.change(era, |state| {
                 state.nothing_to_take_back();
-                (state.request_ended, state.end_reason) = (true, None);
+                state.request_ended = true;
+                state.end_reason = Some(AccountProblem::NeedsRecoveryCode);
                 state.phase = AccountPhase::Waiting { code: None };
                 self.connect(state);
                 Ok(())
@@ -549,7 +550,10 @@ impl Inner {
             self.leave_unverified(era, account, list).await?;
             // That "yes" is used up, and only the code helps now.
             self.change(era, |state| {
-                self.let_go_of_request(state, None);
+                // Still true until the account is recovered, also when the network fails on the way.
+                let reason = (state.end_reason)
+                    .take_if(|reason| *reason == AccountProblem::NeedsRecoveryCode);
+                self.let_go_of_request(state, reason);
                 Ok(())
             })?;
         }

@@ -72,11 +72,11 @@ class DeviceKey : SigningKey {
  */
 class ViewerKey(private val asker: Asker, private val watcher: Watcher) : SigningKey {
     interface Watcher {
-        /** The prompt is about to appear, or it is gone again. */
-        fun asks(isAsking: Boolean)
+        /** The prompt is about to appear, or it is gone again. `reason`: what for, null for something in this app itself. */
+        fun asks(isAsking: Boolean, reason: SignReason?)
         /** It went away without a yes, and the person should know why. */
-        fun refused(why: OpeningProblem)
-        /** The screen lock was removed, which destroyed the key. Computers know this device by it, so they must be paired again. */
+        fun refused(why: OpeningProblem, reason: SignReason?)
+        /** The screen lock was removed, which destroyed the key. Computers know this device by it, so they need the new one: see [lostWords]. */
         fun lost()
         /** What the prompt's own button says. Only before Android 11. */
         val other: String
@@ -101,21 +101,22 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
             SignReason.DeleteAccount -> "Delete your account"
             SignReason.Unattended -> "Tiptop Remote"
         },
+        reason,
     )
 
     /** `title` says what the person is agreeing to. */
-    suspend fun sign(message: ByteArray, title: String): ByteArray {
+    suspend fun sign(message: ByteArray, title: String, reason: SignReason? = null): ByteArray {
         asker.untilUnlocked()
         val signature = try { Chip.signature(NAME) } catch (_: KeyPermanentlyInvalidatedException) {
             watcher.lost()
             throw OpeningProblem.OwnKey.thrown("the screen lock was removed")
         } catch (error: Exception) { throw OpeningProblem.OwnKey.thrown(error.message) }
-        watcher.asks(true)
-        return when (val answer = try { asker.ask(signature, title, watcher.other) } finally { watcher.asks(false) }) {
+        watcher.asks(true, reason)
+        return when (val answer = try { asker.ask(signature, title, watcher.other) } finally { watcher.asks(false, reason) }) {
             is Asker.Answer.Yes -> withContext(Dispatchers.IO) {
                 try { Chip.finish(answer.signature, message) } catch (error: Exception) { throw error as? PlatformException ?: OpeningProblem.OwnKey.thrown(error.message) }
             }
-            is Asker.Answer.No -> { answer.why?.let(watcher::refused); throw PlatformException.Cancelled() }
+            is Asker.Answer.No -> { answer.why?.let { watcher.refused(it, reason) }; throw PlatformException.Cancelled() }
         }
     }
 
@@ -124,7 +125,8 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
 
     companion object {
         private const val NAME = "viewer"
-        const val LOST = "This device’s screen lock was changed. Pair your computers again."
+        /** `hasAccount`: signing in again brings back the computers on it. */
+        internal fun lostWords(hasAccount: Boolean) = "This device’s screen lock was changed. " + if (hasAccount) "Sign in again." else "Pair your computers again."
 
         /** Both keys, so that to everyone else this is a new device. The old one can't open anything any more. */
         fun forget() { Chip.store.deleteEntry(NAME); DeviceKey.forget() }

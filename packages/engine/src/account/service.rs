@@ -100,6 +100,10 @@ pub enum AccountProblem {
     /// The others have left, maybe just now. This one can only go together with the account, and that is its owner's choice.
     #[error("this is the only device on the account")]
     OnlyDevice,
+    /// Only as an `end_reason`: this is the only device on the list, but with a viewer key that it no longer has. Nobody can add it, so
+    /// `ask_again` doesn't help. Show the page for the recovery code.
+    #[error("only the recovery code helps now")]
+    NeedsRecoveryCode,
     #[error("too many tries; wait a minute")]
     Busy,
     #[error("can't reach the server")]
@@ -125,7 +129,7 @@ pub struct AccountState {
     pub request: Option<JoinRequest>,
     /// This device still waits, but nobody can add it any more. The recovery code still works, and `ask_again` makes a new request.
     pub request_ended: bool,
-    /// `Declined` or `Expired`. Not a `problem`, because it stays true whatever goes wrong afterwards. `None` with `request_ended`:
+    /// `Declined`, `Expired` or `NeedsRecoveryCode`. Not a `problem`, because it stays true whatever goes wrong afterwards. `None` with `request_ended`:
     /// this device took it back itself.
     pub end_reason: Option<AccountProblem>,
     /// This device asks its owner something right now. Leaving can wait until they answered.
