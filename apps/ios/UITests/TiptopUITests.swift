@@ -52,7 +52,7 @@ final class TiptopUITests: XCTestCase {
     /// Signing in on the first page, and what to do when there is no computer yet.
     func testFirstStart() {
         start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
-        XCTAssert(app.staticTexts["Your computers, anywhere"].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["Your desktops at your fingertips"].waitForExistence(timeout: 30))
         XCTAssert(app.buttons["Continue with Apple"].isHittable && app.buttons["Continue with Google"].isHittable)
         XCTAssertFalse(app.buttons["Settings"].exists)
         sleep(1)
@@ -117,6 +117,17 @@ final class TiptopUITests: XCTestCase {
         let all = try String(contentsOf: heard, encoding: .utf8).split(separator: "\n").map(String.init)
         // 4 is A and 19 is P, which may be let go just before the page is there.
         XCTAssertEqual(all.filter { $0 != "19 up" }, ["4 down", "4 up", "19 down", "all up", "4 down", "4 up"])
+    }
+
+    /// VoiceOver doesn't find the list behind an open computer, and finds it again afterwards.
+    func testNothingBehindAnOpenComputer() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        press("Home server")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(3)
+        XCTAssertFalse(app.buttons["MacBook Air"].exists)
+        press("Leave")
+        XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 10))
     }
 
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
@@ -467,6 +478,8 @@ final class TiptopUITests: XCTestCase {
         let away = app.buttons["Studio Mac"], near = app.buttons["Office PC"]
         XCTAssert(away.waitForExistence(timeout: 30))
         sleep(3)
+        XCTAssert(near.isEnabled && !away.isEnabled, "VoiceOver says that it isn't available")
+        XCTAssertEqual(away.value as? String, "Not on this network")
         for one in [near, away] {
             if one.frame.maxY > app.frame.maxY - 60 { app.swipeUp(); sleep(1) }
             one.press(forDuration: 1.2)
@@ -476,6 +489,16 @@ final class TiptopUITests: XCTestCase {
             place(0.5, 0.95).tap()
             sleep(2)
         }
+        near.tap()
+        XCTAssert(screen.waitForExistence(timeout: 30), "A tap after the menu opens as before")
+        press("Leave")
+        XCTAssert(away.waitForExistence(timeout: 20))
+        sleep(2)
+        near.press(forDuration: 1.2)
+        XCTAssert(app.buttons["Change look"].waitForExistence(timeout: 5), "Its menu comes again after it was open")
+        XCTAssertFalse(screen.exists)
+        place(0.5, 0.95).tap()
+        sleep(2)
         away.tap()
         sleep(2)
         XCTAssert(away.exists && app.buttons["Settings"].exists, "Nothing opens")
@@ -1069,6 +1092,33 @@ final class TiptopUITests: XCTestCase {
         start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
         XCTAssert(app.buttons["Not now"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["Help"].exists)
+    }
+
+    /// Settings and Help scroll below "Done", never under it, also with the largest text. At rest everything stands where it is drawn.
+    func testPagesScrollBelowDone() {
+        for largest in [false, true] {
+            if largest { size = "AccessibilityXXXL" }
+            for (page, first, above) in [("Settings", "Settings", 52.0), ("Help", "Tiptop Remote", nil as Double?)] {
+                start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices"])
+                press(page)
+                let done = app.buttons["Done"], title = app.staticTexts[first].firstMatch, name = page.lowercased() + (largest ? "-largest" : "")
+                XCTAssert(title.waitForExistence(timeout: 10) && done.waitForExistence(timeout: 10))
+                sleep(1)
+                let bar = done.frame, rest = title.frame
+                XCTAssertGreaterThanOrEqual(rest.minY, bar.maxY, "\(name): not on top of each other")
+                if !largest, let above { XCTAssertEqual(rest.minY - bar.minY, above, accuracy: 1, name) }
+                picture(name + "-rest")
+                app.swipeUp()
+                sleep(1)
+                XCTAssertEqual(done.frame, bar, "\(name): it keeps its place")
+                XCTAssert(done.isHittable, name)
+                if title.exists, title.frame.minY < bar.maxY { XCTAssertFalse(title.frame.midY < bar.maxY && title.isHittable, "\(name): nothing is left under it") }
+                picture(name + "-scrolled")
+                press("Done")
+                XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 10))
+                app.terminate()
+            }
+        }
     }
 
     func testRemovingOneThatIsGone() {

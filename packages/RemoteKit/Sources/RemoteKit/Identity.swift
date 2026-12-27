@@ -16,8 +16,6 @@ public enum IdentityError: LocalizedError, Equatable {
     case keychain(OSStatus)
     /// This Mac had keys, and they are gone.
     case keysLost
-    /// A key that must ask for its owner signs without. Tiptop never makes one like that.
-    case unguarded
 
     public var errorDescription: String? {
         switch self {
@@ -25,7 +23,6 @@ public enum IdentityError: LocalizedError, Equatable {
         case .cancelled: "Not unlocked, so nothing was opened."
         case .keychain(let status): "macOS didn't let Tiptop use its keys (\(status)). Install the newest Tiptop Remote or restart this Mac, then open Tiptop again."
         case .keysLost: "The keys of this Mac are gone. That happens on a new Mac, or one restored from a backup. To start over, move the folder “Tiptop” from “Application Support” in your Library to the Trash. Then open Tiptop and add this Mac like a new one."
-        case .unguarded: "The key that opens your other devices doesn't ask for you, so Tiptop won't use it. Other software may have put it there."
         }
     }
 }
@@ -91,24 +88,13 @@ public struct EnclaveKey: SigningKey {
 
     public init(_ name: String, in storage: any KeyStorage, protection: Protection, chip: any Chip) throws {
         self.protection = protection; self.chip = chip
-        blob = try storage.blob(name, check: { try Self.check($0, protection, chip) }) { try chip.newSigningKey(protection) }
+        blob = try storage.blob(name) { try chip.newSigningKey(protection) }
         publicKey = try chip.publicKey(of: blob)
     }
     /// `blob` is one that this chip has just made.
     init(_ blob: Data, protection: Protection, chip: any Chip) throws {
         self.protection = protection; self.chip = chip; self.blob = blob
         publicKey = try chip.publicKey(of: blob)
-    }
-
-    /// Fails when the chip can't use the key. Never prompts, and gets no signature from a key that needs a person:
-    /// the chip then only says that it needs one, which it doesn't say about a key it can't use.
-    private static func check(_ blob: Data, _ protection: Protection, _ chip: any Chip) throws {
-        let nobody = LAContext()
-        nobody.interactionNotAllowed = true
-        defer { nobody.invalidate() }
-        do { _ = try chip.sign(Data("tiptop key check v1".utf8), with: blob, nobody) }
-        catch let error as LAError where protection == .userPresence && error.code == .notInteractive { return }
-        if protection == .userPresence { throw IdentityError.unguarded }
     }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {

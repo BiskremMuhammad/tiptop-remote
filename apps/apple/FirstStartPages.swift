@@ -17,7 +17,7 @@ struct WelcomeWords: View {
     let account: AccountService
     var body: some View {
         VStack(spacing: 0) {
-            PageTitle("Your computers, anywhere")
+            PageTitle("Your desktops at your fingertips")
             if let problem = account.problem { PageNote(problem, isProblem: true) }
             SignInWays(account: account).padding(.top, 18)
         }
