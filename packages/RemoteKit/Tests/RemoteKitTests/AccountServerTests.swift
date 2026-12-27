@@ -869,7 +869,7 @@ private final class LossyNetwork: @unchecked Sendable {
                     app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
                     return
                 }
-                if let data, isAnswer, holdsAnswer.withLock({ defer { $0 = false }; return $0 }) {
+                if let data, isAnswer, holdsAnswer.withLock({ holds in let now = holds; holds = false; return now }) {
                     lock.withLock { held.append { to.send(content: data, completion: .idempotent); pass(from: from, to: to, isAnswer: true) } }
                     return
                 }
