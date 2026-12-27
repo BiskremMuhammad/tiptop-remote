@@ -43,6 +43,12 @@ enum Road {
     LosesRequest,
     /// The server is out of order for the list alone.
     NoList,
+    /// The answer to a new entry on a list gets lost.
+    LosesEntries,
+    /// The same, and something in front of the server refuses to show the list.
+    HidesLists,
+    /// The server is out of order for the sign-ins of the account.
+    NoSignIns,
     /// No list can be read or changed.
     KeepsLists,
     /// This refusal answers `insteadOf`.
@@ -288,8 +294,21 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                     Road::Old if is_own => bytes = text.replace("insteadOf", "unknownOf").into(),
                     Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
                     Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
+                    Road::HidesLists if text.starts_with("GET /v1/entries") => {
+                        let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
+                    Road::LosesEntries | Road::HidesLists => {
+                        is_lost = text.starts_with("POST /v1/entries");
+                    }
                     Road::LosesRequest if is_own => return,
-                    Road::NoList if text.starts_with("GET /v1/entries") => {
+                    Road::NoList | Road::NoSignIns
+                        if text.starts_with(match now {
+                            Road::NoList => "GET /v1/entries",
+                            _ => "GET /v1/signins",
+                        }) =>
+                    {
                         let page = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
                         let _ = app.write_all(page.as_bytes()).await;
                         return;
@@ -622,6 +641,209 @@ async fn after_a_restart_on_that_list_new_keys_come_at_once() {
         world.with_new_keys(&again).await;
         adding.abort();
     }
+}
+
+/// Alone on a list that nobody here agreed to: a yes there, and then they all left. Returns their recovery code.
+async fn left_alone(world: &World, mac: &Device, phone: &Device) -> String {
+    let code = mac.state().recovery_code.unwrap().join("-");
+    compare(phone, mac).await;
+    mac.account.approve().await;
+    assert_eq!(mac.names().len(), 2);
+    mac.account.sign_out().await;
+    assert_eq!(mac.state().phase, AccountPhase::SignedOut);
+    assert_eq!(world.count("members"), 1);
+    code
+}
+
+impl Device {
+    fn needs_code(&self, problem: Option<AccountProblem>, can_start_own: bool) {
+        let state = self.state();
+        assert_eq!((state.phase, state.problem), (WAITING, problem));
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
+        assert!(state.request_ended && !state.may_be_listed && self.trusts_nobody());
+        assert_eq!(state.can_start_own, can_start_own);
+        assert!(state.recovery_code.is_none());
+    }
+}
+
+/// The account may be somebody else's, so nothing is signed there, and its owner's code goes on working.
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_a_list_it_takes_only_what_is_known_to_be_theirs() {
+    for asks_again in [false, true] {
+        let world = World::start().await;
+        let (mac, phone) = world.two().await;
+        let code = left_alone(&world, &mac, &phone).await;
+        let (entries, asked) = (world.count("entries"), phone.key.used());
+        let phone = if asks_again {
+            phone.account.refuse();
+            until("it tries to leave", || phone.state().may_be_listed).await;
+            phone.account.ask_again().await;
+            phone.needs_code(None, true);
+            // Nor does it try again later: there is nothing to take off.
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            phone
+        } else {
+            phone.account.pause();
+            let again = world.device_with("Phone", phone.key.clone(), phone.device_key.clone());
+            again.sign_in(world.person(APPLE)).await;
+            again
+        };
+        phone.needs_code(None, true);
+        phone.account.ask_again().await;
+        phone.needs_code(None, true);
+
+        let person = world.person(APPLE);
+        phone.start_own(person.clone()).await;
+        assert_eq!(person.asked.load(Ordering::SeqCst), 0);
+        world.with_new_keys(&phone).await;
+        assert_eq!(phone.key.used(), asked, "nobody was asked");
+        assert_eq!(world.count("entries"), entries + 1, "only its own start");
+
+        let back = world.device("Studio");
+        back.sign_in(world.person(GOOGLE)).await;
+        assert_eq!(back.state().phase, WAITING);
+        back.account.recover(code).await;
+        assert_eq!(back.state().phase, AccountPhase::Active);
+        assert_eq!(back.names(), ["Studio"]);
+    }
+}
+
+/// Without an answer nobody knows whose account it is, also when it is their own. An older server never knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_a_list_and_without_an_answer_it_takes_nothing() {
+    for made_it in [false, true] {
+        let world = World::start().await;
+        let (mac, phone) = world.two().await;
+        let (old, who) = if made_it {
+            (&mac, GOOGLE)
+        } else {
+            left_alone(&world, &mac, &phone).await;
+            (&phone, APPLE)
+        };
+        old.account.pause();
+        let (entries, asked) = (world.count("entries"), old.key.used());
+        let is_untouched = || (world.count("entries"), old.key.used()) == (entries, asked);
+        let again = world.device_with("Again", old.key.clone(), old.device_key.clone());
+
+        world.road(Road::NoSignIns);
+        again.sign_in(world.person(who)).await;
+        let state = again.state();
+        assert_eq!(state.phase, AccountPhase::SignedOut);
+        assert!(matches!(state.problem, Some(AccountProblem::Server { .. })));
+        assert!(is_untouched() && again.trusts_nobody());
+
+        world.road(Road::Old);
+        again.sign_in(world.person(who)).await;
+        again.needs_code(None, false);
+        assert!(is_untouched());
+
+        world.road(Road::NoSignIns);
+        again.account.ask_again().await;
+        let state = again.state();
+        assert_eq!(state.phase, WAITING);
+        assert_eq!(state.end_reason, Some(AccountProblem::NeedsRecoveryCode));
+        assert!(matches!(state.problem, Some(AccountProblem::Server { .. })));
+        assert!(is_untouched());
+
+        world.road(Road::Clear);
+        again.account.ask_again().await;
+        if made_it {
+            assert_eq!(again.state().phase, AccountPhase::Active);
+        } else {
+            again.needs_code(None, true);
+            assert!(is_untouched());
+        }
+    }
+}
+
+/// It never heard that its account was started. The list has the code that it made, and that says enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_a_list_with_a_code_made_here_it_needs_no_answer() {
+    let world = World::start().await;
+    let mac = world.device("Studio");
+    world.road(Road::LosesEntries);
+    mac.sign_in(world.person(GOOGLE)).await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::SignedOut);
+    assert_eq!(state.problem, Some(AccountProblem::Offline));
+    assert_eq!(world.count("members"), 1, "it arrived");
+    world.road(Road::NoSignIns);
+    mac.sign_in(world.person(GOOGLE)).await;
+    let state = mac.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some());
+}
+
+/// They recovered an account that they had joined, and the answer got lost. Nobody saw the new code yet, and it says enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovered_account_is_theirs_without_having_made_it() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let code = mac.state().recovery_code.unwrap().join("-");
+    phone.account.refuse();
+    until("it isn't on the list", || !phone.state().may_be_listed).await;
+    // Or the next look at the server would finish it.
+    phone.account.pause();
+    world.road(Road::HidesLists);
+    phone.account.recover(code).await;
+    assert_eq!(phone.state().phase, WAITING);
+    let (entries, asked) = (world.count("entries"), phone.key.used());
+    world.road(Road::Clear);
+    phone.account.ask_again().await;
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some() && phone.names() == ["Phone"]);
+    // Taken over, with one more code.
+    assert_eq!(world.count("entries"), entries + 1);
+    assert_eq!(phone.key.used(), asked + 1);
+}
+
+/// A 403 that isn't the server's own word says nothing about the recovery, so nothing of it is forgotten.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strange_refusal_forgets_no_recovery() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let code = mac.state().recovery_code.unwrap().join("-");
+    world.road(Road::HidesLists);
+    phone.account.recover(code).await;
+    assert_eq!(phone.state().phase, WAITING);
+    let person = world.person(APPLE);
+    phone.start_own(person.clone()).await;
+    let state = phone.state();
+    assert_eq!(state.phase, WAITING);
+    assert!(state.problem.is_some() && state.needs_new_keys.is_none());
+    world.road(Road::Clear);
+    phone.start_own(person.clone()).await;
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some() && phone.names() == ["Phone"]);
+    assert_eq!(person.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(world.count("accounts"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_a_list_the_right_code_takes_it_and_a_wrong_one_nothing() {
+    let world = World::start().await;
+    let (mac, phone) = world.two().await;
+    let code = left_alone(&world, &mac, &phone).await;
+    let other = world.device("Other");
+    other.sign_in(world.person(("google", "g-2"))).await;
+    let wrong = other.state().recovery_code.unwrap().join("-");
+    phone.account.refuse();
+    phone.account.ask_again().await;
+    let (entries, asked) = (world.count("entries"), phone.key.used());
+    // The code says enough.
+    world.road(Road::NoSignIns);
+    phone.account.recover(wrong).await;
+    phone.needs_code(Some(AccountProblem::WrongRecoveryCode), true);
+    assert_eq!((world.count("entries"), phone.key.used()), (entries, asked));
+    phone.account.recover(code.clone()).await;
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert_ne!(state.recovery_code.unwrap().join("-"), code);
+    assert_eq!(world.count("entries"), entries + 1);
+    assert_eq!(phone.key.used(), asked + 1);
+    assert_eq!(phone.names(), ["Phone"]);
 }
 
 /// New keys are due, and the person thinks about it, goes back, and asks to be added there after all. Then they press the link again.
