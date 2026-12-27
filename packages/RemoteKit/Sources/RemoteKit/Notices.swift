@@ -46,6 +46,8 @@ public enum PushService: Sendable {
     /// The person can see a card now: the app is active, unlocked, and its window is there.
     var isInFront: Bool { get }
     var wasAsked: Bool { get set }
+    /// "Not now" on the card. The system wasn't asked then, so it still can be.
+    var wasPutOff: Bool { get set }
     /// When it notified by itself.
     var rang: [Date] { get set }
     func permission() async -> Notices.Permission
@@ -75,6 +77,7 @@ public final class Notices {
     public private(set) var permission: Permission?
     public private(set) var card: Card?
     private var wasAsked: Bool
+    private var wasPutOff: Bool
     /// Nil until it is known.
     private var serverCan: Bool?
     /// What the server knows of this device since the app started.
@@ -95,7 +98,7 @@ public final class Notices {
 
     public init(account: any NoticeAccount, system: any NoticeSystem) {
         self.account = account; self.system = system
-        wasAsked = system.wasAsked
+        wasAsked = system.wasAsked; wasPutOff = system.wasPutOff
     }
 
     public func start() {
@@ -110,9 +113,15 @@ public final class Notices {
     /// Also while the app is closed.
     public var comeWhenClosed: Bool { system.push != nil && serverCan == true }
     /// The card that offers it, once. It waits until it can say what is true.
-    public var offersNow: Bool { isOffered && permission == .neverAsked && !wasAsked && (system.push == nil || serverCan != nil) }
+    public var offersNow: Bool { isOffered && permission == .neverAsked && !wasAsked && !wasPutOff && (system.push == nil || serverCan != nil) }
 
-    /// "Continue" on the card.
+    /// "Not now" on the card. It doesn't come back, and the system isn't asked. The button in Settings still does that.
+    public func putOff() {
+        wasPutOff = true
+        system.wasPutOff = true
+    }
+
+    /// "Turn on" on the card.
     public func ask() {
         wasAsked = true
         system.wasAsked = true
@@ -295,7 +304,7 @@ public extension Notices {
 
     private final class PretendSystem: NoticeSystem {
         let push: PushService?, staysRunning: Bool, isInFront = true
-        var wasAsked = false, rang: [Date] = [], answer: Permission
+        var wasAsked = false, wasPutOff = false, rang: [Date] = [], answer: Permission
         init(push: PushService?, staysRunning: Bool, answer: Permission) { self.push = push; self.staysRunning = staysRunning; self.answer = answer }
         func permission() async -> Permission { answer }
         func ask() async { answer = .allowed }

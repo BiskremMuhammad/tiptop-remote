@@ -13,7 +13,7 @@ using Windows.Graphics.Imaging;
 namespace Tiptop;
 
 /// Pretend computers, to see and test every screen on one PC: `--demo`, with `--pin` as if Windows Hello was dismissed, `--look light`,
-/// `--account code`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
+/// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--then closed` for how the first one ends with new keys, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
     static readonly string[] arguments = Environment.GetCommandLineArgs();
@@ -26,6 +26,10 @@ static partial class Demo
     public static string? Option(string name) => Array.IndexOf(arguments, name) is >= 0 and var i && i + 1 < arguments.Length ? arguments[i + 1] : null;
     static string Folder => Option("--shots") ?? Path.GetTempPath();
 
+    static bool wasMade;
+    /// `--account` is for the start. An account that goes on after that begins signed out, as the real one.
+    public static bool IsFirst() { var isFirst = !wasMade; wasMade = true; return isFirst; }
+
     public static AccountState Account(string scene)
     {
         long ago(double hours) => DateTimeOffset.Now.AddHours(-hours).ToUnixTimeMilliseconds();
@@ -37,6 +41,8 @@ static partial class Demo
         ];
         var active = new AccountState(new AccountPhase.Active(), devices, null, false, null, false, null, false, "you@example.com", "Alex Morgan", null, true, ago(0), null);
         var outside = new AccountState(new AccountPhase.SignedOut(), [], null, false, null, false, null, false, null, null, null, false, null, null);
+        // `--own`: the server lets a new device start an account of its own.
+        outside = outside with { CanStartOwn = Has("--own") };
         return scene switch
         {
             "waiting" => outside with { Phase = new AccountPhase.Waiting(null) },
@@ -158,6 +164,7 @@ static partial class Demo
                         await Until(model.Viewer, () => model.Viewer.Stage == OpeningStep.Hello, "It never asked");
                         Must(model.Viewer.Opening != null && model.Viewer.Session == null, "Return asks for Windows Hello, and nothing is open yet");
                         break;
+                    case "off": Must(Find<ButtonBase>(window).Any(button => NameOf(button) == value && !button.IsEnabled), $"“{value}” is off"); break;
                     case "browser": model.Account!.PretendBrowser(value); break;
                     case "turnon": await TurnOn(window, model, value); break;
                     // From now on, computers take that many milliseconds to answer.
@@ -335,6 +342,14 @@ static partial class Demo
             await Task.Delay(300);
             Must(model.Wallpapers.IsAsking == wanted, what);
         }
+        var room = 0.0;
+        // News comes at any time, also when Windows has no good answer about its own buttons.
+        void Draws(string how)
+        {
+            Log($"{how}, Windows says its buttons take {window.AppWindow.TitleBar.RightInset}");
+            window.Layout();
+            Must(window.CaptionWidth == room, $"{how}, the bar keeps its room for them");
+        }
         var isLocked = Native.IsLocked();
         Log($"locked, says Windows: {isLocked?.ToString() ?? "no answer"}");
         window.ComeForward();
@@ -344,12 +359,15 @@ static partial class Demo
             window.Front.Touched();
         }
         await Asks(true, "in front, other computers are asked for their wallpapers");
+        room = window.CaptionWidth;
         ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
         await Asks(false, "minimised, nobody is asked");
+        Draws("minimised");
         window.ComeForward();
         await Asks(true, "and again when it is back");
         window.AppWindow.Hide();
         await Asks(false, "closed to the icon near the clock, nobody is asked");
+        Draws("closed to the icon near the clock");
         window.ComeForward();
         await Asks(true, "and again when it is opened");
         var other = new Window();

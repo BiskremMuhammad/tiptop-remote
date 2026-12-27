@@ -13,9 +13,7 @@ import Testing
     func file(_ name: String) -> URL { folder.appending(path: name) }
 
     /// One start of the app.
-    func start(_ old: Bool = true) throws -> GuardedLists {
-        try GuardedLists(folder: folder, keychain: keychain, names: ListName.all) { old ? try Data(ifExists: file($0)) : nil }
-    }
+    func start() throws -> GuardedLists { try GuardedLists(folder: folder, keychain: keychain, names: ListName.all) }
     func names(_ lists: any Lists, _ name: String = ListName.devices) throws -> [String] { try PeerStore(name, in: lists).all.map(\.name) }
     func bytes(_ peers: [(SoftwareKey, String)]) throws -> Data { try JSONEncoder().encode(peers.map { Peer(key: $0.0.publicKey, name: $0.1) }) }
     /// A Mac in use, with two devices, a computer and a PIN with one wrong try.
@@ -77,8 +75,8 @@ import Testing
             return service?.phase
         }
         let real = try await account(by: phone), fake = try await account(by: evil)
-        try real.writePrivately(to: file(ListName.account))
-        // The update believes the real one, and the account works on.
+        // The real one was saved by the app, and works.
+        if isGuarded { try start().write(ListName.account, real, takesAway: false) } else { try real.writePrivately(to: file(ListName.account)) }
         if isGuarded { #expect(try open(start()) == .active) }
         try fake.write(to: file(ListName.account))
         if isGuarded { #expect(throws: ListError.refused) { try open(start()) } } else { #expect(try open(PlainLists(folder)) == .active) }
@@ -260,7 +258,7 @@ import Testing
         func plant() throws { for slot in slots { try on.writePrivately(to: file(slot)) } }
         #expect(try !HostingSwitch(in: start()).isOn)
         try plant()
-        #expect(try !HostingSwitch(in: start(false)).isOn)
+        #expect(try !HostingSwitch(in: start()).isOn)
         try HostingSwitch(in: start()).turnOn()
         #expect(try HostingSwitch(in: start()).isOn)
         try HostingSwitch(in: start()).turnOff()
@@ -310,7 +308,7 @@ import Testing
         defer { cleanUp() }
         try bytes([(evil, "Evil")]).writePrivately(to: file(ListName.devices))
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        _ = try keys.blob("host.key", check: { _ in }) { Data("new".utf8) }
+        _ = try keys.blob("host.key") { Data("new".utf8) }
         #expect(try names(keys.lists()).isEmpty)
     }
 

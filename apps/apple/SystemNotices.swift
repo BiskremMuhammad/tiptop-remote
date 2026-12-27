@@ -68,6 +68,11 @@ final class SystemNotices: NSObject, NoticeSystem {
     var isInFront: Bool { isUnlocked() }
     #endif
 
+    var wasPutOff: Bool {
+        get { UserDefaults.standard.bool(forKey: "putOffNotifications") }
+        set { UserDefaults.standard.set(newValue, forKey: "putOffNotifications") }
+    }
+
     var rang: [Date] {
         get { UserDefaults.standard.array(forKey: "notifiedByItself") as? [Date] ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: "notifiedByItself") }

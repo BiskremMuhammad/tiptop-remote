@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/AppleSignIn.cs" />
+    <Compile Include="../src/CaptionRoom.cs" />
     <Compile Include="../src/FirstStart.cs" />
     <Compile Include="../src/Floor.cs" />
     <Compile Include="../src/Front.cs" />
@@ -20,5 +21,7 @@
     <Compile Include="../src/OpeningProblem.cs" />
     <Compile Include="../src/Row.cs" />
     <Compile Include="../src/Slowness.cs" />
+    <Compile Include="../src/StartingOwn.cs" />
+    <Compile Include="../src/WaysToSignIn.cs" />
   </ItemGroup>
 </Project>
