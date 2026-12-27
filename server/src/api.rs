@@ -6,7 +6,7 @@ use crate::{
     hub::Hint,
     limits::{Rule, Who},
     push::Ring,
-    store::{self, Caller, Standing, now},
+    store::{self, Caller, Service, Standing, now},
 };
 use axum::{
     Extension,
@@ -27,7 +27,7 @@ const MOST_ENTRIES: usize = 1000;
 const PAGE: usize = 64 * 1024;
 /// A profile, in bytes: a small picture and at most 32 names.
 const LARGEST_PROFILE: usize = 128 * 1024;
-/// Apple says never to count on their length. Today they have 32 bytes.
+/// Apple and Google say never to count on their length. Today Apple's have 32 bytes, and Google's 22.
 const LARGEST_ADDRESS: usize = 200;
 const JOIN_LIFETIME: i64 = 10 * 60 * 1000;
 
@@ -519,22 +519,44 @@ pub async fn set_profile(
     Ok(OK)
 }
 
-// MARK: Where Apple reaches a device
+// MARK: Where Apple or Google reaches a device
 
 #[derive(Deserialize)]
 pub struct Push {
     #[serde(with = "base64_bytes")]
     address: Vec<u8>,
-    /// Whether it is for Apple's service for development.
-    sandbox: bool,
+    /// Whether it is for Apple's service for development. Only with an address from Apple.
+    sandbox: Option<bool>,
+    /// Only `google`. An address from Apple has none, as the first apps sent it.
+    service: Option<String>,
+}
+
+impl Push {
+    fn service(&self) -> Result<Service> {
+        match (self.service.as_deref(), self.sandbox) {
+            (None, Some(false)) => Ok(Service::Apple),
+            (None, Some(true)) => Ok(Service::AppleSandbox),
+            (Some("google"), None) => Ok(Service::Google),
+            (Some("google"), Some(_)) | (None, None) => Err(Fail::MALFORMED),
+            (Some(_), _) => Err(Fail::bad("service")),
+        }
+    }
+}
+
+/// The id of an installation from Google's library. Its older tokens have a colon in them, and we don't send to those.
+fn is_google_id(address: &[u8]) -> bool {
+    (address.iter()).all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 pub async fn set_push(
     State(app): Server,
     token: Token,
-    Json(Push { address, sandbox }): Json<Push>,
+    Json(push): Json<Push>,
 ) -> Result<Json<Nothing>> {
-    if !(1..=LARGEST_ADDRESS).contains(&address.len()) {
+    let (service, address) = (push.service()?, push.address);
+    if !(1..=LARGEST_ADDRESS).contains(&address.len())
+        || service == Service::Google && !is_google_id(&address)
+    {
         return Err(Fail::bad("address"));
     }
     let inside = app.clone();
@@ -544,14 +566,10 @@ pub async fn set_push(
             .limits
             .check(Rule::Push, Who::Device(caller.device))?;
         // So that the app knows that it has to tell its owner itself.
-        let reaches = inside.bell.as_ref().is_some_and(|bell| match sandbox {
-            true => bell.reaches.sandbox,
-            false => bell.reaches.production,
-        });
-        if !reaches {
+        if !(inside.bell.as_ref()).is_some_and(|bell| bell.reaches.has(service)) {
             return Err(Fail::missing("noPush"));
         }
-        store::set_reach(db, caller.device, &address, sandbox)
+        store::set_reach(db, caller.device, &address, service)
     })
     .await?;
     Ok(OK)

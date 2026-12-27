@@ -11,12 +11,18 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 pub fn rsa_key() -> EncodingKey {
+    google().0
+}
+
+/// Also with the wrapper, as in the file of a service account.
+pub fn google() -> (EncodingKey, Vec<u8>) {
     let key = KeyPair::generate(KeySize::Rsa2048)
         .unwrap()
         .as_der()
         .unwrap();
     // The library wants the RSA key inside the PKCS#8 wrapper, whose header has 26 bytes at this size.
-    EncodingKey::from_rsa_der(&key.as_ref()[26..])
+    let inside = EncodingKey::from_rsa_der(&key.as_ref()[26..]);
+    (inside, key.as_ref().into())
 }
 
 pub fn ec_key() -> EncodingKey {

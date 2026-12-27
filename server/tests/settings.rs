@@ -157,6 +157,54 @@ fn notifications_need_a_whole_key_from_apple() {
     assert!(!logged.contains(&right[..40]), "the key is in the log");
 }
 
+#[test]
+fn notifications_need_a_whole_key_from_google() {
+    let right = base64(common::keys::google().1);
+    let set = |project, account, id, key| {
+        [
+            ("TIPTOP_GOOGLE_PUSH_PROJECT", project),
+            ("TIPTOP_GOOGLE_PUSH_ACCOUNT", account),
+            ("TIPTOP_GOOGLE_PUSH_KEY_ID", id),
+            ("TIPTOP_GOOGLE_PUSH_KEY", key),
+        ]
+    };
+    let (project, id) = ("our-project", "0123abc");
+    let account = "ringer@our-project.iam.gserviceaccount.com";
+    let (nobody, broken) = ("nobody is notified when", "TIPTOP_GOOGLE_PUSH_PROJECT, ");
+    let apples = base64(common::keys::ec_key().as_bytes());
+    let database = Temporary(new_database());
+    for wrong in [
+        set(project, account, id, ""),
+        set(project, account, "", &right),
+        set(project, "", id, &right),
+        set("", account, id, &right),
+        // Another project's account, and something that would change where a message goes.
+        set("other-project", account, id, &right),
+        set(
+            "our-project/x",
+            "ringer@our-project/x.iam.gserviceaccount.com",
+            id,
+            &right,
+        ),
+        set(project, account, id, "odd"),
+        set(project, account, id, &right[..right.len() / 2]),
+        set(project, account, id, &apples),
+    ] {
+        let logged = run(&database, &wrong);
+        assert!(
+            logged.contains(nobody) && logged.contains(broken),
+            "{logged}"
+        );
+        assert!(!logged.contains(&right[40..80]), "the key is in the log");
+    }
+    let logged = run(&database, &set(project, account, id, &right));
+    assert!(
+        !logged.contains(nobody) && !logged.contains(broken),
+        "{logged}"
+    );
+    assert!(!logged.contains(&right[40..80]), "the key is in the log");
+}
+
 /// It lets anyone sign in as anyone, with any address.
 #[test]
 fn the_test_provider_never_runs_next_to_real_ones() {
