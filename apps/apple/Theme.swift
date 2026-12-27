@@ -106,30 +106,36 @@ private struct AsHighAsItsContent: Layout {
     }
 }
 
+/// How a page fades out where it goes on.
+@MainActor enum Fade {
+    /// A whole line, so that the last one is always half gone, also where the edge falls between two lines. 24 at the normal size.
+    static var line: CGFloat { max(Theme.text(20), Theme.body) * 1.2 }
+    /// How much of the fade is there at the top: none at rest, all of it once a line is gone.
+    nonisolated static func gone(_ y: CGFloat, _ line: CGFloat) -> CGFloat { min(1, max(0, -y / line)) }
+    static func top(_ gone: CGFloat) -> LinearGradient { LinearGradient(colors: [.black.opacity(1 - gone), .black], startPoint: .top, endPoint: .bottom) }
+}
+
 /// As high as its content, and when there isn't room for that it scrolls and fades out where there is more.
 struct FadingScroll<Content: View>: View {
     @ViewBuilder let content: Content
     /// How high the content is, and how much of that there is room for.
     @State private var all: CGFloat = 0
     @State private var shown: CGFloat = 0
-    /// How much of the fade is there at the top: none at rest, all of it once a line is gone.
     @State private var gone: CGFloat = 0
     /// Sizes are rounded, so a point too little is none.
     private var hasMore: Bool { all - shown > 1 }
-    /// A whole line, so that the last one is always half gone, also where the edge falls between two lines. 24 at the normal size.
-    private var line: CGFloat { max(Theme.text(20), Theme.body) * 1.2 }
-    private var fade: CGFloat { hasMore ? line : 0 }
+    private var fade: CGFloat { hasMore ? Fade.line : 0 }
 
     var body: some View {
         AsHighAsItsContent {
             ScrollView {
                 content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { all = $0 }
-                    .onGeometryChange(for: CGFloat.self) { [line] in min(1, max(0, -$0.frame(in: .named("fading")).minY / line)) } action: { gone = $0 }
+                    .onGeometryChange(for: CGFloat.self) { [line = Fade.line] in Fade.gone($0.frame(in: .named("fading")).minY, line) } action: { gone = $0 }
             }
                 .coordinateSpace(.named("fading"))
                 .contentMargins(.bottom, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
-                .mask { VStack(spacing: 0) { LinearGradient(colors: [.black.opacity(1 - gone), .black], startPoint: .top, endPoint: .bottom).frame(height: fade); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
+                .mask { VStack(spacing: 0) { Fade.top(gone).frame(height: fade); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
         }
     }
 }

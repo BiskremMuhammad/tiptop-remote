@@ -55,7 +55,7 @@ struct MainView: View {
     private var app: some View {
         ZStack {
             HomeView(viewer: model.viewer, account: model.account, memory: model.firstStart, isCovered: asksAccount, page: $page) { signingIn = true }
-                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).accessibilityHidden(isOther || model.viewer.codeCheck != nil || asksAccount)
+                .opacity(isOther ? 0 : 1).allowsHitTesting(!isOther).disabled(isOther).accessibilityHidden(isOther || model.viewer.codeCheck != nil || asksAccount)
             if page == .settings {
                 SettingsView(model: model, signingIn: signingIn, signIn: { signingIn = true }) { page = .home }.disabled(asksAccount || model.viewer.codeCheck != nil).accessibilityHidden(asksAccount).transition(.opacity.combined(with: .scale(scale: 1.015)))
             }
