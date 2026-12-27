@@ -14,14 +14,18 @@ struct AccountCards: View {
         ZStack {
             if let code = account.recoveryCode { RecoveryCodeCard(code: code) { account.recoveryCodeSaved() } }
             else if let request = account.request { RequestPage(account: account, request: request).id(request.id) }
+            // Before the page that waits, so that the six digits never come up over it.
+            else if let own = account.ownStart { OwnPage(account: account, own: own) }
             else if case .waiting(let code) = account.phase {
-                if recovering { RecoverPage(account: account) { recover(false) } } else { WaitingPage(account: account, code: code) { recover(true) } }
+                if account.onlyCodeHelps { RecoverPage(account: account, back: nil, startOwn: startOwn) }
+                else if recovering { RecoverPage(account: account, back: { recover(false) }, startOwn: startOwn) }
+                else { WaitingPage(account: account, code: code, startOwn: startOwn) { recover(true) } }
             }
             else if signingIn, account.phase != .active { SignInCard(account: account) { account.stopAsking(); signingIn = false; account.problem = nil } }
             else if account.needsRecoveryCode, !codeCanWait { UnsavedCodeCard(account: account) { codeCanWait = true } }
         }
         .onChange(of: shows, initial: true) { isUp = $1 }
-        .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn)
+        .animation(Theme.settle, value: account.phase).animation(Theme.settle, value: account.request).animation(Theme.settle, value: signingIn).animation(Theme.settle, value: account.ownStart != nil)
         .animation(Theme.settle, value: account.recoveryCode).animation(Theme.settle, value: recovering).animation(Theme.settle, value: codeCanWait)
         .onChange(of: account.phase) { _, now in
             if now == .active { signingIn = false }
@@ -32,11 +36,13 @@ struct AccountCards: View {
 
     private var shows: Bool {
         if case .waiting = account.phase { return true }
-        return account.recoveryCode != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait
+        return account.recoveryCode != nil || account.ownStart != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait
     }
 
     /// What went wrong on one of these pages has nothing to say on the other.
     private func recover(_ now: Bool) { account.problem = nil; recovering = now }
+    /// "Back" there always leads to the page that waits.
+    private func startOwn() { account.openOwnStart(); recovering = false }
 }
 
 /// One step of adding a device, in place of everything else.
@@ -182,6 +188,7 @@ private struct SignInCard: View {
 private struct WaitingPage: View {
     let account: AccountService
     let code: String?
+    let startOwn: () -> Void
     let recover: () -> Void
     /// For the owner's biometric, or a new request.
     @State private var busy = false
@@ -204,17 +211,98 @@ private struct WaitingPage: View {
                 Trouble(account: account)
                 Button("Ask again") { busy = true; Task { await account.askAgain(); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 16)
                 lost
+                OwnLink(account: account, action: startOwn).disabled(busy)
             } else {
                 ProgressView().controlSize(.small).padding(.bottom, 12)
                 PageTitle("Open Tiptop on your other device")
                 PageNote("It asks if this is you.")
                 Trouble(account: account)
                 lost
+                OwnLink(account: account, action: startOwn).disabled(busy)
             }
         }
     }
 
     private var lost: some View { Button("I don’t have my other devices", action: recover).buttonStyle(LinkButton()).disabled(busy).padding(.top, 8) }
+}
+
+/// Always the last one on its page.
+private struct OwnLink: View {
+    let account: AccountService
+    let action: () -> Void
+    var body: some View { if account.canStartOwn { Button("Not your account? Start your own", action: action).buttonStyle(LinkButton()).padding(.top, 8) } }
+}
+
+/// For somebody whose sign-in leads to an account that isn't theirs. Nothing has happened until they press the button.
+private struct OwnPage: View {
+    let account: AccountService, own: AccountService.OwnStart
+    private var way: SignInButton.Way? { .init(rawValue: own.provider) }
+    private var name: String { AccountService.names[own.provider] ?? "your test account" }
+
+    var body: some View {
+        StepPage {
+            switch own.step {
+            case .takingOff: TakingOff(note: "This \(ThisDevice.name) may still be on that account. Taking it off.", back: account.closeOwnStart)
+            case .madeAccount: end("This account was made with your \(name) sign-in, so \(name) can’t leave it.")
+            case .noNewAccounts: end("New accounts aren’t open yet. Nothing has changed.")
+            case .asks, .working, .onceMore, .failed:
+                PageTitle(title)
+                PageNote("You get a new, empty account. \(name) then opens that one, not the account it leads to now.")
+                if let trouble { PageNote(trouble, isProblem: true).saidOnce(trouble) }
+                if let way { OwnButton(way: way, isWorking: isWorking) { if let provider = way.provider { Task { await account.startOwn(provider) } } }.padding(.top, 24) }
+                back.disabled(isWorking)
+            }
+        }
+    }
+
+    private let title = "Start your own"
+    private var isWorking: Bool { own.step == .working }
+    private var trouble: String? {
+        switch own.step { case .onceMore: "Continue with \(name) once more."; case .failed(let words): words; default: nil }
+    }
+    private var back: some View { Button("Back") { account.closeOwnStart() }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8) }
+    @ViewBuilder private func end(_ words: String) -> some View {
+        PageTitle(title)
+        PageNote(words, isProblem: true).saidOnce(words)
+        back.padding(.top, 8)
+    }
+}
+
+/// The spinner takes its place after a second.
+private struct OwnButton: View {
+    let way: SignInButton.Way, isWorking: Bool
+    let action: () -> Void
+    @State private var isLong = false
+    var body: some View {
+        SignInButton(way: way, action: action).disabled(isWorking).opacity(isLong ? 0 : 1).accessibilityHidden(isLong)
+            .overlay { if isLong { ProgressView().controlSize(.small) } }
+            .task(id: isWorking) {
+                guard isWorking else { return isLong = false }
+                if (try? await Task.sleep(for: .seconds(1))) != nil { withAnimation(Theme.quick) { isLong = true } }
+            }
+    }
+}
+
+private extension View {
+    /// A screen reader hears it when it comes, wherever it is.
+    func saidOnce(_ words: String) -> some View { onChange(of: words, initial: true) { AccessibilityNotification.Announcement(words).post() } }
+}
+
+/// Mostly that takes no time, so for a second it says nothing.
+private struct TakingOff: View {
+    let note: String
+    let back: () -> Void
+    @State private var shows = false
+    var body: some View {
+        VStack(spacing: 0) {
+            ProgressView().controlSize(.small).padding(.bottom, 12)
+            PageTitle("Not finished yet")
+            PageNote(note)
+            Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 16)
+        }
+        .opacity(shows ? 1 : 0).allowsHitTesting(shows).accessibilityHidden(!shows)
+        .task { if (try? await Task.sleep(for: .seconds(1))) != nil { withAnimation(Theme.quick) { shows = true } } }
+    }
 }
 
 /// After a no from here, until it is known that this device is off the list. Mostly that takes no time, so for a second it says nothing.
@@ -243,15 +331,17 @@ private struct Trouble: View {
 /// Every other device is lost.
 private struct RecoverPage: View {
     let account: AccountService
-    let back: () -> Void
+    /// Nil when there is no other way, because no other device can say yes.
+    let back: (() -> Void)?
+    let startOwn: () -> Void
     @State private var typed = ""
     @State private var busy = false
     @FocusState private var focused: Bool
     private var code: RecoveryCode? { RecoveryCode(typed: typed) }
 
     var body: some View {
-        StepPage {
-            PageTitle("Enter your recovery code")
+        StepPage(cancel: back == nil && !account.isOwnerAsked ? { account.cancelJoining() } : nil) {
+            PageTitle(back == nil ? "Use your recovery code" : "Enter your recovery code")
             PageNote("This \(ThisDevice.name) becomes your only device. The others are removed, and you get a new code.")
             Trouble(account: account)
             TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $typed).textFieldStyle(.plain).font(.system(size: Theme.text(14), design: .monospaced)).multilineTextAlignment(.center)
@@ -263,7 +353,7 @@ private struct RecoverPage: View {
             if busy {
                 ProgressView().controlSize(.small).frame(height: Theme.wayHeight).padding(.top, 16)
                 // Their own question has its own way out.
-                Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).disabled(account.isOwnerAsked).keyboardShortcut(.cancelAction).padding(.top, 8)
+                if back != nil { Button("Cancel") { account.cancelJoining() }.buttonStyle(LinkButton()).disabled(account.isOwnerAsked).keyboardShortcut(.cancelAction).padding(.top, 8) }
             } else {
                 Button("Continue") {
                     guard let code else { return }
@@ -271,7 +361,8 @@ private struct RecoverPage: View {
                     Task { await account.recover(with: code); busy = false; focused = true }
                 }
                 .buttonStyle(MainButton()).disabled(code == nil).keyboardShortcut(.defaultAction).padding(.top, 16)
-                Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8)
+                if let back { Button("Back", action: back).buttonStyle(LinkButton()).keyboardShortcut(.cancelAction).padding(.top, 8) }
+                OwnLink(account: account, action: startOwn)
             }
         }
         .onAppear { focused = true }

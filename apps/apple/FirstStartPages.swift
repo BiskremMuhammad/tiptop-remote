@@ -37,18 +37,13 @@ struct SignInWays: View {
     let account: AccountService
     var body: some View {
         VStack(spacing: 10) {
-            if AccountSetup.apple { way(.apple) { SignIn.apple() } }
-            if let client = AccountSetup.google { way(.google) { SignIn.google(client: client) } }
-            if AccountSetup.test { way(.test) { SignIn.test(name: "test@example.com") } }
+            ForEach(SignInButton.Way.offered, id: \.self) { way in SignInButton(way: way) { if let provider = way.provider { Task { await account.signIn(provider) } } } }
         }
         // They keep their place while one of them works.
         .opacity(isWorking ? 0 : 1).disabled(isWorking).accessibilityHidden(isWorking)
         .overlay { if isWorking { ProgressView().controlSize(.small) } }
     }
     private var isWorking: Bool { account.phase == .working }
-    private func way(_ way: SignInButton.Way, _ provider: @escaping @MainActor () -> AccountService.Provider) -> some View {
-        SignInButton(way: way) { Task { await account.signIn(provider()) } }
-    }
 }
 
 struct PageTitle: View {

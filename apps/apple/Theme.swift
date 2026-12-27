@@ -64,6 +64,7 @@ enum Theme {
     @MainActor static var isHuge: Bool { TextSize.now.isHuge }
     #endif
 
+    static let quick = Animation.easeOut(duration: 0.25)
     static let settle = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.6)
     /// From the carousel to the list and back.
     static let glide = Animation.timingCurve(0.3, 0.9, 0.3, 1, duration: 0.5)
