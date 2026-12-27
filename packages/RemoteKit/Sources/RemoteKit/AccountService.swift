@@ -392,8 +392,10 @@ public final class AccountService {
         guard let makeNewKeys else { throw IdentityError.keysLost }
         // Also when it fails after this. They were told.
         if hasPairings() { ownStart?.lostPairings = true }
-        try makeNewKeys()
-        needsNewKeys = false
+        let made = Result { try makeNewKeys() }
+        // The old keys may still lie there after a failure, but this is the new device already. It gets new ones once more before it goes on.
+        if case .failure(let error) = made, Peer.id(of: deviceKey.publicKey) == id { throw error }
+        if case .success = made { needsNewKeys = false }
         // First, so that nothing goes out with the old name.
         id = Peer.id(of: deviceKey.publicKey)
         record = try describe(viewerKey.publicKey, deviceKey.publicKey)
@@ -405,6 +407,7 @@ public final class AccountService {
         try? lists.remove(ListName.account)
         hasOldKey = false
         ownStart?.isNewDevice = true
+        try made.get()
     }
 
     /// This device waits at that account no more. What still runs for it has no say.

@@ -32,7 +32,7 @@ struct AccountServerTests {
             account = try #require(try AccountService(server: server, lists: PlainLists(file.deletingLastPathComponent()), viewerKey: viewerKey, deviceKey: deviceKey, name: name, platform: platform, look: nil))
             keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
                 let new = (viewer: SoftwareKey(), device: SoftwareKey())
-                return .init(viewer: new.viewer, device: new.device, keepViewer: { self.viewerKey = new.viewer }, keepDevice: { self.deviceKey = new.device })
+                return .init(viewer: new.viewer, device: new.device) { counts in (self.viewerKey, self.deviceKey) = new; counts() }
             }
             try restart(starts: false)
         }

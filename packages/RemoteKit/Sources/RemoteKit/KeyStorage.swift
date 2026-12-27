@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -5,8 +6,27 @@ import Security
 public protocol KeyStorage {
     /// The blob kept under `name`. `make` is only called when this device never had one. `check` fails when this chip can't use a blob.
     func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data
-    /// Only for `DeviceKeys.renew`. At every moment either the old or the new one is there.
-    func replace(_ name: String, _ blob: Data) throws
+    /// Only for `DeviceKeys.renew`. All of them or none, also when the app is closed in the middle. `counts` is called at the moment from which on the
+    /// new ones count. If it fails after that, the next start finishes it before anybody gets a key.
+    func replace(_ blobs: [String: Data], counts: () -> Void) throws
+}
+
+/// The new keys, written down together before the first one takes its place. While this is there, the old ones are never used.
+struct NextKeys: Codable {
+    static let name = "next.keys"
+    private let blobs: [String: Data], print: Data
+
+    private static func print(_ blobs: [String: Data]) -> Data {
+        var hash = SHA256()
+        for (name, blob) in blobs.sorted(by: { $0.key < $1.key }) { hash.update(data: Data("\(name)|\(blob.count)|".utf8) + blob) }
+        return Data(hash.finalize())
+    }
+    static func write(_ blobs: [String: Data]) throws -> Data { try JSONEncoder().encode(NextKeys(blobs: blobs, print: print(blobs))) }
+    /// Nil when it is damaged. The chip may never see that, and then no key has been replaced yet: the first one waits until this was read back.
+    static func read(_ data: Data) -> [String: Data]? {
+        guard let next: NextKeys = try? data.decoded(), next.print == print(next.blobs) else { return nil }
+        return next.blobs
+    }
 }
 
 /// Files in the app's own folder. Right on an iPhone, where no other app can read them.
@@ -16,13 +36,27 @@ public struct KeyFolder: KeyStorage {
     public init(_ folder: URL) { self.folder = folder }
 
     public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
+        try finish()
         let file = folder.appending(path: name)
         if let kept = try Data(ifExists: file) { return kept }
         let new = try make()
         try new.writePrivately(to: file)
         return new
     }
-    public func replace(_ name: String, _ blob: Data) throws { try blob.writePrivately(to: folder.appending(path: name)) }
+
+    private var next: URL { folder.appending(path: NextKeys.name) }
+    public func replace(_ blobs: [String: Data], counts: () -> Void) throws {
+        try finish()
+        do { try NextKeys.write(blobs).writePrivately(to: next) } catch { try? FileManager.default.removeItem(at: next); throw error }
+        counts()
+        try finish()
+    }
+    private func finish() throws {
+        guard let saved = try Data(ifExists: next) else { return }
+        for (name, blob) in NextKeys.read(saved) ?? [:] { try blob.writePrivately(to: folder.appending(path: name)) }
+        // It may stay if it has to: doing it again changes nothing.
+        try? FileManager.default.removeItem(at: next)
+    }
 }
 
 #if os(macOS)
@@ -116,6 +150,7 @@ public final class KeychainStorage: KeyStorage {
     }
 
     public func blob(_ name: String, check: (Data) throws -> Void, make: () throws -> Data) throws -> Data {
+        try finish()
         let isOld = try old.settle()[name] != nil
         if let kept = try keychain.read(name) {
             try old.isKept(kept, name)
@@ -131,15 +166,30 @@ public final class KeychainStorage: KeyStorage {
         return key
     }
 
-    public func replace(_ name: String, _ blob: Data) throws {
-        // Right after an update the fingerprints of the old keys still count. That takes half a minute.
-        guard try old.settle()[name] == nil, let before = try keychain.read(name) else { throw IdentityError.keychain(errSecNotAvailable) }
-        try keychain.replace(name, blob)
-        guard try keychain.read(name) != blob else { return }
-        // It got damaged on its way, and the chip may never see that.
-        try? keychain.replace(name, before)
-        if try keychain.read(name) != before { try keychain.remove(name) }
-        throw IdentityError.keychain(errSecDecode)
+    public func replace(_ blobs: [String: Data], counts: () -> Void) throws {
+        try finish()
+        for name in blobs.keys {
+            // Right after an update the fingerprints of the old keys still count. That takes half a minute.
+            guard try old.settle()[name] == nil, try keychain.read(name) != nil else { throw IdentityError.keychain(errSecNotAvailable) }
+        }
+        let next = try NextKeys.write(blobs)
+        do {
+            if try !keychain.add(NextKeys.name, next) { try keychain.replace(NextKeys.name, next) }
+            guard try keychain.read(NextKeys.name) == next else { throw IdentityError.keychain(errSecDecode) }
+        } catch { try? keychain.remove(NextKeys.name); throw error }
+        counts()
+        try finish()
+    }
+    /// A keychain that doesn't answer stops this, and with it the start of the app. Nothing is deleted and no old key is used then.
+    private func finish() throws {
+        guard let saved = try keychain.read(NextKeys.name) else { return }
+        for (name, blob) in NextKeys.read(saved) ?? [:] where try keychain.read(name) != blob {
+            try keychain.replace(name, blob)
+            // Damaged on its way. The next try puts it right before the chip sees it.
+            guard try keychain.read(name) == blob else { throw IdentityError.keychain(errSecDecode) }
+        }
+        // It may stay if it has to: doing it again changes nothing.
+        try? keychain.remove(NextKeys.name)
     }
 
     /// An empty folder where the key's file was. Tells us that this Mac had a key, and stops an older Tiptop: that one can't read a folder, so it

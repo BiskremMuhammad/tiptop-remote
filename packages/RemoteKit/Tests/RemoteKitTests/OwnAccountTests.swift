@@ -14,6 +14,8 @@ struct OwnAccountTests {
         let hosts: PeerStore, devices: PeerStore
         /// The next tries to make new keys fail.
         var keyFailures = 0
+        /// The same, but the new ones count already.
+        var lateFailures = 0
         private(set) var trusted: [DeviceRecord]?
         private(set) var account: AccountService!
         private let server: PretendServer
@@ -28,7 +30,11 @@ struct OwnAccountTests {
             trusted = nil
             let keys = DeviceKeys(viewer: viewerKey, device: deviceKey) { [unowned self] in
                 let new = (viewer: SoftwareKey(), device: SoftwareKey())
-                return .init(viewer: new.viewer, device: new.device, keepViewer: { self.viewerKey = new.viewer }, keepDevice: { self.deviceKey = new.device })
+                return .init(viewer: new.viewer, device: new.device) { counts in
+                    (self.viewerKey, self.deviceKey) = new
+                    counts()
+                    if self.lateFailures > 0 { self.lateFailures -= 1; throw IdentityError.keychain(-1) }
+                }
             }
             account = try #require(try AccountService(server: server.url, lists: PlainLists(folder), viewerKey: keys.viewer, deviceKey: keys.device, name: "Mine", platform: .mac, look: nil))
             account.makeNewKeys = { [unowned self] in
@@ -230,6 +236,35 @@ struct OwnAccountTests {
         await mine.account.startOwn(.init(id: "google") { _ in throw IdentityError.cancelled })
         mine.account.closeOwnStart()
         #expect(mine.account.phase == .signedOut && mine.account.problem == nil && mine.account.ownStart == nil)
+    }
+
+    /// The keychain fails after the new keys count. The app knows itself by them from then on, and nobody is asked at Google before it is done.
+    @Test func afterAHalfFailureItIsTheNewDevice() async throws {
+        let mine = try await waiting(), old = mine.id
+        try await addedMeanwhile(mine)
+        try await until("it is off that list") { mine.account.ownStart?.step == .onceMore }
+        mine.lateFailures = 1
+        await mine.account.startOwn(google)
+        guard case .failed = mine.account.ownStart?.step else { Issue.record("\(String(describing: mine.account.ownStart))"); return }
+        let second = mine.id
+        #expect(server.signIns.count == 2 && second != old && mine.account.ownStart?.isNewDevice == true)
+        await mine.account.startOwn(google)
+        #expect(mine.id != second && mine.account.phase == .active && server.list(server.leadsTo)?.devices.map(\.id) == [mine.id])
+    }
+
+    /// They agreed, typed a code that was wrong, and then say that it isn't their account while the server stumbles.
+    @Test func theNoComesBeforeEverythingThatCanFail() async throws {
+        let mine = try await waiting()
+        await mine.account.recover(with: RecoveryCode())
+        #expect(mine.account.problem == AccountError.wrongRecoveryCode.localizedDescription)
+        server.set { $0.drops = "GET entries?after=-1" }
+        mine.account.openOwnStart()
+        await mine.account.startOwn(google)
+        #expect(server.signIns.count == 1, "Google hasn't opened")
+        #expect(mine.account.requestEnded && !mine.account.hasAgreed && mine.account.canStartOwn)
+        server.set { $0.drops = nil }
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && server.signIns.last?.insteadOf != nil)
     }
 
     /// Somebody added it and then left. Nobody could open that list again without it, so the list stays, and this device goes on as a new one.
@@ -527,23 +562,66 @@ final class PretendServer: @unchecked Sendable {
         #expect(both(keys) == before && keychain.items == kept)
     }
 
-    /// Cut off before the device key, it is still the old device, so the next sign-in finds out again.
-    @Test(arguments: [0, 1]) func cutOffItIsStillTheOldDevice(replaces: Int) throws {
+    private var next: Data? { keychain.items[NextKeys.name] }
+
+    /// Closed at every step there is. Afterwards both are the old ones or both are new, and what the app went on with is what the next start finds.
+    @Test(arguments: 0...4) func cutOffItIsNeverHalf(steps: Int) throws {
         let keys = try start(), before = both(keys)
-        keychain.replacesLeft = replaces
+        keychain.stepsLeft = steps
+        // Written down, the two keys, and the note goes. Only without the last one everything is done.
+        if steps < 3 { #expect(throws: IdentityError.self) { try keys.renew {} } } else { try keys.renew {} }
+        keychain.stepsLeft = .max
+        #expect(both(keys) == before || Set(both(keys)).isDisjoint(with: before))
+        #expect((both(keys) == before) == (steps == 0))
+        #expect(try both(start()) == both(keys) && next == nil)
+        try keys.renew {}
+        #expect(try both(start()) == both(keys) && Set(both(keys)).isDisjoint(with: before))
+    }
+
+    /// A keychain that doesn't answer isn't one without keys: nothing starts with the old keys, and nothing is deleted.
+    @Test func aStartThatCantFinishStops() throws {
+        let keys = try start()
+        keychain.stepsLeft = 2
         #expect(throws: IdentityError.self) { try keys.renew {} }
-        keychain.replacesLeft = .max
-        let next = try start()
-        #expect(next.device.publicKey == before[1] && keys.device.publicKey == before[1] && both(next) == both(keys))
-        try next.renew {}
-        #expect(Set(both(next)).isDisjoint(with: before))
+        keychain.stepsLeft = 0
+        let kept = keychain.items
+        #expect(throws: IdentityError.self) { try start() }
+        keychain.refusesToRead = true
+        #expect(throws: IdentityError.self) { try start() }
+        #expect(keychain.items == kept)
+        (keychain.stepsLeft, keychain.refusesToRead) = (.max, false)
+        #expect(try both(start()) == both(keys))
+    }
+
+    /// The chip may never see damaged keys.
+    @Test func damagedOnItsWayNothingChanges() throws {
+        let keys = try start(), before = both(keys)
+        keychain.damaged = NextKeys.name
+        #expect(throws: IdentityError.keychain(errSecDecode)) { try keys.renew {} }
+        keychain.damaged = nil
+        #expect(both(keys) == before && next == nil)
+        var damaged = try NextKeys.write([KeyName.viewer: Data([1]), KeyName.host: Data([2])])
+        #expect(NextKeys.read(damaged)?.count == 2)
+        damaged = Data(String(decoding: damaged, as: UTF8.self).replacing("AQ==", with: "Aw==").utf8)
+        keychain.items[NextKeys.name] = damaged
+        #expect(try both(start()) == before && next == nil)
+        // One of the two comes back damaged after they count. The next start writes it again.
+        keychain.damaged = KeyName.host
+        #expect(throws: IdentityError.keychain(errSecDecode)) { try keys.renew {} }
+        keychain.damaged = nil
+        #expect(try both(start()) == both(keys) && Set(both(keys)).isDisjoint(with: before))
     }
 
     @Test func onAPhoneTheyAreFiles() throws {
-        let keys = try DeviceKeys(viewer: "viewer.key", device: "device.key", in: KeyFolder(folder), chip: chip), before = both(keys)
+        func start() throws -> DeviceKeys { try DeviceKeys(viewer: "viewer.key", device: "device.key", in: KeyFolder(folder), chip: chip) }
+        let keys = try start(), before = both(keys)
         try keys.renew {}
-        let next = try DeviceKeys(viewer: "viewer.key", device: "device.key", in: KeyFolder(folder), chip: chip)
-        #expect(both(next) == both(keys) && Set(both(next)).isDisjoint(with: before))
+        #expect(try both(start()) == both(keys) && Set(both(keys)).isDisjoint(with: before))
+        // Closed right after they were written down.
+        let blobs = ["viewer.key": try chip.newSigningKey(.userPresence), "device.key": try chip.newSigningKey(.deviceOnly)]
+        try NextKeys.write(blobs).writePrivately(to: folder.appending(path: NextKeys.name))
+        #expect(try both(start()) == [chip.publicKey(of: blobs["viewer.key"]!), chip.publicKey(of: blobs["device.key"]!)])
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: NextKeys.name).path))
     }
 }
 #endif

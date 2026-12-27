@@ -187,7 +187,10 @@ struct SoftKey: SigningKey {
     @MainActor static func keys(viewer: URL, device: URL) throws -> DeviceKeys {
         try DeviceKeys(viewer: SoftKey(file: viewer), device: SoftKey(file: device)) {
             let new = (viewer: SoftKey(), device: SoftKey())
-            return .init(viewer: new.viewer, device: new.device, keepViewer: { try new.viewer.key.rawRepresentation.write(to: viewer) }, keepDevice: { try new.device.key.rawRepresentation.write(to: device) })
+            return .init(viewer: new.viewer, device: new.device) { counts in
+                try new.viewer.key.rawRepresentation.write(to: viewer); try new.device.key.rawRepresentation.write(to: device)
+                counts()
+            }
         }
     }
     var publicKey: Data { key.publicKey.x963Representation }

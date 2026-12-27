@@ -109,8 +109,9 @@ final class AppModel {
             viewer.trust(records.compactMap(\.computer))
         }
         account.makeNewKeys = { [host, viewer] in
+            // Also when it fails: the keys may be new by then.
+            defer { host.hasNewKeys() }
             try keys.renew { try host.forgetAll(); try viewer.forgetAll() }
-            host.hasNewKeys()
         }
         account.hasPairings = { [host, viewer] in host.knowsAnybody || viewer.knowsAnybody }
         account.called = { [host] stream in Task { await host.welcome(stream, from: "relay") } }

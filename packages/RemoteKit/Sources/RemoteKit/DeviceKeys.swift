@@ -15,11 +15,11 @@ public final class RenewableKey: SigningKey {
 /// They stay the same for as long as the device is in use, but for one case: somebody else's account had this device on its list. That account
 /// can put it back there for as long as it is the same device, so it becomes a new one.
 @MainActor public final class DeviceKeys {
-    /// Two keys that nobody knows yet, and what keeps each of them.
+    /// Two keys that nobody knows yet, and what keeps both of them. That calls `counts` as soon as the old ones will never be used again.
     public struct Fresh {
-        let viewer, device: any SigningKey, keepViewer, keepDevice: () throws -> Void
-        public init(viewer: any SigningKey, device: any SigningKey, keepViewer: @escaping () throws -> Void = {}, keepDevice: @escaping () throws -> Void = {}) {
-            self.viewer = viewer; self.device = device; self.keepViewer = keepViewer; self.keepDevice = keepDevice
+        let viewer, device: any SigningKey, keep: (_ counts: () -> Void) throws -> Void
+        public init(viewer: any SigningKey, device: any SigningKey, keep: @escaping (_ counts: () -> Void) throws -> Void) {
+            self.viewer = viewer; self.device = device; self.keep = keep
         }
     }
     public let viewer, device: RenewableKey
@@ -34,8 +34,9 @@ public final class RenewableKey: SigningKey {
         let known = try EnclaveKey(device, in: storage, protection: .deviceOnly, chip: chip)
         self.init(viewer: try EnclaveKey(viewer, in: storage, protection: .userPresence, chip: chip), device: known) {
             let newViewer = try chip.newSigningKey(.userPresence), newDevice = try chip.newSigningKey(.deviceOnly)
-            return Fresh(viewer: try EnclaveKey(newViewer, protection: .userPresence, chip: chip), device: try EnclaveKey(newDevice, protection: .deviceOnly, chip: chip),
-                         keepViewer: { try storage.replace(viewer, newViewer) }, keepDevice: { try storage.replace(device, newDevice) })
+            return Fresh(viewer: try EnclaveKey(newViewer, protection: .userPresence, chip: chip), device: try EnclaveKey(newDevice, protection: .deviceOnly, chip: chip)) {
+                try storage.replace([viewer: newViewer, device: newDevice], counts: $0)
+            }
         }
     }
 
@@ -43,14 +44,11 @@ public final class RenewableKey: SigningKey {
     /// it by the old keys.
     ///
     /// It can fail or be cut off anywhere, and is right again when it is done once more. Nothing has happened while the chip makes the keys. The
-    /// others go before the keys do, so nobody stays on a list who can't get in any more. The device key is last, because the device is a new one from
-    /// then on: cut off before that, it is still the old one, and the next sign-in finds out again.
+    /// others go before the keys do, so nobody stays on a list who can't get in any more. Then both keys change at once, so a new one is never used
+    /// beside an old one. It can still fail after that, and then this is the new device already.
     public func renew(_ forget: () throws -> Void) throws {
         let new = try fresh()
         try forget()
-        try new.keepViewer()
-        viewer.become(new.viewer)
-        try new.keepDevice()
-        device.become(new.device)
+        try new.keep { viewer.become(new.viewer); device.become(new.device) }
     }
 }
