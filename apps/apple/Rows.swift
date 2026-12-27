@@ -30,7 +30,7 @@ struct Choice<Value: Hashable>: View {
                     Text(name).font(.system(size: Theme.small)).foregroundStyle(value == chosen ? Theme.text : Theme.soft).padding(.horizontal, options.count > 3 ? 11 : 16).frame(minHeight: Theme.choiceHeight).frame(maxWidth: Theme.isHuge ? .infinity : nil)
                         .background(value == chosen ? Theme.raised : .clear, in: .rect(cornerRadius: 10)).contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityAddTraits(value == chosen ? .isSelected : []).comesIntoView()
             }
         }
         .padding(3).background(Theme.fill, in: .rect(cornerRadius: 13)).fixedSize()
@@ -48,7 +48,7 @@ struct Row<Control: View>: View {
                 if !note.isEmpty { Text(note).font(.system(size: Theme.small)).foregroundStyle(isProblem ? Theme.accent : Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
             if !Theme.isHuge { Spacer(minLength: 0) }
-            control
+            control.comesIntoView()
         }
         .padding(.vertical, 10).frame(maxWidth: Theme.isHuge ? .infinity : nil, minHeight: note.isEmpty ? 54 : 66, alignment: .leading)
     }
@@ -116,7 +116,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// When the Tab key comes to this button below the visible part, the page scrolls there. The Mac doesn't do that by itself.
+    /// When the Tab key comes to this outside of the visible part, the page scrolls there. The Mac doesn't do that by itself.
+    /// What stands in a `Row` or a `Choice` has it already.
     func comesIntoView() -> some View {
         #if os(macOS)
         modifier(ComesIntoView())
@@ -130,10 +131,12 @@ private struct ComesIntoView: ViewModifier {
     @Environment(\.focusScroll) private var page
     @FocusState private var focused: Bool
     @Namespace private var place
-    func body(content: Content) -> some View {
-        // With room for the ring around it.
-        content.focused($focused).padding(12).id(place).padding(-12)
-            .onChange(of: focused) { if focused { page?.scrollTo(place) } }
+    @ViewBuilder func body(content: Content) -> some View {
+        if let page {
+            // With room for the ring around it.
+            content.focused($focused).padding(12).id(place).padding(-12)
+                .onChange(of: focused) { if focused { page.scrollTo(place) } }
+        } else { content }
     }
 }
 #endif
