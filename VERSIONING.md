@@ -39,7 +39,7 @@ A separate count for each store. They never need to match across platforms.
 - **iPhone and iPad:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
-- **Android:** `versionCode` is assigned by the release job: the highest code Play has accepted, plus one. Never by hand.
+- **Android:** `make android-release` counts the commits and makes that the `versionCode`, because Android never takes a lower one. Only from `main`. Never by hand.
 
 ## Tags
 
