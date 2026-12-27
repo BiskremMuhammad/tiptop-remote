@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,9 +90,9 @@ internal val ownDirection = TextDirection.ContentOrLtr
 /** The side where the page begins, whichever way a text on it runs. */
 internal val beginning @Composable get() = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
 
-/** Also for measuring a text before it is drawn. */
+/** Also for measuring a text before it is drawn. In the middle, all lines get about as long, so that no word stands alone. */
 internal fun letters(size: TextUnit, weight: FontWeight, color: Color = Color.Unspecified, align: TextAlign = TextAlign.Start, mono: Boolean = false) =
-    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, textDirection = ownDirection, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em)
+    TextStyle(color, size, weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, textAlign = align, textDirection = ownDirection, lineBreak = if (align == TextAlign.Center) LineBreak.Heading else LineBreak.Simple, lineHeight = 1.32.em, letterSpacing = if (size.value > 24 && !mono) (-0.012).em else 0.em)
 
 @Composable
 fun Text(
