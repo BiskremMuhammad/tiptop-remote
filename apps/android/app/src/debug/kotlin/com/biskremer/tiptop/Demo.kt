@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
  * | `pictures` | `1`: screenshots work everywhere |
+ * | `notices` | with `account devices`: `offer` for the card that offers notifications, `allowed` or `refused` for the row in Settings, `moment`, `nothing` or `offline` for the card after a tap, `rings`: a real notification after 5 seconds, if Android allows them |
  * | `calls` | what a new computer calls itself, instead of the name on the page |
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
  * | `problem` | how opening ends, the name of a case of [OpeningProblem], such as `NoAnswer` |
@@ -92,7 +93,9 @@ object Demo {
         val art = DeviceArt(context, hasRoom = intent.getStringExtra("room")?.let { it == "much" })
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five" || mode == "eight") FIVE else emptyMap()) }
         wallpapers.whenKept = art::keep
-        return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }
+        return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }.also { model ->
+            intent.getStringExtra("notices")?.let { model.notices = PretendNotices.make(it, account!!, context.applicationContext as TiptopApp, scope) }
+        }
     }
 
     fun show(model: AppModel, intent: Intent) {

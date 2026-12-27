@@ -44,6 +44,14 @@ class TiptopApp : Application() {
     var start by mutableStateOf<Start>(Start.Waiting); private set
     val model get() = (start as? Start.Ready)?.model
 
+    /** Somebody has the app in front of them, unlocked. Also asked on Google's thread, when a notification comes. */
+    val isInUse get() = model != null && lock.isInUse
+    /** Shows Android's question about notifications on the page in front. */
+    var askForNotices: () -> Boolean = { false }
+    /** A tap on the notification, until there is something that can show what waits. */
+    private var wasTapped = false
+    fun tapped() { model?.notices?.tapped() ?: run { wasTapped = true } }
+
     /** The page in front. It wakes a model that was just made. */
     var ready: (AppModel) -> Unit = {}
 
@@ -79,6 +87,7 @@ class TiptopApp : Application() {
                 // Once more, whatever happened to it meanwhile.
                 old?.retire()
                 ready(model)
+                if (wasTapped) { wasTapped = false; model.notices?.tapped() }
                 Start.Ready(model)
             } catch (_: ViewerKey.NoFingerprint) { Start.NoFingerprint } catch (error: Exception) { Log.e("tiptop", "It can’t start", error); Start.Failed }
             isStarting = false

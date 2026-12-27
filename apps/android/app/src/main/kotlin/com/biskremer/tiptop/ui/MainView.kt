@@ -59,6 +59,7 @@ internal fun Page.with(hasComputer: Boolean) = if (this == Page.Look && !hasComp
 fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, sendFiles: () -> Unit, saveFiles: (SharedFiles.Copied) -> Unit, secret: (Boolean) -> Unit, full: (Boolean) -> Unit, screen: (RemoteScreenView?) -> Unit) {
     val viewer = model.viewer
     val account = model.account
+    val notices = model.notices
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var signingIn by rememberSaveable { mutableStateOf(false) }
     var codeCanWait by rememberSaveable { mutableStateOf(false) }
@@ -75,9 +76,11 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
     val showsCode = viewer.codeCheck != null || account?.recoveryCode != null || account?.request?.code != null || account?.phase is Account.Phase.Waiting
     val isSecret = session != null || showsCode || typesPin || (viewer.opening != null && viewer.stage is ViewerService.Stage.Pin)
     /** A page or card of the account is in front of everything, also of the other cards. */
-    val accountAsks = account != null && (account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || account.own.isOpen ||
+    val accountAsks = account != null && (notices?.card != null || account.recoveryCode != null || account.request != null || account.phase is Account.Phase.Waiting || account.own.isOpen ||
         if (account.phase == Account.Phase.Active) account.needsNewRecoveryCode && !codeCanWait else signingIn)
-    val asks = accountAsks || viewer.codeCheck != null || removing != null
+    /** Last of all, and never over something that is being opened. */
+    val offers = notices?.offersNow == true && page == Page.Home && !isWelcome && viewer.opening == null && session == null && viewer.codeCheck == null && removing == null
+    val asks = accountAsks || offers || viewer.codeCheck != null || removing != null
     LaunchedEffect(isSecret) { secret(isSecret) }
     LaunchedEffect(uncovered) { full(uncovered) }
     val focus = LocalFocusManager.current
@@ -135,7 +138,7 @@ fun MainView(model: AppModel, askForNetwork: () -> Unit, sendLink: () -> Unit, s
             BackHandler(!accountAsks) { removing = null }
             CompositionLocalProvider(LocalReachable provides !accountAsks) { Question("Remove ${device.name}?", "To open it again, pair with it again.", "Remove", { removing = null }) { viewer.remove(device) } }
         }
-        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signing!!, signingIn, isWelcome, codeCanWait, { codeCanWait = true }) { signingIn = false } }
+        if (account != null) Box(Modifier.zIndex(4f)) { AccountCards(account, signing!!, signingIn, isWelcome, codeCanWait, notices, offers, { codeCanWait = true }) { signingIn = false } }
     }
 }
 

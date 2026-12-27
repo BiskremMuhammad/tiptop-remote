@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.account.AsNew
 import com.biskremer.tiptop.account.EngineAccount
+import com.biskremer.tiptop.notices.Notices
+import com.biskremer.tiptop.notices.SystemNotices
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.security.Asker
 import com.biskremer.tiptop.security.DeviceKey
@@ -34,6 +36,8 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     suspend fun ownerIsHere(title: String) = isOwner(title)
 
     var isBlocked by mutableStateOf(false); private set
+    /** Null without an account server. */
+    var notices: Notices? = null
     /** Off in a test with one fixed computer, so that it can't open a real one nearby. */
     var looksAround = true
 
@@ -47,7 +51,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
     fun wentAway() = turns.sleep()
 
     /** Another one takes its place, with other keys and the same storage. */
-    fun retire() = turns.end()
+    fun retire() { notices?.stop(); turns.end() }
 
     private val turns = Turns {
         viewer.closeAll()
@@ -97,7 +101,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             wallpapers.whenChanged = service::refresh
             return AppModel(settings, art, service, wallpapers, account, scope, opener, Finder(context) { service.found(it); wallpapers.found(it) }) { title ->
                 try { key.sign("tiptop present v1".toByteArray() + ByteArray(32).also(SecureRandom()::nextBytes), title); true } catch (_: PlatformException) { false }
-            }
+            }.also { model -> account?.let { model.notices = SystemNotices.start(context.applicationContext as TiptopApp, it, scope) } }
         }
 
         /** What the person called this device, such as "My Pixel". */

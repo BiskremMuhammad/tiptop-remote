@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Tiptop Remote</string>
+    <!-- The whole notification. It never says more. -->
+    <string name="something_needs_you">Something needs you in Tiptop</string>
 </resources>

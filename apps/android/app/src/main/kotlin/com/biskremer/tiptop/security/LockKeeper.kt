@@ -40,6 +40,7 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     /** How often somebody closed the question. */
     private val noes = MutableStateFlow(0)
     private var asking: Job? = null
+    val isInUse get() = isUsed
     val isLocked get() = lock.isLocked && !phone.isOff
     /** Draws it, or takes it away when the page is Open. */
     var show: (Look) -> Unit = {}
@@ -51,7 +52,7 @@ class LockKeeper(private val scope: CoroutineScope, private val questions: OwnQu
     /** Whether somebody uses the app: it is in front, and the owner opened it. Told at once, each time that changes. */
     var used: (Boolean) -> Unit = {}
         set(value) { if (isUsed) field.invoke(false); field = value; if (isUsed) value(true) }
-    private var isUsed = false
+    @Volatile private var isUsed = false
         set(value) { if (value != field) { field = value; used(value) } }
 
     fun toFront() {
