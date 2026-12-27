@@ -20,7 +20,7 @@ sealed partial class WelcomeWords : StackPanel
         browser = Ui.Column(4, Ui.Text("Finish in your browser", Theme.Body), Ui.Link("Cancel", account.LeaveBrowser));
         waiting = Ui.Column(8, Ui.Busy().With(across: HorizontalAlignment.Center), browser).With(down: VerticalAlignment.Center);
         MinHeight = Ui.PageHeight;
-        foreach (var part in (UIElement[])[Ui.Title("Your computers, anywhere"), problem, new Grid { Margin = new Thickness(0, 18, 0, 0), Children = { ways, waiting } }]) Children.Add(part);
+        foreach (var part in (UIElement[])[Ui.Title("Your desktops at your fingertips"), problem, new Grid { Margin = new Thickness(0, 18, 0, 0), Children = { ways, waiting } }]) Children.Add(part);
         Refresh();
     }
 
