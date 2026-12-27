@@ -110,7 +110,8 @@ private fun WayRow(provider: String, standing: Standing, takingOff: String?, tak
     val isApple = provider == "apple"
     val ink = if (standing == Standing.Off) Theme.colors.soft else Theme.colors.text
     Image(painterResource(if (isApple) R.drawable.apple else R.drawable.google), null, Modifier.size(20.dp), colorFilter = if (isApple || standing == Standing.Off) ColorFilter.tint(ink) else null)
-    Column(Modifier.weight(1f)) {
+    // 12 from the lines, as in SettingRow.
+    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(wayName(provider).orEmpty(), weight = FontWeight.Medium, color = ink)
         if (standing != Standing.On) Text(if (standing == Standing.Made) "Made this account" else "Not on this account", size = Theme.small, color = Theme.colors.soft)
     }
