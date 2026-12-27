@@ -1,13 +1,16 @@
 package com.biskremer.tiptop
 
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.account.PretendAccount
 import com.biskremer.tiptop.account.StartingOwn
 import com.biskremer.tiptop.account.Trouble
 import com.biskremer.tiptop.ui.OwnStep
-import com.biskremer.tiptop.ui.known
+import com.biskremer.tiptop.ui.Standing
+import com.biskremer.tiptop.ui.WaysToSignIn
 import com.biskremer.tiptop.ui.ownProblem
 import com.biskremer.tiptop.ui.ownStep
 import com.biskremer.tiptop.ui.takeOffNote
+import com.biskremer.tiptop.ui.wayRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -74,18 +77,46 @@ class StartOwnTest {
     }
 
     @Test fun `the words name the way they came by`() {
-        assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", false))
-        assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", false))
-        assertEquals("That didn’t work. Try again.", ownProblem(Trouble.Other, "x", "Google", true))
-        assertEquals("x", ownProblem(Trouble.Known, "x", "Google", true))
-        assertEquals("Continue with Apple once more.", ownProblem(null, null, "Apple", true))
-        assertNull(ownProblem(null, null, "Apple", false))
+        assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", "phone", false))
+        assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", "phone", false))
+        for (trouble in listOf(Trouble.NotDone, Trouble.Known, Trouble.Other)) assertEquals("x", ownProblem(trouble, "x", "Google", "phone", true))
+        assertEquals("That account had added this tablet. It’s off again. Continue with Apple once more.", ownProblem(null, null, "Apple", "tablet", true))
+        assertNull(ownProblem(null, null, "Apple", "phone", false))
     }
 
-    @Test fun `only ways this app knows are listed, first the one that made the account`() {
+    @Test fun `it says why they sign in again only after they did it once`() = runBlocking {
+        own.wasUnsure()
+        assertFalse("Off that list before the first sign-in", own.isOnceMore)
+        own.run({ null }) { own.beforeAsking() }
+        own.wasUnsure()
+        assertTrue(own.isOnceMore)
+    }
+
+    @Test fun `a way that was taken off stays in the list and says so`() = runBlocking {
+        val ways = WaysToSignIn(PretendAccount(PretendAccount.Scene.devices))
+        assertNull("No guess before the server has answered", ways.ways)
+        ways.read()
+        assertEquals(listOf("google" to Standing.Made, "apple" to Standing.On), wayRows(ways.ways!!))
+        ways.takeOff("apple")
+        assertEquals(listOf("google" to Standing.Made, "apple" to Standing.Off), wayRows(ways.ways!!))
+        assertEquals("Apple is off your account", ways.said)
+    }
+
+    @Test fun `a way that can't be taken off stays, with the reason`() = runBlocking {
+        for ((ends, words) in listOf("made" to "Apple made this account, so it stays.", "failed" to "That didn’t work. Try again.")) {
+            val ways = WaysToSignIn(PretendAccount(PretendAccount.Scene.devices, ownEnds = ends))
+            ways.read()
+            ways.takeOff("apple")
+            assertEquals(words, ways.problem)
+            assertFalse(wayRows(ways.ways!!).any { it.second == Standing.Off })
+        }
+    }
+
+    @Test fun `both ways are always listed, first the one that made the account`() {
         val apple = Account.Way("apple", false)
         val google = Account.Way("google", true)
-        assertEquals(listOf(google, apple), known(listOf(apple, Account.Way("other", false), google, apple)))
+        assertEquals(listOf("google" to Standing.Made, "apple" to Standing.On), wayRows(listOf(apple, Account.Way("other", false), google)))
+        assertEquals(listOf("apple" to Standing.Made, "google" to Standing.Off), wayRows(listOf(Account.Way("apple", true))))
         assertEquals("Devices added with it stay. Remove any you don’t know. Sign in with Google from now on.", takeOffNote(listOf(google)))
         assertEquals("Devices added with it stay. Remove any you don’t know.", takeOffNote(emptyList()))
     }

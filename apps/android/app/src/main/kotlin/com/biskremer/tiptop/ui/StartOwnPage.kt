@@ -41,12 +41,11 @@ internal fun ownStep(own: StartingOwn, mayBeListed: Boolean) = when {
 internal fun ownNote(name: String) = "You get a new, empty account. $name then opens that one, not the account it leads to now."
 
 /** `problem`: the words of every other page. */
-internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, isOnceMore: Boolean) = when (trouble) {
+internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, device: String, isOnceMore: Boolean) = when (trouble) {
     Trouble.MadeAccount -> "This account was made with your $name sign-in, so $name can’t leave it."
     Trouble.NoNewAccounts -> "New accounts aren’t open yet. Nothing has changed."
-    Trouble.NotDone, Trouble.Known -> problem
-    Trouble.Other -> "That didn’t work. Try again."
-    null -> if (isOnceMore) "Continue with $name once more." else null
+    Trouble.NotDone, Trouble.Known, Trouble.Other -> problem
+    null -> if (isOnceMore) "That account had added this $device. It’s off again. Continue with $name once more." else null
 }
 
 /** The account that this device waits at isn't theirs. Only the way they signed in with is offered: another one wouldn't free this sign-in. */
@@ -74,7 +73,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
             LinkButton("Back", Modifier.padding(top = 16.dp), action = back)
         }
     }
-    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, own.isOnceMore)
+    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, thisDevice, own.isOnceMore)
     StepPage(TITLE) {
         PageTitle(TITLE)
         if (step != OwnStep.Over) PageNote(ownNote(name))
