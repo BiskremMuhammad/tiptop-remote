@@ -124,7 +124,7 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | | Who | |
 |---|---|---|
 | `POST /challenge` | anyone | returns `nonce` (32 bytes), good once, for 10 minutes |
-| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Returns `account`, `deviceId`, `state`, `token`. `403 noNewAccounts` when the person has no account here and the server takes no new ones: trying again doesn't help. Never for someone who has one. See "One account, by Apple and by Google" |
+| `POST /signin` | anyone | `provider`, `idToken`, `nonce`, `device` (record), `signature` by the device key over `"tiptop signin v1"` `\|` host `\|` 0 `\|` nonce `\|` record. The ID token's `nonce` claim must be the base64 nonce. Optional: `insteadOf`, see "Not your account?". Returns `account`, `deviceId`, `state`, `token`, and `canStartOwn: true` when `insteadOf` would work. `403 noNewAccounts` when the person has no account here and the server takes no new ones: trying again doesn't help. Never for someone who has one. See "One account, by Apple and by Google" |
 | `POST /apple/return` | the browser, sent by Apple | a form of at most 16 KB with `state`, `id_token` and perhaps `user`. Leads the browser back to the app. See "Signing in with Apple in a browser" |
 | `POST /apple/collect` | anyone | `code` (from the address), `secret` (32 bytes). Returns `idToken` and, only if Apple told it, `name`. `401 signIn` when there is nothing for this code, or the secret is wrong. Once: any try with the right code uses it up |
 | `POST /token` | known device | `deviceId`, `nonce`, `signature` by the device key over `"tiptop token v1"` `\|` host `\|` 0 `\|` nonce. Returns `state`, `token` |
@@ -142,6 +142,8 @@ HTTPS, JSON, under `/v1`. Errors are `{"error": "<code>"}`. `401` always means t
 | `POST /joins/{id}/reveal` | the pending device | `nonce`, `device`. `409` before there is an answer |
 | `POST /joins/{id}/decline` | either side | |
 | `DELETE /account` | active | `nonce`, `signature` by the viewer key over `"tiptop delete v1"` `\|` host `\|` 0 `\|` nonce `\|` account id. Forgets everything |
+| `GET /signins` | active | `signIns`: `provider` and `made`, which is true for the one that made the account. At most one for each provider |
+| `DELETE /signins/{provider}` | active | `nonce`, `signature` by the viewer key over `"tiptop take off v1"` `\|` host `\|` 0 `\|` nonce `\|` account id `\|` provider. Takes a joined sign-in off the account. `403 madeAccount` for the one that made it, `404 noSignIn` when there is none by this provider |
 | `GET /live` | signed in | WebSocket, below |
 | `GET /relay` | active | WebSocket, below |
 | `GET /health` | anyone | `{"build"}`. For whoever runs the server |
@@ -158,7 +160,7 @@ Limits are counted per device, and per address for sign-ins and for devices that
 
 The server keeps: the provider's subject id, one for each way to sign in, a fingerprint of the confirmed Gmail address, the log, and for each signed-in device its key, platform and when it was last online. A sign-in that isn't on the list is forgotten after 30 days. If the owner has set them, also their name, picture and device names, which are not encrypted. If a device takes notifications, Apple's address for it. If the server can notify: for 7 days, when a request rang or was declined, and which device had asked. Not the email address itself, nothing about sessions. How much was relayed today is only in memory, next to a hash of the provider and its subject id, for at most a day, also when the account was deleted meanwhile. An account holds 1,000 entries; after that only `remove` works. A sign-in with Apple in a browser waits in memory for at most 2 minutes, with its token, which names the address too, the person's name and Apple's id for them.
 
-`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. It exists only when the server is started with it, on a private address, and never together with a proxy, Google or Apple.
+`test` is a third provider for development. Its `idToken` is the JSON text `{"sub": "<name>", "nonce": "<base64 nonce>"}`. With `"email": "sam@gmail.com", "email_verified": true` in it as well, it has an address, and `test2` is a second one of the same kind, so that joining can be tried: only in a debug build. Both exist only when the server is started with them, on a private address, and never together with a proxy, Google or Apple.
 
 ### One account, by Apple and by Google
 
@@ -180,6 +182,28 @@ When a waiting device asks to be added (`POST /joins`), the server rings the dev
 - **The app reads nothing from it.** A tap opens the app, through its lock as always, and the app asks `GET /joins`. A server that lies can write any words there, so nothing may depend on them, and the app never asks for the PIN or the recovery code because of one.
 - The app sends its address at every start, after its owner allowed notifications, and takes it back with `DELETE` when they were turned off. An address belongs to the device that sent it last. The server deletes it when the device leaves the list or the account, and when Apple says that it is gone.
 - **How often:** the same device not again within 10 minutes, and not for 24 hours after a no. An account at most 5 times in 24 hours, with at least 2 minutes in between. After two noes without a yes in between, not for 7 days. A no is `decline` by a device on the list, about one that isn't. A yes or the recovery code ends those 7 days. Over the limit all else is the same, the request is there, and the new device isn't told.
+
+### Not your account? Start your own
+
+An account must not be able to keep a sign-in whose owner doesn't want to be there. So every sign-in can leave the account it leads to, unless it made that account: one that only waits there by its address, and one that was joined to it. Nobody at the other account has to agree, and its list doesn't change.
+
+1. The answer to `/signin` has `canStartOwn: true` next to `pending`. Only then the app offers it. The field is missing otherwise, also from an older server.
+2. The person signs in once more, with a new nonce and a new ID token. The app sends `/signin` as always, with `insteadOf`: the account id of the answer before.
+3. The answer is that of any sign-in: a new `account`, `state` `new`. The app goes on as with every first device, with `start` and a recovery code. Other devices that waited at the other account by this sign-in are signed out there.
+
+| Answer | What the app does |
+|---|---|
+| `200` with another `account` | Goes on by its `state`. `pending` means that the person already has an account of their own, so asking again after a lost answer is safe |
+| `200` with the same `account` | An older server, which doesn't know the field. Nothing has changed: the app says that it didn't work |
+| `403 onList` | This device is on that account's list. It takes itself off with a `remove` signed by its own device key, as after a "no". Then it forgets both its keys, makes new ones, and signs in with `insteadOf` as a new device. Never again with the old keys, because that account can put them back on its list. It doesn't ask to be added there on the way, because that would show its new record |
+| `403 madeAccount` | This sign-in made the account and can't leave it. Nothing has changed |
+| `403 noNewAccounts` | The server takes no new accounts. Nothing has changed |
+
+A device on the list never sees `canStartOwn`, because its sign-ins answer `active`. It gets to `onList` when the account added it after the answer with `canStartOwn`, for example while its owner was reading the waiting screen. If the app finds out in another way that its owner didn't agree to the list, it does the same: takes itself off, makes new keys and signs in, and then sees `canStartOwn`.
+
+The new account starts without a noted address. The sign-in belongs to it from then on, so its address never leads back. While the other account has the address noted, the person's other sign-in isn't matched with the new account. If nobody signs `start` there, the new account goes with its last device, and the next sign-in is a first one again.
+
+**The other way round,** a device on the list can take a joined sign-in off its account, with its owner's biometric: `GET /signins`, then `DELETE /signins/{provider}`. The list doesn't change, so devices that were added by way of it stay. They go on without signing in. If one of them does sign in again by it, and the address doesn't match, it lands in a new, empty account (`new`), or gets `403 noNewAccounts`: to come back, its owner signs in the other way. Devices that still wait by it are signed out. If its address is the noted one, its next sign-in waits at the account again, and joins again only by a new yes or the recovery code. What `/signins` says is only the server's word. No hint is sent when it changes, so the app asks each time it shows it.
 
 ### Signing in with Apple in a browser
 

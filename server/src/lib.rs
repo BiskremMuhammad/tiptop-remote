@@ -240,6 +240,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/joins/{id}/reveal", post(api::reveal))
         .route("/joins/{id}/decline", post(api::decline))
         .route("/account", delete(api::delete_account))
+        .route("/signins", get(api::sign_ins))
+        .route("/signins/{provider}", delete(api::take_off))
         .route("/live", get(live::open))
         .route("/relay", get(relay::open));
     // Without the setting these addresses don't exist, whatever is asked of them.
@@ -325,19 +327,25 @@ impl App {
 
     /// Who this person is, according to the provider.
     async fn person(&self, provider: &str, id_token: &str, nonce: &Nonce) -> Result<store::Person> {
-        if provider == "test" && self.config.test_provider {
+        // The second one and the addresses are for trying how sign-ins are joined, and never in a release build.
+        let is_test = provider == "test" || cfg!(debug_assertions) && provider == "test2";
+        if is_test && self.config.test_provider {
             #[derive(Deserialize)]
             struct TestToken {
                 sub: String,
                 #[serde(with = "base64_bytes")]
                 nonce: Nonce,
+                #[serde(flatten)]
+                claims: address::Claims,
             }
             let token: TestToken = serde_json::from_str(id_token).map_err(|_| Fail::SIGN_IN)?;
             return if token.nonce == *nonce {
                 Ok(store::Person {
                     provider: provider.into(),
                     subject: token.sub,
-                    address: None,
+                    address: self.fingerprint(
+                        (token.claims.address("google")).filter(|_| cfg!(debug_assertions)),
+                    ),
                 })
             } else {
                 Err(Fail::SIGN_IN)
@@ -348,13 +356,17 @@ impl App {
             .ok_or(Fail::bad("provider"))?
             .person(id_token, &BASE64_STANDARD.encode(nonce))
             .await?;
-        let key = self.config.address_key.as_ref();
         Ok(store::Person {
             provider: provider.into(),
             subject: person.subject,
-            address: (person.address.zip(key))
-                .map(|(address, key)| (key.fingerprint(&address), key.check_value())),
+            address: self.fingerprint(person.address),
         })
+    }
+
+    /// With the check value of the key it is made with.
+    fn fingerprint(&self, address: Option<String>) -> Option<(Hash, Hash)> {
+        let key = self.config.address_key.as_ref()?;
+        Some((key.fingerprint(&address?), key.check_value()))
     }
 }
 

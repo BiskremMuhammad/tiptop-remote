@@ -173,6 +173,10 @@ impl Config {
             config.new_accounts,
         );
         config.push = push_services();
+        if test_provider && cfg!(debug_assertions) {
+            // Everybody there is made up, so this protects nobody. It is refused below next to Google, Apple or a proxy.
+            config.address_key = Some(AddressKey([0; 32]));
+        }
         config.behind_proxy = env::var("TIPTOP_BEHIND_PROXY").is_ok_and(|value| value == "1");
         config.build = env::var("TIPTOP_BUILD").unwrap_or_default();
         if let Ok(most) = env::var("TIPTOP_RELAY_GB_PER_DAY") {
