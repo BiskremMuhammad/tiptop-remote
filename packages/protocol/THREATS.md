@@ -82,6 +82,16 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Take any file from a computer while you have it open | **Not stopped.** Whoever controls the mouse can copy anything there |
 | Record what you do while you are inside it | **Not stopped.** A computer that is taken over sees everything typed on it |
 
+### Somebody who wants to send you a false update of the Mac app
+| Attack | What stops it |
+|---|---|
+| Change an update, or the list of versions, on the way or on our website or GitHub | Both are signed with a key that is on neither. Checked before anything is unpacked. Tried with throwaway keys: `make test-updates` |
+| Bring back an older version with a known fault | The list is signed, and the version inside the file is looked at too |
+| Use our Apple certificate alone | Not enough without the update key. Nothing can take that key's place |
+| Steal the update key **and** break into our website | The app takes only Tiptop itself, signed by our team at Apple. It checks that before anything is put in. **Not stopped** if our Apple certificate is stolen as well |
+| Hide that there is a new version | **Not stopped.** Whoever controls the website or the network can go on showing the old list |
+| Interrupt somebody with an update | It waits while this Mac is open, has another one open or adds a device |
+
 ### Somebody after your wallpapers
 | Attack | What stops it |
 |---|---|
