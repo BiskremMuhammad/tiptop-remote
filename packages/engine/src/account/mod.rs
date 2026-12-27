@@ -452,6 +452,7 @@ impl Inner {
             is_connected: state.is_connected,
             last_checked: state.last_checked,
             last_looked: state.last_looked,
+            stay: state.era,
             problem: state.warning.as_ref().or(state.problem.as_ref()).cloned(),
             has_agreed: state.joining.as_ref().is_some_and(|mine| mine.agreed),
             may_be_listed: state.may_be_listed,

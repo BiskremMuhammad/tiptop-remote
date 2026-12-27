@@ -1129,7 +1129,12 @@ async fn cancel_in_the_middle_ends_both() {
     let (person, own) = (world.person(APPLE), phone.clone());
     *person.meanwhile.lock().unwrap() = Some(Box::pin(async move { own.account.cancel_joining() }));
     phone.start_own(person).await;
-    assert_eq!(phone.state(), AccountState::default());
+    let state = phone.state();
+    let nothing = AccountState {
+        stay: state.stay,
+        ..AccountState::default()
+    };
+    assert_eq!(state, nothing);
     assert_eq!(world.count("accounts"), 1);
 }
 
