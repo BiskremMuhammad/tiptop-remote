@@ -9,7 +9,11 @@ enum Web {
 /// Which version this is, and where to turn.
 struct HelpPage<Version: View>: View {
     let done: () -> Void
+    /// What others wrote that is inside the app. Nil where there is nothing.
+    var licences: URL?
     @ViewBuilder let version: Version
+    @State private var showsLicences = false
+    @Environment(\.openURL) private var open
     #if os(macOS)
     private let edge: CGFloat = 24
     #else
@@ -17,6 +21,14 @@ struct HelpPage<Version: View>: View {
     #endif
 
     var body: some View {
+        ZStack {
+            page.opacity(showsLicences ? 0 : 1).disabled(showsLicences).accessibilityHidden(showsLicences)
+            if showsLicences, let licences { LicencesPage(file: licences) { showsLicences = false }.transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.25), value: showsLicences)
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(spacing: 24) {
                 VStack(spacing: 4) {
@@ -27,10 +39,14 @@ struct HelpPage<Version: View>: View {
                 .multilineTextAlignment(.center)
                 Panel { version }
                 Panel {
-                    WayRow("Contact support", "WhatsApp", says: "Opens WhatsApp", to: Web.support)
+                    WayRow("Contact support", "WhatsApp", says: "Opens WhatsApp") { open(Web.support) }
                     Line()
-                    WayRow("Privacy", says: "Opens in your browser", to: Web.privacy)
+                    WayRow("Privacy", says: "Opens in your browser") { open(Web.privacy) }
                     Line()
+                    if licences != nil {
+                        WayRow("Licences", staysHere: true) { showsLicences = true }
+                        Line()
+                    }
                     Row("Developer") { Text("biskremer").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }.accessibilityElement(children: .combine)
                 }
             }
@@ -38,15 +54,19 @@ struct HelpPage<Version: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Backdrop())
-        .overlay(alignment: .topTrailing) { way }
+        .overlay(alignment: .topTrailing) { DoneButton(action: done) }
         .accessibilityAction(.escape, done)
     }
+}
 
-    private var way: some View {
+/// The way back from a page, at the end of the top row.
+struct DoneButton: View {
+    let action: () -> Void
+    var body: some View {
         #if os(macOS)
-        Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+        Button("Done", action: action).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
         #else
-        Button("Done", action: done).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
+        Button("Done", action: action).buttonStyle(QuietButton(inBar: true)).keyboardShortcut(.cancelAction).padding(.trailing, 6)
         #endif
     }
 }
@@ -65,19 +85,18 @@ struct VersionRow: View {
     }
 }
 
-/// A row that leads out of the app. All of it can be pressed.
+/// A row that leads somewhere. All of it can be pressed.
 private struct WayRow: View {
-    let title: String, end: String, says: String, address: URL
-    @Environment(\.openURL) private var open
-    init(_ title: String, _ end: String = "", says: String, to address: URL) { self.title = title; self.end = end; self.says = says; self.address = address }
+    let title: String, end: String, says: String, staysHere: Bool, action: () -> Void
+    init(_ title: String, _ end: String = "", says: String = "", staysHere: Bool = false, action: @escaping () -> Void) { self.title = title; self.end = end; self.says = says; self.staysHere = staysHere; self.action = action }
 
     var body: some View {
-        Button { open(address) } label: {
+        Button(action: action) {
             Row(title) {
                 HStack(spacing: 12) {
                     if !end.isEmpty { Text(end).font(.system(size: Theme.small)) }
-                    // This one turns round from right to left.
-                    Image(systemName: "arrow.up.forward").font(.system(size: Theme.small))
+                    // Out of the app, or to a page in it. Both turn round from right to left.
+                    Image(systemName: staysHere ? "chevron.forward" : "arrow.up.forward").font(.system(size: Theme.small))
                 }
                 .foregroundStyle(Theme.soft)
             }
@@ -93,6 +112,8 @@ private struct RowButton: ButtonStyle {
 
 /// The way there, in the top row.
 struct HelpButton: View {
+    /// An update can be pressed there.
+    var hasDot = false
     let action: () -> Void
     #if os(macOS)
     private static let size: CGFloat = 18
@@ -103,8 +124,12 @@ struct HelpButton: View {
     var body: some View {
         Button(action: action) {
             // As wide as the buttons beside it.
-            Image(systemName: "questionmark.circle").resizable().aspectRatio(contentMode: .fit).fontWeight(.regular).frame(width: Self.size, height: Self.size).padding(.horizontal, (18 - Self.size) / 2)
+            Image(systemName: "questionmark.circle").resizable().aspectRatio(contentMode: .fit).fontWeight(.regular).frame(width: Self.size, height: Self.size)
+                .overlay(alignment: .topTrailing) {
+                    if hasDot { Circle().fill(Theme.accent).frame(width: 8, height: 8).padding(2).background(Theme.base, in: .circle).offset(x: 5, y: -5).transition(.opacity) }
+                }
+                .animation(.easeOut(duration: 0.25), value: hasDot).padding(.horizontal, (18 - Self.size) / 2)
         }
-        .help("Help").accessibilityLabel("Help")
+        .help("Help").accessibilityLabel(hasDot ? "Help, update waiting" : "Help")
     }
 }

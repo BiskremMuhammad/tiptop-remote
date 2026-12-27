@@ -36,7 +36,8 @@ One place per app, never duplicated. Every target of an app takes it from there.
 
 A separate count for each store. They never need to match across platforms.
 
-- **Apple:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
+- **iPhone and iPad:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
+- **Mac:** `make release` counts the commits on `main`, so every release has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number.
 - **Android:** `versionCode` is assigned by the release job: the highest code Play has accepted, plus one. Never by hand.
 
 ## Tags
@@ -52,6 +53,16 @@ The release jobs will create the tags. Nobody does it by hand.
 ## What changes together
 
 Four things need a second change in the same pull request: Rust in `rust-toolchain.toml` takes the server's image in `server/Dockerfile` and the pages in `licences/` along, .NET in `global.json` takes `licences/windows.txt` along, WinUI in `apps/windows/Tiptop.csproj` takes the WebView2 line below it and `licences/windows.txt` along, and a library in `apps/android/gradle/libs.versions.toml` takes `licences/android.txt` along, which `make licences` writes. For `licences/windows.txt`, take the file from the artifact "licences" of the Windows run that fails.
+
+## Updates of the Mac app
+
+The app looks once a day at `https://tiptop.biskremer.com/updates/mac.xml` and updates itself, with [Sparkle](https://sparkle-project.org). It takes a version only if the list and the file are both signed with our update key, and never an older one. It goes in when nobody has touched that Mac for ten minutes and no computer is open in either direction, or when the app is quit. With "Update automatically" off, it only says on the Help page that there is one. `Updates.swift` has the states, and `TIPTOP_UPDATE=ready make demo` shows one.
+
+- **The key** is made once by the owner with `make update-key`. Its private half exists only in the owner's password manager: never in the login keychain, where other programs of the same user could get at it, and never in a file, the repo or a chat. Its public half goes into `apps/mac/Config/App.xcconfig`. Without it no copy updates itself. **If it is lost, nobody gets updates any more**, and everyone has to download the app again by hand. That is on purpose: nothing else can take its place.
+- **Signed by us:** before a new version is unpacked for good, the app itself checks its size, its signature with the update key, and that it is Tiptop signed by our team at Apple (`UpdateCheck.swift`). So the team, the identifier and the name of the app in the zip can never change for a copy people already have.
+- **A release:** `make release`, try it, then `make feed`. It asks for the key: copy it from the password manager and paste it there. First the zip goes to a GitHub release with the tag it names, then `mac.xml` to the website. The other way round, apps would look for a file that isn't there.
+- **A bad release:** put the last `mac.xml` back at once, so nobody else gets it. Those who have it need a new release with a higher number, because an older one is refused.
+- **After a change** to `Updates.swift`, `UpdateCheck.swift`, the `SU…` lines in `project.yml` or Sparkle's version: `make test-updates`. A new Sparkle also changes `licences/licences.py` and `licences/texts/Sparkle.txt`.
 
 ## The wire protocol
 

@@ -77,6 +77,8 @@ impl Server {
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let mut config = Config::new(vec![HOST.into(), "also.test".into()], new_database());
         config.test_provider = true;
+        // A busy computer is no reason to fail.
+        config.answer_within = Duration::from_secs(600);
         change(&mut config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

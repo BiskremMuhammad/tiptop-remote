@@ -1229,6 +1229,7 @@ async fn after_a_session_it_asks_again() {
     let met = phone.ways.reach(&peer).await.unwrap();
     let news = own.ask(met, &peer.key, None).await;
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    store.is_asking(&phone.id, now);
     assert!(store.take(news.unwrap(), &phone.id, now));
     phone.rounds.set_in_use(true);
     a_moment().await;

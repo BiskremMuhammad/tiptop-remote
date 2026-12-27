@@ -54,6 +54,7 @@ object Theme {
     val title = 30.sp
     /** Six digits that two people compare. */
     val code = 44.sp
+    val heading = 22.sp
     val body = 16.sp
     val small = 14.sp
 
