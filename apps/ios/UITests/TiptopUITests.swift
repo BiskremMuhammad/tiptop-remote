@@ -52,7 +52,7 @@ final class TiptopUITests: XCTestCase {
     /// Signing in on the first page, and what to do when there is no computer yet.
     func testFirstStart() {
         start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
-        XCTAssert(app.staticTexts["Your computers, anywhere"].waitForExistence(timeout: 30))
+        XCTAssert(app.staticTexts["Your desktops at your fingertips"].waitForExistence(timeout: 30))
         XCTAssert(app.buttons["Continue with Apple"].isHittable && app.buttons["Continue with Google"].isHittable)
         XCTAssertFalse(app.buttons["Settings"].exists)
         sleep(1)
