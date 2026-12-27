@@ -45,6 +45,19 @@ async Task<string> SignIn(Func<string, string, Task> person, CancellationToken s
 }
 string Yes(string back, string state) => $"{back}?state={state}&iss=https%3A%2F%2Faccounts.google.com&code={Uri.EscapeDataString("4/0Ab+c d&é")}&scope=email+openid&authuser=0";
 
+await Test("the bar keeps its room for Windows' own buttons", () =>
+{
+    var room = new CaptionRoom();
+    Same(146.0, room.Look(false, -31850, 1));
+    Same(142.0, room.Look(true, 138, 1));
+    // Not to be seen, less than nothing, and no scale.
+    Same(142.0, room.Look(false, 0, 1));
+    Same(142.0, room.Look(true, -31850, 1));
+    Same(142.0, room.Look(true, 0, 0));
+    Same(142.0, room.Look(true, 207, 1.5));
+    Same(4.0, room.Look(true, 0, 1));
+    return Task.CompletedTask;
+});
 await Test("signs in", async () =>
 {
     var page = "";

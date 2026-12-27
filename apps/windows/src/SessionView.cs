@@ -146,7 +146,7 @@ sealed partial class SessionView : Grid
         var isFull = window.IsFull;
         panel.Margin = new Thickness(0, isFull ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
-        captions.Width = new GridLength(isFull ? 10 : window.AppWindow.TitleBar.RightInset / (XamlRoot?.RasterizationScale ?? 1) + 4);
+        captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         ShowBar(!isFull);
     }
 
