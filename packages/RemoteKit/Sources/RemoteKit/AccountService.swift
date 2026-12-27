@@ -89,7 +89,8 @@ public final class AccountService {
     public private(set) var ways: [Way]?
     /// The way that is being taken off right now.
     public private(set) var takingOff: String?
-    /// This is the only device on the list, but with a viewer key that it no longer has. Nobody can add it, so only the recovery code helps.
+    /// This is the only device on the list, but with a viewer key that it no longer has, or it isn't known that the account is theirs.
+    /// Nobody can add it, so only the recovery code helps.
     public private(set) var onlyCodeHelps = false
     public private(set) var devices: [Device] = []
     public private(set) var request: Request?
@@ -478,15 +479,19 @@ public final class AccountService {
     /// The server has this device on a list that this device doesn't hold. Unless it is their own, it leaves that list and has to ask.
     private func takeUp(_ account: String, _ era: Int) async throws {
         let list = try await readList(account)
-        if try await takeOwnList(list, era) { return }
-        // Nobody here agreed to that list, so it may not be their account. Only a device on a list can ask this, and in a moment it isn't on it.
+        // Nobody here agreed to that list, so it may not be their account. Only a device on a list can ask this, and in a moment it may not be on it.
         let ways = try? await authorized { try await server.signIns() }
         guard era == self.era else { throw CancellationError() }
-        notMine = ways.flatMap { ways in ways.contains { $0.made && $0.provider == provider } ? nil : provider.map { ($0, account) } }
+        // Nil without an answer. Then it takes nothing over and offers nothing.
+        let madeIt = ways.map { $0.contains { $0.made && $0.provider == provider } }
+        // Alone on it, the list is theirs when they made the account with this sign-in, or when its recovery code was made here.
+        if madeIt == true || list.map({ unsavedCodes.contains($0.recoveryKey) }) == true, try await takeOwnList(list, era) { return }
+        notMine = madeIt == false ? provider.map { ($0, account) } : nil
         // Whoever put these keys there can do it again.
         needsNewKeys = true
         if let list, list.devices.count == 1, list.devices[0].id == id {
-            // Listed with a viewer key that it no longer has, and nobody is left who could add it. The list stays as it is until the code was typed.
+            // Not known to be theirs, or listed with a viewer key that it no longer has, and nobody is left who could add it. The list stays as it is
+            // until the code was typed.
             guard era == self.era else { throw CancellationError() }
             waitWithoutRequest()
             onlyCodeHelps = true
@@ -583,8 +588,9 @@ public final class AccountService {
                 var list: AccountLog?
                 if isListed {
                     list = try await readList(account)
-                    // An earlier try may have worked without us hearing of it. The code typed now is no longer good then.
-                    if try await takeOwnList(list, era) { return }
+                    // With the right code a list of only this device is theirs. An earlier try may also have worked without us hearing of it, and
+                    // the code typed now is no longer good then.
+                    if let list, list.recoveryKey == code.key.publicKey || unsavedCodes.contains(list.recoveryKey), try await takeOwnList(list, era) { return }
                     // Before it leaves for nothing.
                     if let list, list.recoveryKey != code.key.publicKey { throw AccountError.wrongRecoveryCode }
                 }
@@ -700,7 +706,7 @@ public final class AccountService {
                     let list = try await readList(account)
                     guard era == self.era else { throw CancellationError() }
                     mayBeListed = true
-                    // All the others have left meanwhile. An empty list helps nobody, and `askAgain` takes this one.
+                    // All the others have left meanwhile. An empty list helps nobody, and `takeUp` knows whether this one is theirs.
                     guard list?.devices.contains(where: { $0.id != id }) ?? true else { throw AccountError.onlyDevice }
                     try await leaveUnverified(account, list, era)
                 // Only in the server's own words: it shows the list to nobody who isn't on it.

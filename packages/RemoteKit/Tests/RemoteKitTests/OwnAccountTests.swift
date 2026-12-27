@@ -57,14 +57,17 @@ struct OwnAccountTests {
     /// Whoever is asked for the biometric.
     final class Owner: @unchecked Sendable {
         private let lock = NSLock()
-        private var no = false
+        private var no = false, count = 0
+        /// How often they were asked.
+        var asked: Int { lock.withLock { count } }
+        func ask() -> Bool { lock.withLock { count += 1; return !no } }
         var saysNotNow: Bool { get { lock.withLock { no } } set { lock.withLock { no = newValue } } }
     }
     private struct AskingKey: SigningKey {
         let key: SoftwareKey, owner: Owner
         var publicKey: Data { key.publicKey }
         func sign(_ message: Data, reason: String) async throws -> Data {
-            if owner.saysNotNow { throw IdentityError.cancelled }
+            guard owner.ask() else { throw IdentityError.cancelled }
             return try await key.sign(message, reason: reason)
         }
     }
@@ -372,16 +375,10 @@ struct OwnAccountTests {
     /// Alone on that list, "Back" ends on the page that waits, also when it isn't known yet that nobody else is there. Nothing is taken over.
     @Test(arguments: [true, false]) func backWhenAloneThereEnds(isEarly: Bool) async throws {
         let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
-        @Sendable @MainActor func onlyMine() async throws {
-            try await sayYes(theirs, to: mine)
-            var list = try #require(server.list(theirs))
-            try list.append(try await list.entry(.remove, deviceID: Peer.id(of: other.deviceKey.publicKey), signedBy: other.deviceKey))
-            server.put(list)
-        }
         mine.account.openOwnStart()
         if isEarly {
             await mine.account.startOwn(.init(id: "google") { _ in
-                try await onlyMine()
+                try await leaveAlone(mine, on: theirs)
                 server.set { $0.holds = "GET entries?after=-1" }
                 return .init(idToken: "{}")
             })
@@ -393,7 +390,7 @@ struct OwnAccountTests {
             mine.account.closeOwnStart()
             server.release()
         } else {
-            try await onlyMine()
+            try await leaveAlone(mine, on: theirs)
             await mine.account.startOwn(google)
             try await until("it knows") { mine.account.ownStart?.step == .onceMore }
             mine.account.closeOwnStart()
@@ -409,6 +406,70 @@ struct OwnAccountTests {
         #expect(mine.account.ownStart?.step == .onceMore)
         await mine.account.startOwn(google)
         #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
+    }
+
+    /// The other adds this device and leaves.
+    private func leaveAlone(_ mine: Machine, on theirs: String) async throws {
+        try await sayYes(theirs, to: mine)
+        var list = try #require(server.list(theirs))
+        try list.append(try await list.entry(.remove, deviceID: Peer.id(of: other.deviceKey.publicKey), signedBy: other.deviceKey))
+        server.put(list)
+    }
+
+    /// Alone on a list that nobody here agreed to: nobody is asked, it stays as it is, and the way to an own account is open.
+    @Test(arguments: [true, false]) func aloneOnAListItTakesNothingOver(bySignIn: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = [("apple", true), ("google", false)] }
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        if bySignIn {
+            try mine.open()
+            await mine.account.signIn(google)
+        } else {
+            mine.account.openOwnStart()
+            await mine.account.startOwn(google)
+            try await until("it knows") { mine.account.ownStart?.step == .onceMore }
+            mine.account.closeOwnStart()
+            try #require(mine.account.requestEnded && !mine.account.onlyCodeHelps)
+            await mine.account.askAgain()
+        }
+        #expect(mine.account.phase == .waiting(code: nil) && mine.account.onlyCodeHelps && !mine.account.mayBeListed && mine.account.canStartOwn && mine.account.problem == nil)
+        #expect(mine.owner.asked == 0 && server.list(theirs) == list && mine.id == id && mine.account.recoveryCode == nil)
+        mine.account.openOwnStart()
+        #expect(mine.account.ownStart?.step == .onceMore)
+        await mine.account.startOwn(google)
+        #expect(mine.account.phase == .active && mine.id != id && server.leadsTo != theirs && server.list(theirs) == list)
+    }
+
+    /// Whoever made the account with this sign-in has it back. Without an answer nothing is taken over and nothing is offered.
+    @Test(arguments: [true, false]) func aloneOnItsOwnList(isKnown: Bool) async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        server.set { $0.ways = isKnown ? [("google", true), ("apple", false)] : nil }
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        try mine.open()
+        await mine.account.signIn(google)
+        if isKnown {
+            #expect(mine.account.phase == .active && mine.account.recoveryCode != nil && mine.id == id && server.leadsTo == theirs)
+        } else {
+            #expect(mine.account.phase == .waiting(code: nil) && mine.account.onlyCodeHelps && !mine.account.canStartOwn)
+            #expect(mine.owner.asked == 0 && server.list(theirs) == list)
+        }
+    }
+
+    /// Only the right code makes such a list theirs.
+    @Test func aloneOnAListTheRightCodeTakesIt() async throws {
+        let mine = try await waiting(), theirs = server.leadsTo, id = mine.id
+        try await leaveAlone(mine, on: theirs)
+        let list = server.list(theirs)
+        try mine.open()
+        await mine.account.signIn(google)
+        await mine.account.recover(with: RecoveryCode())
+        #expect(mine.account.problem == AccountError.wrongRecoveryCode.localizedDescription && mine.account.onlyCodeHelps)
+        #expect(mine.owner.asked == 0 && server.list(theirs) == list)
+        await mine.account.recover(with: other.code)
+        #expect(mine.account.phase == .active && mine.account.recoveryCode != nil && mine.id == id && server.leadsTo == theirs)
+        #expect(server.list(theirs)?.devices.map(\.id) == [id] && server.list(theirs)?.recoveryKey == mine.account.recoveryCode?.key.publicKey)
     }
 
     /// They typed the code of that account, and only the answer was missing. Then it is theirs, and nothing is given up.
