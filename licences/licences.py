@@ -299,6 +299,10 @@ def csharp_generator():
 
 # Google's sign-in, which isn't open source. Its packages only name the Android SDK licence and link to it.
 GOOGLES = {"com.google.android.gms", "com.google.android.libraries.identity.googleid"}
+# Under the same terms. Firebase's messages need them: only the places where other parts of Google's would plug in, with nothing in them.
+PLUGS = {"com.google.firebase:firebase-iid-interop", "com.google.firebase:firebase-measurement-connector"}
+# What would plug in there. Nothing in the app measures what people do.
+MEASURES = r"com\.google\.firebase:firebase-analytics|com\.google\.android\.gms:play-services-measurement"
 
 
 def libraries():
@@ -316,6 +320,8 @@ def libraries():
 
 def library(group, name, version, file):
     """One of them: `file` is where Gradle keeps it, with what its maker says about it in the folder beside."""
+    if re.match(MEASURES, f"{group}:{name}"):
+        raise Missing(f"{group}:{name} measures what people do. It must not be in the app.")
     kept = file.parents[4]
     # The parts of one library have one licence, so they are one name on the page.
     title = f"{group} {version}"
@@ -328,8 +334,8 @@ def library(group, name, version, file):
         parts = json.loads(inside.read("third_party_licenses.json")) if "third_party_licenses.json" in inside.namelist() else {}
     others = read.pop("third_party_licenses.txt", b"")
     said = " OR ".join(licences_in(kept, group, name, version))
-    if group in GOOGLES:
-        yield title, [("Google’s terms", "Android Software Development Kit License")], "https://developer.android.com/studio/terms.html"
+    if group in GOOGLES or f"{group}:{name}" in PLUGS:
+        yield title if group in GOOGLES else f"{name} {version}", [("Google’s terms", "Android Software Development Kit License")], "https://developer.android.com/studio/terms.html"
     else:
         yield title, texts(f"{group}:{name}", said, {Path(one).name: text.decode("utf-8", "replace") for one, text in read.items()}), ""
     for part, place in parts.items():
