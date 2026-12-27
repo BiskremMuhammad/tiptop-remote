@@ -18,6 +18,7 @@ struct PINField: View {
     let done: (String) -> Void
     @State private var digits = ""
     @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
     /// Compact on a phone that lies on its side.
     @Environment(\.verticalSizeClass) private var room
     private var tall: Bool { room != .compact }
@@ -49,6 +50,8 @@ struct PINField: View {
             return .handled
         }
         .onAppear { focused = true }
+        // After a page that lay over it.
+        .onChange(of: enabled) { if $1 { focused = true } }
         .onDisappear { digits = "" }
     }
 

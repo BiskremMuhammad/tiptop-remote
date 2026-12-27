@@ -58,15 +58,11 @@ public final class GuardedLists: Lists, @unchecked Sendable {
     private var tryLater: (() -> Task<Void, Never>)?
     private let log = Logger(subsystem: "com.biskremer.tiptop", category: "lists")
 
-    /// `old` gives the files of an older version. It is asked the first time ever, for all lists at once, and never again after that.
-    /// `also` is written down in the same step.
-    init(folder: URL, keychain: any Keychain, names: [String], old: (String) throws -> Data? = { _ in nil }, also: [String: Data] = [:], item: String = GuardedLists.item) throws {
+    /// The first start ever writes down that there are no lists. Files that are there already aren't believed.
+    init(folder: URL, keychain: any Keychain, names: [String], item: String = GuardedLists.item) throws {
         self.folder = folder; self.keychain = keychain; self.item = item; self.names = names
         if let kept = try keychain.read(item) { prints = try kept.decoded(); return }
-        let found = try Dictionary(uniqueKeysWithValues: names.map { name in
-            (name, try old(name).map { Self.print(name, $0) } ?? Self.none)
-        })
-        prints = try keychain.keep(JSONEncoder().encode(found.merging(also) { list, _ in list }), item).decoded()
+        prints = try keychain.keep(JSONEncoder().encode(Dictionary(uniqueKeysWithValues: names.map { ($0, Self.none) })), item).decoded()
     }
 
     /// The lists that exist but can't be believed. Whether this Mac can be opened isn't one of them: when that can't be believed, it can't.
@@ -149,16 +145,6 @@ public final class GuardedLists: Lists, @unchecked Sendable {
         unsaved.removeValue(forKey: name)
     }
 
-    /// These names aren't needed in the keychain any more.
-    func forget(_ names: [String]) throws {
-        try lock.withLock {
-            try checkOnlyCopy()
-            let next = prints.filter { !names.contains($0.key) }
-            try keychain.replace(item, JSONEncoder().encode(next))
-            prints = next
-        }
-    }
-
     /// Hosting whose file is gone or changed is off. Its fingerprint goes too, or putting the file back would turn it on.
     func finishTurningHostingOff() {
         lock.withLock { if (try? find(ListName.hosting)) == nil { try? commit(ListName.hosting, Self.none) } }
@@ -197,7 +183,6 @@ public final class GuardedLists: Lists, @unchecked Sendable {
 
 extension KeychainStorage {
     public func lists() throws -> GuardedLists {
-        try old.settle()
         let lists = try GuardedLists(folder: folder, keychain: keychain, names: ListName.all, item: listsItem)
         lists.finishTurningHostingOff()
         return lists

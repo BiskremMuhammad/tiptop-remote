@@ -42,12 +42,11 @@ final class PretendKeychain: Keychain {
 
 @Suite struct KeyStorageTests {
     let folder = keyFolder(), keychain = PretendKeychain(), made = Counter()
-    let old = Data("the key of an older version".utf8)
     var file: URL { folder.appending(path: "host.key") }
 
     /// One start of the app. Every start makes a new storage, like the app does.
     func start() throws -> Data {
-        try KeychainStorage(folder: folder, keychain: keychain).blob("host.key", check: { _ in }) { made.increment(); return Data("new key \(made.value)".utf8) }
+        try KeychainStorage(folder: folder, keychain: keychain).blob("host.key") { made.increment(); return Data("new key \(made.value)".utf8) }
     }
     func cleanUp() { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? FileManager.default.removeItem(at: folder) }
 
@@ -98,12 +97,12 @@ final class PretendKeychain: Keychain {
         #expect(made.value == 1 && keychain.keys.isEmpty)
     }
 
+    /// Where files are right, on an iPhone.
     @Test func aFileThatCannotBeReadIsNoReasonForANewKey() throws {
         defer { cleanUp() }
-        try old.writePrivately(to: file)
+        try Data("a key".utf8).writePrivately(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
-        #expect(throws: CocoaError.self) { try start() }
-        #expect(throws: CocoaError.self) { try KeyFolder(folder).blob("host.key", check: { _ in }) { made.increment(); return Data() } }
+        #expect(throws: CocoaError.self) { try KeyFolder(folder).blob("host.key") { made.increment(); return Data() } }
         #expect(made.value == 0 && keychain.items.isEmpty)
     }
 
@@ -122,6 +121,83 @@ final class PretendKeychain: Keychain {
         #expect(throws: IdentityError.keychain(errSecMissingEntitlement)) { try SystemKeychain().add("test.key", Data([1])) }
     }
 }
+/// The version of 24 December 2026 moved keys and lists of older versions out of files. This one doesn't, and only believes the keychain.
+@Suite struct WithoutOldFilesTests {
+    let folder = keyFolder(), keychain = PretendKeychain(), chip = PretendChip(), phone = SoftwareKey(), evil = SoftwareKey()
+    func file(_ name: String) -> URL { folder.appending(path: name) }
+    func cleanUp() { try? FileManager.default.removeItem(at: folder) }
+
+    struct Started { var host: Data, viewer: Data, pin: PINRecord?, account: Data?, devices: [String], hosts: [String], isHosting: Bool, refused: [String] }
+    /// One start of the app, in its order.
+    func start() throws -> Started {
+        let keys = KeychainStorage(folder: folder, keychain: keychain)
+        let host = try EnclaveKey(KeyName.host, in: keys, protection: .deviceOnly, chip: chip), viewer = try EnclaveKey(KeyName.viewer, in: keys, protection: .userPresence, chip: chip)
+        let secret = try EnclaveSealer.key(KeyName.storage, in: keys, chip: chip), lists = try keys.lists()
+        return Started(host: host.publicKey, viewer: viewer.publicKey, pin: try PINStore(ListName.pin, in: lists, sealingKey: secret).record, account: try lists.read(ListName.account),
+                       devices: try PeerStore(ListName.devices, in: lists).all.map(\.name), hosts: try PeerStore(ListName.hosts, in: lists).all.map(\.name), isHosting: HostingSwitch(in: lists).isOn, refused: lists.refused)
+    }
+
+    /// The files of a version from before the keychain, with keys that this Mac's chip really takes.
+    func filesFromBefore(_ who: SoftwareKey, _ name: String) throws -> (keys: [String: Data], lists: [String: Data], pin: PINRecord) {
+        let keys = [KeyName.host: try chip.newSigningKey(.deviceOnly), KeyName.viewer: try chip.newSigningKey(.userPresence), KeyName.storage: try chip.newSealingKey()]
+        let pin = try PINRecord(pin: "246810", rounds: 1000)
+        let secret = try chip.secret(of: keys[KeyName.storage]!)
+        try PINStore(file: file(ListName.pin), sealingKey: secret).adopt(pin)
+        let one = try JSONEncoder().encode([Peer(key: who.publicKey, name: name)])
+        let lists = [ListName.devices: one, ListName.hosts: one, ListName.account: Data("an account".utf8), ListName.hosting: HostingSwitch.newOn(), ListName.pin: try Data(contentsOf: file(ListName.pin))]
+        for (name, data) in lists.merging(keys, uniquingKeysWith: { a, _ in a }) { try data.writePrivately(to: file(name)) }
+        return (keys, lists, pin)
+    }
+
+    /// Written out here once more and not taken from the app: this is what 0.26.1227 left in the keychain, so it may never change.
+    func print(_ what: String, _ name: String, _ data: Data) -> Data { Data(SHA256.hash(data: Data("tiptop \(what) v1|\(name)|".utf8) + data)) }
+
+    /// `isDone`: it ran for more than 30 seconds. Otherwise the fingerprints of the keys and a note are still there.
+    @Test(arguments: [true, false]) func aMacThatHadTheVersionBeforeKeepsEverything(isDone: Bool) throws {
+        defer { cleanUp() }
+        let before = try filesFromBefore(phone, "Phone")
+        for (name, key) in before.keys {
+            keychain.items[name] = key
+            try FileManager.default.removeItem(at: file(name))
+            try FileManager.default.createDirectory(at: file(name), withIntermediateDirectories: false)
+        }
+        var prints = Dictionary(uniqueKeysWithValues: before.lists.map { ($0, print("list", $0, $1)) })
+        if !isDone {
+            for (name, key) in before.keys { prints[name] = print("old key", name, key) }
+            try Data("{}".utf8).writePrivately(to: file("old-key-check"))
+        }
+        keychain.items[GuardedLists.item] = try JSONEncoder().encode(prints)
+        let host = try chip.publicKey(of: before.keys[KeyName.host]!), viewer = try chip.publicKey(of: before.keys[KeyName.viewer]!)
+        for _ in 1...2 {
+            let now = try start()
+            #expect(now.host == host && now.viewer == viewer && now.pin == before.pin && now.account == before.lists[ListName.account])
+            #expect(now.devices == ["Phone"] && now.hosts == ["Phone"] && now.isHosting && now.refused.isEmpty)
+        }
+        #expect(keychain.keys == before.keys)
+        // And its lists can still be changed.
+        _ = try PeerStore(ListName.devices, in: KeychainStorage(folder: folder, keychain: keychain).lists()).trust(key: SoftwareKey().publicKey, name: "Laptop")
+        #expect(try start().devices.sorted() == ["Laptop", "Phone"])
+    }
+
+    /// Other software put a whole Tiptop there before the first start. Also when that start is cut off at any step.
+    @Test(arguments: 0...4) func filesPutThereBeforehandAreIgnored(cutOffAfter adds: Int) throws {
+        defer { cleanUp() }
+        let theirs = try filesFromBefore(evil, "Evil")
+        chip.forgetGiven()
+        keychain.addsLeft = adds
+        let direct = try? start()
+        keychain.addsLeft = .max
+        #expect((direct != nil) == (adds == 4))
+        let now = try start(), again = try start()
+        #expect(now.pin == nil && now.account == nil && now.devices.isEmpty && now.hosts.isEmpty && !now.isHosting && now.refused.isEmpty)
+        #expect(again.host == now.host && again.viewer == now.viewer)
+        // Their keys aren't this Mac's, and the chip never got them.
+        #expect(keychain.keys.count == 3 && theirs.keys.allSatisfy { name, key in keychain.items[name] != key && !chip.given.contains(key) })
+        // Nor are they deleted.
+        #expect(try theirs.keys.allSatisfy { name, key in try Data(contentsOf: file(name)) == key })
+    }
+}
+
 /// A keychain that fails for a moment must never make the app believe a file that other software can change.
 @Suite struct FailingKeychainTests {
     let folder = keyFolder(), keychain = PretendKeychain(), names = ["host.key", "viewer.key", "storage.key"], evil = SoftwareKey()
@@ -129,7 +205,7 @@ final class PretendKeychain: Keychain {
     /// One start of the app, up to who is on the list.
     func start() throws -> [String] {
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        for name in names { _ = try keys.blob(name, check: { _ in }) { Data("new".utf8) } }
+        for name in names { _ = try keys.blob(name) { Data("new".utf8) } }
         return try PeerStore(ListName.devices, in: keys.lists()).all.map(\.name)
     }
     func plant(_ keys: [String]) throws {
@@ -159,7 +235,7 @@ final class PretendKeychain: Keychain {
     func inUseThenFailing() throws {
         _ = try start()
         let keys = KeychainStorage(folder: folder, keychain: keychain)
-        for name in names { _ = try keys.blob(name, check: { _ in }) { Data() } }
+        for name in names { _ = try keys.blob(name) { Data() } }
         _ = try PeerStore(ListName.devices, in: keys.lists()).trust(key: SoftwareKey().publicKey, name: "Phone")
         keychain.refusesToRead = true
     }

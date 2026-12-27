@@ -132,6 +132,6 @@ public final class PINStore: @unchecked Sendable {
 public enum EnclaveSealer {
     /// A secret only this chip can work out, so a copied file is useless elsewhere.
     public static func key(_ name: String, in storage: any KeyStorage, chip: any Chip) throws -> SymmetricKey {
-        try chip.secret(of: storage.blob(name, check: { _ = try chip.secret(of: $0) }) { try chip.newSealingKey() })
+        try chip.secret(of: storage.blob(name) { try chip.newSealingKey() })
     }
 }
