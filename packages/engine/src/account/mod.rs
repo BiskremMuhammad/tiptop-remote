@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tiptop_account::{
     AccountLog, Change, Entry, Hash, Id, Key, Nonce, Record, RecoveryCode, Refusal, Signature,
-    delete_message, entry_message, join_code, join_commit, token_message,
+    delete_message, entry_message, join_code, join_commit, take_off_message, token_message,
 };
 use tokio::{
     runtime::Handle,
@@ -61,6 +61,8 @@ const SLOWEST_RETRY: Duration = Duration::from_secs(60);
 const MOST_ENTRIES: usize = 1_100;
 /// Recovery codes in a row whose fate is unknown.
 const MOST_UNSAVED: usize = 16;
+/// More ways to sign in than there are.
+const MOST_SIGN_INS: usize = 8;
 /// Relay connections being opened for viewers at the same time.
 const CALLS: usize = 8;
 
@@ -98,6 +100,12 @@ impl Fault {
             Self::Refused { status: 401, .. } => Some(AccountProblem::SignInFailed),
             Self::Refused { status: 403, code } if code == "noNewAccounts" => {
                 Some(AccountProblem::NoAccountHere)
+            }
+            Self::Refused { status: 403, code } if code == "madeAccount" => {
+                Some(AccountProblem::MadeAccount)
+            }
+            Self::Refused { status: 403, code } if code == "onList" => {
+                Some(AccountProblem::SameAccount)
             }
             Self::Refused { code, .. } => Some(AccountProblem::Server { code }),
             Self::Lost => Some(AccountProblem::Offline),
@@ -230,6 +238,18 @@ struct State {
     may_be_listed: bool,
     taking_back: Option<JoinHandle<()>>,
     is_asking_again: bool,
+    /// The server said so when the person signed in.
+    can_start_own: bool,
+    is_starting_own: bool,
+    /// Its keys were on the list of the account that isn't the person's, so they could be put there again without end.
+    wants_new_keys: bool,
+    /// It was on the account's list when the person signed in, without anybody here having agreed.
+    was_listed: bool,
+    /// The account's list or something signed in it doesn't add up, or is too new. Stays until a look at the server finds it right again,
+    /// whatever else the person does meanwhile.
+    warning: Option<AccountProblem>,
+    /// Which way they signed in.
+    provider: Option<String>,
     is_owner_asked: bool,
     /// While the account is being recovered it doesn't matter what others say to the request to join.
     is_recovering: bool,
@@ -274,6 +294,12 @@ impl Default for State {
             may_be_listed: false,
             taking_back: None,
             is_asking_again: false,
+            can_start_own: false,
+            is_starting_own: false,
+            wants_new_keys: false,
+            was_listed: false,
+            warning: None,
+            provider: None,
             is_owner_asked: false,
             is_recovering: false,
             held: vec![],
@@ -423,10 +449,16 @@ impl Inner {
             photo: state.profile.photo.clone(),
             is_connected: state.is_connected,
             last_checked: state.last_checked,
-            problem: state.problem.clone(),
+            problem: state.warning.as_ref().or(state.problem.as_ref()).cloned(),
             has_agreed: state.joining.as_ref().is_some_and(|mine| mine.agreed),
             may_be_listed: state.may_be_listed,
             is_adding: state.is_adding,
+            can_start_own: state.can_start_own
+                && !state.wants_new_keys
+                && matches!(state.phase, AccountPhase::Waiting { .. }),
+            needs_new_keys: (state.account)
+                .filter(|_| state.wants_new_keys && !state.may_be_listed)
+                .map(|account| account.to_string()),
         }
     }
 
@@ -453,8 +485,9 @@ impl Inner {
             self.wake.notify_one();
         }
         state.phase = AccountPhase::Active;
-        state.problem = None;
+        (state.problem, state.warning) = (None, None);
         (state.joining, state.request_ended, state.end_reason) = (None, false, None);
+        state.can_start_own = false;
         state.nothing_to_take_back();
         self.connect(state);
         // Whoever was removed is out, even if the disk is full.
@@ -548,6 +581,7 @@ impl Inner {
                 self.forget(state);
                 state.held = held;
             }
+            state.warn_of(&fault);
             state.problem = fault.problem().filter(|_| !is_expected);
             Ok(())
         });
@@ -605,6 +639,7 @@ impl Inner {
             Err(fault) => {
                 let _ = self.change(era, |state| {
                     state.is_leaving = false;
+                    state.warn_of(&fault);
                     state.problem = fault.problem();
                     Ok(())
                 });
@@ -982,6 +1017,67 @@ impl Inner {
         })
     }
 
+    async fn sign_ins(&self, era: u64) -> Result<Vec<AccountSignIn>, Fault> {
+        let is_on = self.change(era, |state| {
+            // Nobody did anything, a page was only opened. So only what this look can find out again goes.
+            state.problem.take_if(|problem| {
+                matches!(
+                    problem,
+                    AccountProblem::Offline | AccountProblem::Busy | AccountProblem::Server { .. }
+                )
+            });
+            Ok(state.log.is_some())
+        })?;
+        if !is_on {
+            return Ok(vec![]);
+        }
+        let ways = match self.ask::<SignIns>(era, Method::GET, "signins", None).await {
+            // An older server.
+            Err(fault) if fault.is_refusal(404) => return Ok(vec![]),
+            reply => reply?.sign_ins,
+        };
+        let ways = ways.into_iter().filter(|way| is_provider(&way.provider));
+        Ok(ways
+            .take(MOST_SIGN_INS)
+            .map(|Way { provider, made }| AccountSignIn { provider, made })
+            .collect())
+    }
+
+    async fn take_off_sign_in(&self, era: u64, provider: &str) -> Result<(), Fault> {
+        let account = self.change(era, |state| {
+            state.problem = None;
+            (state.log.as_ref().map(AccountLog::account)).ok_or(Fault::Cancelled)
+        })?;
+        // It becomes part of an address.
+        if !is_provider(provider) {
+            return Err(Fault::server("provider"));
+        }
+        let nonce = self.challenge().await?;
+        let message = take_off_message(&self.server.host, &nonce, account, provider);
+        let reason = SignReason::TakeOffSignIn {
+            provider: provider.into(),
+        };
+        let signature = sign(&self.viewer_key, message, reason).await?;
+        let body = json!({ "nonce": text(nonce), "signature": text(signature) });
+        let path = format!("signins/{provider}");
+        match self
+            .ask::<Nothing>(era, Method::DELETE, &path, Some(body))
+            .await
+        {
+            Ok(_) => Ok(()),
+            // Another device was quicker.
+            Err(Fault::Refused { status: 404, code }) if code == "noSignIn" => Ok(()),
+            // The owner isn't asked again for something that is done.
+            Err(fault) if fault.is_unsure() => match self.sign_ins(era).await {
+                Ok(ways) if !ways.is_empty() && ways.iter().all(|way| way.provider != provider) => {
+                    Ok(())
+                }
+                _ => Err(fault),
+            },
+            Err(fault) => Err(fault),
+        }
+    }
+
     /// Signs one change and sends it. If another device was quicker, signs once more on top of its change. Returns the new
     /// list. `code`: the recovery code this change makes the current one. `join`: the request it answers. The other side may take that
     /// back while the owner here is asked, and then nothing is sent.
@@ -1071,6 +1167,10 @@ impl Inner {
     }
 }
 
+fn is_provider(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
 impl State {
     /// Where the current code is among the unsaved ones.
     fn unsaved_code(&self) -> Option<usize> {
@@ -1079,8 +1179,21 @@ impl State {
     }
 
     /// This device is on the list, or no longer signed in.
+    /// Only on the account: anywhere else nothing goes on with that list.
+    fn warn_of(&mut self, fault: &Fault) {
+        if self.phase == AccountPhase::Active
+            && let Fault::Problem(
+                problem @ (AccountProblem::UntrustedList | AccountProblem::NeedsUpdate),
+            ) = fault
+        {
+            self.warning = Some(problem.clone());
+        }
+    }
+
     fn nothing_to_take_back(&mut self) {
-        (self.refused, self.may_be_listed) = (None, false);
+        // The old keys stay known there, also when the person asks once more to be added.
+        self.was_listed |= self.wants_new_keys;
+        (self.refused, self.may_be_listed, self.wants_new_keys) = (None, false, false);
         if let Some(going_on) = self.taking_back.take() {
             going_on.abort();
         }

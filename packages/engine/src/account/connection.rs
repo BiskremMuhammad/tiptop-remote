@@ -215,6 +215,9 @@ impl Inner {
             self.change(era, |state| {
                 state.presence = devices;
                 state.last_checked = Some(now());
+                if let Some(warning) = state.warning.take() {
+                    state.problem.take_if(|problem| *problem == warning);
+                }
                 Ok(())
             })?;
             self.check_requests(era).await
