@@ -167,6 +167,11 @@ pub struct AccountState {
     /// While this device waits: the person may say that this isn't their account, and `start_own`.
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub can_start_own: bool,
+    /// After `start_own`: the other account had added this device. It is off again, or the only one left there. That account knows its
+    /// keys and could add them again, so they have to go: forget both, make new ones and a new `AccountService`, and call
+    /// `start_own_as_new` with this. Computers that were paired by hand know this device by the old ones.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub needs_new_keys: Option<String>,
 }
 
 /// One way to sign in to the account. Only the server's word.
@@ -428,12 +433,14 @@ impl AccountService {
 
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
     pub async fn sign_in(&self, provider: String, tokens: Arc<dyn IdTokens>) {
-        self.sign_in_with(Asking::Tokens { provider, tokens }).await;
+        self.sign_in_with(Asking::Tokens { provider, tokens }, None)
+            .await;
     }
 
     /// Apple in the person's browser, by way of our server. `NoAppleHere` before the browser opens if the server doesn't do this.
     pub async fn sign_in_with_apple(&self, way: AppleWay, browser: Arc<dyn AppleBrowser>) {
-        self.sign_in_with(Asking::Apple { way, browser }).await;
+        self.sign_in_with(Asking::Apple { way, browser }, None)
+            .await;
     }
 
     /// "Not your account? Start your own", while `can_start_own`. The person signs in once more. The request to the other account ends at
@@ -448,7 +455,34 @@ impl AccountService {
         (self.start_own_with(Asking::Apple { way, browser })).await;
     }
 
-    /// The ways to sign in to this account. Empty when the server is older and can't say. `None` when it didn't work: see `problem`.
+    /// The second half of `start_own`, when `needs_new_keys` asked for it. `not_mine`: what it said. Signs in from `SignedOut`, but never
+    /// to that account. When it didn't work, call it again.
+    pub async fn start_own_as_new(
+        &self,
+        not_mine: String,
+        provider: String,
+        tokens: Arc<dyn IdTokens>,
+    ) {
+        if let Ok(account) = not_mine.parse() {
+            let asking = Asking::Tokens { provider, tokens };
+            self.sign_in_with(asking, Some(account)).await;
+        }
+    }
+
+    /// The same by way of `sign_in_with_apple`.
+    pub async fn start_own_as_new_with_apple(
+        &self,
+        not_mine: String,
+        way: AppleWay,
+        browser: Arc<dyn AppleBrowser>,
+    ) {
+        if let Ok(account) = not_mine.parse() {
+            self.sign_in_with(Asking::Apple { way, browser }, Some(account))
+                .await;
+        }
+    }
+
+    /// The ways to sign in to this account. Ask each time they are shown. Empty when the server is older and can't say. `None` when it didn't work: see `problem`.
     pub async fn sign_ins(&self) -> Option<Vec<AccountSignIn>> {
         let inner = self.0.clone();
         let work = async move {
@@ -797,7 +831,7 @@ pub(super) enum Asking {
 }
 
 impl AccountService {
-    async fn sign_in_with(&self, asking: Asking) {
+    async fn sign_in_with(&self, asking: Asking, instead_of: Option<Id>) {
         let inner = self.0.clone();
         self.finish(async move {
             let era = {
@@ -810,7 +844,7 @@ impl AccountService {
                 inner.publish(&state);
                 state.era
             };
-            if let Err(fault) = inner.sign_in(era, &asking).await {
+            if let Err(fault) = inner.sign_in(era, &asking, instead_of).await {
                 inner.fail(era, fault);
             }
         })
@@ -822,7 +856,7 @@ impl AccountService {
         self.finish(async move {
             let era = {
                 let mut state = inner.lock();
-                if !state.can_start_own || state.is_starting_own {
+                if !state.can_start_own || state.is_starting_own || state.wants_new_keys {
                     return;
                 }
                 state.is_starting_own = true;
