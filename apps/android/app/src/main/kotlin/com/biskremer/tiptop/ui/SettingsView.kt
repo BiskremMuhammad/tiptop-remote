@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -83,7 +84,8 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
 internal fun DonePage(done: () -> Unit, scrolled: () -> Float, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
     Box(Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 6.dp)) { QuietButton("Done", action = done) }
     // As high as a line, so that the last one is always half gone, also with large text.
-    Box(Modifier.weight(1f).fadesAtTop({ HomeList.FADE.sp.toPx() }, scrolled)) { content() }
+    val fade = with(LocalDensity.current) { HomeList.FADE.sp.toPx() }
+    Box(Modifier.weight(1f).fadesAtTop(fade, scrolled)) { ClearOfFades(fade, content = content) }
 }
 
 /** The same for a page that is made at once. `above`: from the top row to what is on it. */

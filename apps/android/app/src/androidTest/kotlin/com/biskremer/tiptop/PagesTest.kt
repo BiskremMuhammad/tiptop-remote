@@ -1,8 +1,12 @@
 package com.biskremer.tiptop
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,7 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Settings, Help and the licences scroll below "Done", never under it, also with the largest text. */
+/** Settings, Help and the licences scroll below "Done", never under it, also with the largest text. What is selected there, or in the list of computers, can be read. */
 @RunWith(AndroidJUnit4::class)
 class PagesTest {
     private val test = InstrumentationRegistry.getInstrumentation()
@@ -30,32 +34,97 @@ class PagesTest {
     @Test fun withNormalText() = scrollsBelowDone(1f)
     @Test fun withTheLargestText() = scrollsBelowDone(2f)
 
-    private fun scrollsBelowDone(letters: Float) {
+    /** The app with pretend computers, for as long as `work` takes. */
+    private fun shown(letters: Float, isList: Boolean = false, work: () -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val window = test.startActivitySync(Intent(test.targetContext, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        var before = false
+        lateinit var model: AppModel
         try {
             test.runOnMainSync {
-                val model = Demo.model(test.targetContext, Intent().putExtra("demo", "1").putExtra("account", "devices"), scope)!!
+                model = Demo.model(test.targetContext, Intent().putExtra("demo", if (isList) "eight" else "1").putExtra("account", "devices"), scope)!!
+                before = model.settings.homeIsList
+                model.settings.homeIsList = isList
                 window.setContent {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letters)) { TiptopTheme(false) { MainView(model, {}, {}, {}, {}, {}, {}) {} } }
                 }
             }
-            for ((way, title) in listOf(listOf("Settings") to "Settings", listOf("Help") to "Tiptop Remote", listOf("Help", "Licences") to "Licences")) {
-                way.forEach(::choose)
-                until("$title isn't there") { "Done" in names() && title in names() }
-                val done = place("Done")
-                assertTrue("$title: on top of each other", place(title).top >= done.bottom)
-                val before = place(title).top
-                if (scroll()) {
-                    assertTrue("$title: it didn't scroll, $before, ${nodes().map { "${name(it)} ${Rect().also(it::getBoundsInScreen)}" }}", title !in names() || place(title).top < before || place(title).height() < done.height())
-                    assertEquals("$title: Done moved", done, place("Done"))
-                    for (node in nodes()) if (name(node) != "Done") assertTrue("$title: \"${name(node)}\" is under Done", Rect().also(node::getBoundsInScreen).top >= done.bottom)
-                } else assertTrue("$title has to scroll", title == "Tiptop Remote")
-                choose("Done")
-                if (way.size > 1) { until("Help isn't back") { "Tiptop Remote" in names() }; choose("Done") }
-                until("The home screen isn't back") { "Help" in names() }
+            work()
+        } finally { test.runOnMainSync { model.settings.homeIsList = before; window.finish(); scope.cancel() } }
+    }
+
+    @Test fun aKeyboardSelectsBelowTheFadeInSettings() = shown(1f) { choose("Settings"); until("No settings") { "Done" in names() }; selectsBelowTheFade() }
+    @Test fun aKeyboardSelectsBelowTheFadeInHelp() = shown(2f) { choose("Help"); until("No Help") { "Done" in names() }; selectsBelowTheFade(2f) }
+    @Test fun aKeyboardSelectsBelowTheFadeInTheList() = shown(1f, isList = true) { until("No list") { "Show as carousel" in names() }; selectsBelowTheFade() }
+
+    /** Down to the end with Tab, then up again. */
+    private fun selectsBelowTheFade(letters: Float = 1f) {
+        val fade = 24 * letters * test.targetContext.resources.displayMetrics.density
+        var seen = 0
+        test.setInTouchMode(false)
+        try {
+            for (keys in listOf(0, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)) repeat(30) {
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) test.sendKeySync(KeyEvent(now, now, action, KeyEvent.KEYCODE_TAB, 0, keys))
+                settle()
+                val page = all().firstOrNull { it.isScrollable } ?: return@repeat
+                val selected = all().lastOrNull { it.isFocused && it.isFocusable } ?: return@repeat
+                val isScrolled = page.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+                if (!isScrolled || generateSequence(selected.parent) { it.parent }.none { it == page }) return@repeat
+                seen++
+                val edge = Rect().also(page::getBoundsInScreen).top + fade
+                assertTrue("\"${name(selected)}\" is selected in the fade", Rect().also(selected::getBoundsInScreen).top >= edge - 1)
             }
-        } finally { test.runOnMainSync { window.finish(); scope.cancel() } }
+        } finally { test.setInTouchMode(true) }
+        assertTrue("Nothing was selected on a page that is scrolled", seen > 1)
+    }
+
+    /** As TalkBack does it: a line above comes only just to the edge. */
+    @Test fun withTalkBackALineAtTheEdgeCanBeRead() {
+        val automation = test.uiAutomation
+        val before = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE }
+        try {
+            shown(1f) {
+                choose("Settings")
+                val lines = listOf("This phone", "Your devices")
+                until("No settings") { names().containsAll(lines) }
+                val atRest = lines.associateWith(::darkest)
+                for (line in lines) {
+                    val node = nodes().first { name(it) == line }
+                    assertTrue("Settings has to scroll", scroll())
+                    node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                    settle()
+                    assertEquals("\"$line\" can't be read at the edge", atRest.getValue(line).toFloat(), darkest(line).toFloat(), 12f)
+                    while (all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true) settle()
+                }
+            }
+        } finally { automation.serviceInfo = automation.serviceInfo.apply { flags = before } }
+    }
+
+    /** How dark its letters are, from 0 to 255. */
+    private fun darkest(name: String): Int {
+        val place = place(name)
+        val picture = test.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+        return (place.top until place.bottom).minOf { y -> (place.left until place.right).minOf { x -> Color.red(picture.getPixel(x, y)) } }
+    }
+
+    private fun scrollsBelowDone(letters: Float) = shown(letters) {
+        for ((way, title) in listOf(listOf("Settings") to "Settings", listOf("Help") to "Tiptop Remote", listOf("Help", "Licences") to "Licences")) {
+            way.forEach(::choose)
+            until("$title isn't there") { "Done" in names() && title in names() }
+            val done = place("Done")
+            assertTrue("$title: on top of each other", place(title).top >= done.bottom)
+            val before = place(title).top
+            if (scroll()) {
+                assertTrue("$title: it didn't scroll, $before, ${nodes().map { "${name(it)} ${Rect().also(it::getBoundsInScreen)}" }}", title !in names() || place(title).top < before || place(title).height() < done.height())
+                assertEquals("$title: Done moved", done, place("Done"))
+                for (node in nodes()) if (name(node) != "Done") assertTrue("$title: \"${name(node)}\" is under Done", Rect().also(node::getBoundsInScreen).top >= done.bottom)
+            } else assertTrue("$title has to scroll", title == "Tiptop Remote")
+            choose("Done")
+            if (way.size > 1) { until("Help isn't back") { "Tiptop Remote" in names() }; choose("Done") }
+            until("The home screen isn't back") { "Help" in names() }
+        }
     }
 
     private fun name(node: AccessibilityNodeInfo) = (node.contentDescription ?: node.text)?.toString()
