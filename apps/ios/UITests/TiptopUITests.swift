@@ -492,7 +492,19 @@ final class TiptopUITests: XCTestCase {
     }
 
     /// Its words belong to the switch, so the middle of it isn't where one can press.
-    private func flip(_ one: XCUIElement) { one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+    /// Pressed as long as a finger does, and once more if that didn't move it. Measured: on a busy Mac touches reach the simulator late, and then
+    /// the system's switch gets one now and then and doesn't move, before PR 77 too. Only for switches: nothing else here gets a second try.
+    private func flip(_ one: XCUIElement) {
+        let before = one.value as? String
+        func moves() -> Bool {
+            one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).press(forDuration: 0.1)
+            for _ in 0..<20 where one.value as? String == before { usleep(100_000) }
+            return one.value as? String != before
+        }
+        if moves() { return }
+        print("switch: first touch lost")
+        XCTAssert(moves(), "The switch moves")
+    }
 
     /// The computers send their wallpapers, as real ones do, and each has its switch. It needs pictures with black screens: TEST_RUNNER_TIPTOP_DEVICES is their folder.
     func testRealWallpapers() {
