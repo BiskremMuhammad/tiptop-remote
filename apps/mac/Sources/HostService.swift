@@ -43,16 +43,28 @@ final class HostService {
     @ObservationIgnored private var strangers = Strangers()
     /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
     @ObservationIgnored let visits = WallpaperVisits()
-    @ObservationIgnored private lazy var wallpaper = WallpaperSharing(visits) { WallpaperSharing.ask() }
+    @ObservationIgnored private let wallpaper: WallpaperSharing
     /// "Share my wallpaper", for the owner's own devices only.
     private(set) var sharesWallpaper = WallpaperSharingSetting().isOn
     private(set) var sharingProblem: String?
+    private var sharingHint = WallpaperSharing.Hint.none
+    /// Under the switch.
+    var sharingWords: String {
+        if let sharingProblem { return sharingProblem }
+        return switch sharingHint {
+        case .none: "With my own devices"
+        case .afterOpening: "Shows after you next open this Mac"
+        case .impossible: "Put the picture in Pictures and set it again"
+        }
+    }
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, port: NWEndpoint.Port = LocalService.port) {
+    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, wallpaper: OwnWallpaperStore, port: NWEndpoint.Port = LocalService.port) {
         self.key = key; self.name = name; store = devices; self.pin = pin; control = HostingControl(hosting); self.port = port
+        self.wallpaper = WallpaperSharing(visits, saved: wallpaper, window: .ofThisMac) { WallpaperSharing.ask() }
         self.devices = devices.all
+        self.wallpaper.hinted = { [weak self] in self?.sharingHint = $0 }
         // They hear at once that there is none, until this Mac can be opened and shares its own.
         visits.show(nil)
         control.listen = { [weak self] in try self?.listen() }
@@ -215,7 +227,12 @@ final class HostService {
         guard control.isChosen, store.peer(withKey: peer.key) != nil else { channel.close(); return }
         // One viewer at a time: the newest wins.
         session?.end()
-        let session = HostSession(channel: channel)
+        let id = UUID()
+        let session = HostSession(channel: channel) { [weak self] isSending in
+            guard let self else { return }
+            // Everybody on this list is one of the owner's own, and got here with the biometric or the PIN.
+            if isSending { wallpaper.sessionBegan(id) { [store] in store.peer(withKey: peer.key) != nil } } else { wallpaper.sessionEnds(id) }
+        }
         self.session = session
         viewerName = peer.name
         viewerKey = peer.key
@@ -224,6 +241,9 @@ final class HostService {
     }
 
     func disconnectViewer() { session?.end() }
+
+    /// This Mac left the account.
+    func signedOut() { wallpaper.forget() }
 
     /// The account's list of devices changed.
     func trust(_ peers: [Peer]) {
