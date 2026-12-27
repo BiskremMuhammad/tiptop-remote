@@ -43,6 +43,8 @@ enum Road {
     LosesRequest,
     /// The server is out of order for the list alone.
     NoList,
+    /// The answer to a new entry on a list gets lost.
+    LosesEntries,
     /// The server is out of order for the sign-ins of the account.
     NoSignIns,
     /// No list can be read or changed.
@@ -290,6 +292,7 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                     Road::Old if is_own => bytes = text.replace("insteadOf", "unknownOf").into(),
                     Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
                     Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
+                    Road::LosesEntries => is_lost = text.starts_with("POST /v1/entries"),
                     Road::LosesRequest if is_own => return,
                     Road::NoList | Road::NoSignIns
                         if text.starts_with(match now {
@@ -738,6 +741,24 @@ async fn alone_on_a_list_and_without_an_answer_it_takes_nothing() {
             assert!(is_untouched());
         }
     }
+}
+
+/// It never heard that its account was started. The list has the code that it made, and that says enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_on_a_list_with_a_code_made_here_it_needs_no_answer() {
+    let world = World::start().await;
+    let mac = world.device("Studio");
+    world.road(Road::LosesEntries);
+    mac.sign_in(world.person(GOOGLE)).await;
+    let state = mac.state();
+    assert_eq!(state.phase, AccountPhase::SignedOut);
+    assert_eq!(state.problem, Some(AccountProblem::Offline));
+    assert_eq!(world.count("members"), 1, "it arrived");
+    world.road(Road::NoSignIns);
+    mac.sign_in(world.person(GOOGLE)).await;
+    let state = mac.state();
+    assert_eq!((state.phase, state.problem), (AccountPhase::Active, None));
+    assert!(state.recovery_code.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
