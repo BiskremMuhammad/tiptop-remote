@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.AsNew
+import com.biskremer.tiptop.account.Left
 import com.biskremer.tiptop.account.PretendAccount
 import com.biskremer.tiptop.account.StartingOwn
 import com.biskremer.tiptop.account.Trouble
@@ -67,6 +68,13 @@ class StartOwnTest {
         for (trouble in Trouble.entries.filter { it.isAnswer }) assertTrue("$trouble", after(trouble) { answered() })
     }
 
+    @Test fun `the sign-in opens by itself once, for the press that changed the keys`() {
+        val new = StartingOwn(asNew)
+        assertTrue(new.takeGoesOn())
+        assertFalse(new.takeGoesOn())
+        assertFalse("Not on the way there", own.takeGoesOn())
+    }
+
     @Test fun `back with new keys forgets the other account`() {
         val new = StartingOwn(asNew)
         new.back()
@@ -92,9 +100,10 @@ class StartOwnTest {
         assertEquals("This account was made with your Google sign-in, so Google can’t leave it.", ownProblem(Trouble.MadeAccount, "x", "Google", "phone", null))
         assertEquals("New accounts aren’t open yet. Nothing has changed.", ownProblem(Trouble.NoNewAccounts, "x", "Google", "phone", null))
         for (trouble in listOf(Trouble.NotDone, Trouble.Known, Trouble.Other)) assertEquals("x", ownProblem(trouble, "x", "Google", "phone", null))
-        assertEquals("This tablet was on that account and has left it. Continue with Apple once more.", ownProblem(null, null, "Apple", "tablet", asNew))
-        assertEquals("This phone was on that account and has left it. Continue with Google once more, then pair your other devices again.", ownProblem(null, null, "Google", "phone", AsNew("other", "google", hadPairs = true)))
-        for (trouble in Trouble.entries) assertFalse("With new keys something has changed", ownProblem(trouble, "x", "Google", "phone", asNew)!!.contains("othing"))
+        assertEquals("This tablet was on that account and has left it. Continue with Apple once more.", ownProblem(null, null, "Apple", "tablet", Left.NoPairs))
+        assertEquals("Told before it happens", "This phone was on that account and has left it. If you continue, you have to pair your other devices again.", ownProblem(null, null, "Google", "phone", Left.PairsStay))
+        assertEquals("Continue with Google once more, then pair your other devices again.", ownProblem(null, null, "Google", "phone", Left.PairsGone))
+        for (trouble in Trouble.entries) assertFalse("With new keys something has changed", ownProblem(trouble, "x", "Google", "phone", Left.PairsGone)!!.contains("othing"))
         assertNull(ownProblem(null, null, "Apple", "phone", null))
     }
 

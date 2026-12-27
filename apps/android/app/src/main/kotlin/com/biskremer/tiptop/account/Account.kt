@@ -67,6 +67,10 @@ interface Account {
     /** While this device waits: the person may say that this isn't their account. The server decides that. */
     val canStartOwn: Boolean
     val own: StartingOwn
+    /** The other account had added this device and knows its keys, so nothing goes on with them. Null: that isn't so. */
+    val hasLeft: Left?
+    /** Both keys and every computer paired by hand go for good, and the app begins again. Then `own` goes on. */
+    fun renewKeys()
     fun problemSeen()
 
     suspend fun signIn(provider: Provider)

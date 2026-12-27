@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.account.Account
-import com.biskremer.tiptop.account.AsNew
+import com.biskremer.tiptop.account.Left
 import com.biskremer.tiptop.account.StartingOwn
 import com.biskremer.tiptop.account.Trouble
 import kotlinx.coroutines.delay
@@ -42,12 +42,17 @@ internal fun ownStep(own: StartingOwn, mayBeListed: Boolean) = when {
 internal fun ownNote(name: String) = "You get a new, empty account. $name then opens that one, not the account it leads to now."
 
 /** `problem`: the words of every other page. With new keys nobody may say that nothing changed: the computers paired by hand are gone. */
-internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, device: String, asNew: AsNew?) = when (trouble) {
+internal fun ownProblem(trouble: Trouble?, problem: String?, name: String, device: String, hasLeft: Left?) = when (trouble) {
     Trouble.MadeAccount -> "This account was made with your $name sign-in, so $name can’t leave it."
-    Trouble.NoNewAccounts -> if (asNew == null) "New accounts aren’t open yet. Nothing has changed." else "New accounts aren’t open yet."
-    Trouble.NotDone -> if (asNew == null) problem else "That didn’t work."
+    Trouble.NoNewAccounts -> if (hasLeft == null) "New accounts aren’t open yet. Nothing has changed." else "New accounts aren’t open yet."
+    Trouble.NotDone -> if (hasLeft == null) problem else "That didn’t work."
     Trouble.Refused, Trouble.Known, Trouble.Other -> problem
-    null -> asNew?.let { "This $device was on that account and has left it. Continue with $name once more" + if (it.hadPairs) ", then pair your other devices again." else "." }
+    null -> when (hasLeft) {
+        null -> null
+        Left.NoPairs -> "This $device was on that account and has left it. Continue with $name once more."
+        Left.PairsStay -> "This $device was on that account and has left it. If you continue, you have to pair your other devices again."
+        Left.PairsGone -> "Continue with $name once more, then pair your other devices again."
+    }
 }
 
 /** The account that this device waits at isn't theirs. Only the way they signed in with is offered: another one wouldn't free this sign-in. */
@@ -57,6 +62,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
     val name = wayName(account.signedInWith) ?: "Your sign-in"
     val step = ownStep(own, account.mayBeListed)
     val back = signing::leaveOwn
+    LaunchedEffect(own) { if (own.takeGoesOn()) signing.startOwn() }
     BackHandler { if (own.canLeave) back() }
     if (step == OwnStep.Working && signing.isInBrowser) return StepPage(IN_BROWSER) {
         PageTitle(IN_BROWSER)
@@ -75,7 +81,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
             LinkButton("Back", Modifier.padding(top = 16.dp), action = back)
         }
     }
-    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, thisDevice, own.asNew)
+    val said = signing.pageProblem ?: ownProblem(own.end ?: account.trouble, account.problem, name, thisDevice, account.hasLeft)
     StepPage(TITLE) {
         PageTitle(TITLE)
         if (step != OwnStep.Over) PageNote(ownNote(name))

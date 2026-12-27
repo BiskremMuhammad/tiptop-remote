@@ -50,19 +50,25 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override val canStartOwn get() = phase is Phase.Waiting && !isClosed
     override var own by mutableStateOf(StartingOwn()); private set
     private var ways = listOf(Account.Way("apple", false), Account.Way("google", true))
+    private var mustRenew by mutableStateOf(false)
+    private var isFirstAsNew = true
+    override val hasLeft get() = own.asNew?.let { if (it.hadPairs) Left.PairsGone else Left.NoPairs } ?: if (!mustRenew) null else if (ownEnds == "pairs") Left.PairsStay else Left.NoPairs
+    override fun renewKeys() { own.renews(); scope?.launch { delay(1500); phase = Phase.SignedOut; mustRenew = false; own = StartingOwn(AsNew("demo", "google", hadPairs = ownEnds == "pairs")) } }
     override fun problemSeen() { problem = null; trouble = null }
     private fun fails(why: Trouble, words: String = "The Tiptop server had a problem. Try again in a moment.") { trouble = why; problem = words }
 
     override suspend fun startOwn(provider: Account.Provider) = own.run({ trouble }) {
         requestEnded = true
         delay(2500)
+        // As if they had closed Google's page, once.
+        if (own.asNew != null && isFirstAsNew) { isFirstAsNew = false; return@run }
         when (ownEnds.takeIf { own.asNew == null }) {
             "made" -> fails(Trouble.MadeAccount)
             "closed" -> { isClosed = true; fails(Trouble.NoNewAccounts) }
             "failed" -> fails(Trouble.Other)
             "offline" -> fails(Trouble.Known, OFFLINE)
             "unsure" -> { mayBeListed = true; scope?.launch { delay(5000); mayBeListed = false } }
-            "once", "pairs" -> { mayBeListed = true; delay(1500); mayBeListed = false; phase = Phase.SignedOut; own = StartingOwn(AsNew("demo", "google", hadPairs = ownEnds == "pairs")) }
+            "once", "pairs" -> { mustRenew = true }
             else -> {
                 phase = Phase.Working; own.phaseIs(phase); delay(1200)
                 phase = Phase.Active; own.phaseIs(phase); requestEnded = false; devices = devices.take(1); recoveryCode = RECOVERY

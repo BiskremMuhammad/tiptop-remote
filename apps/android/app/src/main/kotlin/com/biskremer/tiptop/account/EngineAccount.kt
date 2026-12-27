@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 /** The engine's account, for the screens. `changed` is called on the main thread. */
 class EngineAccount(
-    context: Context, tiptop: Tiptop, server: String, private val scope: CoroutineScope, private val asNew: AsNew?,
+    context: Context, private val tiptop: Tiptop, server: String, private val scope: CoroutineScope, private val asNew: AsNew?,
     /** Both keys have to go, and everything that was made with them. */
     private val renew: (notMine: String, provider: String) -> Unit, private val changed: () -> Unit,
 ) : Account {
@@ -45,9 +45,6 @@ class EngineAccount(
         own.phaseIs(phase)
         if (state.isOwnerAsked) own.ownerAsked()
         changed()
-        val notMine = state.needsNewKeys ?: return
-        val provider = signedInWith ?: return
-        if (own.isOpen && own.canLeave) { own.renews(); renew(notMine, provider) }
     }
 
     override val phase get() = when (val phase = state.phase) {
@@ -82,8 +79,15 @@ class EngineAccount(
         AccountProblem.Offline, is AccountProblem.Device -> Trouble.Known
         else -> Trouble.Other
     }
-    /** With `needsNewKeys` they went back before it was certain that this device is off that list. */
+    /** With `needsNewKeys` they may have gone back, and the page still has to be there for them. */
     override val canStartOwn get() = state.canStartOwn || state.needsNewKeys != null
+    override val hasLeft get() = own.asNew?.let { if (it.hadPairs) Left.PairsGone else Left.NoPairs }
+        ?: state.needsNewKeys?.let { if (tiptop.hosts().any { host -> !host.fromAccount }) Left.PairsStay else Left.NoPairs }
+    override fun renewKeys() {
+        val notMine = state.needsNewKeys ?: return
+        val provider = signedInWith ?: return
+        if (own.isOpen && own.canLeave) { own.renews(); renew(notMine, provider) }
+    }
     /** Read right away, or the page shows the message for a moment when the card closes. */
     override fun problemSeen() { service.problemSeen(); read() }
 
@@ -115,7 +119,7 @@ class EngineAccount(
         own.asNew?.let { service.startOwnAsNewWithApple(it.notMine, AppleWay.Android, pages(browser, open)) } ?: service.startOwnWithApple(AppleWay.Android, pages(browser, open))
     }
     /** It goes on when the page that began it is gone. */
-    private suspend fun startOwn(work: suspend () -> Unit) = scope.launch(Dispatchers.Main.immediate) { own.run({ trouble }) { work(); read() }; read() }.join()
+    private suspend fun startOwn(work: suspend () -> Unit) = scope.launch(Dispatchers.Main.immediate) { own.run({ trouble }) { work(); read() } }.join()
 
     private fun tokens(provider: Account.Provider) = object : IdTokens {
         override suspend fun ask(nonce: String) = answer { provider.ask(nonce).also { own.answered() } }

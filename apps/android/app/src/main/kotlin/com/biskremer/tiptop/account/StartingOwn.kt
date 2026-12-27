@@ -19,6 +19,9 @@ enum class Trouble {
     val isFinal get() = isAnswer && this != Refused
 }
 
+/** What the page says about the account that this device was on. `PairsStay`: computers were paired by hand, and that ends with the next press. */
+enum class Left { NoPairs, PairsStay, PairsGone }
+
 /** The account that isn't theirs had added this device, so it goes on with new keys. `hadPairs`: computers were paired by hand, and only know the old ones. */
 class AsNew(val notMine: String, val provider: String, val hadPairs: Boolean)
 
@@ -36,6 +39,8 @@ class StartingOwn(asNew: AsNew? = null) {
     var isRenewing by mutableStateOf(false); private set
     /** Why there is no button any more. Whether the link to this page stays is only for the server to say: `Account.canStartOwn`. */
     var end by mutableStateOf<Trouble?>(null); private set
+    /** They pressed the button, and the old keys went for that. So the sign-in opens without another press, once. */
+    private var goesOn = asNew != null
     private var hasAnswered = false
     private var wasOwnerAsked = false
 
@@ -43,7 +48,9 @@ class StartingOwn(asNew: AsNew? = null) {
 
     fun open() { isOpen = true; end = null }
     fun back() { isOpen = false; end = null; asNew = null }
+    /** Only when they pressed the button: it ends what was paired by hand, and the page has said so. */
     fun renews() { isRenewing = true }
+    fun takeGoesOn() = goesOn.also { goesOn = false }
     /** Google or Apple said who this is. */
     fun answered() { hasAnswered = true }
     /** For the biometric that starts an account. */

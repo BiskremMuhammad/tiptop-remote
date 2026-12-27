@@ -68,8 +68,7 @@ internal class SigningIn(private val account: Account, private val scope: Corout
     /** What went wrong on this side, before the engine heard of it. */
     val pageProblem get() = if (linksAreOff) "First let Tiptop open its supported links." else browser?.problem
 
-    /** In this order: the account may have waited for it. */
-    fun openOwn() { account.own.open(); forget() }
+    fun openOwn() { forget(); account.own.open() }
     fun leaveOwn() { linksAreOff = false; account.own.back(); forget() }
     fun startOwn() {
         forget()
@@ -78,12 +77,15 @@ internal class SigningIn(private val account: Account, private val scope: Corout
         when (account.signedInWith) {
             "apple" -> if (browser != null) {
                 linksAreOff = !SignIn.getsLinks(here)
-                if (!linksAreOff) scope.launch { account.startOwnWithApple(browser) { SignIn.openPage(here, it) } }
+                if (!linksAreOff) goOn { account.startOwnWithApple(browser) { SignIn.openPage(here, it) } }
             }
-            "google" -> SignIn.google?.let { client -> scope.launch { account.startOwn(SignIn.google(here, client)) } }
-            "test" -> if (SignIn.test) scope.launch { account.startOwn(SignIn.test("test@example.com")) }
+            "google" -> SignIn.google?.let { client -> goOn { account.startOwn(SignIn.google(here, client)) } }
+            "test" -> if (SignIn.test) goOn { account.startOwn(SignIn.test("test@example.com")) }
         }
     }
+
+    /** With old keys that the other account knows they go first, and the sign-in opens when the new ones are there. */
+    private fun goOn(signIn: suspend () -> Unit) { if (account.hasLeft != null && account.own.asNew == null) account.renewKeys() else scope.launch { signIn() } }
 
     /** "Not now", also in the moments when the browser isn't open yet, or has just answered. */
     fun stop() {
