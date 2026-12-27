@@ -615,7 +615,23 @@ struct AccountServerTests {
         #expect(mac.account.request != nil, "The second one is there with it")
     }
 
-    /// The next request is there at once, and a no that was meant for the one before doesn't touch it.
+    /// Also when the no doesn't get through, and the server gives no hint.
+    @Test func afterANoTheNextRequestShowsAtOnce() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await mac.account.signIn(SignIn.test(name: person))
+        try await until("first device connects") { mac.account.isConnected }
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        try await Task.sleep(for: .milliseconds(500))
+        network.stop("/decline ")
+        mac.account.decline(first)
+        try await until("the second one") { mac.account.request != nil }
+        #expect(mac.account.request?.id != first && !one.account.requestEnded)
+    }
+
+    /// A no that was meant for the request before doesn't touch the next one.
     @Test func aNoIsOnlyForTheRequestOnTheScreen() async throws {
         let (mac, _) = try await first("Studio"), one = try Machine("Phone", .ios), two = try Machine("Air")
         await one.account.signIn(SignIn.test(name: person))
@@ -955,7 +971,7 @@ struct AccountServerTests {
 /// Passes everything on to the server, but can lose its answers to changes of the list, or hold one back.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, held: [@Sendable () -> Void] = []
+    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, toStop: Data?, held: [@Sendable () -> Void] = []
     var isHolding: Bool { lock.withLock { !held.isEmpty } }
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
@@ -976,6 +992,8 @@ private final class LossyNetwork: @unchecked Sendable {
         let all = lock.withLock { defer { held = []; toHold = nil }; return held }
         queue.async { all.forEach { $0() } }
     }
+    /// The server never gets these requests.
+    func stop(_ request: String) { lock.withLock { toStop = Data(request.utf8) } }
     /// Answers everything itself, as a broken proxy does.
     func answer(_ status: String?) { lock.withLock { self.status = status } }
 
@@ -986,6 +1004,10 @@ private final class LossyNetwork: @unchecked Sendable {
             from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
                 if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
                     lock.withLock { hasLost += 1 }
+                    app.forceCancel(); far.cancel()
+                    return
+                }
+                if let data, !isAnswer, let toStop = lock.withLock({ toStop }), data.range(of: toStop) != nil {
                     app.forceCancel(); far.cancel()
                     return
                 }
