@@ -8,7 +8,7 @@ struct LicencesPage: View {
     @State private var pieces: [Piece] = []
 
     var body: some View {
-        ScrollView {
+        ScrollingPage(done: done) {
             LazyVStack(alignment: .leading, spacing: 12) {
                 Text("Licences").font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).padding(.bottom, 12)
                 ForEach(pieces) { piece in
@@ -16,10 +16,8 @@ struct LicencesPage: View {
                         .padding(.top, piece.isName ? 12 : 0).textSelection(.enabled).accessibilityAddTraits(piece.isName ? .isHeader : [])
                 }
             }
-            .frame(maxWidth: 560, alignment: .leading).padding(.horizontal, 24).padding(.top, 56).padding(.bottom, 32).frame(maxWidth: .infinity)
+            .frame(maxWidth: 560, alignment: .leading).padding(.horizontal, 24)
         }
-        .background(Backdrop())
-        .overlay(alignment: .topTrailing) { DoneButton(action: done) }
         .accessibilityAction(.escape, done)
         .task { pieces = await Task.detached { Self.read(file) }.value }
     }

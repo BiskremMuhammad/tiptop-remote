@@ -1071,6 +1071,33 @@ final class TiptopUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Help"].exists)
     }
 
+    /// Settings and Help scroll below "Done", never under it, also with the largest text. At rest everything stands where it is drawn.
+    func testPagesScrollBelowDone() {
+        for largest in [false, true] {
+            if largest { size = "AccessibilityXXXL" }
+            for (page, first, above) in [("Settings", "Settings", 52.0), ("Help", "Tiptop Remote", nil as Double?)] {
+                start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices"])
+                press(page)
+                let done = app.buttons["Done"], title = app.staticTexts[first].firstMatch, name = page.lowercased() + (largest ? "-largest" : "")
+                XCTAssert(title.waitForExistence(timeout: 10) && done.waitForExistence(timeout: 10))
+                sleep(1)
+                let bar = done.frame, rest = title.frame
+                XCTAssertGreaterThanOrEqual(rest.minY, bar.maxY, "\(name): not on top of each other")
+                if !largest, let above { XCTAssertEqual(rest.minY - bar.minY, above, accuracy: 1, name) }
+                picture(name + "-rest")
+                app.swipeUp()
+                sleep(1)
+                XCTAssertEqual(done.frame, bar, "\(name): it keeps its place")
+                XCTAssert(done.isHittable, name)
+                if title.exists, title.frame.minY < bar.maxY { XCTAssertFalse(title.frame.midY < bar.maxY && title.isHittable, "\(name): nothing is left under it") }
+                picture(name + "-scrolled")
+                press("Done")
+                XCTAssert(app.buttons["Settings"].waitForExistence(timeout: 10))
+                app.terminate()
+            }
+        }
+    }
+
     func testRemovingOneThatIsGone() {
         start(["TIPTOP_DEMO": "gone"])
         XCTAssert(app.buttons["Old Mac"].waitForExistence(timeout: 30))
