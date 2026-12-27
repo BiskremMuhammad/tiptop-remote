@@ -12,6 +12,9 @@ static class Program
     [STAThread]
     static void Main()
     {
+#if DEMO
+        if (Demo.IsClick) { Demo.Click(); return; }
+#endif
         WinRT.ComWrappersSupport.InitializeComWrappers();
         // One copy at a time. A second start brings up the first.
         var own = AppInstance.FindOrRegisterForKey(IsDemo ? "demo" : "main");
@@ -43,6 +46,7 @@ sealed partial class App : Application, IXamlMetadataProvider
     MainWindow? window;
     AppModel? model;
     Tray? tray;
+    SystemNotices? notices;
 
     public App(AppInstance instance)
     {
@@ -74,7 +78,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         // An open computer closes when this PC locks or sleeps. Opening it again asks again.
         tray.Left += () => this.model!.Viewer.Session?.Leave();
         tray.Heard += window.Front.Hear;
-        window.Front.Changed += () => this.model!.Wallpapers.InFront(window.Front.Is);
+        window.Front.Changed += () => { this.model!.Wallpapers.InFront(window.Front.Is); this.model.Notices?.Look(); };
         window.Front.Started(Native.IsLocked());
         Run(model);
         if (!Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) window.Activate();
@@ -102,9 +106,15 @@ sealed partial class App : Application, IXamlMetadataProvider
         model.Host.Changed += tray!.Update;
         // Requests that need an answer, even when the window is closed.
         model.Host.Asked += window.ComeForward;
-        if (model.Account != null) model.Account.Asked += window.ComeForward;
+        // A device that asks to be added never brings the window up: a notification tells its owner, and only a click opens it.
+        if (model.Account is { } asked)
+        {
+            model.Notices = new(asked, notices ??= new(window, () => this.model!.Settings, () => this.model!.Notices?.Clicked()), window.Layout);
+            asked.Changed += model.Notices.Look;
+        }
         model.Renewed += asNew =>
         {
+            model.Notices?.EndClick();
             Run(Make(asNew));
             if (asNew != null) return;
             this.model!.Account?.CouldNotRenew();
@@ -121,9 +131,12 @@ sealed partial class App : Application, IXamlMetadataProvider
         var host = model!.Host;
         var viewer = host.State.Viewer;
         var state = viewer != null ? $"{viewer} is viewing this PC" : host.IsOn ? "Your devices can open this PC" : host.IsChosen ? "Your devices may not reach this PC right now" : "This PC can’t be opened";
+        (string, Action?)?[] asks = model.Account?.RequestId != null ? [("Something needs you…", window!.ComeForward), null] : [];
+        (string, Action?)?[] ends = viewer != null ? [($"Disconnect {viewer}", host.Disconnect)] : [];
         return ($"Tiptop Remote\n{state}",
         [
-            (state, null), viewer == null ? null : ($"Disconnect {viewer}", host.Disconnect), null,
+            .. asks,
+            (state, null), .. ends, null,
             ("Open Tiptop Remote", window!.ComeForward), ("Quit Tiptop Remote", Quit),
         ]);
     }
@@ -133,6 +146,7 @@ sealed partial class App : Application, IXamlMetadataProvider
         model?.Viewer.Session?.Leave();
         model?.Host.Stop();
         tray?.Dispose();
+        notices?.Dispose();
         Environment.Exit(0);
     }
 }

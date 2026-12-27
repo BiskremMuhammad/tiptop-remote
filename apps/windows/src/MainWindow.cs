@@ -179,10 +179,11 @@ sealed partial class MainWindow : Window
             cards.Show(check, () => Pairing(NameWords.Code(check.Host), NameWords.Picked(check.Picked, check.Host), check.Code, "Yes, pair", () => viewer.AnswerCode(true), "No", () => viewer.AnswerCode(false)), from: 0);
         else if (host.State.Request is { } request)
             cards.Show(request, () => Pairing($"Let {request.Device} open this PC?", "Only if it shows the same code.", request.Code, "Allow", async () => await host.Allow(), "Don’t allow", host.Decline), from: 0);
-        else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait) is { } key)
+        else if (model.Account is { } account && AccountCards.Key(account, isSigningIn, isRecovering, codeCanWait || model.Notices?.Card != null) is { } key)
             cards.Show((account, key), () => AccountCards.Make(account, key, this, recover: on => { isRecovering = on; account.ProblemSeen(); Layout(); }, close: () => { isSigningIn = false; account.LeaveSignIn(); account.ProblemSeen(); Layout(); }, later: () => { codeCanWait = true; account.ProblemSeen(); Layout(); }), from: 0,
                 // From one page to the next, what is behind must not shine through.
                 isStill: cards.Children.FirstOrDefault() is StepPage);
+        else if (model.Notices is { Card: { } after } notices) cards.Show(after, () => AccountCards.Clicked(after, notices.EndClick), from: 0);
         else
         {
             // While the last one goes away, the keyboard may go back to what was behind it.
