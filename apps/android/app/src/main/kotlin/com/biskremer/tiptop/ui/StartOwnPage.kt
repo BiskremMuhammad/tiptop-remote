@@ -85,7 +85,7 @@ internal fun StartOwnPage(account: Account, signing: SigningIn) {
     StepPage(TITLE) {
         PageTitle(TITLE)
         if (step != OwnStep.Over) PageNote(ownNote(name))
-        if (said != null) Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { PageNote(said, isProblem = true) }
+        if (said != null) Box(Modifier.padding(top = if (step == OwnStep.Over) 0.dp else 4.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { PageNote(said, isProblem = true) }
         if (signing.linksAreOff) LinkButton("Open settings", action = signing::openSettings)
         if (step != OwnStep.Over) Box(Modifier.padding(top = 24.dp).heightIn(min = 50.dp), Alignment.Center) {
             var isSlow by remember(step) { mutableStateOf(false) }
