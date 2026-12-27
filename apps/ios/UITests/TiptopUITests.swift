@@ -667,6 +667,12 @@ final class TiptopUITests: XCTestCase {
             picture("size-\(name)-settings-1")
             for page in 2...4 { app.swipeUp(); sleep(1); picture("size-\(name)-settings-\(page)") }
             canPress("Done")
+            press("Done")
+            press("Help")
+            sleep(1)
+            picture("size-\(name)-help-1")
+            app.swipeUp(); sleep(1); picture("size-\(name)-help-2")
+            canPress("Done", "Privacy")
             open(["TIPTOP_DEMO": "1", "TIPTOP_LIST": "1"])
             XCTAssert(app.buttons["Tower Mac"].waitForExistence(timeout: 30))
             sleep(3)
@@ -1040,6 +1046,29 @@ final class TiptopUITests: XCTestCase {
         XCTAssert(trouble.waitForExistence(timeout: 30))
         XCTAssertEqual(app.staticTexts.matching(identifier: trouble.label).count, 1, "Only on the card, not on the page behind it too")
         picture("signin-trouble")
+    }
+
+    /// The way to Help and back. Nothing here leaves the app: that would ask other people's servers on every run.
+    func testHelp() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_ACCOUNT": "devices"])
+        XCTAssert(app.buttons["Help"].waitForExistence(timeout: 30))
+        XCTAssertLessThan(app.buttons["Help"].frame.maxX, app.buttons["Settings"].frame.minX + 1, "Before Settings")
+        press("Help")
+        XCTAssert(app.staticTexts["Your desktops at your fingertips"].waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Version '")).firstMatch.exists)
+        XCTAssertEqual(app.buttons["Contact support"].value as? String, "WhatsApp")
+        XCTAssert(app.buttons["Privacy"].isHittable)
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Developer, biskremer'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Settings"].isHittable)
+        sleep(1)
+        picture("help")
+        press("Done")
+        XCTAssert(app.buttons["Open"].waitForExistence(timeout: 10))
+        // The first page asks one thing.
+        app.terminate()
+        start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
+        XCTAssert(app.buttons["Not now"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Help"].exists)
     }
 
     func testRemovingOneThatIsGone() {
