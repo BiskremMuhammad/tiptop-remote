@@ -1128,7 +1128,7 @@ final class TiptopUITests: XCTestCase {
         guard let server = ProcessInfo.processInfo.environment["TIPTOP_SERVER"] else { throw XCTSkip("needs TIPTOP_SERVER") }
         let phone = ["TIPTOP_COPY": UUID().uuidString, "TIPTOP_SERVER": server]
         start(phone)
-        press("Sign in")
+        // The first start opens the page for it by itself.
         press("Continue with a test account")
         XCTAssert(app.buttons["I saved it"].waitForExistence(timeout: 30))
         picture("saved")
