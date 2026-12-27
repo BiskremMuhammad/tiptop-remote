@@ -285,7 +285,7 @@ private fun RequestPage(account: Account, request: Account.Request) {
     val title = if (code != null) codeTitle(request.name ?: "it") else "Is this new ${kind(request.platform)} yours?"
     // Once they said yes, the way out is the question of the system. Afterwards it may be on its way already.
     val busy = asking || account.isAdding
-    BackHandler { if (!busy) account.decline() }
+    BackHandler { if (!busy) account.decline(request) }
     StepPage(title) {
         PageTitle(title)
         if (code == null) PageNote("Someone signed in to your account there.")
@@ -294,7 +294,7 @@ private fun RequestPage(account: Account, request: Account.Request) {
             Box(Modifier.padding(top = 12.dp)) { CodeText(code) }
             MainButton("Yes, add it", Modifier.padding(top = 8.dp), enabled = !busy) { asking = true; scope.launch { account.approve(); asking = false } }
         } else MainButton("Yes, it’s mine", Modifier.padding(top = 16.dp), enabled = !busy) { asking = true; scope.launch { account.look(request); asking = false } }
-        LinkButton("No", Modifier.padding(top = 8.dp), enabled = !busy, action = account::decline)
+        LinkButton("No", Modifier.padding(top = 8.dp), enabled = !busy) { account.decline(request) }
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -55,20 +56,22 @@ internal fun LicencesView(done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
     }
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
-    val room = PaddingValues(safe.calculateStartPadding(direction) + 16.dp, safe.calculateTopPadding() + 52.dp, safe.calculateEndPadding(direction) + 16.dp, safe.calculateBottomPadding() + 48.dp)
+    val room = PaddingValues(safe.calculateStartPadding(direction) + 16.dp, 4.dp, safe.calculateEndPadding(direction) + 16.dp, safe.calculateBottomPadding() + 48.dp)
     val colors = Theme.colors
+    val list = rememberLazyListState()
     CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(colors.accent, colors.accent.copy(alpha = 0.3f))) {
-        // Only the paragraphs on the screen are made: there are thousands.
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = room, horizontalAlignment = Alignment.CenterHorizontally) {
-            item(contentType = "title") {
-                Box(Modifier.fillMaxWidth().padding(bottom = 24.dp), Alignment.Center) { Text("Licences", Modifier.semantics { heading() }, size = Theme.title, weight = FontWeight.SemiBold) }
-            }
-            items(pieces.orEmpty(), contentType = { it.kind }) { piece ->
-                SelectionContainer(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = piece.above.dp).graphicsLayer { alpha = shown.value }) { Paragraph(piece) }
+        DonePage(done, { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() }) {
+            // Only the paragraphs on the screen are made: there are thousands.
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = room, horizontalAlignment = Alignment.CenterHorizontally) {
+                item(contentType = "title") {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 24.dp), Alignment.Center) { Text("Licences", Modifier.semantics { heading() }, size = Theme.title, weight = FontWeight.SemiBold) }
+                }
+                items(pieces.orEmpty(), contentType = { it.kind }) { piece ->
+                    SelectionContainer(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = piece.above.dp).graphicsLayer { alpha = shown.value }) { Paragraph(piece) }
+                }
             }
         }
     }
-    DoneBar(done)
 }
 
 @Composable

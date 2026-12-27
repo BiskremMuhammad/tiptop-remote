@@ -451,9 +451,9 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount, INoticeAcco
     public Task NewRecoveryCode() => Do(() => service?.NewRecoveryCode());
     public Task SignOut() => Do(() => service?.SignOut());
     public Task Delete() => Do(() => service?.DeleteAccount());
-    public void Decline()
+    public void Decline(string request)
     {
-        if (service != null) service.Decline();
+        if (service != null) service.Decline(request);
         else Pretend(state => state with { Request = null });
     }
     public void Cancel() => service?.CancelJoining();
