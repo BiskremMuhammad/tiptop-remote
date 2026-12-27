@@ -447,7 +447,12 @@ struct OwnAccountTests {
         server.set { $0.ways = [("apple", true), ("google", false)] }
         try await leaveAlone(mine, on: theirs)
         let list = server.list(theirs)
+        // As long as the list can't be read, it goes on.
+        server.set { $0.drops = "GET entries?after=-1" }
         mine.account.refuse()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.mayBeListed)
+        server.set { $0.drops = nil }
         try await until("it doesn't go on trying") { mine.account.requestEnded && !mine.account.mayBeListed }
         mine.account.lookAgain()
         try await Task.sleep(for: .milliseconds(300))
