@@ -13,6 +13,16 @@ final class RemoteScreenView: NSView {
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
     weak var files: SharedFiles?
+    /// By a question of this Mac. Then the keys are for that, and nothing stays down on the other computer.
+    var isCovered = false {
+        didSet {
+            guard isCovered, !oldValue else { return }
+            // Not `heldModifiers`: those are still down here, and are let go sometime.
+            try? channel.send(.releaseAll)
+        }
+    }
+    /// Pressed for a question, and not let go yet. Until then they mean nothing to the other computer.
+    private var otherKeys: Set<UInt16> = []
 
     var renderer: AVSampleBufferVideoRenderer { video.sampleBufferRenderer }
 
@@ -31,15 +41,36 @@ final class RemoteScreenView: NSView {
         // Ahead of the menu bar, so ⌘Q and ⌘W go to the remote device, and ⌘-key releases aren't lost.
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
             guard let self, let window, window.isKeyWindow, event.window === window || event.window == nil else { return event }
-            // So copy here, then paste there, works however fast you are.
-            if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
-            sendKey(event)
-            return nil
+            return take(event, clipboard) ? nil : event
         }
         lookedAway = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
             let window = note.object as AnyObject?
             MainActor.assumeIsolated { if let self, window === self.window { self.releaseAll() } }
         }
+    }
+
+    /// Whether the key is for the other computer. It has it then.
+    func take(_ event: NSEvent, _ clipboard: ClipboardSync) -> Bool {
+        if event.type == .flagsChanged, event.keyCode == MacKeyCodes.capsLock {
+            // It says only once that it was pressed.
+            if isCovered { return false }
+        } else if event.type == .flagsChanged {
+            let down = heldModifiers.insert(event.keyCode).inserted
+            if !down { heldModifiers.remove(event.keyCode) }
+            if isCovered { if down { otherKeys.insert(event.keyCode) }; return false }
+        } else if isCovered {
+            if event.type == .keyDown { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }
+            return false
+        }
+        if otherKeys.contains(event.keyCode) {
+            let isNew = event.type == .keyDown && !event.isARepeat
+            if event.type != .keyDown || isNew { otherKeys.remove(event.keyCode) }
+            if !isNew { return true }
+        }
+        // So copy here, then paste there, works however fast you are.
+        if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
+        sendKey(event)
+        return true
     }
 
     func stop() {
@@ -102,7 +133,7 @@ final class RemoteScreenView: NSView {
         func fraction(_ value: Double, _ start: Double, _ length: Double) -> Double { length > 0 ? max(0, min(1, (value - start) / length)) : 0 }
         return (fraction(point.x, picture.minX, picture.width), fraction(point.y, picture.minY, picture.height))
     }
-    private func move(_ event: NSEvent) { let p = position(event); try? channel.send(.pointer, json: Pointer(x: p.x, y: p.y)) }
+    private func move(_ event: NSEvent) { guard !isCovered else { return }; let p = position(event); try? channel.send(.pointer, json: Pointer(x: p.x, y: p.y)) }
     private func press(_ event: NSEvent, down: Bool) {
         let p = position(event)
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
@@ -135,15 +166,13 @@ final class RemoteScreenView: NSView {
         case .flagsChanged where event.keyCode == MacKeyCodes.capsLock:
             send(true); send(false)
         case .flagsChanged:
-            let down = heldModifiers.insert(event.keyCode).inserted
-            if !down { heldModifiers.remove(event.keyCode) }
-            send(down)
+            send(heldModifiers.contains(event.keyCode))
         default: break
         }
     }
 
     private func releaseAll() {
-        heldModifiers = []
+        heldModifiers = []; otherKeys = []
         try? channel.send(.releaseAll)
     }
 
@@ -162,7 +191,7 @@ final class RemoteScreenView: NSView {
 }
 
 struct RemoteScreen: NSViewRepresentable {
-    let session: RemoteSession
+    let session: RemoteSession, isCovered: Bool
     func makeNSView(context: Context) -> RemoteScreenView { session.screen }
-    func updateNSView(_ view: RemoteScreenView, context: Context) {}
+    func updateNSView(_ view: RemoteScreenView, context: Context) { view.isCovered = isCovered }
 }

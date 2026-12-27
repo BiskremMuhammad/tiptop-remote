@@ -111,6 +111,7 @@ final class HostService {
         control.isChosenChanged = nil
         control.start()
     }
+    func pretendRequest() { request = Request(deviceName: "Old Mac", code: "402917") }
     #endif
 
     /// Recent macOS versions often leave Tiptop off the list in System Settings after this. The row then says how to add it.

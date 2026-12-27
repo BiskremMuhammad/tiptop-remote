@@ -46,7 +46,7 @@ private struct StepPage<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         ZStack {
-            Backdrop().contentShape(.rect).onTapGesture {}
+            Backdrop().contentShape(.rect).onTapGesture {}.ignoresSafeArea()
             QuestionPage { content }
         }
         .overlay(alignment: .topTrailing) {
@@ -93,7 +93,7 @@ private struct CardFrame<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         ZStack {
-            Theme.base.opacity(0.7).ignoresSafeArea().contentShape(.rect).onTapGesture {}
+            Theme.base.opacity(0.7).contentShape(.rect).onTapGesture {}.ignoresSafeArea()
             content
             .padding(.horizontal, Theme.cardPadding).padding(.vertical, edge).frame(maxWidth: widest).background(Theme.panel, in: .rect(cornerRadius: 24)).shadow(color: Theme.shadow, radius: 60, y: 24)
             .padding(.horizontal, 16)
