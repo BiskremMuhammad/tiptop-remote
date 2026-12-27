@@ -826,10 +826,12 @@ async fn a_no_counts_only_while_the_new_device_waits() {
         let person = if app.id() == mac.id() { "sam" } else { "kim" };
         later(&server, 3 * MINUTE);
         let (_, join) = asks(&server, app, person).await;
+        // It has to ring before the no, or it doesn't ring at all.
+        apple.next().await;
         decline(&server, app, &join).await;
         later(&server, 3 * MINUTE);
         asks(&server, app, person).await;
-        assert_eq!(apple.all(&server).await.len(), 2, "{person}");
+        assert_eq!(apple.all(&server).await.len(), 1, "{person}");
     }
     assert_eq!(noes(), 2);
 }
@@ -883,9 +885,11 @@ async fn what_the_limits_count_is_kept_for_seven_days() {
     for (person, address) in [("sam", [1; 32]), ("kim", [2; 32])] {
         let mac = owner(&server, person, &address).await;
         let (_, join) = asks(&server, &mac, person).await;
+        // It has to ring before the no, or it doesn't ring at all.
+        assert_eq!(apple.next().await.address, hex(&address));
         decline(&server, &mac, &join).await;
     }
-    assert_eq!(apple.all(&server).await.len(), 2);
+    assert!(apple.is_quiet(&server).await);
     assert_eq!(count(&server, "rings"), 4);
     let sams =
         "account = (SELECT min(account) FROM push_addresses JOIN devices ON devices.id = device)";
