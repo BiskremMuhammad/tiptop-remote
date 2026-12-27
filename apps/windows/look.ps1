@@ -190,8 +190,9 @@ See 'account-offline' @('--look', 'light', '--account', 'offline') 'press:Settin
 See 'account-devices' @('--look', 'dark', '--account', 'devices') 'press:Settings wait:900 shot:account-devices press:Security wait:700 shot:account-security press:Account wait:700 press:Sign_out wait:900 shot:account-signout'
 See 'account-edit' @('--look', 'light', '--account', 'devices') 'press:Settings wait:900 shot:account-devices-light photo wait:700 shot:account-photo press:Your_photo wait:700 shot:account-photo-menu press:Remove_photo wait:700 press:Change_your_name wait:700 shot:account-name write:Sam_Lee wait:700 press:More_for_iPhone wait:700 press:Rename wait:700 write:Old_iPhone wait:700 shot:account-renamed press:More_for_Old_iPhone wait:700 shot:account-menu press:Remove… wait:900 shot:account-remove'
 # When a new device asks: Windows' own notification, the row in Settings, and what a click shows when nothing waits.
+SeeAsPerson 'notify' @('--look', 'light', '--account', 'devices') 'notify:notify press:Settings wait:900 press:Security press:Change… windowspage'
 foreach ($look in 'light', 'dark') {
-    SeeAsPerson "notify-$look" @('--look', $look, '--account', 'devices') "notify:notify-$look press:Settings wait:900 press:Security says:New_device_requests shot:notify-settings-$look press:Change… windowspage"
+    SeeAsPerson "notify-settings-$look" @('--look', $look, '--account', 'devices') "press:Settings wait:900 press:Security says:New_device_requests shot:notify-settings-$look"
     See "notify-click-$look" @('--look', $look, '--account', 'offline') "clicked says:One_moment shot:notify-moment-$look wait:7000 says:You’re_offline shot:notify-offline-$look press:OK wait:700 silent:You’re_offline scene:devices clicked says:Nothing_needs_you_now shot:notify-nothing-$look press:OK wait:700 silent:Nothing_needs_you_now"
 }
 See 'account-lost' @('--look', 'light', '--account', 'lost') 'press:Settings wait:900 shot:account-lost press:Sign_in wait:900 shot:account-lost-signin'

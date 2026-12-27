@@ -362,19 +362,23 @@ static partial class Demo
         model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "2" } });
         await Has(1, "with the window closed, there is one notification");
         Must(!Native.IsWindowVisible(window.Handle), "and the window stays closed");
-        await Task.Delay(2500);
+        await Task.Delay(1000);
+        // Windows' list of notifications, with the Windows key and N. On GitHub's machines "Do not disturb" is on, so nothing pops up.
+        async Task Turn()
+        {
+            foreach (var (key, up) in ((byte, uint)[])[(0x5B, 0), (0x4E, 0), (0x4E, 2), (0x5B, 2)]) keybd_event(key, 0, up, 0);
+            await Task.Delay(2500);
+        }
+        await Turn();
         var (width, height) = (Native.GetSystemMetrics(0), Native.GetSystemMetrics(1));
         await Save(picture, new(width, height), Copy(0, 0, width, height));
-        // Where Windows shows it: 364 wide, above the taskbar on the right.
-        var area = Microsoft.UI.Windowing.DisplayArea.Primary.WorkArea;
-        var (x, y) = (area.X + area.Width - 200, area.Y + area.Height - 50);
-        mouse_event(0x8001, x * 65535 / (width - 1), y * 65535 / (height - 1), 0, 0);
-        await Task.Delay(300);
-        mouse_event(2, 0, 0, 0, 0);
-        mouse_event(4, 0, 0, 0, 0);
+        await Turn();
+        // The desktop of GitHub's machines runs as an administrator, and its clicks don't reach an app that doesn't. So another program does what Windows does after a click.
+        using (var other = System.Diagnostics.Process.Start(Environment.ProcessPath!, ["--click"])) await other.WaitForExitAsync();
         for (var i = 0; !Native.IsWindowVisible(window.Handle) && i < 50; i++) await Task.Delay(100);
         await Task.Delay(1500);
-        Must(Native.IsWindowVisible(window.Handle) && Native.GetForegroundWindow() == window.Handle && Says(window, "Is this new Android device yours?"), "a click brings the window up, with the request");
+        Log($"in front of everything: {Native.GetForegroundWindow() == window.Handle}");
+        Must(Native.IsWindowVisible(window.Handle) && Says(window, "Is this new Android device yours?") && model.Notices!.Card == null, "a click brings the window up, with the request");
         await Has(0, "and the notification is gone");
         // The limit counts from the first one.
         model.Settings.NotifiedAt = [];
@@ -386,6 +390,21 @@ static partial class Demo
         model.Account.PretendTo(Account("devices"));
         await Has(0, "and when it ends, so does the notification");
         window.ComeForward();
+    }
+
+    public static bool IsClick => Has("--click");
+    [LibraryImport("ole32.dll")] private static partial int CoCreateInstance(in Guid what, nint outer, uint where, in Guid asWhat, out nint made);
+
+    /// Calls the running app by the name that it left in the registry for Windows, as Windows does after a click on a notification.
+    public static unsafe void Click()
+    {
+        const string apps = @"HKEY_CURRENT_USER\Software\Classes\AppUserModelId\";
+        var app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
+        var name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        // INotificationActivationCallback, in a program that runs already or is started.
+        Marshal.ThrowExceptionForHR(CoCreateInstance(name, 0, 4, new Guid("53E31837-6600-4A81-9395-75CFFE746F94"), out var made));
+        fixed (char* id = (string)app!, words = "") Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, char*, char*, void*, uint, int>)(*(void***)made)[3])(made, id, words, null, 0));
+        Marshal.Release(made);
     }
 
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);

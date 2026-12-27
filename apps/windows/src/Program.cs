@@ -12,6 +12,9 @@ static class Program
     [STAThread]
     static void Main()
     {
+#if DEMO
+        if (Demo.IsClick) { Demo.Click(); return; }
+#endif
         WinRT.ComWrappersSupport.InitializeComWrappers();
         // One copy at a time. A second start brings up the first.
         var own = AppInstance.FindOrRegisterForKey(IsDemo ? "demo" : "main");
