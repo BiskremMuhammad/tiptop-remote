@@ -18,7 +18,7 @@ class StartingOwn {
     var isWorking by mutableStateOf(false); private set
     /** The server refused the sign-in, because somebody there had said yes. This device is off that list again, and the person has to sign in a second time. */
     var isOnceMore by mutableStateOf(false); private set
-    /** Why there is no button any more. The link to the page goes too, except after `MadeAccount`. */
+    /** Why there is no button any more. Whether the link to this page stays is only for the server to say: `Account.canStartOwn`. */
     var end by mutableStateOf<Trouble?>(null); private set
     private var press by mutableStateOf<CompletableDeferred<Unit>?>(null)
     private var hasAsked = false
@@ -28,11 +28,7 @@ class StartingOwn {
     val canLeave get() = !isWorking || waitsForPress
 
     fun open() { isOpen = true; isOnceMore = false; if (!isWorking) hasAsked = false }
-    fun back() {
-        isOpen = false; isOnceMore = false; press?.cancel()
-        // They picked another account at Google than before. With the first one it still works, so the link stays.
-        if (end == Trouble.MadeAccount) end = null
-    }
+    fun back() { isOpen = false; isOnceMore = false; end = null; press?.cancel() }
     fun goOn() { press?.complete(Unit) }
     /** It wasn't certain that this device is off that list. Before they signed in at all there is nothing to tell. */
     fun wasUnsure() { isOnceMore = hasAsked }

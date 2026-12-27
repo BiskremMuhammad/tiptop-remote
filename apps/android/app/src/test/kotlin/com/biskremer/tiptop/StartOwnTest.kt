@@ -70,10 +70,11 @@ class StartOwnTest {
     }
 
     @Test fun `after another account than before they can try again with the first one`() = runBlocking {
-        for (trouble in listOf(Trouble.MadeAccount, Trouble.NoNewAccounts, Trouble.NotDone)) {
-            val own = StartingOwn().apply { open(); run({ trouble }) {}; back() }
-            assertEquals(if (trouble == Trouble.MadeAccount) null else trouble, own.end)
-        }
+        own.run({ Trouble.MadeAccount }) {}
+        assertEquals(OwnStep.Over, ownStep(own, mayBeListed = false))
+        own.back()
+        own.open()
+        assertEquals(OwnStep.Ask, ownStep(own, mayBeListed = false))
     }
 
     @Test fun `the words name the way they came by`() {

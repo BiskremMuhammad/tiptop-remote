@@ -55,6 +55,7 @@ class AppModel(val settings: Settings, val art: DeviceArt, val viewer: ViewerSer
             val settings = Settings(context)
             var viewer: ViewerService? = null
             val storage = SealedStorage(context.noBackupFilesDir.resolve("tiptop"))
+            ViewerKey.finishForgetting()
             val key = ViewerKey(asker, object : ViewerKey.Watcher {
                 override fun asks(isAsking: Boolean, reason: SignReason?) { viewer?.asks(isAsking, reason) }
                 override fun refused(why: OpeningProblem, reason: SignReason?) { viewer?.refused(why, reason) }

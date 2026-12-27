@@ -47,7 +47,8 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
     override var problem by mutableStateOf<String?>(null); private set
     override var trouble by mutableStateOf<Trouble?>(null); private set
     override val signedInWith = "google"
-    override val canStartOwn get() = phase is Phase.Waiting
+    private var isClosed by mutableStateOf(false)
+    override val canStartOwn get() = phase is Phase.Waiting && !isClosed
     override val own = StartingOwn()
     private var ways = listOf(Account.Way("apple", false), Account.Way("google", true))
     override fun problemSeen() { problem = null; trouble = null }
@@ -59,7 +60,7 @@ class PretendAccount(scene: Scene, private val back: Long? = null, private val s
         delay(2500)
         when (ownEnds) {
             "made" -> fails(Trouble.MadeAccount)
-            "closed" -> fails(Trouble.NoNewAccounts)
+            "closed" -> { isClosed = true; fails(Trouble.NoNewAccounts) }
             "failed" -> fails(Trouble.Other)
             "offline" -> fails(Trouble.Known, OFFLINE)
             "unsure" -> { mayBeListed = true; scope?.launch { delay(5000); mayBeListed = false } }

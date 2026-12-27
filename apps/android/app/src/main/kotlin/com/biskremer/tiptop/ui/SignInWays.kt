@@ -64,7 +64,7 @@ internal class SigningIn(private val account: Account, private val scope: Corout
     // MARK: Not your account?
 
     /** Only with the way they came by, and only if this copy of the app has it. */
-    val canStartOwn get() = account.canStartOwn && account.own.end == null && when (account.signedInWith) { "apple" -> apple; "google" -> google; "test" -> test; else -> null } != null
+    val canStartOwn get() = account.canStartOwn && when (account.signedInWith) { "apple" -> apple; "google" -> google; "test" -> test; else -> null } != null
     /** What went wrong on this side, before the engine heard of it. */
     val pageProblem get() = if (linksAreOff) "First let Tiptop open its supported links." else browser?.problem
 
