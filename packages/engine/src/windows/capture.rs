@@ -7,7 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -39,6 +39,9 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     }
 }
 
+/// The first picture comes at once, also from a still screen. Copies that began while the screen was off may never bring one.
+const SILENT: Duration = Duration::from_secs(1);
+
 /// Takes pictures until it is dropped.
 pub struct Capture {
     over: Arc<AtomicBool>,
@@ -69,8 +72,9 @@ impl Capture {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     if let Ok(copies) = screen.duplicate(&gpu) {
                         let _ = watch(&gpu, &copies, &pool, &ended, &submit);
-                    } else if let Ok((_, output)) = main_screen() {
-                        // One that was off may come back as another one.
+                    }
+                    // One that was off may come back as another one.
+                    if let Ok((_, output)) = main_screen() {
                         screen = Screen(output);
                     }
                     thread::sleep(Duration::from_millis(100));
@@ -99,12 +103,18 @@ fn watch(
     ended: &AtomicBool,
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
-    let mut started = false;
+    let (mut started, start) = (false, Instant::now());
     while !ended.load(Relaxed) {
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
             Ok(()) => {}
-            Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+            Err(error)
+                if error.code() == DXGI_ERROR_WAIT_TIMEOUT
+                    && (started || start.elapsed() < SILENT) =>
+            {
+                continue;
+            }
+            // Then it begins anew.
             Err(error) => return Err(error),
         }
         // Only the pointer moved: nothing to show.

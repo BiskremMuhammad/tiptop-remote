@@ -213,8 +213,8 @@ impl HostPlatform for Pc {
         // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
         let _awake = Awake::new(true);
         wake_screen();
-        let sender = session.sender();
-        let started = tokio::task::spawn_blocking(move || start_screen(sender)).await;
+        let (sender, is_over) = (session.sender(), session.is_over());
+        let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
         let Ok(Ok((video, capture))) = started else {
             return;
         };
@@ -229,15 +229,21 @@ impl HostPlatform for Pc {
     }
 }
 
-/// Less than a viewer waits for the first picture.
+/// A viewer waits 15 seconds for the first picture, and the first encoder can take some of them.
 const SCREEN_COMES: Duration = Duration::from_secs(10);
 
-/// Until it works, or the last error once that takes too long.
-fn keep_trying<T, E>(at_most: Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+/// Until it works, or the last error once that takes too long or nobody waits any more.
+fn keep_trying<T, E>(
+    at_most: Duration,
+    is_over: &impl Fn() -> bool,
+    mut attempt: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
     let start = Instant::now();
     loop {
         match attempt() {
-            Err(_) if start.elapsed() < at_most => thread::sleep(Duration::from_millis(100)),
+            Err(_) if start.elapsed() < at_most && !is_over() => {
+                thread::sleep(Duration::from_millis(100))
+            }
             result => return result,
         }
     }
@@ -245,10 +251,13 @@ fn keep_trying<T, E>(at_most: Duration, mut attempt: impl FnMut() -> Result<T, E
 
 type Started = (Arc<VideoSender<Screenshot>>, Capture);
 
-fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
+fn start_screen(
+    sender: Sender,
+    is_over: impl Fn() -> bool,
+) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
     start_media()?;
     // Some screens aren't there at all while they are off, and take some seconds to come back.
-    let (gpu, output) = keep_trying(SCREEN_COMES, || {
+    let (gpu, output) = keep_trying(SCREEN_COMES, &is_over, || {
         let (adapter, output) = main_screen()?;
         let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?;
         windows::core::Result::Ok((Arc::new(gpu), output))
@@ -257,6 +266,10 @@ fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + S
     let codec = if can_make(HEVC) { HEVC } else { H264 };
     let encoder = ScreenEncoder::new(gpu.clone(), codec);
     let video = Arc::new(VideoSender::start(encoder, sender)?);
+    // Not even one picture for a device that was removed meanwhile.
+    if is_over() {
+        return Err("It ended before the screen was there".into());
+    }
     let newest = video.clone();
     let capture = Capture::start(gpu, output, move |picture| newest.submit(picture))?;
     Ok((video, capture))
@@ -374,13 +387,18 @@ mod tests {
     #[test]
     fn a_screen_that_comes_late_is_waited_for_but_not_for_ever() {
         let mut tries = 0;
-        let late = keep_trying(Duration::from_secs(60), || {
+        let late = keep_trying(Duration::from_secs(60), &|| false, || {
             tries += 1;
             if tries < 3 { Err("off") } else { Ok("on") }
         });
         assert_eq!((late, tries), (Ok("on"), 3));
-        let never = keep_trying(Duration::from_millis(50), || Err::<(), _>("off"));
+        let off = || Err::<(), _>("off");
+        let never = keep_trying(Duration::from_millis(50), &|| false, off);
         assert_eq!(never, Err("off"));
+        // Nobody waits any more.
+        let start = Instant::now();
+        assert!(keep_trying(Duration::from_secs(60), &|| true, off).is_err());
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

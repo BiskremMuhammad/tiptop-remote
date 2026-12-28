@@ -360,6 +360,14 @@ impl HostSession {
         self.sender.clone()
     }
 
+    /// Whether it ended before [`run`](Self::run) began: closed from elsewhere, or the device isn't trusted any more. For what takes
+    /// long until then.
+    pub fn is_over(&self) -> impl Fn() -> bool + Send + 'static {
+        let (sender, trusted) = (self.sender.clone(), self.trusted.clone());
+        let key = self.viewer.key.clone();
+        move || sender.is_closed() || trusted.peer(&key).is_none()
+    }
+
     /// Applies input until the viewer leaves or something breaks, and returns why it ended.
     pub async fn run<P: Send + Sync + 'static>(
         mut self,

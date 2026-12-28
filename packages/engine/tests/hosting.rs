@@ -541,6 +541,7 @@ async fn a_question_goes_away_with_whoever_asked() {
         // Nor under its code: whoever was compared a moment ago isn't this one.
         office.hosting.answer("000000", PairingAnswer::Allow);
         let (_, code) = office.hosting.state().request.unwrap();
+        assert!(office.platform.shown.lock().unwrap().is_empty());
         office.hosting.answer(&code, PairingAnswer::Decline);
     };
     let (declined, ()) = tokio::join!(one, other);
