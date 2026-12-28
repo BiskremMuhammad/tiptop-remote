@@ -237,9 +237,10 @@ fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.li
 
 @Composable
 fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 10.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
-    Column(Modifier.weight(1f)) {
+    // 12 from the lines, also when the words need more room. The control may come nearer: what one can press there is larger than what one sees.
+    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(title, weight = FontWeight.Medium)
         if (note.isNotEmpty()) Text(note, size = Theme.small, color = Theme.colors.soft)
     }

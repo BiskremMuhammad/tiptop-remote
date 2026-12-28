@@ -150,11 +150,12 @@ private fun DeviceRow(device: Account.Device, look: DeviceLook?, lit: Lit?, art:
     var choosing by remember { mutableStateOf(false) }
     val picture = produceState<ImageBitmap?>(null, look, lit) { value = look?.let { art.thumbnail(it, lit) } }.value
     Box(Modifier.size(56.dp, 45.dp), Alignment.Center) { if (picture != null) Image(picture, null, Modifier.fillMaxSize()) else if (look == null) Icon(Icon.Phone, 28.dp, Theme.colors.soft) }
-    Column(Modifier.weight(1f)) {
+    // 12 from the lines, as in SettingRow.
+    Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
         EditableName(device.name, "Rename ${device.name}", Theme.body, editing = editing, edit = { editing = it }, save = rename)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (device.isOnline && !device.isThis) Box(Modifier.size(7.dp).background(Theme.colors.online, CircleShape))
-            Text(status(device), size = Theme.small, color = Theme.colors.soft, lines = 1)
+            Text(status(device), size = Theme.small, color = Theme.colors.soft)
         }
     }
     Box {
