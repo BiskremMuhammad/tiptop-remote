@@ -6,11 +6,9 @@ use std::{env::current_exe, fs::read_to_string, process::Command, time::SystemTi
 #[test]
 fn the_program_goes_through_all_its_ways() {
     let own = current_exe().unwrap();
-    let program = own
-        .ancestors()
-        .nth(2)
-        .unwrap()
-        .join("examples/screen_timing.exe");
+    let built = own.ancestors().find(|folder| folder.ends_with("debug"));
+    let program = built.unwrap().join("examples/screen_timing.exe");
+    assert!(program.exists(), "{} isn't there", program.display());
     let start = Command::new(&program).status().unwrap();
     let time = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
