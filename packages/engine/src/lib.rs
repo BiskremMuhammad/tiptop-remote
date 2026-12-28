@@ -63,7 +63,7 @@ pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Met, Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
-pub use video::{Again, EncodedPicture, Encoder, H264, HEVC, Picture, VideoSender};
+pub use video::{Again, EncodedPicture, Encoder, H264, HEVC, Picture, Stage, VideoSender};
 pub use viewer::{Picked, PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
 pub use wallpaper::{
     Arrived, Busy, KeptWallpaper, Pixels, PlainJpeg, WallpaperFile, WallpaperNews, WallpaperRounds,

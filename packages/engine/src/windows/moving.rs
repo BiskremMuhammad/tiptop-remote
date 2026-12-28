@@ -60,7 +60,9 @@ const LARGEST: u64 = 16 << 20;
 pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
     // The app's words look for this beginning.
     let not_ready = |error| failed_because(&format!("Tiptop's folder isn't ready: {error}"));
-    Ok(find_own_folder(plain).map_err(not_ready)?)
+    let folder = find_own_folder(plain).map_err(not_ready)?;
+    super::steps::keep_in(Path::new(&folder));
+    Ok(folder)
 }
 
 fn find_own_folder(plain: String) -> Result<String> {

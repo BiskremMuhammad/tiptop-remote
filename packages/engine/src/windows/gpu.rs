@@ -69,7 +69,8 @@ unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
 impl Gpu {
-    /// `adapter`: the one a screen is connected to, or `None` for the usual one.
+    /// `adapter`: the one a screen is connected to, or `None` for the usual one. A graphics card that is only just waking may
+    /// refuse. That is an error and worth another try: Windows' own drawing on the processor can't see a screen.
     pub fn new(adapter: Option<&IDXGIAdapter>) -> Result<Self> {
         let video = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         let kind = if adapter.is_some() {
@@ -79,9 +80,11 @@ impl Gpu {
         };
         let (device, context, has_video) = match create(adapter, kind, video) {
             Ok((device, context)) => (device, context, true),
-            // The same adapter first: only it can see its screens.
             Err(_) => create(adapter, kind, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
-                .or_else(|_| create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+                .or_else(|error| match adapter {
+                    Some(_) => Err(error),
+                    None => create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+                })
                 .map(|(device, context)| (device, context, false))?,
         };
         unsafe {
@@ -341,24 +344,13 @@ impl Gpu {
     }
 }
 
-#[cfg(feature = "demo")]
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        note!(
-            "Direct3D: device {:?} goes, {} hold it",
-            self.device.as_raw(),
-            super::measure::holders(&self.device)
-        );
-    }
-}
-
 fn create(
     adapter: Option<&IDXGIAdapter>,
     kind: D3D_DRIVER_TYPE,
     flags: D3D11_CREATE_DEVICE_FLAG,
 ) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
-    let made = unsafe {
+    unsafe {
         D3D11CreateDevice(
             adapter,
             kind,
@@ -369,10 +361,8 @@ fn create(
             Some(&mut device),
             None,
             Some(&mut context),
-        )
+        )?
     };
-    note!("Direct3D: kind {}, flags {:x}: {made:?}", kind.0, flags.0);
-    made?;
     Ok((
         device.expect("made by the call above"),
         context.expect("made by the call above"),

@@ -1,5 +1,5 @@
 //! For finding out how soon a PC's screen is shown, and how smoothly. Double-click it, let go of the mouse, and wait for "Done". The
-//! screen goes off once by itself, and a square flickers. The times are then in `screen_timing.txt` beside this program.
+//! screen goes off once by itself, and a small square slides to and fro. The times are then in `screen_timing.txt` beside this program.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]

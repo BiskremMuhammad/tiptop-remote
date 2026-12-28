@@ -1,6 +1,6 @@
 //! Writes down when each step of showing this PC's screen happens, when it is opened several times. For `examples/screen_timing.rs`,
-//! never in a release. It runs what a device that opens this PC runs, with both ends in this program: no network, no saved keys, and
-//! nothing of what is on the screen is kept, only how bright its brightest spot is.
+//! never in a release. It runs what a device that opens this PC runs, with both ends in this program: no network and no saved keys.
+//! Nothing of what is on the screen is written down. Some pictures stay in memory for a moment, to try Windows' decoder.
 
 use std::{
     cell::RefCell,
@@ -10,44 +10,38 @@ use std::{
     path::Path,
     process::Command,
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::time::{Instant as Then, interval, sleep_until, timeout};
+use tokio::time::{interval, timeout};
 use windows::{
-    Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress},
     Win32::{
         Foundation::*,
-        Graphics::{Direct3D11::*, Dxgi::*, Gdi::*},
-        Media::MediaFoundation::{IMFActivate, MFT_FRIENDLY_NAME_Attribute},
+        Graphics::{Dxgi::*, Gdi::*},
+        Media::MediaFoundation::{MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE},
         System::{
-            Com::CoTaskMemFree,
-            Diagnostics::ToolHelp::*,
-            LibraryLoader::*,
             Power::{
                 DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, POWERBROADCAST_SETTING,
                 PowerSettingRegisterNotification,
             },
             StationsAndDesktops::*,
             SystemServices::GUID_CONSOLE_DISPLAY_STATE,
-            Threading::{
-                GetCurrentProcessId, GetCurrentThreadId, GetThreadDescription, OpenThread,
-                THREAD_QUERY_INFORMATION,
-            },
+            Threading::GetCurrentThreadId,
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             WindowsAndMessaging::*,
         },
     },
-    core::{IUnknown_Vtbl, Interface, PCWSTR, PWSTR, Result as Answer, w},
+    core::{Result as Answer, w},
 };
 
 use super::{
+    decode::{Decoder, can_show, find, format},
     demo::{Memory, SoftKey},
     gpu::Gpu,
     host::{Awake, plain_pc},
@@ -56,28 +50,68 @@ use crate::{
     Channel, Error, H264, HEVC, HostSession, Opened, PeerStore, SigningKey,
     bindings::runtime,
     channel::decode,
-    message::{MessageType, VideoAck, VideoConfig},
+    message::{MessageType, VideoAck, VideoConfig, VideoRequest},
+    video::Picture,
 };
 
 /// Time to let go of the mouse.
 const HANDS_OFF: Duration = Duration::from_secs(5);
 const DARK: Duration = Duration::from_secs(15);
-/// How long each opening is looked at.
-const LONG: Duration = Duration::from_secs(20);
-const SHORT: Duration = Duration::from_secs(12);
+/// How long an opening waits for the graphics card's encoder.
+const FOR_CARD: Duration = Duration::from_secs(45);
+/// Without one there is nothing to wait for.
+const WITHOUT_CARD: Duration = Duration::from_secs(6);
+/// How long the screen is still, and then moves again.
+const STILL: Duration = Duration::from_secs(30);
+const MOVES_AGAIN: Duration = Duration::from_secs(4);
 const BETWEEN: Duration = Duration::from_secs(1);
-/// No process begins after this.
-const LAST: Duration = Duration::from_secs(300);
-/// Whatever hangs, each process ends.
-const AT_MOST: Duration = Duration::from_secs(50);
+/// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
+const LAST: Duration = Duration::from_secs(205);
+const LEAVES: Duration = Duration::from_secs(222);
+const ENDS: Duration = Duration::from_secs(230);
+const IS_ENDED: Duration = Duration::from_secs(234);
+/// A pause that is worth a line.
+const PAUSE: Duration = Duration::from_millis(100);
 
 /// When it began, and where it writes.
 static BOOK: OnceLock<(SystemTime, Mutex<File>)> = OnceLock::new();
 /// What Windows says about the screen: 0 off, 1 on, 2 dimmed.
 static SCREEN: AtomicU32 = AtomicU32::new(u32::MAX);
+static OWN_DEVICE: AtomicBool = AtomicBool::new(false);
+/// Since when the card's encoder makes the pictures, or could.
+static READY: Mutex<Option<Instant>> = Mutex::new(None);
+static COPIED: Mutex<Option<Instant>> = Mutex::new(None);
+
 thread_local! {
     /// How long this thread took for each picture that it read back from the graphics card, in milliseconds.
     static READS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The card's encoder gets a Direct3D device of its own. It never takes over then.
+pub fn uses_own_device() -> bool {
+    OWN_DEVICE.load(Relaxed)
+}
+
+pub fn card_is_ready() {
+    lock(&READY).get_or_insert_with(Instant::now);
+}
+
+/// A real picture of the screen was handed on.
+pub fn copied() {
+    let last = lock(&COPIED).replace(Instant::now());
+    if let Some(pause) = last.map(|last| last.elapsed())
+        && pause > PAUSE
+    {
+        note(&format!("capture: no new picture for {:.0} ms", ms(pause)));
+    }
+}
+
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
 }
 
 pub struct Reading(Instant);
@@ -97,8 +131,7 @@ impl Reading {
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        let time = self.0.elapsed().as_secs_f64() * 1000.0;
-        READS.with_borrow_mut(|all| all.push(time));
+        READS.with_borrow_mut(|all| all.push(ms(self.0.elapsed())));
     }
 }
 
@@ -123,43 +156,52 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
     thread::spawn(|| {
-        thread::sleep(AT_MOST);
-        note("STOPPED: something hangs. The last lines above say where.");
+        thread::sleep(left(ENDS));
+        note("STOPPED: no time any more. The last lines above say how far it came.");
         std::process::exit(99);
     });
     listen_to_screen();
     let _awake = Awake::new(false, "measuring its screen");
+    let seconds = Duration::from_secs;
+    let look = |after| Look {
+        after,
+        naps: 0,
+        only_h264: false,
+        keeps: false,
+        at_most: None,
+    };
     match way.as_str() {
-        "moving" => {
-            let moving = Moving::start();
-            open(LONG);
-            drop(moving);
+        "first" => {
+            let pictures = open(Look {
+                naps: 2,
+                keeps: true,
+                ..look(seconds(10))
+            });
+            decode_all(&pictures);
         }
-        "still" => open(LONG),
-        "dark" => {
-            stay_dark();
-            open(SHORT);
+        "moving" => drop(open(look(seconds(5)))),
+        "own device" => {
+            OWN_DEVICE.store(true, Relaxed);
+            open(look(seconds(2)));
         }
         "again" => {
-            let moving = Moving::start();
-            open(Duration::from_secs(1));
-            note("--- opened again at once");
-            open(SHORT);
-            drop(moving);
-        }
-        "quit" => {
-            thread::spawn(|| {
-                thread::sleep(Duration::from_secs(1));
-                note("quits now");
-                std::process::exit(0);
+            open(Look {
+                at_most: Some(seconds(1)),
+                ..look(seconds(1))
             });
-            open(SHORT);
+            note("--- opened again at once");
+            open(look(seconds(3)));
         }
-        "h264 alone" => alone(H264),
-        "hevc alone" => alone(HEVC),
+        "dark" => {
+            stay_dark();
+            open(look(seconds(3)));
+        }
+        "h264 only" => drop(open(Look {
+            only_h264: true,
+            ..look(seconds(5))
+        })),
         _ => note("nobody knows this way"),
     }
-    note(&format!("threads: {}", threads()));
     Ok(())
 }
 
@@ -172,21 +214,16 @@ fn lead(file: &Path) -> std::io::Result<()> {
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first.
     for way in [
-        "moving",
-        "still",
-        "dark",
-        "moving",
+        "first",
+        "own device",
         "again",
-        "quit",
-        "h264 alone",
-        "hevc alone",
-        "h264 alone",
-        "hevc alone",
+        "dark",
+        "h264 only",
+        "own device",
         "moving",
-        "h264 alone",
-        "hevc alone",
+        "own device",
     ] {
-        if start.elapsed().unwrap_or_default() > LAST {
+        if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
         }
@@ -196,12 +233,11 @@ fn lead(file: &Path) -> std::io::Result<()> {
                 .args([way, &since.as_millis().to_string()])
                 .spawn()?;
             // A driver can also hang while the process ends.
-            let start = Instant::now();
             loop {
                 if let Some(ended) = own.try_wait()? {
                     return Ok(format!("{:?}", ended.code()));
                 }
-                if start.elapsed() > AT_MOST + Duration::from_secs(5) {
+                if left(IS_ENDED).is_zero() {
                     own.kill()?;
                     return Ok("STOPPED, it didn't end by itself".into());
                 }
@@ -215,25 +251,78 @@ fn lead(file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn alone(codec: &'static str) {
-    let start = || -> Answer<bool> {
-        super::start_media()?;
-        let (adapter, output) = super::capture::main_screen()?;
-        let place = unsafe { output.GetDesc()? }.DesktopCoordinates;
-        let size = (
-            (place.right - place.left) as u32,
-            (place.bottom - place.top) as u32,
-        );
-        let gpu = Arc::new(Gpu::new(Some(&adapter.cast()?))?);
-        Ok(super::encode::card_alone(gpu, codec, size))
+/// Until this long after the start of the program.
+fn left(until: Duration) -> Duration {
+    let start = BOOK.get().map(|(start, _)| start.elapsed());
+    until.saturating_sub(start.and_then(Result::ok).unwrap_or_default())
+}
+
+/// Windows' own decoder with what a viewer got, through the change of codec, as `screen::play` does it.
+fn decode_all(pictures: &[Picture]) {
+    let all = || -> Answer<()> {
+        note(&format!(
+            "decoder: Windows can show HEVC: {}",
+            can_show(HEVC)
+        ));
+        let gpu = Gpu::new(None)?;
+        let (mut decoder, mut fed, mut shown, mut slowest) = (None, 0, 0, Duration::ZERO);
+        let say = |fed, shown, slowest| {
+            note(&format!(
+                "RESULT: decoder: {fed} pictures in, {shown} out, slowest {:.0} ms",
+                ms(slowest)
+            ));
+        };
+        for picture in pictures {
+            if left(LEAVES).is_zero() {
+                note("decoder: no time any more");
+                break;
+            }
+            let mut data = Vec::new();
+            if let Some(config) = &picture.config {
+                if fed > 0 {
+                    say(fed, shown, slowest);
+                }
+                (fed, shown, slowest) = (0, 0, Duration::ZERO);
+                drop(decoder.take());
+                let start = Instant::now();
+                let made = Decoder::new(&gpu, &config.codec, (config.width, config.height));
+                note(&format!(
+                    "decoder: {} set up in {:.0} ms: {}",
+                    config.codec,
+                    ms(start.elapsed()),
+                    answer(&made)
+                ));
+                decoder = made.ok();
+                data = config.annex_b();
+            }
+            let Some(own) = &mut decoder else { continue };
+            data.extend_from_slice(&picture.data);
+            let start = Instant::now();
+            let made = own.decode(&gpu, &data);
+            let time = start.elapsed();
+            (fed, slowest) = (fed + 1, slowest.max(time));
+            match made {
+                Ok(Some(_)) => {
+                    shown += 1;
+                    if shown == 1 {
+                        note(&format!(
+                            "decoder: number {fed} is the first out, {:.0} ms",
+                            ms(time)
+                        ));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    note(&format!("decoder: number {fed} FAILED: {}", code(&error)));
+                    decoder = None;
+                }
+            }
+        }
+        say(fed, shown, slowest);
+        Ok(())
     };
-    let begin = Instant::now();
-    match start() {
-        Ok(works) => note(&format!(
-            "RESULT: {codec} alone works: {works}, {:.3} s in all",
-            begin.elapsed().as_secs_f64()
-        )),
-        Err(error) => note(&format!("couldn't start: {}", code(&error))),
+    if let Err(error) = super::start_media().and_then(|()| all()) {
+        note(&format!("decoder: couldn't start: {}", code(&error)));
     }
 }
 
@@ -254,16 +343,62 @@ fn open_book(file: &Path, start: SystemTime) -> std::io::Result<()> {
     Ok(())
 }
 
-fn open(how_long: Duration) {
+/// How to look at the screen, while something moves on it.
+struct Look {
+    /// How long it goes on after the card's encoder took over.
+    after: Duration,
+    /// How often the screen is still for a while after that, and then moves again.
+    naps: u32,
+    only_h264: bool,
+    /// Its pictures, for the decoder.
+    keeps: bool,
+    at_most: Option<Duration>,
+}
+
+fn open(look: Look) -> Vec<Picture> {
     note(&format!("input goes to the desktop {}", input_desktop()));
-    let done = runtime().and_then(|runtime| runtime.block_on(show(how_long)));
-    if let Err(error) = done {
+    (*lock(&READY), *lock(&COPIED)) = (None, None);
+    let moving = Moving::start();
+    let done = runtime().and_then(|runtime| runtime.block_on(show(look, &moving)));
+    done.unwrap_or_else(|error| {
         note(&format!("couldn't measure: {error}"));
+        Vec::new()
+    })
+}
+
+/// A part of an opening.
+struct Stretch {
+    name: &'static str,
+    began: Instant,
+    /// After `began`, and after the picture before it.
+    first: Option<(Duration, Duration)>,
+    longest: Duration,
+    count: u32,
+}
+
+impl Stretch {
+    fn begin(name: &'static str, began: Instant) -> Self {
+        Self {
+            name,
+            began,
+            first: None,
+            longest: Duration::ZERO,
+            count: 0,
+        }
+    }
+
+    fn came(&mut self, gap: Duration) {
+        self.count += 1;
+        if self.first.is_some() {
+            self.longest = self.longest.max(gap);
+        } else {
+            self.first = Some((self.began.elapsed(), gap));
+        }
     }
 }
 
-/// What `Hosting` does once a device was let in, and a viewer that confirms every picture.
-async fn show(how_long: Duration) -> Result<(), Error> {
+/// What `Hosting` does once a device was let in, and a viewer that confirms every picture. The pictures until a bit after the change.
+async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
     let key = SoftKey::new(true)?.public_key()?;
     let trusted = Arc::new(PeerStore::devices(Arc::new(Memory::default()))?);
     trusted.trust(&key, "Both ends".into(), None, None)?;
@@ -272,6 +407,10 @@ async fn show(how_long: Duration) -> Result<(), Error> {
     let (mut viewer, mut pc) = (viewer?, pc?);
     viewer.allow_large_frames();
     pc.allow_large_frames();
+    if look.only_h264 {
+        let codecs = vec![H264.into()];
+        (viewer.sender).send_json(MessageType::VideoRequest, &VideoRequest { codecs })?;
+    }
     let pc = HostSession::new(Opened {
         channel: pc,
         peer: trusted.peer(&key).ok_or(Error::Closed)?,
@@ -285,102 +424,131 @@ async fn show(how_long: Duration) -> Result<(), Error> {
         note("host: its side ended");
     });
 
-    let start = Then::now();
-    let end = start + how_long;
-    let (mut codec, mut last) = (String::new(), start);
-    let mut all = Vec::new();
+    let start = Instant::now();
+    let wait = look
+        .at_most
+        .unwrap_or(if has_card() { FOR_CARD } else { WITHOUT_CARD });
+    let mut end = start + wait.min(left(LEAVES));
+    let last_end = start + left(LEAVES);
+    let (mut last, mut waits, mut naps) = (start, true, look.naps);
+    let mut stretches = vec![Stretch::begin("until the card is ready", start)];
+    let (mut config, mut kept, mut after) = (None, Vec::new(), 0);
     let mut pings = interval(Duration::from_secs(1));
+    let mut ticks = interval(Duration::from_millis(5));
     loop {
-        let (kind, payload) = tokio::select! {
+        let message = tokio::select! {
             message = viewer.receiver.receive() => match message {
-                Ok(message) => message,
+                Ok(message) => Some(message),
                 Err(error) => {
-                    note(&format!("viewer: it ended: {error}"));
+                    note(&format!("viewer: it ENDED: {error}"));
                     break;
                 }
             },
             _ = pings.tick() => {
                 let _ = viewer.sender.send(MessageType::Ping, &[0; 8]);
-                continue;
+                None
             }
-            () = sleep_until(end) => break,
+            _ = ticks.tick() => None,
+        };
+        let ready = *lock(&READY);
+        if waits && let Some(ready) = ready {
+            waits = false;
+            end = last_end.min(ready + look.after);
+            stretches.push(Stretch::begin("after that", ready));
+            note(&format!(
+                "viewer: the card is ready {:.3} s after opening",
+                (ready - start).as_secs_f64()
+            ));
+        }
+        let now = Instant::now();
+        if now >= end {
+            if naps == 0 || now >= last_end {
+                break;
+            }
+            waits = false;
+            let is_still = moving.rests(!moving.is_resting());
+            stretches.push(Stretch::begin(
+                if is_still { "still" } else { "moves again" },
+                now,
+            ));
+            note(if is_still {
+                "--- still from here"
+            } else {
+                "--- moves again from here"
+            });
+            if !is_still {
+                naps -= 1;
+            }
+            end = last_end.min(now + if is_still { STILL } else { MOVES_AGAIN });
+        }
+        let Some((kind, payload)) = message else {
+            continue;
         };
         match kind {
             MessageType::VideoConfig => {
-                let config: VideoConfig = decode(&payload)?;
-                if config.codec != codec {
-                    note(&format!(
-                        "viewer: now {} {}x{}",
-                        config.codec, config.width, config.height
-                    ));
-                    codec.clone_from(&config.codec);
-                    all.push((codec.clone(), Shows::default()));
-                }
+                let new: VideoConfig = decode(&payload)?;
+                note(&format!(
+                    "viewer: now {} {}x{}",
+                    new.codec, new.width, new.height
+                ));
+                config = Some(new);
             }
             MessageType::VideoFrame if payload.len() > 5 => {
-                let sequence = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
                 let gap = last.elapsed();
-                last = Then::now();
-                let since = start.elapsed().as_secs_f64();
-                note(&format!(
-                    "viewer: {codec} {sequence}, whole {}, {} bytes, {since:.3} s after opening, gap {:.0} ms",
-                    payload[4] & 1 != 0,
-                    payload.len(),
-                    gap.as_secs_f64() * 1000.0
-                ));
-                // The first gap of a kind is the wait for it, or the change.
-                if let Some((_, shows)) = all.last_mut() {
-                    if shows.count == 0 {
-                        (shows.first, shows.wait) = (since, gap);
-                    } else {
-                        shows.longest = shows.longest.max(gap);
-                    }
-                    shows.count += 1;
+                last = Instant::now();
+                let bytes = payload.len();
+                let mut picture = Picture::parse(payload)?;
+                let sequence = picture.sequence;
+                if gap > PAUSE || picture.is_keyframe {
+                    note(&format!(
+                        "viewer: number {sequence}, whole {}, {bytes} bytes, {:.0} ms after the one before",
+                        picture.is_keyframe,
+                        ms(gap)
+                    ));
+                }
+                if let Some(stretch) = stretches.last_mut() {
+                    stretch.came(gap);
                 }
                 (viewer.sender).send_json(MessageType::VideoAck, &VideoAck { sequence })?;
+                after += u32::from(!waits);
+                if look.keeps && after < 60 {
+                    picture.config = config.take();
+                    kept.push(picture);
+                }
             }
             _ => {}
         }
     }
-    if all.is_empty() {
-        note("RESULT: NO PICTURE");
-    }
-    for (codec, shows) in all {
+    for own in &stretches {
+        let (first, gap) = own.first.unwrap_or_default();
         note(&format!(
-            "RESULT: {codec}: the first after {:.3} s, {:.0} ms after the one before; then {} pictures, longest gap {:.0} ms",
-            shows.first,
-            shows.wait.as_secs_f64() * 1000.0,
-            shows.count,
-            shows.longest.as_secs_f64() * 1000.0
+            "RESULT: {}: {} pictures{}, the first after {:.0} ms and {:.0} ms after the one before, then the longest gap {:.0} ms",
+            own.name,
+            own.count,
+            if own.count == 0 { " (NONE)" } else { "" },
+            ms(first),
+            ms(gap),
+            ms(own.longest)
         ));
     }
+    note("viewer: leaves");
     viewer.sender.close();
     drop(viewer);
     if timeout(Duration::from_secs(10), host).await.is_err() {
         note("host: it still hasn't ended after 10 seconds");
     }
-    Ok(())
+    Ok(kept)
 }
 
-/// What a viewer got in one codec.
-#[derive(Default)]
-struct Shows {
-    first: f64,
-    wait: Duration,
-    count: u32,
-    longest: Duration,
+/// Whether this PC has an encoder on a graphics card at all.
+fn has_card() -> bool {
+    [HEVC, H264].into_iter().any(|codec| {
+        let kind = MFT_ENUM_FLAG_HARDWARE;
+        find(MFT_CATEGORY_VIDEO_ENCODER, None, format(codec), kind).is_ok_and(|all| !all.is_empty())
+    })
 }
 
 // MARK: What stays
-
-/// How many hold it, this one included.
-pub fn holders<T: Interface>(it: &T) -> u32 {
-    let one_more = it.clone().into_raw();
-    unsafe {
-        let calls = *one_more.cast::<*const IUnknown_Vtbl>();
-        ((*calls).Release)(one_more)
-    }
-}
 
 fn input_desktop() -> String {
     unsafe {
@@ -401,72 +569,22 @@ fn input_desktop() -> String {
     }
 }
 
-/// Every thread of this process: its number, its name, and the module it began in.
-fn threads() -> String {
-    let mut found = Vec::new();
-    unsafe {
-        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else {
-            return "can't list them".into();
-        };
-        let mut one = THREADENTRY32 {
-            dwSize: size_of::<THREADENTRY32>() as u32,
-            ..Default::default()
-        };
-        let mut more = Thread32First(list, &mut one);
-        while more.is_ok() {
-            if one.th32OwnerProcessID == GetCurrentProcessId() {
-                found.push(format!("{} {}", one.th32ThreadID, began(one.th32ThreadID)));
-            }
-            more = Thread32Next(list, &mut one);
-        }
-        let _ = CloseHandle(list);
-    }
-    format!("{}: {}", found.len(), found.join(", "))
+/// A small window that slides to and fro about 30 times a second.
+struct Moving {
+    is_over: Arc<AtomicBool>,
+    is_resting: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
 }
-
-unsafe fn began(id: u32) -> String {
-    unsafe {
-        let Ok(thread) = OpenThread(THREAD_QUERY_INFORMATION, false, id) else {
-            return "?".into();
-        };
-        let name = GetThreadDescription(thread).map_or(String::new(), |name| {
-            let copy = name.to_string().unwrap_or_default();
-            let _ = LocalFree(Some(HLOCAL(name.0.cast())));
-            copy
-        });
-        let mut address: *const c_void = std::ptr::null();
-        let _ = NtQueryInformationThread(
-            thread,
-            ThreadQuerySetWin32StartAddress,
-            (&raw mut address).cast(),
-            size_of_val(&address) as u32,
-            std::ptr::null_mut(),
-        );
-        let _ = CloseHandle(thread);
-        let (mut module, mut file) = (HMODULE::default(), [0u16; 512]);
-        let flags =
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-        let place = if GetModuleHandleExW(flags, PCWSTR(address.cast()), &mut module).is_ok() {
-            GetModuleFileNameW(Some(module), &mut file);
-            // Only the last part: the folders could name a person.
-            let file = text(&file);
-            let file = file.rsplit('\\').next().unwrap_or_default();
-            format!("{file}+{:x}", address as usize - module.0 as usize)
-        } else {
-            "no module".into()
-        };
-        format!("[{name}] {place}")
-    }
-}
-
-/// A small square that changes its colour all the time.
-struct Moving(Arc<AtomicBool>, Option<thread::JoinHandle<()>>);
 
 impl Moving {
     fn start() -> Self {
-        let over = Arc::new(AtomicBool::new(false));
-        let ended = over.clone();
+        let (is_over, is_resting) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (ended, rests) = (is_over.clone(), is_resting.clone());
         let thread = thread::spawn(move || unsafe {
+            const SIDE: i32 = 200;
             let made = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 w!("STATIC"),
@@ -474,8 +592,8 @@ impl Moving {
                 WS_POPUP | WS_VISIBLE,
                 100,
                 100,
-                400,
-                400,
+                SIDE,
+                SIDE,
                 None,
                 None,
                 None,
@@ -484,13 +602,16 @@ impl Moving {
             let Ok(window) = made else {
                 return note("no window that moves");
             };
+            let brush = CreateSolidBrush(COLORREF(0x40_60_90));
             let all = RECT {
-                right: 400,
-                bottom: 400,
+                right: SIDE,
+                bottom: SIDE,
                 ..Default::default()
             };
-            let brushes = [0x40_60_90, 0x60_90_C0].map(|colour| CreateSolidBrush(COLORREF(colour)));
-            for brush in brushes.iter().cycle() {
+            for step in (0..100).chain((0..100).rev()).cycle() {
+                while rests.load(Relaxed) && !ended.load(Relaxed) {
+                    thread::sleep(Duration::from_millis(5));
+                }
                 if ended.load(Relaxed) {
                     break;
                 }
@@ -498,22 +619,36 @@ impl Moving {
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                     DispatchMessageW(&message);
                 }
+                let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(window, None, 100 + step * 4, 100, 0, 0, how);
                 let paper = GetDC(Some(window));
-                FillRect(paper, &all, *brush);
+                FillRect(paper, &all, brush);
                 ReleaseDC(Some(window), paper);
-                // About 30 times a second.
                 thread::sleep(Duration::from_millis(33));
             }
             let _ = DestroyWindow(window);
         });
-        Self(over, Some(thread))
+        Self {
+            is_over,
+            is_resting,
+            thread: Some(thread),
+        }
+    }
+
+    fn is_resting(&self) -> bool {
+        self.is_resting.load(Relaxed)
+    }
+
+    fn rests(&self, rests: bool) -> bool {
+        self.is_resting.store(rests, Relaxed);
+        rests
     }
 }
 
 impl Drop for Moving {
     fn drop(&mut self) {
-        self.0.store(true, Relaxed);
-        if let Some(thread) = self.1.take() {
+        self.is_over.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
@@ -652,38 +787,6 @@ fn text(letters: &[u16]) -> String {
     String::from_utf16_lossy(&letters[..end.unwrap_or(letters.len())])
 }
 
-/// Whether the graphics card still works for this program.
-pub fn health(gpu: &Gpu) -> String {
-    answer(&unsafe { gpu.device.GetDeviceRemovedReason() })
-}
-
-/// The brightest spot, 0 to 255. 0: all black.
-pub fn brightest(gpu: &Gpu, picture: &ID3D11Texture2D) -> Answer<u8> {
-    // Windows' own picture is a shared one, which can't be read directly.
-    let plain = super::capture::copy(gpu, picture, &Arc::default())?;
-    let ((width, _), mut brightest) = (plain.size, 0);
-    gpu.read(&plain.texture, &gpu.readable(&plain.texture)?, |_, row| {
-        for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
-            brightest = brightest.max(pixel[0]).max(pixel[1]).max(pixel[2]);
-        }
-    })?;
-    Ok(brightest)
-}
-
-pub fn encoder_name(activate: &IMFActivate) -> String {
-    let (mut name, mut length) = (PWSTR::null(), 0);
-    unsafe {
-        let asked =
-            activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut name, &mut length);
-        if asked.is_err() || name.is_null() {
-            return "without a name".into();
-        }
-        let copy = name.to_string().unwrap_or_default();
-        CoTaskMemFree(Some(name.0.cast()));
-        copy
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,14 +798,21 @@ mod tests {
         let file = std::env::temp_dir().join(format!("tiptop-timing-{}.txt", std::process::id()));
         open_book(&file, SystemTime::now()).unwrap();
         listen_to_screen();
-        note(&format!("{}; threads: {}", screens(), threads()));
-        open(Duration::from_secs(5));
+        note(&screens());
+        let pictures = open(Look {
+            after: Duration::ZERO,
+            naps: 0,
+            keeps: true,
+            only_h264: false,
+            at_most: Some(Duration::from_secs(5)),
+        });
+        decode_all(&pictures);
         let book = std::fs::read_to_string(&file).unwrap();
         println!("{book}");
         let _ = std::fs::remove_file(&file);
-        assert!(book.contains("threads: ") && book.contains("host: its side ended"));
+        assert!(book.contains("host: its side ended"));
         if super::super::capture::main_screen().is_ok() {
-            assert!(book.contains("RESULT: h264: the first"));
+            assert!(!pictures.is_empty() && book.contains("the first real picture came"));
         }
     }
 }

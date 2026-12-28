@@ -15,9 +15,11 @@ use windows::{
     core::{Interface, Result},
 };
 
-#[cfg(feature = "demo")]
-use super::measure::{answer, brightest, code, health};
-use super::{encode::Screenshot, gpu::Gpu};
+use super::{
+    encode::Screenshot,
+    gpu::Gpu,
+    steps::{answer, step},
+};
 
 /// Windows gives a program only one copy of a screen at a time.
 #[cfg(all(test, feature = "demo"))]
@@ -81,47 +83,25 @@ impl Capture {
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
                 let mut silent = SILENT;
+                let mut said = String::new();
+                // Only what is new: it tries ten times a second.
+                let mut say = |what: String| {
+                    if what != said {
+                        step(&what);
+                        said = what;
+                    }
+                };
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
-                    note!("capture: asks for copies");
                     let copies = screen.duplicate(&gpu);
-                    note!(
-                        "capture: copies: {}, device {:?}, card {}",
-                        answer(&copies),
-                        gpu.device.as_raw(),
-                        health(&gpu)
-                    );
+                    say(format!("copies of the screen: {}", answer(&copies)));
                     if let Ok(copies) = copies {
-                        note!("capture: they are {}", shape(&copies));
-                        let seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
-                        note!(
-                            "capture: they ended: {}, card {}",
-                            answer(&seen),
-                            health(&gpu)
-                        );
-                        note!(
-                            "capture: {} hold the copies before they go",
-                            super::measure::holders(&copies)
-                        );
-                        drop((seen, copies));
+                        let end = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                        say(format!("the copies ended: {}", answer(&end)));
                         silent = (silent * 2).min(LONGEST_SILENT);
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
-                    let now = main_screen();
-                    #[cfg(feature = "demo")]
-                    match &now {
-                        Ok((adapter, output)) => note!(
-                            "capture: main screen now {} on {}, same card: {:?}",
-                            output.cast().map_or_else(
-                                |error| code(&error),
-                                |output| super::measure::screen(&output)
-                            ),
-                            super::measure::card(adapter),
-                            is_same_card(&gpu, adapter)
-                        ),
-                        Err(error) => note!("capture: no main screen: {}", code(error)),
-                    }
-                    if let Ok((adapter, output)) = now
+                    if let Ok((adapter, output)) = main_screen()
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
                         screen = Screen(output);
@@ -152,16 +132,6 @@ fn is_same_card(gpu: &Gpu, adapter: &IDXGIAdapter1) -> Result<bool> {
     }
 }
 
-#[cfg(feature = "demo")]
-fn shape(copies: &IDXGIOutputDuplication) -> String {
-    let it = unsafe { copies.GetDesc() };
-    let (mode, rate) = (it.ModeDesc, it.ModeDesc.RefreshRate);
-    format!(
-        "{}x{} format {} at {}/{} rotation {}",
-        mode.Width, mode.Height, mode.Format.0, rate.Numerator, rate.Denominator, it.Rotation.0
-    )
-}
-
 fn watch(
     gpu: &Gpu,
     copies: &IDXGIOutputDuplication,
@@ -171,13 +141,11 @@ fn watch(
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
     let (mut started, mut empty, start) = (false, None, Instant::now());
-    #[cfg(feature = "demo")]
-    let (mut seen, mut idle, mut first) = (0, 0, None);
     while !ended.load(Relaxed) {
         if start.elapsed() >= EMPTY
             && let Some(picture) = empty.take()
         {
-            note!("capture: only an empty picture came, submits it");
+            step("only an empty picture came");
             submit(picture);
             started = true;
         }
@@ -188,44 +156,18 @@ fn watch(
                 if error.code() == DXGI_ERROR_WAIT_TIMEOUT
                     && (started || start.elapsed() < silent) =>
             {
-                #[cfg(feature = "demo")]
-                {
-                    idle += 1;
-                }
                 continue;
             }
             // Then it begins anew.
-            Err(error) => {
-                note!(
-                    "capture: {seen} pictures and {idle} times nothing, then {}",
-                    code(&error)
-                );
-                return Err(error);
-            }
-        }
-        #[cfg(feature = "demo")]
-        {
-            seen += 1;
-            if seen <= 4 {
-                note!(
-                    "capture: picture {seen} after {:.3} s, presented {}, {} changes, there {}, started {started}",
-                    start.elapsed().as_secs_f64(),
-                    info.LastPresentTime,
-                    info.AccumulatedFrames,
-                    picture.is_some()
-                );
-            }
+            Err(error) => return Err(error),
         }
         if let Some(picture) = picture {
             if info.LastPresentTime != 0 {
                 submit(copy(gpu, &picture.cast()?, pool)?);
-                note!(
-                    "capture: picture {seen} submitted, there were {} changes",
-                    info.AccumulatedFrames
-                );
                 #[cfg(feature = "demo")]
-                if first.is_none() {
-                    first = Some(copy(gpu, &picture.cast()?, &Arc::default())?);
+                super::measure::copied();
+                if !started {
+                    step("the first real picture came");
                 }
                 (started, empty) = (true, None);
             } else if !started && empty.is_none() {
@@ -233,22 +175,7 @@ fn watch(
             }
             // Otherwise only the pointer moved: nothing to show.
         }
-        let released = unsafe { copies.ReleaseFrame() };
-        #[cfg(feature = "demo")]
-        if let Err(error) = &released {
-            note!("capture: ReleaseFrame: {}", code(error));
-        }
-        released?;
-    }
-    note!("capture: told to end, {seen} pictures and {idle} times nothing");
-    // Only now, so that it slows nothing down.
-    #[cfg(feature = "demo")]
-    if let Some(first) = first {
-        note!(
-            "capture: the brightest spot of the first real picture was {}",
-            brightest(gpu, &first.texture)
-                .map_or_else(|error| code(&error), |light| light.to_string())
-        );
+        unsafe { copies.ReleaseFrame()? };
     }
     Ok(())
 }
