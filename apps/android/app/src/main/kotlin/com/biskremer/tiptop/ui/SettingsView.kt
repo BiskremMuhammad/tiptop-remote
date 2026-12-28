@@ -1,6 +1,5 @@
 package com.biskremer.tiptop.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,10 +28,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.biskremer.tiptop.AppModel
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.account.Account
@@ -47,8 +48,8 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
     LaunchedEffect(asking) { if (asking != null) focus.clearFocus() }
     CompositionLocalProvider(LocalReachable provides (LocalReachable.current && asking == null)) {
         Box(Modifier.fillMaxSize().behind(asking != null)) {
-            Column(Modifier.fillMaxSize().endsTyping().imePadding().verticalScroll(rememberScrollState()).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 48.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+            ScrollingPage(done, 4.dp, Modifier.endsTyping().imePadding()) {
+                Column(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
                     Text("Settings", size = Theme.title, weight = FontWeight.SemiBold)
                     model.account?.let { AccountPage(it, signIns!!, model.viewer, model.art, model.wallpapers, model.scope, signingIn, signIn) { question -> asking = question } }
                     Panel("Security") {
@@ -71,7 +72,6 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                     }
                 }
             }
-            DoneBar(done)
         }
     }
     val account = model.account
@@ -79,19 +79,29 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
     if (account != null && signIns != null && question != null) AccountConfirmation(account, signIns, question, model.scope) { asking = null }
 }
 
-/** The way out of a page that scrolls. What scrolls fades away under the clock and the button. */
+/** A page with "Done" in the top row. What is on it scrolls below that row, never under it, and fades out there. `scrolled`: how far it has. */
 @Composable
-internal fun DoneBar(done: () -> Unit) {
-    val base = Theme.colors.base
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to base, 0.75f to base.copy(alpha = 0.94f), 1f to base.copy(alpha = 0f))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(end = 6.dp, bottom = 8.dp)) {
-        Box(Modifier.align(Alignment.TopEnd)) { QuietButton("Done", action = done) }
+internal fun DonePage(done: () -> Unit, scrolled: () -> Float, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+    Box(Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = 6.dp)) { QuietButton("Done", action = done) }
+    // As high as a line, so that the last one is always half gone, also with large text.
+    val fade = with(LocalDensity.current) { HomeList.FADE.sp.toPx() }
+    Box(Modifier.weight(1f).fadesAtTop(fade, scrolled)) { ClearOfFades(fade, content = content) }
+}
+
+/** The same for a page that is made at once. `above`: from the top row to what is on it. */
+@Composable
+internal fun ScrollingPage(done: () -> Unit, above: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    DonePage(done, { scroll.value.toFloat() }) {
+        Column(modifier.fillMaxSize().verticalScroll(scroll).safeDrawingPadding().padding(top = above, bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
     }
 }
 
 /** The choice stands beside its name where there is room, else below. */
 @Composable
 private fun Wide(title: String, note: String = "", control: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-    if (maxWidth > 500.dp) SettingRow(title, note, control = control)
+    // Large letters need more of it.
+    if (maxWidth > 500.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) SettingRow(title, note, control = control)
     else Column { SettingRow(title, note); Box(Modifier.padding(bottom = 16.dp)) { control() } }
 }
 

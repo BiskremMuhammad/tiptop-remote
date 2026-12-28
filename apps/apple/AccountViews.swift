@@ -505,7 +505,7 @@ private struct RequestPage: View {
                 Button("Yes, it’s mine") { busy = true; Task { await account.look(at: request.id); busy = false } }.buttonStyle(MainButton()).disabled(busy).padding(.top, 16)
             }
             // Once they said yes, the way out is the question of the system. Afterwards it may be on its way already.
-            Button("No") { account.decline() }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 8)
+            Button("No") { account.decline(request.id) }.buttonStyle(LinkButton()).disabled(busy).padding(.top, 8)
         }
     }
 }

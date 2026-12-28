@@ -45,6 +45,8 @@ struct AccountServerTests {
             wire()
             if starts { account.start() }
         }
+        /// To what is on the screen.
+        func sayNo() { if let request = account.request { account.decline(request.id) } }
         /// Everything but its keys is gone.
         func wipe() throws {
             account.pause()
@@ -425,7 +427,7 @@ struct AccountServerTests {
         let (lost, code) = try await first("Lost Mac")
         var key = SoftwareKey()
         key.meanwhile = {
-            await lost.account.decline()
+            await lost.sayNo()
             try? await Task.sleep(for: .seconds(1))
         }
         let new = try Machine("New Mac", viewerKey: key)
@@ -442,7 +444,7 @@ struct AccountServerTests {
         let (lost, code) = try await first("Lost Mac"), new = try Machine("New Mac")
         await new.account.signIn(SignIn.test(name: person))
         try await until("the request arrives") { lost.account.request != nil }
-        lost.account.decline()
+        lost.sayNo()
         try await until("the new Mac hears it") { new.account.requestEnded }
         #expect(new.account.problem == nil)
         await new.account.recover(with: RecoveryCode())
@@ -458,7 +460,7 @@ struct AccountServerTests {
     @Test func sayingNoDoesNotHideThatTheCodeWasWrong() async throws {
         let (lost, _) = try await first("Lost Mac"), asked = Asked()
         var key = SoftwareKey()
-        key.meanwhile = { await lost.account.decline(); await asked.look() }
+        key.meanwhile = { await lost.sayNo(); await asked.look() }
         let new = try Machine("New Mac", viewerKey: key)
         asked.account = new.account
         await new.account.signIn(SignIn.test(name: person))
@@ -587,11 +589,68 @@ struct AccountServerTests {
         let (mac, _) = try await first("Studio"), stranger = try Machine("Stranger")
         await stranger.account.signIn(SignIn.test(name: person))
         try await until("the request arrives") { mac.account.request != nil }
-        mac.account.decline()
+        mac.sayNo()
         try await until("the stranger is told") { stranger.account.requestEnded }
         #expect(stranger.account.phase == .waiting(code: nil) && stranger.account.problem == nil && stranger.account.endReason == AccountError.declined.localizedDescription && mac.trusted.all.isEmpty)
         stranger.account.cancelJoining()
         #expect(stranger.account.phase == .signedOut && !stranger.account.requestEnded)
+    }
+
+    /// Two devices ask at once, and the first request ends without a hint. The other one comes right after it, and no look in between counts.
+    @Test(.enabled(if: testDatabase != nil)) func afterARequestTheNextOneShowsAtOnce() async throws {
+        let (mac, _) = try await first("Studio"), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        // From here on neither of them says anything, so the server gives no hint.
+        one.account.pause(); two.account.pause()
+        try await Task.sleep(for: .milliseconds(500))
+        try #require(mac.account.request?.id == first)
+        try change("UPDATE joins SET declined = 1 WHERE id = X'\(first)';")
+        // A look that began before this doesn't count.
+        let changed = Date.now
+        // As after a tap on the notification.
+        mac.account.lookAgain()
+        try await until("a look that counts") { (mac.account.lastLooked ?? .distantPast) >= changed && mac.account.request?.id != first }
+        #expect(mac.account.request != nil, "The second one is there with it")
+    }
+
+    /// Also when the no doesn't get through, and the server gives no hint.
+    @Test func afterANoTheNextRequestShowsAtOnce() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await mac.account.signIn(SignIn.test(name: person))
+        try await until("first device connects") { mac.account.isConnected }
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        try await Task.sleep(for: .milliseconds(500))
+        network.stop("/decline ")
+        mac.account.decline(first)
+        try await until("the second one") { mac.account.request != nil }
+        #expect(mac.account.request?.id != first && !one.account.requestEnded)
+    }
+
+    /// A no that was meant for the request before doesn't touch the next one.
+    @Test func aNoIsOnlyForTheRequestOnTheScreen() async throws {
+        let (mac, _) = try await first("Studio"), one = try Machine("Phone", .ios), two = try Machine("Air")
+        await one.account.signIn(SignIn.test(name: person))
+        try await until("the first one") { mac.account.request != nil }
+        let first = try #require(mac.account.request?.id)
+        await two.account.signIn(SignIn.test(name: person))
+        try await Task.sleep(for: .milliseconds(500))
+        try #require(mac.account.request?.id == first)
+        mac.account.decline(first)
+        #expect(mac.account.request == nil)
+        try await until("the second one") { mac.account.request != nil }
+        let second = try #require(mac.account.request?.id)
+        #expect(second != first)
+        mac.account.decline(first)
+        #expect(mac.account.request?.id == second)
+        try await until("the first device is told") { one.account.requestEnded }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(mac.account.request?.id == second && !two.account.requestEnded)
     }
 
     /// Both sides show the code.
@@ -913,7 +972,7 @@ struct AccountServerTests {
 /// Passes everything on to the server, but can lose its answers to changes of the list, or hold one back.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, held: [@Sendable () -> Void] = []
+    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, toStop: Data?, held: [@Sendable () -> Void] = []
     var isHolding: Bool { lock.withLock { !held.isEmpty } }
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
@@ -934,6 +993,8 @@ private final class LossyNetwork: @unchecked Sendable {
         let all = lock.withLock { defer { held = []; toHold = nil }; return held }
         queue.async { all.forEach { $0() } }
     }
+    /// The server never gets these requests.
+    func stop(_ request: String) { lock.withLock { toStop = Data(request.utf8) } }
     /// Answers everything itself, as a broken proxy does.
     func answer(_ status: String?) { lock.withLock { self.status = status } }
 
@@ -944,6 +1005,10 @@ private final class LossyNetwork: @unchecked Sendable {
             from.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
                 if data != nil, isAnswer, dropsAnswer.withLock({ $0 }) {
                     lock.withLock { hasLost += 1 }
+                    app.forceCancel(); far.cancel()
+                    return
+                }
+                if let data, !isAnswer, let toStop = lock.withLock({ toStop }), data.range(of: toStop) != nil {
                     app.forceCancel(); far.cancel()
                     return
                 }

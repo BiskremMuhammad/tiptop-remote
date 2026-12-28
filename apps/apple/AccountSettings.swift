@@ -43,8 +43,8 @@ struct AccountPage: View {
                     .transition(.opacity)
                 }
                 Beside(spacing: 8) {
-                    Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton())
-                    Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton())
+                    Button("Sign out") { asking = account.isOnlyDevice ? .delete : .signOut }.buttonStyle(QuietButton()).comesIntoView()
+                    Button("Delete account…") { asking = .delete }.buttonStyle(QuietButton()).comesIntoView()
                 }
             } else {
                 Panel {
@@ -52,7 +52,7 @@ struct AccountPage: View {
                         Avatar(photo: nil, name: nil, size: 72).padding(.bottom, 8)
                         Text("Not signed in").font(.system(size: Theme.text(20), weight: .semibold))
                         Text((signingIn ? nil : account.problem) ?? "Sign in on each of your devices.\nThey find each other by themselves.").foregroundStyle(Theme.soft).multilineTextAlignment(.center).padding(.bottom, 12)
-                        Button("Sign in", action: signIn).buttonStyle(MainButton())
+                        Button("Sign in", action: signIn).buttonStyle(MainButton()).comesIntoView()
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 30)
                 }
@@ -156,8 +156,8 @@ private struct PersonHeader: View {
                             .overlay { Circle().strokeBorder(Theme.base, lineWidth: 2) }
                     }
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Your photo")
-            EditableName(account.name ?? "", "Change your name", size: Theme.text(24), isTitle: true, placeholder: "Add your name", editing: $editing) { name in Task { await account.rename(name) } }.padding(.top, 10)
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Your photo").comesIntoView()
+            EditableName(account.name ?? "", "Change your name", size: Theme.text(24), isTitle: true, placeholder: "Add your name", editing: $editing) { name in Task { await account.rename(name) } }.comesIntoView().padding(.top, 10)
             if let email = account.person { Text(email).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).textSelection(.enabled) }
         }
         #if os(macOS)
@@ -220,7 +220,7 @@ private struct DeviceRow: View {
             }
             .frame(width: 56, height: 45).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
-                EditableName(device.name, "Rename \(device.name)", size: Theme.body, isTitle: false, editing: $editing, save: rename)
+                EditableName(device.name, "Rename \(device.name)", size: Theme.body, isTitle: false, editing: $editing, save: rename).comesIntoView()
                 HStack(spacing: 6) {
                     if device.isOnline, !device.isThis { Circle().fill(Color(hex: 0x6FA36B)).frame(width: 7, height: 7) }
                     Text(status).font(.system(size: Theme.small)).foregroundStyle(Theme.soft).lineLimit(Theme.lines(1))
@@ -233,7 +233,7 @@ private struct DeviceRow: View {
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.soft).frame(width: max(32, Theme.tap), height: max(32, Theme.tap)).contentShape(.rect)
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(device.name)")
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(device.name)").comesIntoView()
         }
         .padding(.vertical, Theme.isLarge ? 10 : 0).frame(minHeight: 70)
     }

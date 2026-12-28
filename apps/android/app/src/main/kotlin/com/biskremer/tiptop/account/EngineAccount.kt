@@ -151,7 +151,7 @@ class EngineAccount(
 
     override suspend fun look(request: Account.Request) = service.look(request.id)
     override suspend fun approve() = service.approve()
-    override fun decline() = service.decline()
+    override fun decline(request: Account.Request) = service.decline(request.id)
 
     override suspend fun rename(name: String) = service.setName(name)
     override suspend fun setPhoto(photo: ByteArray?) = service.setPhoto(photo)

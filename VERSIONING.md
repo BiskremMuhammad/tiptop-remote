@@ -37,15 +37,16 @@ One place per app, never duplicated. Every target of an app takes it from there.
 A separate count for each store. They never need to match across platforms.
 
 - **iPhone and iPad:** `CURRENT_PROJECT_VERSION` stays `1`. App Store Connect assigns the real number on upload.
-- **Mac:** `make release` counts the commits on `main`, so every release has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number.
-- **Android:** `versionCode` is assigned by the release job: the highest code Play has accepted, plus one. Never by hand.
+- **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
+- **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
+- **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.
 
 ## Tags
 
-Tag every store submission as `<platform>/v<version>+<build>`. Where the build number isn't known yet, use the first 8 characters of the commit.
+Tag every store submission as `<platform>/v<version>+<build>`. Where the build number isn't known yet, use the first 8 characters of the commit. Never for the Mac: `make feed` counts only tags that end in a build number.
 
 ```
-mac/v0.26.1223+a66000d1    android/v0.27.105+12
+mac/v0.26.1229+1050    android/v0.27.105+12
 ```
 
 The release jobs will create the tags. Nobody does it by hand.

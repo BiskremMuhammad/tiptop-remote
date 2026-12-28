@@ -214,6 +214,21 @@ static class AccountCards
 
     // MARK: Cards
 
+    /// Somebody clicked the notification, and there is no request to show.
+    public static Grid Clicked(AfterClick card, Action close)
+    {
+        var (title, note) = card switch
+        {
+            AfterClick.Nothing => ("Nothing needs you now", "It was answered on another device, or it ran out."),
+            AfterClick.Offline => ("You’re offline", "If something still needs you, it shows here when you’re back online."),
+            _ => ("One moment", ""),
+        };
+        var made = card == AfterClick.Moment ? Ui.Card(title, note, Ui.Busy().With(new Thickness(0, 13, 0, 13)), Ui.Link("Cancel", close).On(VirtualKey.Escape))
+            : Ui.Card(title, note, Ui.Primary("OK", close).On(VirtualKey.Enter));
+        made.Loaded += (_, _) => Ui.Say(made, Spoken(title, note == "" ? null : note));
+        return made;
+    }
+
     static Grid Saved(AccountModel account, string code)
     {
         var groups = code.Split('-');
@@ -245,7 +260,7 @@ static class AccountCards
         // Also inside a name that is longer than the line.
         title.TextWrapping = TextWrapping.Wrap;
         var yes = shown.Code == null ? Ui.Primary("Yes, it’s mine", async () => await account.Look(parts[0])) : Ui.Primary("Yes, add it", async () => await account.Approve());
-        var no = Ui.Link("No", account.Decline).With(new Thickness(0, 8, 0, 0));
+        var no = Ui.Link("No", () => account.Decline(parts[0])).With(new Thickness(0, 8, 0, 0));
         var page = shown.Code is { } code
             ? Ui.Column(0, title, Trouble(shown.Problem), Ui.Code(code).With(new Thickness(0, 20, 0, 8)), yes.With(new Thickness(0, 8, 0, 0)), no)
             : Ui.Column(0, title, Ui.Note(note), Trouble(shown.Problem), yes.With(new Thickness(0, 16, 0, 0)), no);
