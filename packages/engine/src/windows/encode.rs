@@ -26,6 +26,7 @@ use super::{
 use crate::{
     changeover::{self, Changeover, Maker},
     message::VideoConfig,
+    quality::Quality,
     video::{Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS},
 };
 
@@ -40,11 +41,6 @@ const IN_A_ROW: u32 = 10;
 const QUICK: Duration = Duration::from_millis(50);
 /// For all of that together, after the start.
 const WARMING_UP: Duration = Duration::from_secs(30);
-/// The least and the most that may count as the time between two pictures.
-const SHORTEST: Duration = Duration::from_nanos(16_666_700);
-const LONGEST: Duration = Duration::from_millis(100);
-/// The lowest QP while things move. Smaller is finer: a whole page of small text takes about 300 KB at this one.
-const COARSE: u32 = 35;
 /// One that takes longer is written down.
 const SLOW: Duration = Duration::from_millis(300);
 
@@ -197,32 +193,22 @@ impl Maker for Pc {
 impl changeover::Running for Running {
     type Picture = Screenshot;
 
-    /// Costs no whole picture: the encoder keeps running.
     fn aim(&mut self, bits_per_second: u32) {
-        if self.varies
-            && bits_per_second != self.bits_per_second
-            && let Ok(options) = self.transform.cast::<ICodecAPI>()
-        {
-            let limited = limit(&options, bits_per_second, Some(self.bits_per_second));
-            if limited.is_err() && !std::mem::replace(&mut self.refused, true) {
-                step(&format!(
-                    "{}: another rate: {}",
-                    self.name(),
-                    answer(&limited)
-                ));
-            }
-            self.bits_per_second = bits_per_second;
-        }
+        self.bits_per_second = bits_per_second;
     }
 
     fn adapts(&self) -> bool {
-        self.varies
+        self.quality.is_some()
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        let is_new = self.number.replace(picture.number) != Some(picture.number);
-        self.stay_coarse(is_new || keyframe);
-        self.make(&picture.texture, keyframe).ok()?
+        let is_new = self.last.replace(picture.number) != Some(picture.number);
+        self.choose_quality(is_new || keyframe);
+        let made = self.make(&picture.texture, keyframe).ok()??;
+        if let Some(quality) = &mut self.quality {
+            quality.made(made.data.len());
+        }
+        Some(made)
     }
 }
 
@@ -297,19 +283,11 @@ fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
     }
 }
 
-/// The usual rate and the highest one are the same: small pictures may be as small as they like.
-/// The highest one must never be below the usual one, not even for a moment. `before`: what it was until now.
-fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Result<()> {
-    let mut order = [
-        &CODECAPI_AVEncCommonMaxBitRate,
-        &CODECAPI_AVEncCommonMeanBitRate,
-    ];
-    if before.is_some_and(|before| bits_per_second < before) {
-        order.reverse();
-    }
-    let results =
-        order.map(|option| unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) });
-    results.into_iter().collect()
+/// For the next picture. Windows' own encoder can change it at any time.
+fn set_quality(options: &ICodecAPI, qp: u32) -> Result<()> {
+    // The same for all kinds of pictures.
+    let all = (0..4).fold(0, |all, place| all | u64::from(qp) << (16 * place));
+    unsafe { options.SetValue(&CODECAPI_AVEncVideoEncodeQP, &VARIANT::from(all)) }
 }
 
 struct Running {
@@ -326,27 +304,22 @@ struct Running {
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
     sets: Vec<Vec<u8>>,
-    /// Of the last picture, in steps of 100 ns.
+    /// Of the next picture at the earliest, since `began`, in steps of 100 ns.
     time: i64,
-    /// When that was.
-    last: Option<Instant>,
+    began: Instant,
     room: u32,
     provides: bool,
     patience: Duration,
     hardware: bool,
     /// It has made a picture.
     has_begun: bool,
-    /// Its pictures are small when little changes, and the limit can change.
-    varies: bool,
     bits_per_second: u32,
-    /// It didn't take another limit. Only noted once.
+    /// It didn't take another quality. Only noted once.
     refused: bool,
-    /// Of the last picture.
-    number: Option<u64>,
-    /// Whether `COARSE` holds. `None`: not said yet.
-    is_coarse: Option<bool>,
-    /// How many of its changes are written down.
-    noted: u32,
+    /// Chooses it for each picture. `None`: the encoder does, at a constant rate.
+    quality: Option<Quality>,
+    /// The number of the last picture.
+    last: Option<u64>,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -455,24 +428,25 @@ impl Running {
             };
 
             // Not every encoder knows all of these, and it works without them.
-            let mut varies = false;
+            let mut quality = None;
             if let Ok(options) = transform.cast::<ICodecAPI>() {
-                // With a constant rate a card fills every picture up to its share, however little changed.
-                varies = [
-                    eAVEncCommonRateControlMode_PeakConstrainedVBR,
-                    eAVEncCommonRateControlMode_CBR,
-                ]
-                .into_iter()
-                .find(|mode| takes_mode(&options, mode.0 as u32))
-                    == Some(eAVEncCommonRateControlMode_PeakConstrainedVBR);
-                step(&format!(
-                    "{name}: {} rate",
-                    if varies { "variable" } else { "constant" }
-                ));
-                step(&format!(
-                    "{name}: limit: {}",
-                    answer(&limit(&options, MOST_BITS, None))
-                ));
+                // Windows' own makes huge pictures after a rest, whatever the limit.
+                if !hardware && takes_mode(&options, eAVEncCommonRateControlMode_Quality.0 as u32) {
+                    let first = set_quality(&options, Quality::FIRST);
+                    step(&format!("{name}: own quality: {}", answer(&first)));
+                    quality = first.is_ok().then(Quality::new);
+                }
+                if quality.is_none() {
+                    for (option, value) in [
+                        (
+                            &CODECAPI_AVEncCommonRateControlMode,
+                            eAVEncCommonRateControlMode_CBR.0 as u32,
+                        ),
+                        (&CODECAPI_AVEncCommonMeanBitRate, MOST_BITS),
+                    ] {
+                        let _ = options.SetValue(option, &VARIANT::from(value));
+                    }
+                }
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
@@ -520,7 +494,7 @@ impl Running {
                 planes,
                 sets: Vec::new(),
                 time: 0,
-                last: None,
+                began: Instant::now(),
                 room: info.cbSize.max(size.0 * size.1 * 3 / 2),
                 provides: info.dwFlags
                     & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0
@@ -529,12 +503,10 @@ impl Running {
                 patience: PATIENCE,
                 hardware,
                 has_begun: false,
-                varies,
                 bits_per_second: MOST_BITS,
                 refused: false,
-                number: None,
-                is_coarse: None,
-                noted: 0,
+                quality,
+                last: None,
             })
         }
     }
@@ -543,25 +515,17 @@ impl Running {
         name(self.codec, self.hardware)
     }
 
-    /// While things move. Repeats of a still picture may be as fine as they like. Only for Windows' own encoder.
-    fn stay_coarse(&mut self, is_coarse: bool) {
-        if self.hardware || self.is_coarse.replace(is_coarse) == Some(is_coarse) {
-            return;
-        }
-        let Ok(options) = self.transform.cast::<ICodecAPI>() else {
+    fn choose_quality(&mut self, is_new: bool) {
+        let Some(quality) = &mut self.quality else {
             return;
         };
-        let lowest = if is_coarse { COARSE } else { 0 };
-        let option = &CODECAPI_AVEncVideoMinQP;
-        let set = unsafe { options.SetValue(option, &VARIANT::from(lowest)) };
-        // Set once and lifted once.
-        if self.noted < 2 {
-            self.noted += 1;
-            let now = unsafe { options.GetValue(option) }.and_then(|now| u32::try_from(&now));
-            let now = now.map_or_else(|error| answer::<()>(&Err(error)), |now| now.to_string());
-            let name = self.name();
+        let qp = quality.next(is_new, self.bits_per_second, Instant::now());
+        let set =
+            (self.transform.cast::<ICodecAPI>()).and_then(|options| set_quality(&options, qp));
+        if set.is_err() && !std::mem::replace(&mut self.refused, true) {
             step(&format!(
-                "{name}: lowest QP {lowest}: {}, now {now}",
+                "{}: another quality: {}",
+                self.name(),
                 answer(&set)
             ));
         }
@@ -594,15 +558,13 @@ impl Running {
     ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(screen)?;
-            // The real time, as on the Mac: after a fast movement the encoder has to know that a pause went by, or it saves for so long
-            // that small text can't be read. But only a part of a long rest, or it spends all of that on a few huge pictures.
-            let now = Instant::now();
-            if let Some(last) = self.last.replace(now) {
-                let passed = now.duration_since(last).clamp(SHORTEST, LONGEST);
-                self.time += passed.as_nanos() as i64 / 100;
+            // The real time, as on the Mac. An encoder that keeps to a constant rate counts the pictures instead.
+            if self.quality.is_some() {
+                self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
             }
             sample.SetSampleTime(self.time)?;
-            sample.SetSampleDuration(SHORTEST.as_nanos() as i64 / 100)?;
+            sample.SetSampleDuration(166_667)?;
+            self.time += 166_667;
             if keyframe && let Ok(options) = self.transform.cast::<ICodecAPI>() {
                 let _ = options.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
             }
@@ -821,21 +783,16 @@ impl Pieces {
             data: Vec::with_capacity(stream.len()),
         };
         for unit in units(stream) {
-            // Filler has nothing to show either. Some encoders add it to reach their rate.
-            let (is_set, is_key, is_idle) = if codec == "h264" {
+            let (is_set, is_key, is_marker) = if codec == "h264" {
                 let kind = unit[0] & 0x1F;
-                (matches!(kind, 7 | 8), kind == 5, matches!(kind, 9 | 12))
+                (matches!(kind, 7 | 8), kind == 5, kind == 9)
             } else {
                 let kind = unit[0] >> 1 & 0x3F;
-                (
-                    matches!(kind, 32..=34),
-                    matches!(kind, 16..=21),
-                    matches!(kind, 35 | 38),
-                )
+                (matches!(kind, 32..=34), matches!(kind, 16..=21), kind == 35)
             };
             if is_set {
                 found.sets.push(unit.to_vec());
-            } else if !is_idle {
+            } else if !is_marker {
                 found.is_keyframe |= is_key;
                 found
                     .data
@@ -894,11 +851,6 @@ mod tests {
             [0, 0, 0, 6, 0x65, 4, 0, 0, 3, 5, 0, 0, 0, 2, 0x65, 6]
         );
         assert!(!Pieces::of("h264", &[0, 0, 1, 0x41, 9]).is_keyframe);
-        // Filler, in both.
-        let filled = [0, 0, 1, 0x41, 9, 0, 0, 1, 0x0C, 0xFF, 0xFF, 0x80];
-        assert_eq!(Pieces::of("h264", &filled).data, [0, 0, 0, 2, 0x41, 9]);
-        let filled = [0, 0, 1, 0x02, 1, 9, 0, 0, 1, 0x4C, 1, 0xFF, 0xFF, 0x80];
-        assert_eq!(Pieces::of("hevc", &filled).data, [0, 0, 0, 3, 2, 1, 9]);
         assert!(units(&[0, 0, 1]).is_empty() && units(b"").is_empty());
     }
 
