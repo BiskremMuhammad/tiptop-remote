@@ -15,7 +15,11 @@ use windows::{
     core::{Interface, Result},
 };
 
-use super::{encode::Screenshot, gpu::Gpu};
+use super::{
+    encode::Screenshot,
+    gpu::Gpu,
+    steps::{answer, step},
+};
 
 /// The main screen: the one whose top left corner is at 0, 0.
 pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
@@ -44,6 +48,10 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
 const SILENT: Duration = Duration::from_secs(1);
 const LONGEST_SILENT: Duration = Duration::from_secs(4);
 
+/// The first copy is often black, with no time of its own, and the real one comes a moment later. This is how long that one gets: on a
+/// still screen the first copy may be all there is.
+const EMPTY: Duration = Duration::from_millis(300);
+
 /// Takes pictures until it is dropped.
 pub struct Capture {
     over: Arc<AtomicBool>,
@@ -71,10 +79,21 @@ impl Capture {
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
                 let mut silent = SILENT;
+                let mut said = String::new();
+                // Only what is new: it tries ten times a second.
+                let mut say = |what: String| {
+                    if what != said {
+                        step(&what);
+                        said = what;
+                    }
+                };
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
-                    if let Ok(copies) = screen.duplicate(&gpu) {
-                        let _ = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                    let copies = screen.duplicate(&gpu);
+                    say(format!("copies of the screen: {}", answer(&copies)));
+                    if let Ok(copies) = copies {
+                        let end = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                        say(format!("the copies ended: {}", answer(&end)));
                         silent = (silent * 2).min(LONGEST_SILENT);
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
@@ -117,8 +136,15 @@ fn watch(
     silent: Duration,
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
-    let (mut started, start) = (false, Instant::now());
+    let (mut started, mut empty, start) = (false, None, Instant::now());
     while !ended.load(Relaxed) {
+        if start.elapsed() >= EMPTY
+            && let Some(picture) = empty.take()
+        {
+            step("only an empty picture came");
+            submit(picture);
+            started = true;
+        }
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
             Ok(()) => {}
@@ -131,12 +157,17 @@ fn watch(
             // Then it begins anew.
             Err(error) => return Err(error),
         }
-        // Only the pointer moved: nothing to show.
-        if (info.LastPresentTime != 0 || !started)
-            && let Some(picture) = picture
-        {
-            submit(copy(gpu, &picture.cast()?, pool)?);
-            started = true;
+        if let Some(picture) = picture {
+            if info.LastPresentTime != 0 {
+                submit(copy(gpu, &picture.cast()?, pool)?);
+                if !started {
+                    step("the first real picture came");
+                }
+                (started, empty) = (true, None);
+            } else if !started && empty.is_none() {
+                empty = Some(copy(gpu, &picture.cast()?, pool)?);
+            }
+            // Otherwise only the pointer moved: nothing to show.
         }
         unsafe { copies.ReleaseFrame()? };
     }
