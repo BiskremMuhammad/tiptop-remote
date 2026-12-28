@@ -1,0 +1,639 @@
+//! A made-up page scrolls and stops: how many pictures the app's own encoder and sender get through a line of a known speed, how late,
+//! and how soon small text is sharp again. For `line_speed.rs`, never in a release. Nothing of the screen is in it: the page is made
+//! here, in memory, and its video is kept beside the program, to be compared with the page elsewhere.
+
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, duplex, split};
+use windows::{
+    Win32::{
+        Foundation::COLORREF,
+        Graphics::{Direct3D11::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*},
+        Media::MediaFoundation::{MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE},
+    },
+    core::{HSTRING, Result, w},
+};
+
+use super::{
+    decode::{find, format as kind_of},
+    encode::{ScreenEncoder, Screenshot},
+    gpu::Gpu,
+};
+use crate::{
+    Again, Channel, EncodedPicture, Encoder, Error, H264, HEVC, Sender, VideoSender,
+    bindings::runtime,
+    channel::decode,
+    message::{MessageType, VideoAck, VideoConfig},
+    video::Picture,
+};
+
+const SIZE: (u32, u32) = (2560, 1440);
+/// How far the page scrolls before it turns round.
+const FAR: i32 = 1200;
+const PICTURE: Duration = Duration::from_micros(16_667);
+/// Before and after each movement.
+const REST: Duration = Duration::from_secs(4);
+const STILL: Duration = Duration::from_secs(8);
+const FOR_CARD: Duration = Duration::from_secs(20);
+/// Nothing new begins after this, and the program ends.
+const LAST: Duration = Duration::from_secs(400);
+const ENDS: Duration = Duration::from_secs(460);
+const ROUNDS: i32 = 2;
+
+/// In bits a second. The server passes on 20 Mbit/s; the other one is like a good network at home.
+const LINES: [(&str, u64, bool); 2] = [("slow", 20_000_000, true), ("fast", 300_000_000, false)];
+/// A name, rows with each picture, and pictures.
+const MOVES: [(&str, i32, i32); 3] = [("veryfast", 60, 120), ("normal", 24, 300), ("jump", 480, 1)];
+
+static BOOK: OnceLock<(Instant, Mutex<File>)> = OnceLock::new();
+
+fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// In the file at once, so that one that hangs shows where.
+fn note(text: &str) {
+    if let Some((start, file)) = BOOK.get() {
+        let line = format!("{:8.3} {text}\n", start.elapsed().as_secs_f64());
+        let _ = lock(file).write_all(line.as_bytes());
+    }
+}
+
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+
+// MARK: The line
+
+/// Passes on so many bits a second and keeps little itself, so that what waits does so in the app, as with a real network.
+async fn pass(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    bits: u64,
+) -> std::io::Result<()> {
+    /// Windows wakes a program up to 16 ms late. That may be made up for.
+    const LATE: Duration = Duration::from_millis(30);
+    let mut piece = vec![0; 16 * 1024];
+    let start = tokio::time::Instant::now();
+    let mut free = LATE;
+    loop {
+        let count = from.read(&mut piece).await?;
+        if count == 0 {
+            return to.shutdown().await;
+        }
+        let time = Duration::from_nanos(count as u64 * 8 * 1_000_000_000 / bits);
+        // `free` runs `LATE` ahead, so that nothing gets below zero.
+        free = free.max(start.elapsed()) + time;
+        tokio::time::sleep_until(start + free.saturating_sub(LATE)).await;
+        to.write_all(&piece[..count]).await?;
+    }
+}
+
+/// The viewer's end and the computer's.
+fn connect(bits: u64) -> std::result::Result<(Channel, Channel), Error> {
+    const SMALL: usize = 64 * 1024;
+    let runtime = runtime()?;
+    let (near, one) = duplex(SMALL);
+    let (other, far) = duplex(SMALL);
+    let ((mut one_in, mut one_out), (other_in, mut other_out)) = (split(one), split(other));
+    runtime.spawn(async move {
+        let back = async {
+            let _ = copy(&mut one_in, &mut other_out).await;
+            let _ = other_out.shutdown().await;
+        };
+        let _ = tokio::join!(pass(other_in, &mut one_out, bits), back);
+    });
+    let (viewer, pc) =
+        runtime.block_on(async { tokio::join!(Channel::connect(near), Channel::accept(far)) });
+    let (mut viewer, mut pc) = (viewer?, pc?);
+    viewer.allow_large_frames();
+    pc.allow_large_frames();
+    Ok((viewer, pc))
+}
+
+/// What the line really carries, with the app's encryption at both ends.
+fn try_line(name: &str, bits: u64) -> std::result::Result<(), Error> {
+    let (mut viewer, pc) = connect(bits)?;
+    let quarter = vec![7; (bits / 8 / 4) as usize];
+    for _ in 0..5 {
+        pc.sender.send(MessageType::VideoFrame, &quarter)?;
+    }
+    let time = runtime()?.block_on(async {
+        viewer.receiver.receive().await?;
+        let start = Instant::now();
+        for _ in 0..4 {
+            viewer.receiver.receive().await?;
+        }
+        Ok::<_, Error>(start.elapsed())
+    })?;
+    let real = 4.0 * quarter.len() as f64 * 8.0 / time.as_secs_f64() / 1e6;
+    note(&format!(
+        "LINE: {name} should carry {} Mbit/s and carries {real:.0}",
+        bits / 1_000_000
+    ));
+    pc.sender.close();
+    Ok(())
+}
+
+// MARK: The pictures
+
+struct Shown {
+    screen: Screenshot,
+    number: u32,
+    row: i32,
+    at: Instant,
+}
+
+/// What became of one.
+#[derive(Clone)]
+struct Made {
+    number: u32,
+    row: i32,
+    shown: Instant,
+    done: Instant,
+    took: Duration,
+    bytes: usize,
+}
+
+/// The app's encoder, and a look at what goes in and comes out.
+struct Watched {
+    own: ScreenEncoder,
+    made: Arc<Mutex<VecDeque<Made>>>,
+}
+
+impl Encoder for Watched {
+    type Picture = Shown;
+
+    fn use_codec(&mut self, codec: &str) -> bool {
+        self.own.use_codec(codec)
+    }
+
+    fn when_better(&mut self, again: Again) {
+        self.own.when_better(again);
+    }
+
+    #[cfg(has_limits)]
+    fn aim(&mut self, bits_per_second: u32) {
+        self.own.aim(bits_per_second);
+    }
+
+    #[cfg(has_limits)]
+    fn adapts(&self) -> bool {
+        self.own.adapts()
+    }
+
+    fn encode(&mut self, picture: &Shown, keyframe: bool) -> Option<EncodedPicture> {
+        let start = Instant::now();
+        let made = self.own.encode(&picture.screen, keyframe);
+        match &made {
+            Some(made) => lock(&self.made).push_back(Made {
+                number: picture.number,
+                row: picture.row,
+                shown: picture.at,
+                done: Instant::now(),
+                took: start.elapsed(),
+                bytes: made.data.len(),
+            }),
+            None => note(&format!("number {} was dropped", picture.number)),
+        }
+        made
+    }
+}
+
+struct Came {
+    at: Instant,
+    file: String,
+    count: usize,
+    made: Made,
+}
+
+/// What the viewer got.
+struct Seen {
+    path: PathBuf,
+    /// For the kind of video that comes now: when the card takes over, another one begins.
+    file: Option<File>,
+    name: String,
+    config: Option<VideoConfig>,
+    count: usize,
+    came: Vec<Came>,
+}
+
+impl Seen {
+    fn take(&mut self, picture: &Picture, made: Option<Made>) {
+        let mut data = Vec::new();
+        if let Some(config) = self.config.take() {
+            let end = if config.codec == H264 { "h264" } else { "h265" };
+            let name = format!("{}.{end}", self.path.display());
+            if name != self.name {
+                (self.file, self.count) = (File::create(&name).ok(), 0);
+                self.name = name;
+            }
+            data = config.annex_b();
+        }
+        data.extend_from_slice(&picture.data);
+        if let Some(file) = &mut self.file {
+            let _ = file.write_all(&data);
+        }
+        if let Some(made) = made {
+            let file = Path::new(&self.name).file_name().unwrap_or_default();
+            self.came.push(Came {
+                at: Instant::now(),
+                file: file.to_string_lossy().into(),
+                count: self.count,
+                made,
+            });
+        } else {
+            note("a picture that nobody made came");
+        }
+        self.count += 1;
+    }
+}
+
+struct Try<'a> {
+    gpu: &'a Arc<Gpu>,
+    page: &'a Page,
+    pool: Arc<Mutex<Vec<ID3D11Texture2D>>>,
+    video: Arc<VideoSender<Shown>>,
+    seen: Arc<Mutex<Seen>>,
+    sender: Sender,
+    number: u32,
+}
+
+impl<'a> Try<'a> {
+    fn open(
+        gpu: &'a Arc<Gpu>,
+        page: &'a Page,
+        codec: &'static str,
+        (_, bits, relayed): (&str, u64, bool),
+        path: PathBuf,
+    ) -> std::result::Result<Self, Error> {
+        let runtime = runtime()?;
+        let (mut viewer, mut pc) = connect(bits)?;
+        let sender = pc.sender.clone();
+        #[cfg(has_limits)]
+        if relayed {
+            sender.set_relayed();
+        }
+        #[cfg(not(has_limits))]
+        let _ = relayed;
+        let made = Arc::new(Mutex::new(VecDeque::<Made>::new()));
+        let encoder = Watched {
+            own: ScreenEncoder::new(gpu.clone(), codec),
+            made: made.clone(),
+        };
+        let started = VideoSender::start(encoder, sender.clone());
+        let video = Arc::new(started.map_err(|_| Error::Closed)?);
+        let confirmed = video.clone();
+        runtime.spawn(async move {
+            while let Ok((kind, payload)) = pc.receiver.receive().await {
+                if kind == MessageType::VideoAck
+                    && let Ok(ack) = decode::<VideoAck>(&payload)
+                {
+                    confirmed.confirm(ack.sequence);
+                }
+            }
+        });
+        let seen = Arc::new(Mutex::new(Seen {
+            path,
+            file: None,
+            name: String::new(),
+            config: None,
+            count: 0,
+            came: Vec::new(),
+        }));
+        let own = seen.clone();
+        runtime.spawn(async move {
+            while let Ok((kind, payload)) = viewer.receiver.receive().await {
+                match kind {
+                    MessageType::VideoConfig => {
+                        lock(&own).config = decode::<VideoConfig>(&payload).ok();
+                    }
+                    MessageType::VideoFrame => {
+                        let Ok(picture) = Picture::parse(payload) else {
+                            break;
+                        };
+                        let sequence = picture.sequence;
+                        // They come in order. One that was made but never sent is passed over.
+                        let which = {
+                            let mut made = lock(&made);
+                            loop {
+                                match made.pop_front() {
+                                    Some(it) if it.bytes != picture.data.len() => {}
+                                    it => break it,
+                                }
+                            }
+                        };
+                        lock(&own).take(&picture, which);
+                        let ack = VideoAck { sequence };
+                        let sent = viewer.sender.send_json(MessageType::VideoAck, &ack);
+                        if sent.is_err() {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        Ok(Self {
+            gpu,
+            page,
+            pool: Arc::default(),
+            video,
+            seen,
+            sender,
+            number: 0,
+        })
+    }
+
+    /// As if the screen had just changed to this.
+    fn show(&mut self, row: i32) -> Result<()> {
+        let at = Instant::now();
+        let free = lock(&self.pool).pop();
+        let texture = match free {
+            Some(texture) => texture,
+            None => {
+                self.gpu
+                    .texture(SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?
+            }
+        };
+        let from = self.page.row(row).cast();
+        unsafe {
+            (self.gpu.context).UpdateSubresource(&texture, 0, None, from, SIZE.0 * 4, 0);
+        }
+        self.number += 1;
+        self.video.submit(Shown {
+            screen: Screenshot {
+                texture,
+                size: SIZE,
+                pool: self.pool.clone(),
+            },
+            number: self.number,
+            row,
+            at,
+        });
+        Ok(())
+    }
+
+    fn measure(&mut self, name: &str, from: i32, step: i32, pictures: i32) -> Result<()> {
+        thread::sleep(REST);
+        let (start, first) = (Instant::now(), self.number + 1);
+        for i in 1..=pictures {
+            self.show(scrolled(from + i * step))?;
+            thread::sleep((start + PICTURE * i as u32).saturating_duration_since(Instant::now()));
+        }
+        // When the last one was shown.
+        let moved = start.elapsed().saturating_sub(PICTURE);
+        thread::sleep(STILL);
+        note(&format!(
+            "CASE: {name} numbers {first} to {} moved {:.0} ms",
+            self.number,
+            ms(moved)
+        ));
+        for it in &lock(&self.seen).came {
+            let made = &it.made;
+            if it.at < start {
+                continue;
+            }
+            // All times since the movement began, in ms.
+            let since = |at: Instant| ms(at.saturating_duration_since(start));
+            note(&format!(
+                "CAME: {} {} number {} row {} shown {:.0} made {:.0} in {:.0} came {:.0} bytes {}",
+                it.file,
+                it.count,
+                made.number,
+                made.row,
+                since(made.shown),
+                since(made.done),
+                ms(made.took),
+                since(it.at),
+                made.bytes
+            ));
+        }
+        Ok(())
+    }
+
+    fn uses_card(&self) -> bool {
+        let seen = lock(&self.seen);
+        seen.came.last().is_some_and(|it| it.file.ends_with("h265"))
+    }
+}
+
+impl Drop for Try<'_> {
+    fn drop(&mut self) {
+        self.sender.close();
+    }
+}
+
+fn scrolled(rows: i32) -> i32 {
+    let far = rows % (2 * FAR);
+    far.min(2 * FAR - far)
+}
+
+pub fn run(file: &Path) -> std::io::Result<()> {
+    let _ = BOOK.set((Instant::now(), Mutex::new(File::create(file)?)));
+    std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
+    thread::spawn(|| {
+        thread::sleep(ENDS);
+        note("STOPPED: no time any more");
+        std::process::exit(99);
+    });
+    let folder = file.parent().unwrap_or(Path::new("."));
+    match measure_all(folder) {
+        Ok(()) => note("finished"),
+        Err(why) => note(&format!("FAILED: {why}")),
+    }
+    Ok(())
+}
+
+fn measure_all(folder: &Path) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    super::start_media()?;
+    let page = Page::new()?;
+    page.save(&folder.join("page.bgra"))?;
+    for (name, bits, _) in LINES {
+        try_line(name, bits)?;
+    }
+    let on_card = find(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        None,
+        kind_of(HEVC),
+        MFT_ENUM_FLAG_HARDWARE,
+    )
+    .is_ok_and(|all| !all.is_empty());
+    let (codec, maker) = if on_card {
+        (HEVC, "card")
+    } else {
+        (H264, "windows")
+    };
+    note(&format!("encoder: {codec} by {maker}"));
+    let gpu = Arc::new(Gpu::new(None)?);
+    for round in 0..ROUNDS {
+        for line in LINES {
+            for (what, step, pictures) in MOVES {
+                // On a PC that somebody uses, only what the question needs.
+                if on_card && pictures == 1 {
+                    continue;
+                }
+                let name = format!("{maker}-{}-{what}-{round}", line.0);
+                let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
+                if start >= LAST {
+                    note(&format!("{name}: left out, no time"));
+                    continue;
+                }
+                let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
+                let from = round * 97;
+                own.show(scrolled(from))?;
+                let start = Instant::now();
+                while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                if on_card {
+                    let (took, time) = (own.uses_card(), start.elapsed().as_secs_f64());
+                    note(&format!(
+                        "{name}: the card makes the pictures: {took}, after {time:.1} s"
+                    ));
+                }
+                own.measure(&name, from, step, pictures)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// MARK: The page
+
+/// Small text, dark on light and light on dark, longer than the screen.
+struct Page {
+    paper: HDC,
+    picture: HBITMAP,
+    dots: *mut u8,
+}
+
+impl Page {
+    pub fn new() -> Result<Self> {
+        const WORDS: [&str; 24] = [
+            "river",
+            "table",
+            "seven",
+            "quiet",
+            "window",
+            "lamp",
+            "Minimum",
+            "illicit",
+            "garden",
+            "0.75",
+            "copper",
+            "(rows)",
+            "8,192",
+            "paper",
+            "violin",
+            "WAVE",
+            "small",
+            "harbour",
+            "if (a != b)",
+            "north",
+            "jelly",
+            "{ x: 1 }",
+            "again",
+            "Qy",
+        ];
+        const LINE: i32 = 20;
+        let (width, height) = (SIZE.0 as i32, SIZE.1 as i32 + FAR);
+        unsafe {
+            let paper = CreateCompatibleDC(None);
+            let how = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    // From the top down.
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut dots = std::ptr::null_mut();
+            let picture = CreateDIBSection(Some(paper), &how, DIB_RGB_COLORS, &mut dots, None, 0)?;
+            SelectObject(paper, picture.into());
+            // Ends with the program, like the brushes.
+            let font = CreateFontW(
+                -12,
+                0,
+                0,
+                0,
+                FW_NORMAL.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            );
+            SelectObject(paper, font.into());
+            SetBkMode(paper, TRANSPARENT);
+            let half = width / 2;
+            for (left, back) in [(0, 0xFF_FF_FF), (half, 0x20_20_20)] {
+                let all = windows::Win32::Foundation::RECT {
+                    left,
+                    top: 0,
+                    right: left + half,
+                    bottom: height,
+                };
+                FillRect(paper, &all, CreateSolidBrush(COLORREF(back)));
+            }
+            // Always the same page, without two lines alike.
+            let mut chance = 7u32;
+            for line in 0..height / LINE {
+                for (left, colours) in [
+                    (8, [0x10_10_10, 0xB0_40_10]),
+                    (half + 8, [0xE0_E0_E0, 0x60_C0_F0]),
+                ] {
+                    let mut text = format!("{line:03} ");
+                    while text.len() < 190 {
+                        chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                        text.push_str(WORDS[(chance >> 16) as usize % WORDS.len()]);
+                        text.push(' ');
+                    }
+                    SetTextColor(paper, COLORREF(colours[usize::from(line % 5 == 0)]));
+                    let _ = TextOutW(paper, left, line * LINE + 2, &HSTRING::from(text));
+                }
+            }
+            let _ = GdiFlush();
+            Ok(Self {
+                paper,
+                picture,
+                dots: dots.cast(),
+            })
+        }
+    }
+
+    pub fn row(&self, y: i32) -> *const u8 {
+        assert!((0..=FAR).contains(&y), "past the end of the page");
+        unsafe { self.dots.add(y as usize * SIZE.0 as usize * 4) }
+    }
+
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        let length = SIZE.0 as usize * 4 * (SIZE.1 as usize + FAR as usize);
+        File::create(file)?.write_all(unsafe { std::slice::from_raw_parts(self.dots, length) })
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.paper);
+            let _ = DeleteObject(self.picture.into());
+        }
+    }
+}
