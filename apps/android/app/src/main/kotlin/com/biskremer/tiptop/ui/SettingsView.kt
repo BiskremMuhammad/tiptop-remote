@@ -100,7 +100,8 @@ internal fun ScrollingPage(done: () -> Unit, above: Dp, modifier: Modifier = Mod
 /** The choice stands beside its name where there is room, else below. */
 @Composable
 private fun Wide(title: String, note: String = "", control: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-    if (maxWidth > 500.dp) SettingRow(title, note, control = control)
+    // Large letters need more of it.
+    if (maxWidth > 500.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) SettingRow(title, note, control = control)
     else Column { SettingRow(title, note); Box(Modifier.padding(bottom = 16.dp)) { control() } }
 }
 
