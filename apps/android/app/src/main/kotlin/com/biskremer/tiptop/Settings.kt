@@ -21,8 +21,8 @@ class Settings(context: Context, name: String = "settings") {
     var homeIsList by flag("homeIsList", false)
     /** "Not now" on the first page. */
     var skippedWelcome by flag("skippedWelcome", false)
-    /** Zero is never. */
-    var idleMinutes by number("idleMinutes", 15)
+    /** Zero is never. That is only about a computer that is open in front: when the app is left, it closes at once. */
+    var idleMinutes by number("idleMinutes", 0)
 
     /** The style the person chose for a computer. */
     fun look(id: String) = DeviceLook.from(saved.getString("look.$id", null))
