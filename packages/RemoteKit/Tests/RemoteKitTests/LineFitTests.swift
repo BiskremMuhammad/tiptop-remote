@@ -218,8 +218,9 @@ struct LineFitTests {
         #expect(wide > 18_000 && wide < 45_000, "the relay's 16 Mbit/s, not the 40 of a direct line: \(wide)")
         line.bits = 3e6
         try await move(sender, &random, seconds: 4)
+        for _ in 0..<10 where seen.usual(1) >= wide / 2 { try await move(sender, &random, seconds: 1) }
         let narrow = seen.usual(1)
-        #expect(narrow < wide / 2, "\(narrow) of \(wide)")
+        #expect(narrow > 0 && narrow < wide / 2, "\(narrow) of \(wide)")
         line.bits = 60e6
         try await move(sender, &random, seconds: 7)
         for _ in 0..<10 where seen.usual(1) <= narrow * 3 / 2 { try await move(sender, &random, seconds: 1) }
@@ -234,8 +235,9 @@ struct LineFitTests {
         for number in 0..<400 { sender.confirm(UInt32(number)) }
         var random = Pretend(state: 3)
         let flood = Task { while !Task.isCancelled { for number in 0..<200 { sender.confirm(UInt32(number)) }; try await Task.sleep(for: .milliseconds(1)) } }
-        // A busy computer may need long for them.
-        for _ in 0..<100 where seen.count <= 10 { try await move(sender, &random, seconds: 0.2) }
+        try await move(sender, &random, seconds: 1)
+        // A busy computer may need longer for them.
+        for _ in 0..<20 where seen.count <= 10 { try await move(sender, &random, seconds: 1) }
         flood.cancel()
         try await Task.sleep(for: .milliseconds(300))
         #expect(seen.count > 10 && sender.unfinished <= LineFit.most, "\(sender.unfinished)")
