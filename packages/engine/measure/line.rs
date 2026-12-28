@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -43,34 +44,25 @@ const SIZE: (u32, u32) = (2560, 1440);
 /// How far the page scrolls before it turns round.
 const FAR: i32 = 1200;
 const PICTURE: Duration = Duration::from_micros(16_667);
-/// Before and after each movement.
-const REST: Duration = Duration::from_secs(4);
-const STILL: Duration = Duration::from_secs(8);
-const FOR_CARD: Duration = Duration::from_secs(20);
-/// Nothing new begins after this, and the program ends.
-const LAST: Duration = Duration::from_secs(400);
-const ENDS: Duration = Duration::from_secs(460);
-const ROUNDS: i32 = 2;
+/// Before each movement, and after it.
+const REST: Duration = Duration::from_secs(3);
+const STILL: Duration = Duration::from_secs(4);
+const FOR_CARD: Duration = Duration::from_secs(10);
+/// Nothing new begins after this, and the program ends. Four of them, one after the other, stay below ten minutes.
+const LAST: Duration = Duration::from_secs(135);
+const ENDS: Duration = Duration::from_secs(147);
+const ROUNDS: [&str; 2] = ["0", "1"];
 
 /// In bits a second. The slow one carries just what pictures may take through the relay; the other is like a good network at home.
 const LINES: [(&str, u64, bool); 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
-const MOVES: [(&str, i32, i32, u32); 4] = [
+const MOVES: [(&str, i32, i32, u32); 3] = [
     ("veryfast", 60, 120, 1),
     ("normal", 24, 300, 1),
-    ("twice", 24, 180, 2),
     ("jump", 480, 1, 1),
 ];
-/// On a PC that somebody uses, only what the question needs.
-const ON_CARD: usize = 2;
-
-/// Then a few letters are typed, each this long after the last one, and the first one this long after the page stopped.
-const TYPING: (&str, i32, i32, u32) = ("letters", 24, 120, 1);
-const LETTERS: u32 = 5;
-const EACH: Duration = Duration::from_millis(150);
-/// Where they are, and the size of one. They are taken from so many rows further down the page.
-const LETTER: (u32, u32, u32, u32) = (400, 402, 12, 16);
-const FROM_BELOW: i32 = 400;
+/// The folders beside the program that was double-clicked.
+const VERSIONS: [&str; 2] = ["main", "new"];
 
 static BOOK: OnceLock<(Instant, Mutex<File>)> = OnceLock::new();
 
@@ -237,8 +229,9 @@ struct Came {
 /// What the viewer got.
 struct Seen {
     path: PathBuf,
-    /// For the kind of video that comes now: when the card takes over, another one begins.
+    /// For the encoder that makes the pictures now: when the card takes over, another one begins.
     file: Option<File>,
+    begun: u32,
     name: String,
     config: Option<VideoConfig>,
     count: usize,
@@ -250,11 +243,9 @@ impl Seen {
         let mut data = Vec::new();
         if let Some(config) = self.config.take() {
             let end = if config.codec == H264 { "h264" } else { "h265" };
-            let name = format!("{}.{end}", self.path.display());
-            if name != self.name {
-                (self.file, self.count) = (File::create(&name).ok(), 0);
-                self.name = name;
-            }
+            self.name = format!("{}.{}.{end}", self.path.display(), self.begun);
+            (self.file, self.count) = (File::create(&self.name).ok(), 0);
+            self.begun += 1;
             data = config.annex_b();
         }
         data.extend_from_slice(&picture.data);
@@ -323,6 +314,7 @@ impl<'a> Try<'a> {
         let seen = Arc::new(Mutex::new(Seen {
             path,
             file: None,
+            begun: 0,
             name: String::new(),
             config: None,
             count: 0,
@@ -373,7 +365,7 @@ impl<'a> Try<'a> {
     }
 
     /// As if the screen had just changed to this.
-    fn show(&mut self, row: i32, letters: u32) -> Result<()> {
+    fn show(&mut self, row: i32) -> Result<()> {
         let at = Instant::now();
         let free = lock(&self.pool).pop();
         let texture = match free {
@@ -386,21 +378,6 @@ impl<'a> Try<'a> {
         let from = self.page.row(row).cast();
         unsafe {
             (self.gpu.context).UpdateSubresource(&texture, 0, None, from, SIZE.0 * 4, 0);
-            if letters > 0 {
-                let (left, top, width, height) = LETTER;
-                let room = D3D11_BOX {
-                    left,
-                    top,
-                    front: 0,
-                    right: left + width * letters,
-                    bottom: top + height,
-                    back: 1,
-                };
-                // Within the page: `row` is at most `FAR`, and the letters are near the top of the screen.
-                let start = ((top as i32 + FROM_BELOW) as u32 * SIZE.0 + left) as usize * 4;
-                let from = self.page.row(row).add(start).cast();
-                (self.gpu.context).UpdateSubresource(&texture, 0, Some(&room), from, SIZE.0 * 4, 0);
-            }
         }
         self.number += 1;
         self.video.submit(Shown {
@@ -423,7 +400,6 @@ impl<'a> Try<'a> {
         name: &str,
         from: i32,
         (step, pictures, times): (i32, i32, u32),
-        letters: u32,
     ) -> Result<()> {
         thread::sleep(REST);
         let (start, first) = (Instant::now(), self.number + 1);
@@ -434,16 +410,12 @@ impl<'a> Try<'a> {
             }
             let begun = Instant::now();
             for i in 1..=pictures {
-                self.show(scrolled(from + (time as i32 * pictures + i) * step), 0)?;
+                self.show(scrolled(from + (time as i32 * pictures + i) * step))?;
                 let next = begun + PICTURE * i as u32;
                 thread::sleep(next.saturating_duration_since(Instant::now()));
             }
             // When the last one was shown.
             moved = start.elapsed().saturating_sub(PICTURE);
-        }
-        for letter in 1..=letters {
-            thread::sleep(EACH);
-            self.show(scrolled(from + pictures * step), letter)?;
         }
         thread::sleep(STILL);
         note(&format!(
@@ -474,9 +446,9 @@ impl<'a> Try<'a> {
         Ok(())
     }
 
+    /// Windows' own encoder begins, and the card's is the second one.
     fn uses_card(&self) -> bool {
-        let seen = lock(&self.seen);
-        seen.came.last().is_some_and(|it| it.file.ends_with("h265"))
+        lock(&self.seen).begun > 1
     }
 }
 
@@ -497,40 +469,60 @@ fn say(text: PCWSTR, buttons: MESSAGEBOX_STYLE) -> bool {
     unsafe { MessageBoxW(None, text, w!("Screen test"), look) == IDOK }
 }
 
-pub fn run(file: &Path, quietly: bool, only_letters: bool) -> std::io::Result<()> {
-    if !quietly
-        && !say(
-            w!(
-                "This takes about 4 minutes. Until it says \"Done\", please run no video or game, and don't open this PC with Tiptop."
-            ),
-            MB_OKCANCEL,
-        )
-    {
+/// Without a round it starts the programs in the folders beside it, one after the other: the same measurement of several versions.
+pub fn run(own: &Path, quietly: bool, round: Option<&str>) -> std::io::Result<()> {
+    let folder = own.parent().unwrap_or(Path::new("."));
+    if let Some(round) = round {
+        return measure(folder, round);
+    }
+    let text = w!(
+        "This takes about 9 minutes. Until it says \"Done\", please run no video or game, and don't open this PC with Tiptop."
+    );
+    if !quietly && !say(text, MB_OKCANCEL) {
         return Ok(());
     }
-    let _ = BOOK.set((Instant::now(), Mutex::new(File::create(file)?)));
+    let mut book = File::create(folder.join("all.txt"))?;
+    let start = Instant::now();
+    for round in ROUNDS {
+        for version in VERSIONS {
+            let program = folder
+                .join(version)
+                .join(own.file_name().unwrap_or_default());
+            let ended = Command::new(program).args(["round", round]).status();
+            let ended = ended.map(|ended| ended.code());
+            let time = start.elapsed().as_secs_f64();
+            writeln!(book, "{time:8.3} {version} round {round}: {ended:?}")?;
+        }
+    }
+    writeln!(book, "all done")?;
+    if !quietly {
+        say(w!("Done. You can use the PC as usual."), MB_OK);
+    }
+    Ok(())
+}
+
+fn measure(folder: &Path, round: &str) -> std::io::Result<()> {
+    let file = File::create(folder.join(format!("line_speed-{round}.txt")))?;
+    let _ = BOOK.set((Instant::now(), Mutex::new(file)));
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
     thread::spawn(|| {
         thread::sleep(ENDS);
         note("STOPPED: no time any more");
         std::process::exit(99);
     });
-    let folder = file.parent().unwrap_or(Path::new("."));
-    match measure_all(folder, only_letters) {
+    match measure_all(folder, round) {
         Ok(()) => note("finished"),
         Err(why) => note(&format!("FAILED: {why}")),
-    }
-    if !quietly {
-        // The time limit still ends the program if nobody presses OK.
-        say(w!("Done. You can use the PC as usual."), MB_OK);
     }
     Ok(())
 }
 
-fn measure_all(
-    folder: &Path,
-    only_letters: bool,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn has_card(codec: &str) -> bool {
+    let kind = MFT_ENUM_FLAG_HARDWARE;
+    find(MFT_CATEGORY_VIDEO_ENCODER, None, kind_of(codec), kind).is_ok_and(|all| !all.is_empty())
+}
+
+fn measure_all(folder: &Path, round: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
     super::start_media()?;
     let page = Page::new()?;
     page.save(&folder.join("page.bgra"))?;
@@ -538,72 +530,46 @@ fn measure_all(
     for (name, bits, _) in LINES {
         try_line(name, bits)?;
     }
-    let on_card = find(
-        MFT_CATEGORY_VIDEO_ENCODER,
-        None,
-        kind_of(HEVC),
-        MFT_ENUM_FLAG_HARDWARE,
-    )
-    .is_ok_and(|all| !all.is_empty());
+    // Without a card this only shows that the program works.
+    let mut ways: Vec<_> = [(HEVC, "hevc"), (H264, "h264")]
+        .into_iter()
+        .filter(|(codec, _)| has_card(codec))
+        .map(|(codec, name)| (codec, name, true))
+        .collect();
+    if ways.is_empty() {
+        ways.push((H264, "windows", false));
+    }
     let gpu = Arc::new(Gpu::new(None)?);
-    // Then the app stays with Windows' own encoder.
-    let mut plain = Gpu::new(None)?;
-    plain.manager = None;
-    let plain = Arc::new(plain);
-    let try_one = |name: &str,
-                   on_card: bool,
-                   line: (&'static str, u64, bool),
-                   from: i32,
-                   how: (i32, i32, u32),
-                   letters: u32|
-     -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
-        if start >= LAST {
-            note(&format!("{name}: left out, no time"));
-            return Ok(());
-        }
-        super::steps::begin();
-        let (gpu, codec) = if on_card {
-            (&gpu, HEVC)
-        } else {
-            (&plain, H264)
-        };
-        let mut own = Try::open(gpu, &page, codec, line, folder.join(name))?;
-        own.show(scrolled(from), 0)?;
-        let start = Instant::now();
-        while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
-            thread::sleep(Duration::from_millis(20));
-        }
-        if on_card {
-            let (took, time) = (own.uses_card(), start.elapsed().as_secs_f64());
-            note(&format!(
-                "{name}: the card makes the pictures: {took}, after {time:.1} s"
-            ));
-        }
-        own.measure(name, from, how, letters)?;
-        // What the app itself wrote down about its encoder.
-        let steps = std::fs::read_to_string(folder.join("last-screen.txt"));
-        for step in steps.unwrap_or_default().lines().skip(1) {
-            note(&format!("STEP: {name}: {step}"));
-        }
-        Ok(())
-    };
-    let maker = |on_card| if on_card { "card" } else { "windows" };
-    for round in 0..ROUNDS {
+    let from = round.parse::<i32>().unwrap_or(0) * 97;
+    for (codec, maker, on_card) in ways {
         for line in LINES {
-            let moves = &MOVES[..if on_card { ON_CARD } else { MOVES.len() }];
-            for (what, step, pictures, times) in moves.iter().filter(|_| !only_letters) {
-                let name = format!("{}-{}-{what}-{round}", maker(on_card), line.0);
-                let how = (*step, *pictures, *times);
-                try_one(&name, on_card, line, round * 97, how, 0)?;
+            for (what, step, pictures, times) in MOVES {
+                let name = format!("{maker}-{}-{what}-{round}", line.0);
+                let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
+                if start >= LAST {
+                    note(&format!("{name}: left out, no time"));
+                    continue;
+                }
+                super::steps::begin();
+                let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
+                own.show(scrolled(from))?;
+                let start = Instant::now();
+                while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                if on_card {
+                    let (took, time) = (own.uses_card(), start.elapsed().as_secs_f64());
+                    note(&format!(
+                        "{name}: the card makes the pictures: {took}, after {time:.1} s"
+                    ));
+                }
+                own.measure(&name, from, (step, pictures, times))?;
+                // What the app itself wrote down about its encoder.
+                let steps = std::fs::read_to_string(folder.join("last-screen.txt"));
+                for step in steps.unwrap_or_default().lines().skip(1) {
+                    note(&format!("STEP: {name}: {step}"));
+                }
             }
-        }
-        // Whoever makes the pictures on this PC, Windows' own encoder does so until the card is ready, or for good.
-        for on_card in [true, false].into_iter().filter(|it| on_card || !it) {
-            let (what, step, pictures, times) = TYPING;
-            let name = format!("{}-slow-{what}-{round}", maker(on_card));
-            let how = (step, pictures, times);
-            try_one(&name, on_card, LINES[0], round * 97, how, LETTERS)?;
         }
     }
     Ok(())

@@ -56,19 +56,17 @@ jobs:
             mkdir -p "result/$name"
             cp "target/$name/x86_64-pc-windows-msvc/release/examples/line_speed.exe" "result/$name/"
           done
+      # Just like on a PC: one program starts the others.
       - name: Measure
         run: |
-          $bad = 0
-          foreach ($it in $env:COMMITS -split ' ') {
-            $folder = "result\$(($it -split '=')[0])"
-            "=== $folder"
-            $run = Start-Process "$folder\line_speed.exe" quietly, letters -PassThru -Wait
-            "ended with $($run.ExitCode)"
-            $text = "$folder\line_speed.txt"
-            Select-String 'LINE:|encoder:|CASE:|STEP:|left out|dropped|nobody|PANIC|STOPPED|FAILED' $text | ForEach-Object Line
-            if (-not (Select-String -Quiet ' finished$' $text) -or (Select-String -Quiet PANIC $text)) { $bad++ }
-          }
-          exit $bad
+          Copy-Item result\new\line_speed.exe result\
+          $run = Start-Process result\line_speed.exe quietly -PassThru -Wait
+          "ended with $($run.ExitCode)"
+          Get-Content result\all.txt
+          $texts = @(Get-ChildItem result\*\line_speed-*.txt)
+          $texts | Select-String 'LINE:|CASE:|the card|left out|dropped|nobody|PANIC|STOPPED|FAILED' | ForEach-Object { "$($_.Path.Split('\')[-2]) $($_.Line)" }
+          $good = @($texts | Where-Object { (Select-String -Quiet ' finished$' $_) -and -not (Select-String -Quiet PANIC $_) })
+          if ($good.Count -ne 4) { exit 1 }
       # A made-up page and its videos, never a screen.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
