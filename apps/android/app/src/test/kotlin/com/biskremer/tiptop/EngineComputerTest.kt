@@ -18,7 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A device whose decoder can't cope with what the other computer sends. */
+/** What the other computer sends, and a device that can't always show it. */
 class EngineComputerTest {
     private enum class Can { Show, Start, Nothing }
 
@@ -91,6 +91,18 @@ class EngineComputerTest {
             assertTrue(pair.ends.isEmpty())
             pair.computer.leave()
         }
+    }
+
+    @Test fun `the picture is back after the surface was gone, also when nothing moves over there`() {
+        val pair = Pair("h264", hevc = Can.Show, h264 = Can.Show)
+        pair.start()
+        pair.sees("h264")
+        pair.computer.draw(null)
+        // Whatever comes meanwhile has nowhere to go.
+        Thread.sleep(200)
+        pair.computer.draw(Surface(null))
+        pair.sees("h264")
+        pair.computer.leave()
     }
 
     @Test fun `it ends when H264 fails too`() {
