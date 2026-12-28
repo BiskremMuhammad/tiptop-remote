@@ -59,7 +59,7 @@ impl Capture {
                 unsafe { self.0.DuplicateOutput(&gpu.device) }
             }
         }
-        let (over, screen) = (Arc::new(AtomicBool::new(false)), Screen(output));
+        let (over, mut screen) = (Arc::new(AtomicBool::new(false)), Screen(output));
         let ended = over.clone();
         let thread = thread::Builder::new()
             .name("tiptop-capture".into())
@@ -69,6 +69,9 @@ impl Capture {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     if let Ok(copies) = screen.duplicate(&gpu) {
                         let _ = watch(&gpu, &copies, &pool, &ended, &submit);
+                    } else if let Ok((_, output)) = main_screen() {
+                        // One that was off may come back as another one.
+                        screen = Screen(output);
                     }
                     thread::sleep(Duration::from_millis(100));
                 }

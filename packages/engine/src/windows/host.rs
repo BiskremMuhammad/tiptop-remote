@@ -3,6 +3,8 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    thread,
+    time::{Duration, Instant},
 };
 
 use windows::Win32::{
@@ -19,7 +21,7 @@ use super::{
     discovery::Announcement,
     encode::{ScreenEncoder, Screenshot, can_make},
     gpu::Gpu,
-    input::Injector,
+    input::{Injector, wake_screen},
     start_media,
     wallpaper::Sharing,
 };
@@ -206,13 +208,16 @@ impl HostPlatform for Pc {
         *own = port.and_then(|port| Announcement::start(&self.name, port, &self.id, &self.look));
     }
 
+    /// Only for a device that was let in, so nobody else can light the screen.
     async fn show(&self, mut session: HostSession) {
+        // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
+        let _awake = Awake::new(true);
+        wake_screen();
         let sender = session.sender();
         let started = tokio::task::spawn_blocking(move || start_screen(sender)).await;
         let Ok(Ok((video, capture))) = started else {
             return;
         };
-        let _awake = Awake::new(true);
         session.files = self.start_files(session.sender());
         let events = self.events.clone();
         let mut input = Injector::new(move |text| {
@@ -224,12 +229,30 @@ impl HostPlatform for Pc {
     }
 }
 
+/// Less than a viewer waits for the first picture.
+const SCREEN_COMES: Duration = Duration::from_secs(10);
+
+/// Until it works, or the last error once that takes too long.
+fn keep_trying<T, E>(at_most: Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Err(_) if start.elapsed() < at_most => thread::sleep(Duration::from_millis(100)),
+            result => return result,
+        }
+    }
+}
+
 type Started = (Arc<VideoSender<Screenshot>>, Capture);
 
 fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
     start_media()?;
-    let (adapter, output) = main_screen()?;
-    let gpu = Arc::new(Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?);
+    // Some screens aren't there at all while they are off, and take some seconds to come back.
+    let (gpu, output) = keep_trying(SCREEN_COMES, || {
+        let (adapter, output) = main_screen()?;
+        let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?;
+        windows::core::Result::Ok((Arc::new(gpu), output))
+    })?;
     // Every viewer can show both, or asks for the other one.
     let codec = if can_make(HEVC) { HEVC } else { H264 };
     let encoder = ScreenEncoder::new(gpu.clone(), codec);
@@ -239,7 +262,7 @@ fn start_screen(sender: Sender) -> Result<Started, Box<dyn std::error::Error + S
     Ok((video, capture))
 }
 
-/// A sleeping PC can't be opened.
+/// A sleeping PC can't be opened. Only keeps things on: see `wake_screen`.
 pub struct Awake(HANDLE);
 
 unsafe impl Send for Awake {}
@@ -346,6 +369,18 @@ mod tests {
     fn pair(who: &Arc<Tiptop>, port: u16, id: &str) -> Result<Session, Error> {
         let (address, person) = ("127.0.0.1".into(), Arc::new(Person));
         runtime()?.block_on(who.pair(id.into(), address, port, person.clone(), person))
+    }
+
+    #[test]
+    fn a_screen_that_comes_late_is_waited_for_but_not_for_ever() {
+        let mut tries = 0;
+        let late = keep_trying(Duration::from_secs(60), || {
+            tries += 1;
+            if tries < 3 { Err("off") } else { Ok("on") }
+        });
+        assert_eq!((late, tries), (Ok("on"), 3));
+        let never = keep_trying(Duration::from_millis(50), || Err::<(), _>("off"));
+        assert_eq!(never, Err("off"));
     }
 
     #[test]

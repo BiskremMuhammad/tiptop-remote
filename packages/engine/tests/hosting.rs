@@ -391,6 +391,8 @@ async fn somebody_typing_the_pin_gives_way_last() {
     // Removed while it waits: closed at once, and only that one.
     office.devices.remove(&phone.public()).unwrap();
     assert!(is_gone(&mut third).await && stays(&mut owner).await);
+    // Showing also turns the screen on, so it never begins before the PIN was right.
+    assert!(office.platform.shown.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
