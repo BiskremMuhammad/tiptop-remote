@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 
-use serde_json::json;
+use hyper::Method;
+use serde_json::{Value, json};
 use tiptop_account::{AccountLog, Id, Key, Platform, Record, RecoveryCode};
 use tokio::{
     runtime::Handle,
@@ -16,7 +17,10 @@ use tokio::{
     task::AbortHandle,
 };
 
-use super::{CALLS, FILE, Fault, Inner, JOIN_LIFE, RelayStream, Saved, Server, State, server};
+use super::{
+    CALLS, FILE, Fault, Inner, JOIN_LIFE, RelayStream, Saved, Server, State, server, text,
+    wire::Nothing,
+};
 use crate::{
     error::{Error, PlatformError},
     keys::SigningKey,
@@ -183,6 +187,21 @@ pub struct AccountState {
     /// look that counts: at or after the tap. Not again later, because after a "no" `request` is empty for a moment although another one waits.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub last_looked: Option<i64>,
+    /// Another number once this device has left the account, also when it comes back to the same one. The server forgets the address of
+    /// `set_push` then. Only for as long as the app runs: each start begins anew.
+    #[cfg_attr(feature = "uniffi", uniffi(default = 0))]
+    pub stay: u64,
+}
+
+/// What became of `set_push` or `unset_push`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum PushAnswer {
+    Yes,
+    /// This server can't notify such a device. The app has to tell its owner itself.
+    NotHere,
+    /// Not known, or refused. The server may have done it all the same when only the answer got lost.
+    Failed,
 }
 
 /// One way to sign in to the account. Only the server's word.
@@ -446,6 +465,20 @@ impl AccountService {
     /// one. `last_looked` says when it got through, also when nothing is new. Nothing happens while paused or signed out.
     pub fn look_again(&self) {
         self.0.wake.notify_one();
+    }
+
+    /// Where Google reaches this device: the Firebase installation ID. Only while this device is on the account. Never shows a `problem`,
+    /// because nobody pressed a button.
+    /// Wait for the answer before calling this or `unset_push` again: two at once may arrive in the wrong order, and cancelling the call
+    /// here doesn't stop it. To turn it off, call `unset_push` whatever the answer was.
+    pub async fn set_push(&self, address: String) -> PushAnswer {
+        let body = json!({ "service": "google", "address": text(address) });
+        self.push(Method::PUT, Some(body)).await
+    }
+
+    /// Takes the address back. Never shows a `problem` either.
+    pub async fn unset_push(&self) -> PushAnswer {
+        self.push(Method::DELETE, None).await
     }
 
     /// `provider`: `apple`, `google`, or `test` on a development server. Asks for the biometric if this is the first device.
@@ -851,6 +884,24 @@ pub(super) enum Asking {
 }
 
 impl AccountService {
+    /// Nothing of what went wrong is passed on: the address must not end up in an error or a log.
+    async fn push(&self, method: Method, body: Option<Value>) -> PushAnswer {
+        let inner = self.0.clone();
+        let era = inner.era();
+        let work = async move {
+            let is_active = inner.change(era, |state| Ok(state.phase == AccountPhase::Active));
+            if is_active != Ok(true) {
+                return PushAnswer::Failed;
+            }
+            match inner.ask::<Nothing>(era, method, "push", body).await {
+                Ok(_) => PushAnswer::Yes,
+                Err(fault) if fault.is_refusal(404) => PushAnswer::NotHere,
+                Err(_) => PushAnswer::Failed,
+            }
+        };
+        self.finish(work).await.unwrap_or(PushAnswer::Failed)
+    }
+
     async fn sign_in_with(&self, asking: Asking, instead_of: Option<Id>) {
         let inner = self.0.clone();
         self.finish(async move {
