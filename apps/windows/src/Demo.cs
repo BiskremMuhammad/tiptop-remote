@@ -1046,9 +1046,16 @@ static partial class Demo
         foreach (var broken in (string[])["{ broken", "", "null", """{"IdleMinutes":60,"HostEnabled":true,""", """{"IdleMinutes":60,"HostEnabled":true,"Looks":7}""", """{"IdleMinutes":60,"HostEnabled":"true"}"""])
         {
             File.WriteAllText(file, broken);
-            Must(Settings.Read(file) is { IdleMinutes: 15, HostEnabled: false }, $"a broken settings file starts over, and this PC can't be opened: {broken}");
+            Must(Settings.Read(file) is { IdleMinutes: 0, HostEnabled: false }, $"a broken settings file starts over, and this PC can't be opened: {broken}");
         }
+        foreach (var (before, now) in ((int, int)[])[(15, 0), (0, 0), (5, 5), (60, 60)])
+        {
+            File.WriteAllText(file, $"{{\"IdleMinutes\":{before},\"HostEnabled\":true}}");
+            Must(Settings.Read(file) is { HostEnabled: true } old && old.IdleMinutes == now, $"the old default is never now, and a choice stays: {before}");
+        }
+        Must(Settings.Read(file) is var chosen && chosen.TryIdleMinutes(15) && Settings.Read(file).IdleMinutes == 15, "who chooses 15 minutes now keeps them");
         File.WriteAllText(file, """{"HostEnabled":true}""");
+        Must(Settings.Read(file).IdleMinutes == 0, "without a choice it is never");
         using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) Must(!Settings.Read(file).HostEnabled, "nor when it can't be read");
         File.Delete(file);
         Must(DeviceLook.Read("laptop-pro")?.Id == "laptop-pro-sand" && DeviceLook.Read("laptop-../x") == null && DeviceLook.Read(null) == null, "only looks that exist are accepted");

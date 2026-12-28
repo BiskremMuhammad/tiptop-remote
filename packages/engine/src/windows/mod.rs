@@ -472,6 +472,8 @@ pub struct RemoteScreen {
     session: Arc<Session>,
     glass: Arc<Glass>,
     hook: Mutex<Option<KeyboardHook>>,
+    /// This PC's own screen stays on. Many PCs lock or sleep when it turns off, and that closes the session.
+    awake: Mutex<Option<host::Awake>>,
     is_over: Arc<AtomicBool>,
 }
 
@@ -517,6 +519,7 @@ impl RemoteScreen {
             session: session.clone(),
             glass: glass.clone(),
             hook: Mutex::new(Some(hook)),
+            awake: Mutex::new(host::Awake::new(true)),
             is_over: Arc::default(),
         };
         let is_over = own.is_over.clone();
@@ -578,9 +581,13 @@ impl RemoteScreen {
         KeyboardHook::quiet().as_secs_f64()
     }
 
-    /// Gives this PC its keyboard back and ends the session.
+    /// Gives this PC its keyboard back and ends the session. Its screen may turn off again.
     pub fn close(&self) {
         self.is_over.store(true, Relaxed);
+        self.awake
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.hook
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
