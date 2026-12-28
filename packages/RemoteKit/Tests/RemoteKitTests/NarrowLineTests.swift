@@ -125,7 +125,8 @@ struct NarrowLineTests {
         try await move(8)
         let narrow = Double(seen.count - before) / 8
         print("NARROW \(String(format: "%.1f", narrow)) pictures a second, \(seen.usual(5)) bytes")
-        #expect(narrow > 5, "\(narrow)")
+        // The size says it best, because it isn't about how fast this computer is. If the encoder saved up bits, it would be 67,000.
+        #expect(narrow > 5 && seen.usual(5) < 25_000, "\(narrow), \(seen.usual(5))")
         line.bits = 60e6
         try await move(90) { !sender.isNarrow }
         #expect(!sender.isNarrow)
