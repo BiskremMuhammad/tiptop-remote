@@ -13,9 +13,19 @@ import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/** What takes the pictures. Between it and the engine stands [EngineComputer]. */
+interface PictureDecoder : AutoCloseable {
+    val hasFailed: Boolean
+    /** Waits until the decoder can take a picture. Null if it can't any more, or not in time. */
+    fun awaitRoom(milliseconds: Long = Long.MAX_VALUE): Int?
+    /** False if it doesn't fit. */
+    fun feed(index: Int, picture: ByteArray): Boolean
+    override fun close()
+}
+
 /** The phone's own video chip, drawing straight onto the screen. It keeps no pictures back: what comes out is shown at once. */
-class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> Unit) : AutoCloseable {
-    @Volatile var hasFailed = false; private set
+class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> Unit, private val failed: () -> Unit) : PictureDecoder {
+    @Volatile override var hasFailed = false; private set
     private val room = LinkedBlockingQueue<Int>()
     private val thread = HandlerThread("tiptop-decoder", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val codec: MediaCodec
@@ -36,9 +46,9 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
             codec.setCallback(object : MediaCodec.Callback() {
                 override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { room.put(index) }
                 override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-                    try { codec.releaseOutputBuffer(index, true); shown() } catch (_: IllegalStateException) { hasFailed = true }
+                    try { codec.releaseOutputBuffer(index, true); shown() } catch (_: IllegalStateException) { fail() }
                 }
-                override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { hasFailed = true }
+                override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { fail() }
                 override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {}
             }, Handler(thread.looper))
             codec.configure(size, surface, null, 0)
@@ -46,15 +56,16 @@ class Decoder(format: PictureFormat, surface: Surface, private val shown: () -> 
         } catch (error: Exception) { close(); throw error }
     }
 
-    /** Waits until the decoder can take a picture. Null if it can't any more, or not in time. */
-    fun awaitRoom(milliseconds: Long = Long.MAX_VALUE): Int? {
+    /** Not when it was closed: that is no failure. */
+    private fun fail() { if (!hasFailed) { hasFailed = true; failed() } }
+
+    override fun awaitRoom(milliseconds: Long): Int? {
         var left = milliseconds
         while (!hasFailed && left > 0) { room.poll(100, TimeUnit.MILLISECONDS)?.let { return it }; left -= 100 }
         return null
     }
 
-    /** False if it doesn't fit. */
-    fun feed(index: Int, picture: ByteArray): Boolean {
+    override fun feed(index: Int, picture: ByteArray): Boolean {
         val space = codec.getInputBuffer(index)?.takeIf { it.remaining() >= picture.size }
         if (space == null) { room.put(index); return false }
         space.put(picture)
