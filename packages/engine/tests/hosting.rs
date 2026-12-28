@@ -391,6 +391,8 @@ async fn somebody_typing_the_pin_gives_way_last() {
     // Removed while it waits: closed at once, and only that one.
     office.devices.remove(&phone.public()).unwrap();
     assert!(is_gone(&mut third).await && stays(&mut owner).await);
+    // Showing also turns the screen on, so it never begins before the PIN was right.
+    assert!(office.platform.shown.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -539,6 +541,7 @@ async fn a_question_goes_away_with_whoever_asked() {
         // Nor under its code: whoever was compared a moment ago isn't this one.
         office.hosting.answer("000000", PairingAnswer::Allow);
         let (_, code) = office.hosting.state().request.unwrap();
+        assert!(office.platform.shown.lock().unwrap().is_empty());
         office.hosting.answer(&code, PairingAnswer::Decline);
     };
     let (declined, ()) = tokio::join!(one, other);
