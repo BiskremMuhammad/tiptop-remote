@@ -83,6 +83,23 @@ With a key from Apple, the owner's iPhone and Mac ring when a new device asks to
 
 **Stolen or seen by somebody:** revoke it at Apple, make a new one, put it in place of the old one and apply. **To turn it off,** take the lines out and apply.
 
+### For Android
+
+With a key from Google, Android phones ring too. The same rules hold for it. Without it all else works. It goes in only once people have the Android app that shows its own words instead of those that come, see `THREATS.md`.
+
+1. At Google, by the owner: a Firebase project only for this, without Analytics, and not the one for "Sign in with Google". In it a role of our own with the one right `cloudmessaging.messages.create`, a service account with only that role, and a key for that account as JSON. **Not** the key that Firebase offers under "Generate new private key": it can do much more. If Google refuses to make a key, or the small role isn't enough, stop and ask.
+2. On the machine, with the file from Google in a folder that only root can read. This shows nothing:
+
+   ```bash
+   from() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" <file>.json; }
+   printf '\nTIPTOP_GOOGLE_PUSH_PROJECT=%s\nTIPTOP_GOOGLE_PUSH_ACCOUNT=%s\nTIPTOP_GOOGLE_PUSH_KEY_ID=%s\nTIPTOP_GOOGLE_PUSH_KEY=%s\n' "$(from project_id)" "$(from client_email)" "$(from private_key_id)" "$(from private_key | sed 's/-----[A-Z ]*-----//g; s/\\n//g; s/\\u003d/=/g')" >> /opt/tiptop/server.env
+   ```
+3. "Change a setting" above. `docker logs --since 5m tiptop-server 2>&1 | grep TIPTOP_GOOGLE_PUSH` finds nothing.
+4. The server calls `oauth2.googleapis.com` and `fcm.googleapis.com` on port 443, so the machine must let that out.
+5. Try it as with Apple. `403` in a line with `not notified` means that the role isn't enough. Then delete the file from Google.
+
+**Stolen or seen by somebody:** delete it at Google, under the account's keys. Then as above.
+
 ## Put a copy back
 
 `tiptop-restore <copy>` stops the server, keeps what is there now as `backups/set-aside-<time>`, puts the copy in place, starts the server and waits until it answers. A copy that is damaged or not our database is refused before anything is stopped. If the server doesn't work with the copy, it says so and names what was set aside. If it is cut off halfway, no update starts anything until it has been run again. Then:
