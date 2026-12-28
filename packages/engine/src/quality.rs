@@ -1,0 +1,146 @@
+//! How finely each picture is drawn, for an encoder that takes that from us instead of a limit in bits.
+//!
+//! Windows' own encoder saves up bits while nothing moves and spends them on a few huge pictures, whatever buffer it is given. Here every
+//! picture gets its share and no more, and a still one becomes finer with each repeat.
+
+use std::time::{Duration, Instant};
+
+use crate::video::MOST_BITS;
+
+/// The QP: smaller is finer, and at 51 it is coarsest. Small text looks the same as on the screen at the finest one.
+const FINEST: i32 = 18;
+const COARSEST: i32 = 51;
+/// A new picture is never finer: nobody sees more while it moves, and it says nothing about how big the next one gets.
+const FINEST_NEW: i32 = 30;
+/// So many steps make a picture about half as big.
+const HALF: f64 = 6.0;
+/// The most that the next picture may be finer.
+const FINER: i32 = 4;
+const PICTURES_A_SECOND: u32 = 60;
+
+pub(crate) struct Quality {
+    last: Option<Made>,
+    /// The last that wasn't a repeat. Repeats are small, and say nothing about new ones.
+    last_new: Option<Made>,
+    is_new: bool,
+    qp: i32,
+    asked: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct Made {
+    qp: i32,
+    bits: f64,
+}
+
+impl Quality {
+    /// What the encoder is set up with.
+    pub const FIRST: u32 = FINEST_NEW as u32;
+
+    pub fn new() -> Self {
+        Self {
+            last: None,
+            last_new: None,
+            is_new: true,
+            qp: Self::FIRST as i32,
+            asked: None,
+        }
+    }
+
+    /// For the next picture. `is_new`: not the same screen once more.
+    pub fn next(&mut self, is_new: bool, bits_per_second: u32, now: Instant) -> u32 {
+        let shortest = Duration::from_secs(1) / PICTURES_A_SECOND;
+        let time = self.asked.map_or(shortest, |asked| {
+            now.saturating_duration_since(asked).max(shortest)
+        });
+        // Time that went by unused isn't saved up.
+        let share = (f64::from(bits_per_second) * time.as_secs_f64())
+            .min(f64::from(MOST_BITS) / f64::from(PICTURES_A_SECOND));
+        let fits = |made: Made| made.qp + (HALF * (made.bits / share).log2()).round() as i32;
+        self.qp = match (is_new, self.last, self.last_new) {
+            (false, Some(last), _) => fits(last).clamp(last.qp - FINER, last.qp - 1).max(FINEST),
+            (_, _, Some(last)) => fits(last).max(last.qp - FINER).clamp(FINEST_NEW, COARSEST),
+            _ => FINEST_NEW,
+        };
+        (self.is_new, self.asked) = (is_new, Some(now));
+        self.qp as u32
+    }
+
+    /// How big it became.
+    pub fn made(&mut self, bytes: usize) {
+        let made = Made {
+            qp: self.qp,
+            bits: bytes.max(1) as f64 * 8.0,
+        };
+        self.last = Some(made);
+        if self.is_new {
+            self.last_new = Some(made);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::video::RELAY_BITS;
+
+    /// A page of text that is another one each time: as big as the QP makes it.
+    fn page(qp: u32) -> usize {
+        (450_000.0 * 2f64.powf((30.0 - f64::from(qp)) / 7.0)) as usize
+    }
+
+    #[test]
+    fn scrolling_after_a_rest_stays_small() {
+        for bits in [RELAY_BITS, MOST_BITS] {
+            let (mut quality, mut now) = (Quality::new(), Instant::now());
+            quality.next(true, bits, now);
+            quality.made(page(30));
+            now += Duration::from_secs(60);
+            for _ in 0..100 {
+                let qp = quality.next(true, bits, now);
+                assert!(page(qp) < 110_000, "{} at {qp}", page(qp));
+                quality.made(page(qp));
+                now += Duration::from_millis(33);
+            }
+        }
+    }
+
+    #[test]
+    fn a_still_picture_becomes_as_fine_as_it_gets() {
+        let (mut quality, mut now) = (Quality::new(), Instant::now());
+        for _ in 0..10 {
+            let qp = quality.next(true, MOST_BITS, now);
+            quality.made(page(qp));
+            now += Duration::from_millis(16);
+        }
+        let mut before = quality.qp as u32;
+        for _ in 0..40 {
+            let qp = quality.next(false, MOST_BITS, now);
+            assert!(qp < before || qp == FINEST as u32);
+            // Only what the last one left out.
+            quality.made(page(qp) - page(before));
+            before = qp;
+            now += Duration::from_millis(16);
+        }
+        assert_eq!(before, FINEST as u32);
+    }
+
+    #[test]
+    fn a_letter_is_clear_and_the_next_scroll_costs_one_big_picture() {
+        let (mut quality, mut now) = (Quality::new(), Instant::now());
+        for _ in 0..20 {
+            quality.next(true, RELAY_BITS, now);
+            quality.made(2_000);
+            now += Duration::from_millis(200);
+        }
+        let mut sizes = Vec::new();
+        for _ in 0..5 {
+            let qp = quality.next(true, RELAY_BITS, now);
+            sizes.push(page(qp));
+            quality.made(page(qp));
+            now += Duration::from_millis(33);
+        }
+        assert_eq!(sizes[0], page(FINEST_NEW as u32));
+        assert!(sizes[2..].iter().all(|size| *size < 110_000), "{sizes:?}");
+    }
+}

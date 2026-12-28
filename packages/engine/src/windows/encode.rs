@@ -2,7 +2,10 @@
 
 use std::{
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,11 +26,10 @@ use super::{
 use crate::{
     changeover::{self, Changeover, Maker},
     message::VideoConfig,
-    video::{Again, EncodedPicture, Encoder, H264, HEVC},
+    quality::Quality,
+    video::{Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS},
 };
 
-/// The same as the Mac.
-const BITS_PER_SECOND: u32 = 40_000_000;
 /// Keyframes are big and cause a hitch; the viewer asks when it needs one.
 const PICTURES_PER_KEYFRAME: u32 = 100_000;
 /// An encoder that takes longer gave up on the picture.
@@ -47,6 +49,13 @@ pub struct Screenshot {
     pub texture: ID3D11Texture2D,
     pub size: (u32, u32),
     pub pool: Arc<Mutex<Vec<ID3D11Texture2D>>>,
+    /// From `next_number`. The same one again is a repeat.
+    pub number: u64,
+}
+
+pub fn next_number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 unsafe impl Send for Screenshot {}
@@ -110,6 +119,14 @@ impl Encoder for ScreenEncoder {
 
     fn when_better(&mut self, again: Again) {
         self.own.when_better(again);
+    }
+
+    fn aim(&mut self, bits_per_second: u32) {
+        self.own.aim(bits_per_second);
+    }
+
+    fn adapts(&self) -> bool {
+        self.own.adapts()
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
@@ -176,8 +193,22 @@ impl Maker for Pc {
 impl changeover::Running for Running {
     type Picture = Screenshot;
 
+    fn aim(&mut self, bits_per_second: u32) {
+        self.bits_per_second = bits_per_second;
+    }
+
+    fn adapts(&self) -> bool {
+        self.quality.is_some()
+    }
+
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        self.make(&picture.texture, keyframe).ok()?
+        let is_new = self.last.replace(picture.number) != Some(picture.number);
+        self.choose_quality(is_new || keyframe);
+        let made = self.make(&picture.texture, keyframe).ok()??;
+        if let Some(quality) = &mut self.quality {
+            quality.made(made.data.len());
+        }
+        Some(made)
     }
 }
 
@@ -243,6 +274,22 @@ fn name(codec: &str, hardware: bool) -> String {
     )
 }
 
+/// Some say yes and stay with another one.
+fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
+    let option = &CODECAPI_AVEncCommonRateControlMode;
+    unsafe {
+        options.SetValue(option, &VARIANT::from(mode)).is_ok()
+            && (options.GetValue(option)).is_ok_and(|now| u32::try_from(&now) == Ok(mode))
+    }
+}
+
+/// For the next picture. Windows' own encoder can change it at any time.
+fn set_quality(options: &ICodecAPI, qp: u32) -> Result<()> {
+    // The same for all kinds of pictures.
+    let all = (0..4).fold(0, |all, place| all | u64::from(qp) << (16 * place));
+    unsafe { options.SetValue(&CODECAPI_AVEncVideoEncodeQP, &VARIANT::from(all)) }
+}
+
 struct Running {
     gpu: Arc<Gpu>,
     transform: Transform,
@@ -257,13 +304,22 @@ struct Running {
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
     sets: Vec<Vec<u8>>,
+    /// Of the next picture at the earliest, since `began`, in steps of 100 ns.
     time: i64,
+    began: Instant,
     room: u32,
     provides: bool,
     patience: Duration,
     hardware: bool,
     /// It has made a picture.
     has_begun: bool,
+    bits_per_second: u32,
+    /// It didn't take another quality. Only noted once.
+    refused: bool,
+    /// Chooses it for each picture. `None`: the encoder does, at a constant rate.
+    quality: Option<Quality>,
+    /// The number of the last picture.
+    last: Option<u64>,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -372,17 +428,27 @@ impl Running {
             };
 
             // Not every encoder knows all of these, and it works without them.
+            let mut quality = None;
             if let Ok(options) = transform.cast::<ICodecAPI>() {
+                // Windows' own makes huge pictures after a rest, whatever the limit.
+                if !hardware && takes_mode(&options, eAVEncCommonRateControlMode_Quality.0 as u32) {
+                    let first = set_quality(&options, Quality::FIRST);
+                    step(&format!("{name}: own quality: {}", answer(&first)));
+                    quality = first.is_ok().then(Quality::new);
+                }
+                if quality.is_none() {
+                    for (option, value) in [
+                        (
+                            &CODECAPI_AVEncCommonRateControlMode,
+                            eAVEncCommonRateControlMode_CBR.0 as u32,
+                        ),
+                        (&CODECAPI_AVEncCommonMeanBitRate, MOST_BITS),
+                    ] {
+                        let _ = options.SetValue(option, &VARIANT::from(value));
+                    }
+                }
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
-                    (
-                        &CODECAPI_AVEncCommonRateControlMode,
-                        VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
-                    ),
-                    (
-                        &CODECAPI_AVEncCommonMeanBitRate,
-                        VARIANT::from(BITS_PER_SECOND),
-                    ),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
                     (
                         &CODECAPI_AVEncMPVGOPSize,
@@ -395,7 +461,7 @@ impl Running {
 
             let output = MFCreateMediaType()?;
             describe(&output, &format, size)?;
-            output.SetUINT32(&MF_MT_AVG_BITRATE, BITS_PER_SECOND)?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, MOST_BITS)?;
             let profile = if codec == "h264" {
                 eAVEncH264VProfile_High.0
             } else {
@@ -428,6 +494,7 @@ impl Running {
                 planes,
                 sets: Vec::new(),
                 time: 0,
+                began: Instant::now(),
                 room: info.cbSize.max(size.0 * size.1 * 3 / 2),
                 provides: info.dwFlags
                     & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0
@@ -436,12 +503,32 @@ impl Running {
                 patience: PATIENCE,
                 hardware,
                 has_begun: false,
+                bits_per_second: MOST_BITS,
+                refused: false,
+                quality,
+                last: None,
             })
         }
     }
 
     fn name(&self) -> String {
         name(self.codec, self.hardware)
+    }
+
+    fn choose_quality(&mut self, is_new: bool) {
+        let Some(quality) = &mut self.quality else {
+            return;
+        };
+        let qp = quality.next(is_new, self.bits_per_second, Instant::now());
+        let set =
+            (self.transform.cast::<ICodecAPI>()).and_then(|options| set_quality(&options, qp));
+        if set.is_err() && !std::mem::replace(&mut self.refused, true) {
+            step(&format!(
+                "{}: another quality: {}",
+                self.name(),
+                answer(&set)
+            ));
+        }
     }
 
     /// `None` when it said nothing for too long.
@@ -471,6 +558,10 @@ impl Running {
     ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(screen)?;
+            // The real time, as on the Mac. An encoder that keeps to a constant rate counts the pictures instead.
+            if self.quality.is_some() {
+                self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
+            }
             sample.SetSampleTime(self.time)?;
             sample.SetSampleDuration(166_667)?;
             self.time += 166_667;

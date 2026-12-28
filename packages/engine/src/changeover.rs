@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::video::{Again, EncodedPicture, H264, HEVC};
+use crate::video::{Again, EncodedPicture, H264, HEVC, MOST_BITS};
 
 /// One that fails this often within `FORGETS` never works here.
 const TRIES: u32 = 3;
@@ -42,6 +42,10 @@ pub(crate) trait Maker: Send + Sync + 'static {
 pub(crate) trait Running: Send + 'static {
     type Picture;
 
+    /// See [`Encoder::aim`](crate::video::Encoder::aim).
+    fn aim(&mut self, bits_per_second: u32);
+    fn adapts(&self) -> bool;
+
     /// `None`: it failed, and is of no use any more.
     fn encode(&mut self, picture: &Self::Picture, keyframe: bool) -> Option<EncodedPicture>;
 }
@@ -55,6 +59,7 @@ pub(crate) struct Changeover<M: Maker> {
     /// What the viewer wants, if this computer can.
     codec: &'static str,
     size: (u32, u32),
+    bits_per_second: u32,
     quick: Option<M::Running>,
     card: Option<M::Running>,
     /// The card hasn't sent anything yet, so its next one has to be a whole one.
@@ -103,6 +108,7 @@ impl<M: Maker> Changeover<M> {
             again: Arc::new(|| {}),
             codec,
             size: (0, 0),
+            bits_per_second: MOST_BITS,
             quick: None,
             card: None,
             is_new: false,
@@ -120,6 +126,15 @@ impl<M: Maker> Changeover<M> {
 
     pub fn when_better(&mut self, again: Again) {
         self.again = again;
+    }
+
+    pub fn aim(&mut self, bits_per_second: u32) {
+        self.bits_per_second = bits_per_second;
+    }
+
+    pub fn adapts(&self) -> bool {
+        let last = self.card.as_ref().filter(|_| !self.is_new);
+        last.or(self.quick.as_ref()).is_some_and(Running::adapts)
     }
 
     pub fn hevc_works(&self) -> bool {
@@ -157,6 +172,7 @@ impl<M: Maker> Changeover<M> {
         }
         if let Some(card) = &mut self.card {
             let start = Instant::now();
+            card.aim(self.bits_per_second);
             let made = card.encode(picture, keyframe || self.is_new);
             // Another kind of video can't go on from the last picture.
             if let Some(made) = made.filter(|made| made.is_keyframe || !self.is_new) {
@@ -174,7 +190,10 @@ impl<M: Maker> Changeover<M> {
                 self.quick = self.maker.quick(size);
             }
             let made = (self.quick.as_mut())
-                .and_then(|quick| quick.encode(picture, keyframe || is_new))
+                .and_then(|quick| {
+                    quick.aim(self.bits_per_second);
+                    quick.encode(picture, keyframe || is_new)
+                })
                 .filter(|made| made.is_keyframe || !is_new);
             if made.is_some() {
                 return made;
@@ -319,6 +338,7 @@ mod tests {
         codec: &'static str,
         card: Option<Arc<Card>>,
         has_begun: bool,
+        bits: u32,
     }
 
     impl Maker for Fake {
@@ -328,6 +348,7 @@ mod tests {
                 codec: H264,
                 card: None,
                 has_begun: false,
+                bits: 0,
             })
         }
         fn warm_up(&self, _: &mut FakeRunning, is_wanted: &dyn Fn() -> bool) -> bool {
@@ -348,6 +369,7 @@ mod tests {
                 codec,
                 card: Some(own.clone()),
                 has_begun: true,
+                bits: 0,
             })
         }
     }
@@ -363,6 +385,12 @@ mod tests {
 
     impl Running for FakeRunning {
         type Picture = ();
+        fn aim(&mut self, bits_per_second: u32) {
+            self.bits = bits_per_second;
+        }
+        fn adapts(&self) -> bool {
+            self.bits == 7
+        }
         fn encode(&mut self, _: &(), keyframe: bool) -> Option<EncodedPicture> {
             let mut is_keyframe = !std::mem::replace(&mut self.has_begun, true) || keyframe;
             if let Some(card) = &self.card {
@@ -435,6 +463,23 @@ mod tests {
         assert_eq!(next(&mut own, false), is(HEVC, false));
         assert_eq!(next(&mut own, true), is(HEVC, true));
         assert_eq!(*card.began.lock().unwrap(), [(HEVC, SIZE)]);
+    }
+
+    #[test]
+    fn whichever_makes_the_picture_keeps_to_the_limit() {
+        let card = Arc::new(Card::default());
+        let mut own = new(&card, turn());
+        assert!(!own.adapts());
+        own.aim(7);
+        assert_eq!(next(&mut own, true), is(H264, true));
+        assert!(own.adapts());
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 1);
+        assert_eq!(next(&mut own, false), is(HEVC, true));
+        assert!(own.quick.is_none() && own.adapts());
+        own.aim(8);
+        assert_eq!(next(&mut own, false), is(HEVC, false));
+        assert!(!own.adapts());
     }
 
     #[test]
