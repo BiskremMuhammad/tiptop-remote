@@ -1437,10 +1437,12 @@ async fn on_a_narrow_line_pictures_get_smaller_and_a_still_one_gets_everything()
         })
         .await;
         // Something new doesn't wait behind a pile of them.
-        let (before, start) = (arrived.load(Ordering::Relaxed), std::time::Instant::now());
+        let (before, first) = (arrived.load(Ordering::Relaxed), made.lock().unwrap().len());
         video.submit(7);
         until(|| made.lock().unwrap().iter().any(|one| one.0 == 7)).await;
-        assert!(start.elapsed() < Duration::from_millis(500));
+        let at = made.lock().unwrap().iter().position(|one| one.0 == 7);
+        // At most one that was already being made, and one just before `submit`.
+        assert!(at.unwrap() <= first + 2, "{at:?} {first}");
         until(|| arrived.load(Ordering::Relaxed) > before).await;
     };
     tokio::select! {
