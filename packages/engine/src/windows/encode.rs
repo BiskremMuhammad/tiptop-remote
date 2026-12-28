@@ -168,7 +168,7 @@ impl changeover::Running for Running {
         #[cfg(feature = "demo")]
         let start = Instant::now();
         #[cfg(feature = "demo")]
-        super::measure::Reading::reset();
+        super::measure::Reading::take();
         let made = self.make(&picture.texture, keyframe);
         #[cfg(feature = "demo")]
         {
@@ -178,16 +178,16 @@ impl changeover::Running for Running {
                 "processor"
             };
             let time = start.elapsed().as_secs_f64() * 1000.0;
-            let reading = super::measure::Reading::so_far();
+            let reading = super::measure::Reading::take();
             match &made {
                 Ok(Some(made)) => note!(
-                    "{by}: {} picture in {time:.1} ms, reading {reading:.1} ms, whole {}, {} bytes",
+                    "{by}: {} picture in {time:.1} ms, reading {reading} ms, whole {}, {} bytes",
                     self.codec,
                     made.is_keyframe,
                     made.data.len()
                 ),
                 Ok(None) => {
-                    note!("{by}: picture DROPPED after {time:.1} ms, reading {reading:.1} ms")
+                    note!("{by}: picture DROPPED after {time:.1} ms, reading {reading} ms")
                 }
                 Err(error) => note!(
                     "{by}: picture FAILED after {time:.1} ms: {}",

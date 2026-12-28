@@ -3,6 +3,7 @@
 //! nothing of what is on the screen is kept, only how bright its brightest spot is.
 
 use std::{
+    cell::RefCell,
     ffi::c_void,
     fs::File,
     io::Write,
@@ -10,7 +11,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -74,8 +75,10 @@ const AT_MOST: Duration = Duration::from_secs(50);
 static BOOK: OnceLock<(SystemTime, Mutex<File>)> = OnceLock::new();
 /// What Windows says about the screen: 0 off, 1 on, 2 dimmed.
 static SCREEN: AtomicU32 = AtomicU32::new(u32::MAX);
-/// Millionths of a second that reading pictures back from the graphics card took.
-static READING: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// How long this thread took for each picture that it read back from the graphics card, in milliseconds.
+    static READS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
 
 pub struct Reading(Instant);
 
@@ -84,19 +87,18 @@ impl Reading {
         Self(Instant::now())
     }
 
-    pub fn reset() {
-        READING.store(0, Relaxed);
-    }
-
-    /// In milliseconds.
-    pub fn so_far() -> f64 {
-        READING.load(Relaxed) as f64 / 1000.0
+    /// All since the last time it was asked, on this thread.
+    pub fn take() -> String {
+        let all = READS.take();
+        let all: Vec<_> = all.iter().map(|time| format!("{time:.1}")).collect();
+        all.join(" + ")
     }
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        READING.fetch_add(self.0.elapsed().as_micros() as u64, Relaxed);
+        let time = self.0.elapsed().as_secs_f64() * 1000.0;
+        READS.with_borrow_mut(|all| all.push(time));
     }
 }
 
@@ -190,14 +192,23 @@ fn lead(file: &Path) -> std::io::Result<()> {
         }
         note(&format!("=== {way}"));
         let ended = std::env::current_exe().and_then(|own| {
-            Command::new(own)
+            let mut own = Command::new(own)
                 .args([way, &since.as_millis().to_string()])
-                .status()
+                .spawn()?;
+            // A driver can also hang while the process ends.
+            let start = Instant::now();
+            loop {
+                if let Some(ended) = own.try_wait()? {
+                    return Ok(format!("{:?}", ended.code()));
+                }
+                if start.elapsed() > AT_MOST + Duration::from_secs(5) {
+                    own.kill()?;
+                    return Ok("STOPPED, it didn't end by itself".into());
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
         });
-        note(&format!(
-            "the process is gone: {:?}",
-            ended.map(|ended| ended.code())
-        ));
+        note(&format!("the process is gone: {ended:?}"));
         thread::sleep(BETWEEN);
     }
     note("finished");

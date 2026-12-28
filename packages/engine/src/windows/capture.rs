@@ -172,7 +172,7 @@ fn watch(
 ) -> Result<()> {
     let (mut started, mut empty, start) = (false, None, Instant::now());
     #[cfg(feature = "demo")]
-    let (mut seen, mut idle) = (0, 0);
+    let (mut seen, mut idle, mut first) = (0, 0, None);
     while !ended.load(Relaxed) {
         if start.elapsed() >= EMPTY
             && let Some(picture) = empty.take()
@@ -223,19 +223,15 @@ fn watch(
                     "capture: picture {seen} submitted, there were {} changes",
                     info.AccumulatedFrames
                 );
+                #[cfg(feature = "demo")]
+                if first.is_none() {
+                    first = Some(copy(gpu, &picture.cast()?, &Arc::default())?);
+                }
                 (started, empty) = (true, None);
             } else if !started && empty.is_none() {
                 empty = Some(copy(gpu, &picture.cast()?, pool)?);
             }
             // Otherwise only the pointer moved: nothing to show.
-            #[cfg(feature = "demo")]
-            if seen <= 2 {
-                let light = brightest(gpu, &picture.cast()?);
-                note!(
-                    "capture: picture {seen} had the brightest spot {}",
-                    light.map_or_else(|error| code(&error), |light| light.to_string())
-                );
-            }
         }
         let released = unsafe { copies.ReleaseFrame() };
         #[cfg(feature = "demo")]
@@ -245,6 +241,15 @@ fn watch(
         released?;
     }
     note!("capture: told to end, {seen} pictures and {idle} times nothing");
+    // Only now, so that it slows nothing down.
+    #[cfg(feature = "demo")]
+    if let Some(first) = first {
+        note!(
+            "capture: the brightest spot of the first real picture was {}",
+            brightest(gpu, &first.texture)
+                .map_or_else(|error| code(&error), |light| light.to_string())
+        );
+    }
     Ok(())
 }
 
