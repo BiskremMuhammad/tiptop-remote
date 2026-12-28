@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 for tool in curl docker flock setpriv sqlite3; do command -v $tool > /dev/null || { echo "Install $tool first."; exit 1; }; done
+sqlite3 -safe :memory: 'SELECT 1' > /dev/null || { echo "sqlite3 has to be 3.37 or newer, or no backup would work."; exit 1; }
 install -d -m 755 /opt/tiptop /opt/tiptop/web
 install -d -m 700 /opt/tiptop/docker
 # Until December 2026 the server could write here.
