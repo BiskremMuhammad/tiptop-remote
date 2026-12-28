@@ -6,7 +6,10 @@
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
         mpsc::{Receiver, channel},
     },
     thread,
@@ -57,6 +60,12 @@ pub(crate) struct Changeover<M: Maker> {
     /// The card hasn't sent anything yet, so its next one has to be a whole one.
     is_new: bool,
     starting: Option<Starting<M::Running>>,
+    /// The one from before, until it is ended or warmed up again.
+    old: Option<M::Running>,
+    /// A start that waits for the last one to end, and whether it goes on with `old`. A viewer can ask for another codec as often as
+    /// it likes, so there is never more than one thread for each session.
+    due: Option<bool>,
+    is_busy: Arc<AtomicBool>,
     slow: Duration,
     misses: u32,
     missed_last: Option<Instant>,
@@ -80,6 +89,8 @@ impl<M: Maker> Drop for Changeover<M> {
     /// The card's encoder ends in its turn, before another one starts, and nobody waits for that either.
     fn drop(&mut self) {
         (self.hevc_works, self.card_works) = (false, false);
+        // The last one gives up by itself.
+        self.is_busy = Arc::default();
         self.start(false);
     }
 }
@@ -96,6 +107,9 @@ impl<M: Maker> Changeover<M> {
             card: None,
             is_new: false,
             starting: None,
+            old: None,
+            due: None,
+            is_busy: Arc::default(),
             slow: SLOW,
             misses: 0,
             missed_last: None,
@@ -132,6 +146,7 @@ impl<M: Maker> Changeover<M> {
             (self.size, self.quick) = (size, None);
             self.start(false);
         }
+        self.start_due();
         let ready = self.starting.as_ref().map(|own| own.ready.try_recv());
         if let Some(Ok(made)) = ready {
             (self.starting, self.is_new) = (None, true);
@@ -199,8 +214,19 @@ impl<M: Maker> Changeover<M> {
 
     /// `keeps`: only until the one that is there is quick again.
     fn start(&mut self, keeps: bool) {
-        let (old, size, codec) = (self.card.take(), self.size, self.wanted());
-        self.starting = None;
+        self.old = self.card.take().or(self.old.take());
+        (self.starting, self.due) = (None, Some(keeps));
+        self.start_due();
+    }
+
+    fn start_due(&mut self) {
+        if self.is_busy.load(SeqCst) {
+            return;
+        }
+        let Some(keeps) = self.due.take() else {
+            return;
+        };
+        let (old, size, codec) = (self.old.take(), self.size, self.wanted());
         if old.is_none() && codec.is_none() {
             return;
         }
@@ -211,35 +237,43 @@ impl<M: Maker> Changeover<M> {
             is_over: is_over.clone(),
         });
         let (maker, turn, again) = (self.maker.clone(), self.turn, self.again.clone());
-        // Without the thread the processor goes on.
-        let _ = thread::Builder::new()
-            .name("tiptop-card".into())
-            .spawn(move || {
+        let is_busy = self.is_busy.clone();
+        is_busy.store(true, SeqCst);
+        let work = move || {
+            let tells = {
                 let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
                 let is_wanted = || !is_over.load(Relaxed);
                 // Ending one may take long too.
                 let kept = old.filter(|_| keeps);
-                let Some(codec) = codec.filter(|_| is_wanted()) else {
-                    return;
-                };
-                let made = (kept.or_else(|| maker.card(codec, size)))
-                    .and_then(|mut card| maker.warm_up(&mut card, &is_wanted).then_some(card));
+                let made = codec.filter(|_| is_wanted()).and_then(|codec| {
+                    let mut card = kept.or_else(|| maker.card(codec, size))?;
+                    maker.warm_up(&mut card, &is_wanted).then_some(card)
+                });
                 let works = made.is_some();
-                // If nobody wants it any more it ends here, still in its turn.
-                if send.send(made).is_ok() && works {
-                    again();
-                }
-            });
+                // Before the answer, which may start the next one at once.
+                is_busy.store(false, SeqCst);
+                // If nobody wants it any more it ends here, still in its turn. Then another one may be due.
+                let is_unwanted = send.send(made).is_err();
+                is_unwanted || works
+            };
+            if tells {
+                again();
+            }
+        };
+        // Without the thread the processor goes on.
+        let begun = thread::Builder::new()
+            .name("tiptop-card".into())
+            .spawn(work);
+        if begun.is_err() {
+            self.is_busy.store(false, SeqCst);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::{
-        sync::{
-            Condvar,
-            atomic::{AtomicUsize, Ordering::SeqCst},
-        },
+        sync::{Condvar, atomic::AtomicUsize},
         time::{Duration, Instant},
     };
 
@@ -427,8 +461,8 @@ mod tests {
         let card = Arc::new(Card::default());
         let mut own = new(&card, turn());
         own.slow = Duration::from_millis(50);
-        card.allow(1);
         assert_eq!(next(&mut own, true), is(H264, true));
+        card.allow(1);
         until(|| card.again.load(SeqCst) == 1);
         card.is_slow.store(true, SeqCst);
         card.is_cold.store(true, SeqCst);
@@ -455,9 +489,9 @@ mod tests {
     fn a_card_never_begins_in_the_middle() {
         let card = Arc::new(Card::default());
         card.forgets_keyframes.store(true, SeqCst);
-        card.allow(1);
         let mut own = new(&card, turn());
         assert_eq!(next(&mut own, true), is(H264, true));
+        card.allow(1);
         until(|| card.again.load(SeqCst) == 1);
         assert_eq!(next(&mut own, false), is(H264, false));
     }
@@ -466,8 +500,8 @@ mod tests {
     fn another_size_or_codec_starts_anew() {
         let card = Arc::new(Card::default());
         let mut own = new(&card, turn());
-        card.allow(1);
         assert_eq!(next(&mut own, true), is(H264, true));
+        card.allow(1);
         until(|| card.again.load(SeqCst) == 1);
         assert_eq!(next(&mut own, false), is(HEVC, true));
         let made = own.encode(&(), (800, 600), false).unwrap();
@@ -476,15 +510,43 @@ mod tests {
         // This one is for the size before, so nobody gets it.
         assert_eq!(next(&mut own, false), is(H264, true));
         card.allow(1);
-        until(|| card.began() == 3);
-        assert_eq!(next(&mut own, false), is(H264, false));
-        own.use_codec(H264);
-        card.allow(2);
         until(|| card.again.load(SeqCst) == 2);
+        assert_eq!(next(&mut own, false), is(H264, false));
+        until(|| card.began() == 3);
+        own.use_codec(H264);
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 3);
+        assert_eq!(next(&mut own, false), is(H264, false));
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 4);
         assert_eq!(next(&mut own, false), is(H264, true));
         let tried = card.began.lock().unwrap().clone();
         let all = [(HEVC, SIZE), (HEVC, (800, 600)), (HEVC, SIZE), (H264, SIZE)];
         assert_eq!(tried, all);
+    }
+
+    /// Or a viewer that does so all the time would fill the computer with waiting threads.
+    #[test]
+    fn asking_for_another_codec_again_and_again_starts_only_the_last_one() {
+        let card = Arc::new(Card::default());
+        let mut own = new(&card, turn());
+        assert_eq!(next(&mut own, true), is(H264, true));
+        until(|| card.began() == 1);
+        for _ in 0..500 {
+            own.use_codec(H264);
+            next(&mut own, false);
+            own.use_codec(HEVC);
+            next(&mut own, false);
+        }
+        assert_eq!(card.began(), 1);
+        card.allow(1);
+        // Each thread that ends says so: the first one, and the one that is due then.
+        until(|| card.again.load(SeqCst) == 1);
+        assert_eq!(next(&mut own, false), is(H264, false));
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 2);
+        assert_eq!(next(&mut own, false), is(HEVC, true));
+        assert_eq!((card.began(), card.again.load(SeqCst)), (2, 2));
     }
 
     /// Somebody leaves and opens again while the card still starts.
@@ -505,7 +567,7 @@ mod tests {
         assert_eq!(card.began(), 1);
         // The first one ends, those in between never begin, and the last one works.
         card.allow(2);
-        until(|| card.again.load(SeqCst) == 1);
+        until(|| card.again.load(SeqCst) == 7);
         assert_eq!(next(&mut last, false), is(HEVC, true));
         assert_eq!((card.began(), card.most.load(SeqCst)), (2, 1));
     }
