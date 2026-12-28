@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
+.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial android-values android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -253,15 +253,23 @@ android-trial:
 	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) $(FIREBASE)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/debug/app-debug.apk dist/Tiptop-android-trial.apk
 
-# The Android copy for people, not signed yet: dist/Tiptop-android-unsigned.apk, and the same as a bundle for Google Play (.aab). Holds no demo. Needs SERVER and GOOGLE_WEB.
+# Whether the four FIREBASE_ values can be right. Without them nobody would get notifications, and nothing would say so.
+android-values: export FIREBASE_APP := $(FIREBASE_APP)
+android-values: export FIREBASE_KEY := $(FIREBASE_KEY)
+android-values: export FIREBASE_PROJECT := $(FIREBASE_PROJECT)
+android-values: export FIREBASE_NUMBER := $(FIREBASE_NUMBER)
+android-values:
+	@apps/android/check-firebase.sh
+
+# The Android copy for people, not signed yet: dist/Tiptop-android-unsigned.apk, and the same as a bundle for Google Play (.aab). Holds no demo. Needs SERVER, GOOGLE_WEB and the four FIREBASE_ values.
 # Only from main exactly as it is at GitHub, so that everyone can see what they got. The build number counts the commits, because Android never takes a lower one.
-android-release:
+android-release: android-values
 	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
 	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
 	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test -n "$(GOOGLE_WEB)" || { echo "Set GOOGLE_WEB in google.local.mk first, or nobody can sign in."; exit 1; }
-	cd apps/android && ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD)
+	@cd apps/android && ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) $(FIREBASE) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/release/app-release-unsigned.apk dist/Tiptop-android-unsigned.apk
 	cp $(CACHE)/android/app/outputs/bundle/release/app-release.aab dist/Tiptop-android-unsigned.aab
 
