@@ -13,7 +13,7 @@
 
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -45,7 +45,7 @@ use crate::{
     peers::Storage,
 };
 
-const CHIP: PCWSTR = w!("Microsoft Platform Crypto Provider");
+pub(super) const CHIP: PCWSTR = w!("Microsoft Platform Crypto Provider");
 const HELLO: PCWSTR = w!("Microsoft Passport Key Storage Provider");
 
 const ALGORITHM_P256: PCWSTR = w!("ECDSA_P256");
@@ -69,7 +69,11 @@ const SILENT: NCRYPT_FLAGS = NCRYPT_FLAGS(0x40);
 const OVERWRITE: NCRYPT_FLAGS = NCRYPT_FLAGS(0x80);
 const NO_FLAGS: NCRYPT_FLAGS = NCRYPT_FLAGS(0);
 
-type Result<T> = std::result::Result<T, PlatformError>;
+/// Next to the sealed files: what opens them, locked with a key of the chip, and how long that is.
+pub(super) const STORAGE_KEY: &str = "storage.key";
+pub(super) const SEALED_KEY: usize = 256;
+
+pub(super) type Result<T> = std::result::Result<T, PlatformError>;
 
 fn failed(what: &str, error: windows::core::Error) -> PlatformError {
     match error.code().0 as u32 {
@@ -81,16 +85,16 @@ fn failed(what: &str, error: windows::core::Error) -> PlatformError {
     }
 }
 
-fn failed_because(why: &str) -> PlatformError {
+pub(super) fn failed_because(why: &str) -> PlatformError {
     PlatformError::Failed { why: why.into() }
 }
 
 // MARK: Windows' key store
 
-struct Provider(NCRYPT_PROV_HANDLE);
+pub(super) struct Provider(NCRYPT_PROV_HANDLE);
 
 impl Provider {
-    fn open(name: PCWSTR) -> Result<Self> {
+    pub(super) fn open(name: PCWSTR) -> Result<Self> {
         let mut handle = NCRYPT_PROV_HANDLE::default();
         unsafe { NCryptOpenStorageProvider(&mut handle, name, 0) }.map_err(|error| {
             // NTE_DEVICE_NOT_READY, NTE_DEVICE_NOT_FOUND
@@ -135,7 +139,7 @@ impl Provider {
     }
 
     /// `None` if there is no such key.
-    fn key(&self, name: &HSTRING) -> Result<Option<Key>> {
+    pub(super) fn key(&self, name: &HSTRING) -> Result<Option<Key>> {
         let mut handle = NCRYPT_KEY_HANDLE::default();
         match unsafe { NCryptOpenKey(self.0, &mut handle, name, CERT_KEY_SPEC(0), NO_FLAGS) } {
             Ok(()) => Ok(Some(Key(handle))),
@@ -159,7 +163,7 @@ impl Drop for Provider {
     }
 }
 
-struct Key(NCRYPT_KEY_HANDLE);
+pub(super) struct Key(NCRYPT_KEY_HANDLE);
 
 impl Key {
     fn set(&self, property: PCWSTR, value: &[u8]) -> Result<()> {
@@ -176,7 +180,7 @@ impl Key {
     }
 
     /// It is gone from the chip for good.
-    fn delete(self) -> Result<()> {
+    pub(super) fn delete(self) -> Result<()> {
         unsafe { NCryptDeleteKey(self.0, 0) }
             .map_err(|error| failed("Windows can't delete a key", error))?;
         // Windows has let go of it already.
@@ -265,7 +269,7 @@ impl Key {
     }
 
     /// 32 bytes, wiped when dropped.
-    fn unlock(&self, locked: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    pub(super) fn unlock(&self, locked: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
         // Some providers want room for a whole block.
         let (mut room, mut size) = (Zeroizing::new([0u8; 256]), 0);
         unsafe {
@@ -352,11 +356,7 @@ impl Stored {
 }
 
 impl DeviceKey {
-    pub fn open(name: &str) -> Result<Self> {
-        Self::open_in(CHIP, name)
-    }
-
-    fn open_in(provider: PCWSTR, name: &str) -> Result<Self> {
+    pub(super) fn open_in(provider: PCWSTR, name: &str) -> Result<Self> {
         let (store, name) = (Provider::open(provider)?, HSTRING::from(name));
         let key = match store.key(&name)? {
             Some(key) => key,
@@ -403,6 +403,7 @@ impl SigningKey for DeviceKey {
 pub struct ViewerKey(Arc<Guarded>);
 
 struct Guarded {
+    chip: PCWSTR,
     name: HSTRING,
     hello_name: HSTRING,
     storage: Arc<dyn Storage>,
@@ -412,12 +413,17 @@ struct Guarded {
     making: Mutex<()>,
 }
 
+// The name of the chip's key store is a constant.
+unsafe impl Send for Guarded {}
+unsafe impl Sync for Guarded {}
+
 const VIEWER_FILE: &str = "viewer";
 const NOT_EVERY_TIME: &str = "Windows Hello doesn't promise to ask every time, so it can't be used";
 
 impl ViewerKey {
-    pub fn new(name: &str, storage: Arc<dyn Storage>) -> Result<Self> {
+    pub(super) fn new(chip: PCWSTR, name: &str, storage: Arc<dyn Storage>) -> Result<Self> {
         Ok(Self(Arc::new(Guarded {
+            chip,
             name: name.into(),
             // How Hello names its keys: whose, then two levels of the app's own.
             hello_name: format!("{}//{name}//viewer", user()?).into(),
@@ -446,7 +452,7 @@ impl ViewerKey {
         let _making = (self.0.making.lock()).unwrap_or_else(PoisonError::into_inner);
         // Without its secret nobody can use the key, so this comes first.
         self.0.storage.remove(VIEWER_FILE.into())?;
-        match Provider::open(CHIP)?.key(&self.0.name)? {
+        match Provider::open(self.0.chip)?.key(&self.0.name)? {
             Some(key) => key.delete(),
             None => Ok(()),
         }
@@ -477,7 +483,7 @@ impl Guarded {
 
     /// Only through `public_or`.
     fn create(&self) -> Result<Vec<u8>> {
-        let (chip, hello) = (Provider::open(CHIP)?, Provider::open(HELLO)?);
+        let (chip, hello) = (Provider::open(self.chip)?, Provider::open(HELLO)?);
         let guard = hello.create(
             ALGORITHM_RSA,
             &self.hello_name,
@@ -552,7 +558,7 @@ impl Guarded {
         guard.set(HELLO_GESTURE, &number(1))?;
         let secret = guard.unlock(&locked)?;
 
-        let key = Provider::open(CHIP)?
+        let key = Provider::open(self.chip)?
             .key(&self.name)?
             .ok_or(failed_because("The key is gone"))?;
         key.set(PASSWORD, &password(&secret))?;
@@ -635,12 +641,12 @@ impl SealedFiles {
         Self::open_in(CHIP, folder, name)
     }
 
-    fn open_in(provider: PCWSTR, folder: &Path, name: &str) -> Result<Self> {
+    pub(super) fn open_in(provider: PCWSTR, folder: &Path, name: &str) -> Result<Self> {
         fs::create_dir_all(folder).map_err(|error| failed_because(&error.to_string()))?;
         let (store, name, file) = (
             Provider::open(provider)?,
             HSTRING::from(name),
-            folder.join("storage.key"),
+            folder.join(STORAGE_KEY),
         );
         let secret = match (store.key(&name)?, read(&file)?) {
             (Some(key), Some(locked)) => key.unlock(&locked)?,
@@ -662,10 +668,58 @@ impl SealedFiles {
                 secret
             }
         };
-        Ok(Self {
+        Ok(Self::with(folder, &secret))
+    }
+
+    /// Like `open`, but it makes nothing: what is missing is an error.
+    pub(super) fn open_existing(provider: PCWSTR, folder: &Path, name: &str) -> Result<Self> {
+        let gone = || failed_because("The key of Tiptop's files is gone");
+        let mut locked = Vec::new();
+        let read = |file: fs::File| {
+            // One more, to notice that it is too long.
+            file.take(SEALED_KEY as u64 + 1).read_to_end(&mut locked)
+        };
+        match fs::File::open(folder.join(STORAGE_KEY)).and_then(read) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(gone()),
+            result => result.map_err(|error| failed_because(&error.to_string()))?,
+        };
+        if locked.len() != SEALED_KEY {
+            return Err(failed_because("Tiptop's storage key is damaged"));
+        }
+        let key = Provider::open(provider)?.key(&name.into())?;
+        Ok(Self::with(folder, &*key.ok_or_else(gone)?.unlock(&locked)?))
+    }
+
+    pub(super) fn with(folder: &Path, secret: &[u8; 32]) -> Self {
+        Self {
             folder: folder.into(),
-            cipher: ChaCha20Poly1305::new((&*secret).into()),
-        })
+            cipher: ChaCha20Poly1305::new(secret.into()),
+        }
+    }
+
+    /// What is in the sealed file `name`. Empty counts as no file.
+    pub(super) fn contents(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        let damaged = || failed_because(&format!("Tiptop's file {name} is damaged"));
+        let (nonce, text) = sealed.split_first_chunk::<12>().ok_or_else(damaged)?;
+        // The name belongs to it, so one file can't stand in for another.
+        let text = Payload {
+            msg: text,
+            aad: name.as_bytes(),
+        };
+        self.cipher
+            .decrypt(nonce.into(), text)
+            .map_err(|_| damaged())
+    }
+
+    pub(super) fn sealed(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        let nonce: [u8; 12] = random()?[..12].try_into().expect("12 of 32");
+        let text = Payload {
+            msg: bytes,
+            aad: name.as_bytes(),
+        };
+        let text = (self.cipher.encrypt((&nonce).into(), text))
+            .map_err(|_| failed_because("Tiptop can't encrypt its files"))?;
+        Ok([&nonce[..], &text].concat())
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -678,35 +732,12 @@ impl Storage for SealedFiles {
         let Some(sealed) = read(&self.file(&name))? else {
             return Ok(None);
         };
-        let damaged = || failed_because(&format!("Tiptop's file {name} is damaged"));
-        let (nonce, text) = sealed.split_first_chunk::<12>().ok_or_else(damaged)?;
-        // The name belongs to it, so one file can't stand in for another.
-        let plain = self
-            .cipher
-            .decrypt(
-                nonce.into(),
-                Payload {
-                    msg: text,
-                    aad: name.as_bytes(),
-                },
-            )
-            .map_err(|_| damaged())?;
+        let plain = self.contents(&name, &sealed)?;
         Ok((!plain.is_empty()).then_some(plain))
     }
 
     fn save(&self, name: String, bytes: Vec<u8>) -> Result<()> {
-        let nonce: [u8; 12] = random()?[..12].try_into().expect("12 of 32");
-        let text = self
-            .cipher
-            .encrypt(
-                (&nonce).into(),
-                Payload {
-                    msg: &bytes,
-                    aad: name.as_bytes(),
-                },
-            )
-            .map_err(|_| failed_because("Tiptop can't encrypt its files"))?;
-        write(&self.file(&name), &[&nonce[..], &text].concat())
+        write(&self.file(&name), &self.sealed(&name, &bytes)?)
     }
 
     fn remove(&self, name: String) -> Result<()> {
@@ -730,7 +761,7 @@ fn read(file: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 /// All or nothing, and on the disk when it returns.
-fn write(file: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write(file: &Path, bytes: &[u8]) -> Result<()> {
     let next = file.with_extension("next");
     let write = || {
         let mut open = fs::File::create(&next)?;
@@ -744,10 +775,10 @@ fn write(file: &Path, bytes: &[u8]) -> Result<()> {
 
 /// GitHub's machines have no TPM and no Windows Hello, so these use Windows' software keys. The calls are the same ones.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    const SOFTWARE: PCWSTR = w!("Microsoft Software Key Storage Provider");
+    pub(in crate::windows) const SOFTWARE: PCWSTR = w!("Microsoft Software Key Storage Provider");
 
     #[tokio::test]
     async fn a_device_key_stays_the_same_and_signs_what_the_protocol_wants() {
@@ -829,6 +860,7 @@ mod tests {
     fn asked_twice_at_once_there_is_one_key_and_it_signs() {
         let name = HSTRING::from(format!("tiptop viewer test {}", std::process::id()));
         let key = ViewerKey(Arc::new(Guarded {
+            chip: SOFTWARE,
             name: name.clone(),
             hello_name: HSTRING::new(),
             storage: Arc::new(Memory::default()),
@@ -889,7 +921,7 @@ mod tests {
             }
         }
         assert!(user().unwrap().starts_with("S-1-5-"));
-        let key = ViewerKey::new("tiptop test", Arc::new(Nothing)).unwrap();
+        let key = ViewerKey::new(CHIP, "tiptop test", Arc::new(Nothing)).unwrap();
         assert!(matches!(key.prepare(), Err(PlatformError::Failed { .. })));
         assert!(key.public_key().is_err());
     }

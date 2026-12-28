@@ -1,6 +1,7 @@
 //! What a Windows app needs and C# does badly. `bindings.rs` next door has what every platform needs.
 //!
 //! ```csharp
+//! var folder = EngineTools.OwnFolder(plain);             // first of all, and only once
 //! var pc = new WindowsPc("Office PC", folder);          // keys and sealed files
 //! pc.Browse(finder);                                    // computers on this network
 //! pc.SetWindow(hwnd); await pc.Prepare();               // Windows Hello, once, to make the key
@@ -22,6 +23,7 @@ mod host;
 mod input;
 mod keyboard;
 mod keys;
+mod moving;
 mod scancodes;
 mod screen;
 mod wallpaper;
@@ -40,6 +42,7 @@ use windows::Win32::{
 };
 
 use tokio::sync::watch;
+use windows::core::PCWSTR;
 
 pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
@@ -56,7 +59,7 @@ use crate::{
 };
 use discovery::Browser;
 use keyboard::{KeyboardHook, Pressed};
-use keys::{DeviceKey, SealedFiles, ViewerKey};
+use keys::{CHIP, DeviceKey, SealedFiles, ViewerKey};
 use screen::{Coming, Glass, Shape};
 
 /// Media Foundation counts these, and the app needs it until it ends.
@@ -293,25 +296,27 @@ pub struct WindowsPc {
     demo: Option<demo::Demo>,
 }
 
-#[uniffi::export]
 impl WindowsPc {
-    /// `folder`: for the sealed files. Fails on a PC without a security chip.
-    #[uniffi::constructor]
-    pub fn new(name: String, folder: String) -> Result<Self, Error> {
-        const KEYS: &str = "Tiptop Remote";
-        let storage: Arc<dyn Storage> = Arc::new(SealedFiles::open(
-            Path::new(&folder),
-            &format!("{KEYS} files"),
+    /// `keys`: what the names of its keys begin with.
+    fn with(
+        chip: PCWSTR,
+        keys: &str,
+        name: String,
+        storage: Arc<dyn Storage>,
+    ) -> Result<Self, Error> {
+        let key = Arc::new(ViewerKey::new(
+            chip,
+            &format!("{keys} viewer"),
+            storage.clone(),
         )?);
-        let key = Arc::new(ViewerKey::new(&format!("{KEYS} viewer"), storage.clone())?);
-        let device_name = format!("{KEYS} device");
+        let device_name = format!("{keys} device");
         // The app was closed in the middle of `forget_keys`. Neither of the old ones may be used again.
         let is_forgetting = storage.load(FORGETTING.into())?.is_some();
         if is_forgetting {
             key.forget()?;
-            DeviceKey::open(&device_name)?.forget()?;
+            DeviceKey::open_in(chip, &device_name)?.forget()?;
         }
-        let device_key = Arc::new(DeviceKey::open(&device_name)?);
+        let device_key = Arc::new(DeviceKey::open_in(chip, &device_name)?);
         let told = Told::default();
         let asking = Arc::new(AskingKey {
             key: key.clone(),
@@ -335,6 +340,21 @@ impl WindowsPc {
             #[cfg(feature = "demo")]
             demo: None,
         })
+    }
+}
+
+#[uniffi::export]
+impl WindowsPc {
+    /// `folder`: what `own_folder` said, for the sealed files. Fails on a PC without a security chip.
+    #[uniffi::constructor]
+    pub fn new(name: String, folder: String) -> Result<Self, Error> {
+        let folder = Path::new(&folder);
+        let storage = match moving::package()? {
+            None => SealedFiles::open(folder, moving::PLAIN_FILES)?,
+            // `own_folder` made them. If they are gone, new ones could hide that a device was removed.
+            Some(_) => SealedFiles::open_existing(CHIP, folder, moving::PACKAGE_FILES)?,
+        };
+        Self::with(CHIP, "Tiptop Remote", name, Arc::new(storage))
     }
 
     pub fn tiptop(&self) -> Arc<Tiptop> {
