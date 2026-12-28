@@ -626,22 +626,38 @@ await Test("turned off in Windows or signed out, nothing comes", () =>
     Same((1, 1), (windows.Shown, windows.Cleared));
     return Task.CompletedTask;
 });
-await Test("a stranger can't ring all night", () =>
+await Test("every new request notifies, and the same one only once", () =>
+{
+    var (account, windows, notices) = Noticed();
+    foreach (var id in (string?[])["1", "2", null, "3", null, "3", "4"])
+    {
+        account.RequestId = id;
+        notices.Look();
+    }
+    Same(4, windows.Shown);
+    return Task.CompletedTask;
+});
+await Test("a flood stops at ten in ten minutes", () =>
 {
     var (account, windows, _) = Noticed();
     // Each time as after a restart.
-    foreach (var id in (string[])["1", "2", "3"])
+    for (var id = 1; id <= 12; id++)
     {
-        account.RequestId = id;
+        account.RequestId = $"{id}";
         new Notices(account, windows, () => { }).Look();
     }
-    Same(1, windows.Shown);
+    Same(10, windows.Shown);
     const long minute = 60_000, begin = 1_000_000_000_000;
     long[] rang = [];
     bool Rings(long at) { var limit = new NoticeLimit(rang); var may = limit.Allows(at); rang = limit.Rang; return may; }
-    Same("True False True True True True False False True", string.Join(' ', ((long[])[0, 1, 2, 4, 6, 8, 10, 24 * 60 - 1, 24 * 60]).Select(at => Rings(begin + at * minute))));
+    // One a minute is never too much, for hours.
+    Same(true, Enumerable.Range(0, 300).All(at => Rings(begin + at * minute)));
+    // Ten at once. Then none until ten minutes are over, and ten again.
+    var later = begin + 1000 * minute;
+    Same(10, Enumerable.Range(0, 15).Count(_ => Rings(later)));
+    Same((false, 10), (Rings(later + 10 * minute - 1), Enumerable.Range(0, 15).Count(_ => Rings(later + 10 * minute))));
     // A clock that was wrong.
-    rang = [begin + 9999 * minute];
+    rang = [.. Enumerable.Repeat(begin + 9999 * minute, 10)];
     Same(true, Rings(begin));
     return Task.CompletedTask;
 });
