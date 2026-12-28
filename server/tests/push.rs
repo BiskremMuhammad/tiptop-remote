@@ -661,7 +661,7 @@ async fn odd_addresses_and_too_many_are_refused() {
 // MARK: How often
 
 #[tokio::test]
-async fn one_device_rings_once_in_ten_minutes_and_an_account_five_times_a_day() {
+async fn one_device_rings_once_in_ten_minutes_and_an_account_every_two_minutes() {
     let mut apple = Apple::start().await;
     let mut server = apple.server().await;
     let mac = owner(&server, "sam", &[1; 32]).await;
@@ -681,7 +681,7 @@ async fn one_device_rings_once_in_ten_minutes_and_an_account_five_times_a_day() 
     assert_eq!(apple.all(&server).await.len(), 1);
     rings += 1;
 
-    // Many new devices: two minutes between two, and five in all.
+    // Many new devices: two minutes between two, and no other limit. All of this is within one day.
     asks(&server, &mac, "sam").await;
     assert!(apple.is_quiet(&server).await);
     for _ in 0..6 {
@@ -690,17 +690,22 @@ async fn one_device_rings_once_in_ten_minutes_and_an_account_five_times_a_day() 
         server = apple.again(server).await;
         asks(&server, &mac, "sam").await;
         rings += apple.all(&server).await.len();
+        asks(&server, &mac, "sam").await;
+        assert!(apple.is_quiet(&server).await, "right after {rings}");
     }
-    assert_eq!(rings, 5);
+    assert_eq!(rings, 8);
     // It is nobody else's limit.
     asks(&server, &kim, "kim").await;
     assert_eq!(apple.all(&server).await, [hex(&[2; 32])]);
 
-    // 24 hours after the first one there is one place again.
-    later(&server, DAY - 20 * MINUTE);
-    asks(&server, &mac, "sam").await;
-    assert_eq!(apple.all(&server).await.len(), 1);
-    later(&server, 2 * MINUTE + 1);
+    // However often it rang, two noes still make it silent.
+    for _ in 0..2 {
+        later(&server, 2 * MINUTE + 1);
+        let (_, join) = asks(&server, &mac, "sam").await;
+        assert_eq!(apple.all(&server).await.len(), 1);
+        decline(&server, &mac, &join).await;
+    }
+    later(&server, DAY);
     asks(&server, &mac, "sam").await;
     assert!(apple.is_quiet(&server).await);
 }

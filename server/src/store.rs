@@ -27,8 +27,6 @@ const MINUTE: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MINUTE;
 /// How long what the limits for ringing count is kept, and how long an account stays silent after two noes.
 const WEEK: i64 = 7 * DAY;
-/// How often the devices of one account ring in 24 hours.
-const RINGS_PER_DAY: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE accounts (
@@ -876,16 +874,14 @@ pub fn may_ring(db: &Transaction, account: Id, device: Id, reaches: Reaches) -> 
                 what = 'silent' AND at > ?3
                 OR what IN ('no', 'settled') AND device = ?2 AND at > ?4
                 OR what = 'rang' AND device = ?2 AND at > ?5
-                OR what = 'rang' AND at > ?6))
-            AND (SELECT count(*) FROM rings WHERE account = ?1 AND what = 'rang' AND at > ?4) < ?7",
+                OR what = 'rang' AND at > ?6))",
         params![
             account.0,
             device.0,
             now - WEEK,
             now - DAY,
             now - 10 * MINUTE,
-            now - 2 * MINUTE,
-            RINGS_PER_DAY
+            now - 2 * MINUTE
         ],
         |row| row.get(0),
     )?;
