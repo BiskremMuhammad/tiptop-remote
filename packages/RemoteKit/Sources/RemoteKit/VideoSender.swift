@@ -6,7 +6,7 @@ import Foundation
 /// At most `window` frames may be unconfirmed by the viewer. While the window is full only the latest picture is kept,
 /// so a slow network costs frame rate instead of building up delay.
 ///
-/// Where the way carries less than the usual rate, moving pictures leave something out. Once the screen stands still, the same picture is
+/// Moving pictures leave something out. Once the screen stands still, the same picture is
 /// sent again and again, each a little sharper, until something new comes.
 public final class VideoSender: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tiptop.video", qos: .userInteractive)
@@ -28,13 +28,17 @@ public final class VideoSender: @unchecked Sendable {
     private var droppedSince: ContinuousClock.Instant?
 
     static let stillAfter = 0.1
-    /// Half a second of them is usually enough.
+    /// Every new picture earns some, and a long movement earns many. It doesn't go by size: small pictures leave something out too, and a
+    /// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once. More would only cost data
+    /// each time a cursor blinks.
+    static let repeatsForEach = 10
     static let mostRepeats = 90
     private let mostBits: Int
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
-    /// How many repeats the picture still needs to be sharp. Only one that left something out starts them again: a blinking
-    /// cursor doesn't.
+    /// Tests that look at single pictures set it to 0, before the first one.
+    var repeatsForEach = VideoSender.repeatsForEach
+    /// How many repeats the picture still gets.
     private var repeatsLeft = 0
 
     public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
@@ -107,11 +111,9 @@ public final class VideoSender: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.sharpen(version) }
     }
 
-    /// One that took a good part of its share probably needed more. A smaller one had room for everything.
-    private func made(_ bytes: Int, version: Int) {
-        guard mostBits < VideoEncoder.mostBits else { return }
+    private func made(_ version: Int) {
         queue.async { [self] in
-            if bytes * 8 * 60 > mostBits / 2 { repeatsLeft = Self.mostRepeats }
+            repeatsLeft = min(Self.mostRepeats, repeatsLeft + repeatsForEach)
             queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
         }
     }
@@ -126,7 +128,7 @@ public final class VideoSender: @unchecked Sendable {
         do {
             try encoder.encode(image, keyframe: keyframe) { [weak self, channel] output in
                 guard let output else { self?.dropped(number, keyframe: keyframe, isRepeat: version == nil); return }
-                if let version { self?.made(output.data.count, version: version) }
+                if let version { self?.made(version) }
                 if output.isKeyframe { try? channel.send(.videoConfig, json: output.config) }
                 try? channel.send(.videoFrame, VideoFrame(sequence: number, isKeyframe: output.isKeyframe, data: output.data).payload)
             }

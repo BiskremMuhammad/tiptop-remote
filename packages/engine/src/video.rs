@@ -50,8 +50,14 @@ pub const RELAY_BITS: u32 = 16_000_000;
 /// comes.
 const STILL: Duration = Duration::from_millis(100);
 const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
-/// Half a second of them is usually enough.
-const REPEATS: u32 = 90;
+/// Every new picture earns some, and a long movement earns many. It doesn't go by size: small pictures leave something out too, and a
+/// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once. More would only cost data
+/// each time a cursor blinks.
+const REPEATS_FOR_EACH: u32 = 10;
+/// The same, so that measuring can try other ones.
+pub(crate) static EACH: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(REPEATS_FOR_EACH);
+const MOST_REPEATS: u32 = 90;
 
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -483,7 +489,7 @@ struct Slot<P> {
     over: bool,
 }
 
-/// How many the newest picture still needs to be sharp. Only one that left something out starts them again: a blinking cursor doesn't.
+/// How many the newest picture still gets.
 #[derive(Default)]
 struct Repeats {
     left: u32,
@@ -496,11 +502,9 @@ impl Repeats {
         self.next.filter(|_| self.left > 0)
     }
 
-    /// A new picture was made. One that took a good part of its share probably needed more. A smaller one had room for everything.
-    fn follow(&mut self, bytes: usize, most_bits: u32) {
-        if bytes as u64 * 8 * 60 > u64::from(most_bits / 2) {
-            self.left = REPEATS;
-        }
+    /// A new picture was made.
+    fn follow(&mut self) {
+        self.left = MOST_REPEATS.min(self.left + EACH.load(std::sync::atomic::Ordering::Relaxed));
         self.next = Some(Instant::now() + STILL);
     }
 }
@@ -660,14 +664,13 @@ impl<P> Desk<P> {
             // Nothing else needs the line while the screen stands still.
             encoder.aim(if is_new { most_bits } else { MOST_BITS });
             let encoded = encoder.encode(&picture, keyframe);
-            let bytes = encoded.as_ref().map_or(0, |encoded| encoded.data.len());
             // One that is too large to send never gets confirmed either.
             let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
             let mut slot = self.lock();
             if is_sent {
                 slot.has_sent = true;
                 if is_new && encoder.adapts() {
-                    slot.repeats.follow(bytes, most_bits);
+                    slot.repeats.follow();
                 }
             } else {
                 slot.unconfirmed.retain(|sent| *sent != sequence);

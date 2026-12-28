@@ -50,15 +50,16 @@ import VideoToolbox
         return buffer
     }
 
-    /// How close two pictures are, in dB. From about 45 on nobody sees a difference.
-    static func closeness(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
+    /// How close two pictures are, in dB. From about 45 on nobody sees a difference. `box`: only look there.
+    static func closeness(_ a: CVPixelBuffer, _ b: CVPixelBuffer, box: (width: Int, height: Int)? = nil) -> Double {
         for one in [a, b] { CVPixelBufferLockBaseAddress(one, .readOnly) }
         defer { for one in [a, b] { CVPixelBufferUnlockBaseAddress(one, .readOnly) } }
         let first = CVPixelBufferGetBaseAddressOfPlane(a, 0)!.assumingMemoryBound(to: UInt8.self), second = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self)
         let strides = (CVPixelBufferGetBytesPerRowOfPlane(a, 0), CVPixelBufferGetBytesPerRowOfPlane(b, 0))
+        let rows = box.map { 400..<400 + $0.height } ?? 0..<height, columns = box.map { 400..<400 + $0.width } ?? 0..<width
         var sum = 0
-        for y in Swift.stride(from: 0, to: height, by: 3) { for x in 0..<width { let off = Int(first[y * strides.0 + x]) - Int(second[y * strides.1 + x]); sum += off * off } }
-        return 10 * log10(255 * 255 / max(Double(sum) / Double(width * height / 3), 1e-9))
+        for y in rows { for x in columns { let off = Int(first[y * strides.0 + x]) - Int(second[y * strides.1 + x]); sum += off * off } }
+        return 10 * log10(255 * 255 / max(Double(sum) / Double(rows.count * columns.count), 1e-9))
     }
 
     /// A sender whose way carries `limit`, and a viewer that confirms and decodes every picture.
@@ -81,6 +82,18 @@ import VideoToolbox
         return (sender, viewer, seen)
     }
 
+    /// The page, but only a box in it scrolls, like a small list.
+    func box(_ top: Int, width: Int, height: Int) -> CVPixelBuffer {
+        let buffer = page(0)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let luma = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!, stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        Self.text.withUnsafeBytes { text in
+            for y in 400..<400 + height { memcpy(luma + y * stride + 400, text.baseAddress! + (y + top) * Self.width + 400, width) }
+        }
+        return buffer
+    }
+
     /// Only with `TIPTOP_ALONE=1`, in `make speed`: beside hundreds of other tests the pictures come too late, and it would slow those down.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1")) func aStillPageIsAsSharpThroughTheRelayAsAtHome() async throws {
         var sharp: [Double] = [], moving: [Int] = []
@@ -98,18 +111,36 @@ import VideoToolbox
         #expect(sharp[1] > 45 && sharp[1] > sharp[0] - 2, "\(sharp)")
     }
 
-    /// At home nothing follows. On the smaller way it comes again, and that ends.
-    @Test(arguments: [Int.max, 16_000_000]) func aStillPictureIsRepeatedOnlyWhereItLostSomething(limit: Int) async throws {
+    /// Whatever moved, on both ways: a small list, a single letter, one jump of the page.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"), arguments: [Int.max, 16_000_000]) func smallAndSingleMovementsGetSharpToo(limit: Int) async throws {
+        for (what, size, count) in [("list", (320, 200), 40), ("letter", (16, 20), 1), ("jump", nil, 1)] as [(String, (width: Int, height: Int)?, Int)] {
+            let (sender, viewer, seen) = try await watched(limit: limit, width: Self.width, height: Self.height)
+            sender.submit(page(0))
+            try await seen.wait(for: 1)
+            _ = try await seen.rest()
+            let pages = (1...count).map { top in size.map { box(top * 23, width: $0.width, height: $0.height) } ?? page(700) }
+            for one in pages { sender.submit(one); try await Task.sleep(for: .milliseconds(17)) }
+            _ = try await seen.rest()
+            let sharp = Self.closeness(try #require(seen.last), pages[count - 1], box: size)
+            print("SHARP \(what), \(limit == .max ? "direct" : "relay"): \(String(format: "%.1f dB", sharp))")
+            #expect(sharp > 45, "\(what): \(sharp)")
+            viewer.close()
+        }
+    }
+
+    /// It comes again, sharper, and that ends. Also while a cursor blinks: each blink gets a few, not a long row.
+    @Test(arguments: [Int.max, 16_000_000]) func aStillPictureIsRepeatedAndThatEnds(limit: Int) async throws {
         let (sender, viewer, seen) = try await watched(limit: limit, width: 640, height: 360)
+        let each = 1 + VideoSender.repeatsForEach
         sender.submit(noise())
-        try await Task.sleep(for: .seconds(1))
-        if limit == .max { #expect(seen.count == 1) } else { #expect(seen.count > 5) }
-        try await Task.sleep(for: .seconds(3))
-        let atRest = seen.count
-        #expect(atRest <= 1 + VideoSender.mostRepeats)
-        // A blinking cursor is one small picture each time, and no reason to start again.
-        for blink in 0..<6 { sender.submit(noise(cursor: blink % 2 == 0)); try await Task.sleep(for: .milliseconds(300)) }
-        #expect(seen.count == atRest + 6)
+        // A busy computer may need long for the first one.
+        try await seen.wait(for: each)
+        #expect(try await seen.rest() == each)
+        for blink in 1...4 {
+            sender.submit(noise(cursor: blink % 2 == 1))
+            try await seen.wait(for: each * (blink + 1))
+        }
+        #expect(try await seen.rest() == each * 5)
         viewer.close()
     }
 }
@@ -120,6 +151,20 @@ final class Watched: @unchecked Sendable {
     private var assembler = VideoAssembler(), decoder: VTDecompressionSession?, sizes: [Int] = [], image: CVPixelBuffer?
     var count: Int { lock.withLock { sizes.count } }
     var last: CVPixelBuffer? { lock.withLock { image } }
+    /// Until that many have come, or for ten seconds.
+    func wait(for wanted: Int) async throws {
+        let end = ContinuousClock.now + .seconds(10)
+        while count < wanted, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(count >= wanted)
+    }
+    /// How many there are once none came for a second.
+    func rest() async throws -> Int {
+        while true {
+            let before = count
+            try await Task.sleep(for: .seconds(1))
+            if count == before { return before }
+        }
+    }
     /// A smaller one of those that moved, without the first, which is a whole one. After a hiccup of this computer some are repeats.
     var usual: Int { lock.withLock { let all = sizes.dropFirst().sorted(); return all.isEmpty ? 0 : all[all.count / 4] } }
     func configure(_ config: VideoConfig) throws { try lock.withLock { try assembler.configure(config); decoder = nil } }

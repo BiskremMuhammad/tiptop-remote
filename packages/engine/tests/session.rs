@@ -1310,21 +1310,19 @@ async fn a_still_picture_comes_again_until_it_is_whole() {
                 assert_eq!(made().len(), 1);
                 return;
             }
-            // 33 KB of it at first, or 83, the rest at once when nothing moves.
-            until(|| made().len() > 5).await;
+            // 33 KB of it at first, or 83, the rest at once when nothing moves. And that ends.
+            until(|| made().len() == 11).await;
             assert!(made()[1..].iter().all(|one| *one == (200_000, MOST_BITS)));
-            // Something new comes first, and only once: it was small.
-            video.submit(300);
-            until(|| made().contains(&(300, most))).await;
-            // What was left of the repeats ends, and a blinking cursor doesn't begin them again.
-            tokio::time::sleep(Duration::from_millis(3200)).await;
-            let rested = made().len();
-            assert!(rested <= 2 + 90, "{rested}");
-            for blink in 0..4 {
-                video.submit(301 + blink);
-                tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(made().len(), 11);
+            // Something new comes first, however small. Each blink of a cursor gets a few, not a long row.
+            for blink in 1..=4 {
+                video.submit(300 + blink);
+                until(|| made().len() == 11 * (blink as usize + 1)).await;
+                assert_eq!(made()[11 * blink as usize], (300 + blink, most));
             }
-            assert_eq!(made().len(), rested + 4);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(made().len(), 55);
         };
         tokio::select! {
             () = taking => panic!("the session ended"),

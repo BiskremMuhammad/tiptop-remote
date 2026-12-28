@@ -293,6 +293,7 @@ import Testing
     @Test func aWholePictureThatNeverComesIsAskedForAgain() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360), whole = WholePicture()
         let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20), trying: .milliseconds(100))
+        sender.repeatsForEach = 0
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         #expect(try await viewer.receive().type == .videoConfig)
         let first = try #require(VideoFrame(payload: try await viewer.receive().payload))
@@ -363,6 +364,7 @@ import Testing
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         (encoder.drops, encoder.fails) = (drops, fails)
         let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20))
+        sender.repeatsForEach = 0
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
         let frame = try #require(VideoFrame(payload: try await viewer.receive().payload))

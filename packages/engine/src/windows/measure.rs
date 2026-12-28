@@ -331,7 +331,14 @@ fn lead(file: &Path) -> std::io::Result<()> {
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first. The others were measured before.
-    for way in ["rates", "first", "direct", "relayed", "direct 20", "direct 40"] {
+    for way in [
+        "rates",
+        "first",
+        "direct",
+        "relayed",
+        "direct 20",
+        "direct 40",
+    ] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
