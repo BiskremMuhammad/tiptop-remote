@@ -427,3 +427,17 @@ fn a_plain_copy_keeps_its_folder() {
     assert!(!Path::new(&folder).exists());
     assert!(!is_plain_open("nobody").unwrap());
 }
+
+#[test]
+fn only_the_apps_own_package_may_take_the_lists() {
+    let own = Some(OWN_FAMILY.to_string());
+    assert_eq!(only_own(own.clone()).unwrap(), own);
+    assert_eq!(only_own(None).unwrap(), None);
+    for other in [
+        "TiptopTry_drsmqkmzvjyq0",
+        "biskremer.TiptopRemote_0000000000000",
+        "",
+    ] {
+        assert!(only_own(Some(other.into())).is_err(), "{other}");
+    }
+}

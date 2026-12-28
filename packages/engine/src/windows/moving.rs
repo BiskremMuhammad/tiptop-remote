@@ -364,9 +364,24 @@ fn lists(folder: &Path) -> Result<Vec<String>> {
 
 // MARK: Packages
 
+/// The app's own package, as the Store names it.
+const OWN_FAMILY: &str = "biskremer.TiptopRemote_drsmqkmzvjyq0";
+
 /// The name Windows has for the package this runs from. `None`: a plain copy. Everything that isn't a clear answer is an error.
 pub fn package() -> Result<Option<String>> {
-    family(|size, room| unsafe { GetCurrentPackageFamilyName(size, Some(room)) })
+    only_own(family(|size, room| unsafe {
+        GetCurrentPackageFamilyName(size, Some(room))
+    })?)
+}
+
+/// Another package, such as one for a trial, would take the lists with it when it is removed.
+fn only_own(family: Option<String>) -> Result<Option<String>> {
+    match family {
+        Some(name) if name != OWN_FAMILY => Err(failed_because(&format!(
+            "Tiptop doesn't start in the package {name}"
+        ))),
+        family => Ok(family),
+    }
 }
 
 fn family(ask: impl FnOnce(*mut u32, PWSTR) -> WIN32_ERROR) -> Result<Option<String>> {
