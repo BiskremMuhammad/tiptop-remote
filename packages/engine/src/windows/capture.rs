@@ -39,8 +39,10 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     }
 }
 
-/// The first picture comes at once, also from a still screen. Copies that began while the screen was off may never bring one.
+/// The first picture comes at once, also from a still screen. Copies that began while the screen was off may never bring one, so they
+/// begin anew after this. It doubles each time up to the longest, because a slow PC may need longer.
 const SILENT: Duration = Duration::from_secs(1);
+const LONGEST_SILENT: Duration = Duration::from_secs(4);
 
 /// Takes pictures until it is dropped.
 pub struct Capture {
@@ -68,13 +70,17 @@ impl Capture {
             .name("tiptop-capture".into())
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
+                let mut silent = SILENT;
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     if let Ok(copies) = screen.duplicate(&gpu) {
-                        let _ = watch(&gpu, &copies, &pool, &ended, &submit);
+                        let _ = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                        silent = (silent * 2).min(LONGEST_SILENT);
                     }
-                    // One that was off may come back as another one.
-                    if let Ok((_, output)) = main_screen() {
+                    // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
+                    if let Ok((adapter, output)) = main_screen()
+                        && is_same_card(&gpu, &adapter).unwrap_or(false)
+                    {
                         screen = Screen(output);
                     }
                     thread::sleep(Duration::from_millis(100));
@@ -96,11 +102,19 @@ impl Drop for Capture {
     }
 }
 
+fn is_same_card(gpu: &Gpu, adapter: &IDXGIAdapter1) -> Result<bool> {
+    unsafe {
+        let own = gpu.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
+        Ok(own.AdapterLuid == adapter.GetDesc1()?.AdapterLuid)
+    }
+}
+
 fn watch(
     gpu: &Gpu,
     copies: &IDXGIOutputDuplication,
     pool: &Arc<Mutex<Vec<ID3D11Texture2D>>>,
     ended: &AtomicBool,
+    silent: Duration,
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
     let (mut started, start) = (false, Instant::now());
@@ -110,7 +124,7 @@ fn watch(
             Ok(()) => {}
             Err(error)
                 if error.code() == DXGI_ERROR_WAIT_TIMEOUT
-                    && (started || start.elapsed() < SILENT) =>
+                    && (started || start.elapsed() < silent) =>
             {
                 continue;
             }
