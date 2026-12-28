@@ -71,6 +71,10 @@ struct Google {
     messages: Line,
     /// And until when it is used.
     token: Option<(Instant, HeaderValue)>,
+    /// Whether Google took a message since the start. Until then it may be the wrong project, which knows none of the addresses.
+    is_proven: bool,
+    /// Whether the log says that addresses are kept because of that. Once is enough.
+    has_warned: bool,
 }
 
 #[derive(Deserialize)]
@@ -91,10 +95,12 @@ impl Google {
             messages: line(&service.message_host),
             service,
             token: None,
+            is_proven: false,
+            has_warned: false,
         }
     }
 
-    /// Returns those that Google says are gone for good.
+    /// Returns those that Google says are gone for good, once it has taken a message since the start.
     async fn push(&mut self, left: Vec<Reach>, expires: i64) -> Vec<Reach> {
         let token = match self.token().await {
             Ok(token) => token,
@@ -126,7 +132,20 @@ impl Google {
             let is_gone = status == StatusCode::NOT_FOUND && problem == Some(UNREGISTERED);
             (name(status, problem), is_gone)
         };
-        let gone = self.messages.notify(left, request, judge).await;
+        let (sent, mut gone) = self.messages.notify(left, request, judge).await;
+        // After the whole round, so that it doesn't matter which answer came first.
+        self.is_proven |= sent > 0;
+        if !self.is_proven && !gone.is_empty() {
+            gone.clear();
+            if !self.has_warned {
+                self.has_warned = true;
+                let service = &self.service.message_host;
+                tracing::warn!(
+                    service,
+                    "Google took no notification since the start, so an address that it calls gone is kept. Is it the app's project?"
+                );
+            }
+        }
         if is_refused {
             let service = &self.service.message_host;
             tracing::error!(service, "Google refuses the key, its rights or the project");

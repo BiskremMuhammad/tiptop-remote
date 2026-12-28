@@ -559,6 +559,8 @@ async fn an_id_that_was_sent_again_meanwhile_stays() {
     let mut google = Google::start().await;
     let server = google.server().await;
     let phone = owner(&server, "sam", "id").await;
+    // Google has to take one first, or nothing would be deleted anyway.
+    assert_eq!(google.all(&server).await, ["token"]);
     server.sql("UPDATE push_addresses SET since = since - 1000");
     let gone = refuse(404, "UNREGISTERED");
     let Does::Answer(status, body) = gone.clone() else {
@@ -566,7 +568,6 @@ async fn an_id_that_was_sent_again_meanwhile_stays() {
     };
     google.will("id", &[Does::Held(status, body), gone]);
     asks(&server, &phone, "sam").await;
-    assert_eq!(google.next().await.id, "token");
     assert_eq!(google.next().await.id, "id");
     assert_eq!(put_id(&server, &phone, "id").await.0, OK);
     google.go.send_replace(true);
@@ -577,6 +578,75 @@ async fn an_id_that_was_sent_again_meanwhile_stays() {
     asks(&server, &phone, "sam").await;
     assert_eq!(google.all(&server).await, ["id"]);
     assert_eq!(count(&server, left), 0);
+}
+
+/// As with the key of another project, which knows none of our addresses.
+#[tokio::test]
+async fn until_google_took_a_message_no_id_is_deleted() {
+    const WARNING: &str = "Google took no notification since the start";
+    let mut google = Google::start().await;
+    let server = google.server().await;
+    let mut first = owner(&server, "sam", "kept-0").await;
+    for number in 1..4 {
+        let mut phone = App::new("Phone", Platform::Android);
+        first.add(&server, &mut phone, "sam").await;
+        let id = format!("kept-{number}");
+        assert_eq!(put_id(&server, &phone, &id).await.0, OK);
+    }
+    let gone = || refuse(404, "UNREGISTERED");
+    let left = "push_addresses WHERE CAST(address AS TEXT) LIKE 'kept-%'";
+    let warnings = || logged().matches(WARNING).count();
+    let before = warnings();
+
+    // Not even all of them, twice. Nor when Google only refused others, before or beside them.
+    let refused = [
+        refuse(403, "SENDER_ID_MISMATCH"),
+        refuse(400, "INVALID_ARGUMENT"),
+    ];
+    google.will(
+        "kept-0",
+        &[gone(), gone(), refused[0].clone(), gone(), gone()],
+    );
+    google.will(
+        "kept-1",
+        &[gone(), gone(), refused[1].clone(), gone(), gone()],
+    );
+    google.will(
+        "kept-2",
+        &[
+            gone(),
+            gone(),
+            refused[0].clone(),
+            refused[1].clone(),
+            gone(),
+        ],
+    );
+    let taken = Does::Held(200, "{}".into());
+    google.will(
+        "kept-3",
+        &[gone(), gone(), refused[1].clone(), gone(), taken],
+    );
+    for round in 0..4 {
+        later(&server);
+        asks(&server, &first, "sam").await;
+        for _ in 0..4 + usize::from(round == 0) {
+            google.next().await;
+        }
+    }
+    // The next one is only sent when the round before is done. One of it is taken, and that counts for all of it.
+    later(&server);
+    asks(&server, &first, "sam").await;
+    let first_of_the_round = google.next().await.id;
+    assert!(first_of_the_round.starts_with("kept-"));
+    assert_eq!(count(&server, left), 4);
+    assert_eq!(warnings(), before + 1);
+    google.go.send_replace(true);
+    assert_eq!(google.all(&server).await.len(), 3);
+    assert_eq!(count(&server, left), 1);
+    assert_eq!(
+        count(&server, "push_addresses WHERE address = x'6b6570742d33'"),
+        1
+    );
 }
 
 #[tokio::test]
