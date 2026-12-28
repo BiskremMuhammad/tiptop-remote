@@ -569,7 +569,7 @@ fn input_desktop() -> String {
     }
 }
 
-/// A small window that slides to and fro about 30 times a second.
+/// A small grey window that slides slowly to and fro. It moves about 30 times a second, or a pause of the pictures wouldn't show.
 struct Moving {
     is_over: Arc<AtomicBool>,
     is_resting: Arc<AtomicBool>,
@@ -602,13 +602,13 @@ impl Moving {
             let Ok(window) = made else {
                 return note("no window that moves");
             };
-            let brush = CreateSolidBrush(COLORREF(0x40_60_90));
+            let brush = CreateSolidBrush(COLORREF(0x80_80_80));
             let all = RECT {
                 right: SIDE,
                 bottom: SIDE,
                 ..Default::default()
             };
-            for step in (0..100).chain((0..100).rev()).cycle() {
+            for step in (0..400).chain((0..400).rev()).cycle() {
                 while rests.load(Relaxed) && !ended.load(Relaxed) {
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -620,7 +620,7 @@ impl Moving {
                     DispatchMessageW(&message);
                 }
                 let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-                let _ = SetWindowPos(window, None, 100 + step * 4, 100, 0, 0, how);
+                let _ = SetWindowPos(window, None, 100 + step, 100, 0, 0, how);
                 let paper = GetDC(Some(window));
                 FillRect(paper, &all, brush);
                 ReleaseDC(Some(window), paper);
