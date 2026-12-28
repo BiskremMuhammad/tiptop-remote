@@ -1278,9 +1278,9 @@ impl Encoder for Fitting {
     }
 }
 
-/// Text has to be sharp once nothing moves, also where moving pictures get less.
+/// Text has to be sharp once nothing moves, on every line.
 #[tokio::test]
-async fn a_still_picture_comes_again_only_where_it_left_something_out() {
+async fn a_still_picture_comes_again_until_it_is_whole() {
     for (is_relayed, adapts) in [(true, true), (false, true), (true, false)] {
         let (viewer, host) = opened(1 << 20).await;
         let host = HostSession::new(host);
@@ -1305,17 +1305,17 @@ async fn a_still_picture_comes_again_only_where_it_left_something_out() {
             let most = if is_relayed { RELAY_BITS } else { MOST_BITS };
             video.submit(200_000);
             until(|| made() == [(200_000, most)]).await;
-            if !(is_relayed && adapts) {
+            if !adapts {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 assert_eq!(made().len(), 1);
                 return;
             }
-            // 33 KB of it at first, the rest at once when nothing moves.
+            // 33 KB of it at first, or 83, the rest at once when nothing moves.
             until(|| made().len() > 5).await;
             assert!(made()[1..].iter().all(|one| *one == (200_000, MOST_BITS)));
             // Something new comes first, and only once: it was small.
             video.submit(300);
-            until(|| made().contains(&(300, RELAY_BITS))).await;
+            until(|| made().contains(&(300, most))).await;
             // What was left of the repeats ends, and a blinking cursor doesn't begin them again.
             tokio::time::sleep(Duration::from_millis(3200)).await;
             let rested = made().len();
