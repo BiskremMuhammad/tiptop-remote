@@ -214,6 +214,9 @@ struct Made {
 struct Watched {
     own: ScreenEncoder,
     made: Arc<Mutex<VecDeque<Made>>>,
+    /// The last limit, in bits a second.
+    #[cfg(has_limits)]
+    aimed: u32,
 }
 
 impl Encoder for Watched {
@@ -229,6 +232,10 @@ impl Encoder for Watched {
 
     #[cfg(has_limits)]
     fn aim(&mut self, bits_per_second: u32) {
+        if self.aimed != bits_per_second {
+            self.aimed = bits_per_second;
+            note(&format!("AIM: {bits_per_second}"));
+        }
         self.own.aim(bits_per_second);
     }
 
@@ -335,6 +342,8 @@ impl<'a> Try<'a> {
         let encoder = Watched {
             own: ScreenEncoder::new(gpu.clone(), codec),
             made: made.clone(),
+            #[cfg(has_limits)]
+            aimed: 0,
         };
         let started = VideoSender::start(encoder, sender.clone());
         let video = Arc::new(started.map_err(|_| Error::Closed)?);
@@ -544,12 +553,18 @@ pub fn run(own: &Path, quietly: bool, round: Option<&str>) -> std::io::Result<()
     }
     let mut book = File::create(folder.join("all.txt"))?;
     let start = Instant::now();
-    for round in ROUNDS {
+    // At GitHub nobody waits, and more rounds show what is chance.
+    let rounds: &[&str] = if quietly {
+        &["0", "1", "2", "3"]
+    } else {
+        &ROUNDS
+    };
+    for round in rounds {
         for version in VERSIONS {
             let program = folder
                 .join(version)
                 .join(own.file_name().unwrap_or_default());
-            let ended = Command::new(program).args(["round", round]).status();
+            let ended = Command::new(program).args(["round", *round]).status();
             let ended = ended.map(|ended| ended.code());
             let time = start.elapsed().as_secs_f64();
             writeln!(book, "{time:8.3} {version} round {round}: {ended:?}")?;

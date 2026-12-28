@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      COMMITS: main=origin/main new=344b5dbdeda3f95c750fe3789b1b80c68dd673d7
+      COMMITS: main=ad961f8e3dc59c4a75f8722114ba1f36e9583346 new=68e2525bf1adec784a7c76918a047a4a5f930372
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,7 +66,7 @@ jobs:
           $texts = @(Get-ChildItem result\*\line_speed-*.txt)
           $texts | Select-String 'LINE:|CASE:|the card|left out|dropped|nobody|PANIC|STOPPED|FAILED' | ForEach-Object { "$($_.Path.Split('\')[-2]) $($_.Line)" }
           $good = @($texts | Where-Object { (Select-String -Quiet ' finished$' $_) -and -not (Select-String -Quiet PANIC $_) })
-          if ($good.Count -ne 4) { exit 1 }
+          if ($good.Count -ne 8) { exit 1 }
       # A made-up page and its videos, never a screen.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
