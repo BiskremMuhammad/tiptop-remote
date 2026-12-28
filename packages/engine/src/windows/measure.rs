@@ -48,14 +48,15 @@ use super::{
     demo::{Memory, SoftKey},
     gpu::Gpu,
     host::{Awake, plain_pc},
-    rates::{Page, compare, scrolled, use_pauses},
+    rates::{Page, compare, scrolled},
+    store::send_all,
 };
 use crate::{
     Channel, Error, H264, HEVC, HostSession, Opened, PeerStore, SigningKey,
     bindings::runtime,
     channel::decode,
     message::{MessageType, VideoAck, VideoConfig, VideoRequest},
-    video::{EACH, Picture},
+    video::Picture,
 };
 
 /// Time to let go of the mouse.
@@ -176,7 +177,7 @@ fn worked() -> Duration {
 }
 
 /// The same for the whole program.
-fn all_worked() -> Duration {
+pub fn worked_in_all() -> Duration {
     let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
     let own = unsafe { GetCurrentProcess() };
     let _ = unsafe { GetProcessTimes(own, &mut made, &mut ended, &mut kernel, &mut user) };
@@ -263,13 +264,6 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
         at_most: None,
         relayed: false,
     };
-    // How many repeats each new picture earns.
-    match way.as_str() {
-        "direct 20" => EACH.store(20, Relaxed),
-        "direct pauses" => use_pauses(),
-        "direct 40" => EACH.store(40, Relaxed),
-        _ => {}
-    }
     match way.as_str() {
         "first" => {
             let pictures = open(Look {
@@ -287,7 +281,11 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             relayed: true,
             ..look(seconds(2))
         })),
-        "direct" | "direct 20" | "direct 40" | "direct pauses" => drop(open(Look {
+        "store" => note(&format!(
+            "store: {}",
+            answer(&send_all(file.parent().unwrap_or(Path::new("."))))
+        )),
+        "direct" => drop(open(Look {
             then: STOPS,
             ..look(seconds(2))
         })),
@@ -332,7 +330,8 @@ fn lead(file: &Path) -> std::io::Result<()> {
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first. The others were measured before.
-    for way in ["rates", "first", "direct", "relayed", "direct pauses"] {
+    // The others were measured, or are only for a PC with a card.
+    for way in ["store", "first"] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
@@ -501,7 +500,7 @@ impl Stretch {
             count: 0,
             bytes: 0,
             last: Duration::ZERO,
-            worked: all_worked(),
+            worked: worked_in_all(),
         }
     }
 
@@ -633,7 +632,7 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
         }
     }
     let ends = stretches[1..].iter().map(|next| (next.began, next.worked));
-    let ends: Vec<_> = ends.chain([(Instant::now(), all_worked())]).collect();
+    let ends: Vec<_> = ends.chain([(Instant::now(), worked_in_all())]).collect();
     for (own, (ended, worked)) in stretches.iter().zip(ends) {
         let (time, worked) = (
             ended.saturating_duration_since(own.began),
@@ -669,7 +668,7 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
 }
 
 /// Whether this PC has an encoder on a graphics card at all.
-fn has_card() -> bool {
+pub fn has_card() -> bool {
     [HEVC, H264].into_iter().any(|codec| {
         let kind = MFT_ENUM_FLAG_HARDWARE;
         find(MFT_CATEGORY_VIDEO_ENCODER, None, format(codec), kind).is_ok_and(|all| !all.is_empty())

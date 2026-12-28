@@ -128,10 +128,39 @@ import VideoToolbox
         }
     }
 
+    /// In pretend time: after a pause a jump gets its ten at once. A cursor that blinks for an hour gets five a second, and a jump then has
+    /// its ten after two seconds.
+    @Test func aBlinkingCursorCostsLittle() {
+        var repeats = Repeats(), now = 100.0
+        /// How many come until nothing is owed, or for that long.
+        func run(_ seconds: Double) -> Int {
+            let end = now + seconds
+            var count = 0
+            while now < end {
+                if repeats.wait(at: now) == 0 { repeats.take(at: now); count += 1 }
+                now += 1.0 / 60
+            }
+            return count
+        }
+        #expect(run(1) == 0 && repeats.wait(at: now) == nil)
+        repeats.earn()
+        #expect(run(0.2) == 10 && repeats.wait(at: now) == nil)
+        var count = 0
+        for _ in 0..<7200 { repeats.earn(); count += run(0.5) }
+        #expect((18_000...18_200).contains(count), "\(count)")
+        repeats.earn()
+        #expect((9...11).contains(run(2)))
+        // It ends, and the store is full again after a while.
+        _ = run(60)
+        #expect(repeats.owed == 0)
+        for _ in 0..<20 { repeats.earn() }
+        #expect(run(1.6) == 90)
+    }
+
     /// It comes again, sharper, and that ends. Also while a cursor blinks: each blink gets a few, not a long row.
     @Test(arguments: [Int.max, 16_000_000]) func aStillPictureIsRepeatedAndThatEnds(limit: Int) async throws {
         let (sender, viewer, seen) = try await watched(limit: limit, width: 640, height: 360)
-        let each = 1 + VideoSender.repeatsForEach
+        let each = 1 + Repeats.forEach
         sender.submit(noise())
         // A busy computer may need long for the first one.
         try await seen.wait(for: each)

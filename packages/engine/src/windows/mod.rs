@@ -39,6 +39,8 @@ mod rates;
 mod scancodes;
 mod screen;
 mod steps;
+#[cfg(feature = "demo")]
+mod store;
 mod wallpaper;
 
 use std::{
