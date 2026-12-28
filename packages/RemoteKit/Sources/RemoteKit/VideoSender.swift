@@ -33,9 +33,9 @@ public final class VideoSender: @unchecked Sendable {
     private let mostBits: Int
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
-    /// How many repeats the picture still needs to be sharp, and until when. Only one that left something out starts them again: a blinking
+    /// How many repeats the picture still needs to be sharp. Only one that left something out starts them again: a blinking
     /// cursor doesn't.
-    private var repeats = (left: 0, until: 0.0)
+    private var repeatsLeft = 0
 
     public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
         self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
@@ -83,8 +83,6 @@ public final class VideoSender: @unchecked Sendable {
         }
     }
 
-    private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
-
     private func sendLatest() {
         latestIsSent = false
         (tries, droppedSince) = (0, nil)
@@ -100,9 +98,9 @@ public final class VideoSender: @unchecked Sendable {
 
     /// Always leaves a place for a picture with something new.
     private func sharpen(_ version: Int) {
-        guard version == self.version, repeats.left > 0, Self.now < repeats.until, let latest else { return }
+        guard version == self.version, repeatsLeft > 0, let latest else { return }
         if unconfirmed.count < window - 1 {
-            repeats.left -= 1
+            repeatsLeft -= 1
             // Nothing else needs the line now.
             send(latest, bits: VideoEncoder.mostBits)
         }
@@ -112,9 +110,8 @@ public final class VideoSender: @unchecked Sendable {
     /// One that took a good part of its share probably needed more. A smaller one had room for everything.
     private func made(_ bytes: Int, version: Int) {
         guard mostBits < VideoEncoder.mostBits else { return }
-        let now = Self.now
         queue.async { [self] in
-            if bytes * 8 * 60 > mostBits / 2 { repeats = (Self.mostRepeats, now + 3) }
+            if bytes * 8 * 60 > mostBits / 2 { repeatsLeft = Self.mostRepeats }
             queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
         }
     }

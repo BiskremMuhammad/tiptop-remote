@@ -51,7 +51,6 @@ const STILL: Duration = Duration::from_millis(100);
 const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
 /// Half a second of them is usually enough.
 const REPEATS: u32 = 90;
-const REPEATING: Duration = Duration::from_secs(3);
 
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -487,24 +486,21 @@ struct Slot<P> {
 #[derive(Default)]
 struct Repeats {
     left: u32,
-    until: Option<Instant>,
     next: Option<Instant>,
 }
 
 impl Repeats {
     /// When the next one is due, if any.
     fn due(&self) -> Option<Instant> {
-        let next = self.next.filter(|_| self.left > 0)?;
-        self.until.filter(|until| next < *until).map(|_| next)
+        self.next.filter(|_| self.left > 0)
     }
 
     /// A new picture was made. One that took a good part of its share probably needed more. A smaller one had room for everything.
     fn follow(&mut self, bytes: usize, most_bits: u32) {
-        let now = Instant::now();
         if bytes as u64 * 8 * 60 > u64::from(most_bits / 2) {
-            (self.left, self.until) = (REPEATS, Some(now + REPEATING));
+            self.left = REPEATS;
         }
-        self.next = Some(now + STILL);
+        self.next = Some(Instant::now() + STILL);
     }
 }
 
