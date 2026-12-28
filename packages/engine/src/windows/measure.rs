@@ -55,7 +55,7 @@ use crate::{
     bindings::runtime,
     channel::decode,
     message::{MessageType, VideoAck, VideoConfig, VideoRequest},
-    video::Picture,
+    video::{EACH, Picture},
 };
 
 /// Time to let go of the mouse.
@@ -77,18 +77,13 @@ const NAPS: &[(What, u64)] = &[
     (What::Pointer, 10),
 ];
 /// Through the relay: a page scrolls and stops, and only then the repeats begin.
-const STOPS: &[(What, u64)] = &[
-    (What::Page, 3),
-    (What::Nothing, 6),
-    (What::Page, 2),
-    (What::Nothing, 6),
-];
+const STOPS: &[(What, u64)] = &[(What::Page, 3), (What::Nothing, 6), (What::Cursor, 10)];
 const BETWEEN: Duration = Duration::from_secs(1);
 /// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
-const LAST: Duration = Duration::from_secs(255);
-const LEAVES: Duration = Duration::from_secs(272);
-const ENDS: Duration = Duration::from_secs(280);
-const IS_ENDED: Duration = Duration::from_secs(284);
+const LAST: Duration = Duration::from_secs(560);
+const LEAVES: Duration = Duration::from_secs(580);
+const ENDS: Duration = Duration::from_secs(590);
+const IS_ENDED: Duration = Duration::from_secs(595);
 /// A pause that is worth a line.
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -268,6 +263,12 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
         at_most: None,
         relayed: false,
     };
+    // How many repeats each new picture earns.
+    match way.as_str() {
+        "direct 20" => EACH.store(20, Relaxed),
+        "direct 40" => EACH.store(40, Relaxed),
+        _ => {}
+    }
     match way.as_str() {
         "first" => {
             let pictures = open(Look {
@@ -285,7 +286,7 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             relayed: true,
             ..look(seconds(2))
         })),
-        "direct" => drop(open(Look {
+        "direct" | "direct 20" | "direct 40" => drop(open(Look {
             then: STOPS,
             ..look(seconds(2))
         })),
@@ -330,7 +331,7 @@ fn lead(file: &Path) -> std::io::Result<()> {
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first. The others were measured before.
-    for way in ["rates", "first", "direct", "relayed"] {
+    for way in ["rates", "first", "direct", "relayed", "direct 20", "direct 40"] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
@@ -704,6 +705,8 @@ enum What {
     Pointer,
     /// The made-up page in a big window.
     Page,
+    /// A cursor blinks on that page.
+    Cursor,
 }
 
 impl What {
@@ -713,6 +716,7 @@ impl What {
             Self::Nothing => "still",
             Self::Pointer => "only the pointer moves",
             Self::Page => "a page scrolls",
+            Self::Cursor => "a cursor blinks",
         }
     }
 }
@@ -756,6 +760,7 @@ impl Moving {
             };
             let page = Page::new();
             let mut turn = 0;
+            let mut blinked = Instant::now();
             for step in (0..400).chain((0..400).rev()).cycle() {
                 let (mut place, mut round) = (POINT::default(), 0i32);
                 let _ = GetCursorPos(&mut place);
@@ -768,6 +773,20 @@ impl Moving {
                         let _ = BitBlt(to, 0, 0, 1600, 900, from, 0, scrolled(turn * 24), SRCCOPY);
                         ReleaseDC(Some(window), to);
                         turn += 1;
+                    }
+                    if now.load(Relaxed) == What::Cursor as u8
+                        && blinked.elapsed() > Duration::from_millis(530)
+                    {
+                        blinked = Instant::now();
+                        let to = GetDC(Some(window));
+                        let cursor = RECT {
+                            left: 300,
+                            top: 202,
+                            right: 302,
+                            bottom: 218,
+                        };
+                        let _ = InvertRect(to, &cursor);
+                        ReleaseDC(Some(window), to);
                     }
                     if now.load(Relaxed) == What::Pointer as u8 {
                         round = (round + 1) % 20;

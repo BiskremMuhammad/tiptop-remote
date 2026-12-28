@@ -44,19 +44,25 @@ const PICTURE: Duration = Duration::from_micros(16_667);
 const STILL: Duration = Duration::from_millis(100);
 const REPEATS: u32 = 90;
 /// From the start of the program. The openings after it need the rest.
-const LAST: Duration = Duration::from_secs(200);
+const LAST: Duration = Duration::from_secs(420);
 
 /// The ways to share out the bits, tried in this order. The number is the quality of the last two.
 const AS_THE_APP: u32 = 0;
 const CONSTANT: u32 = 1;
-const WAYS: [u32; 4] = [AS_THE_APP, CONSTANT, 70, 85];
+/// Like the app, but each picture says when it was really made. The app counts 1/60 s for each, also after a pause.
+const CLOCK: u32 = 2;
+const WAYS: [u32; 5] = [AS_THE_APP, CLOCK, CONSTANT, 70, 85];
 static WAY: AtomicU32 = AtomicU32::new(AS_THE_APP);
+
+pub fn uses_clock() -> bool {
+    WAY.load(Relaxed) == CLOCK
+}
 
 /// Another way than the app's, if one is tried. The answer: whether its pictures are small when little changes.
 pub fn other_way(options: &ICodecAPI) -> Option<bool> {
     let mode = |mode: eAVEncCommonRateControlMode| takes_mode(options, mode.0 as u32);
     match WAY.load(Relaxed) {
-        AS_THE_APP => None,
+        AS_THE_APP | CLOCK => None,
         CONSTANT => {
             note(&format!(
                 "constant rate taken: {}",
@@ -267,6 +273,20 @@ enum Scene {
     Still,
 }
 
+/// What happens on the page before it stands still.
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    /// All of it, so many rows with each picture.
+    Scroll(i32),
+    /// Only a small box of text, on a page that is sharp already.
+    Box,
+    /// All of it at once, from a page that is sharp already.
+    Jump,
+}
+
+/// Where the box is, and its size.
+const BOX: (u32, u32, u32, u32) = (400, 300, 320, 200);
+
 struct Try<'a> {
     gpu: &'a Gpu,
     page: &'a Page,
@@ -301,6 +321,40 @@ impl Try<'_> {
                 };
                 let from = dots.as_ptr().cast();
                 (self.gpu.context).UpdateSubresource(to, 0, Some(&room), from, width * 4, 0);
+            }
+        }
+    }
+
+    /// The answer: the first row of the page that is in the box, or on the whole screen.
+    fn make_move(&self, how: Move, round: i32, i: i32) -> i32 {
+        match how {
+            Move::Scroll(step) => {
+                // Each round ends somewhere else.
+                let y = scrolled((round * 37 + 5) * STEP + i * step);
+                self.paint(y, None);
+                y
+            }
+            Move::Jump => {
+                let y = 700 - round % 3 * 220;
+                self.paint(y, None);
+                y
+            }
+            Move::Box => {
+                let y = scrolled(400 + i * 8);
+                self.paint(0, None);
+                let (left, top, width, height) = BOX;
+                let room = D3D11_BOX {
+                    left,
+                    top,
+                    front: 0,
+                    right: left + width,
+                    bottom: top + height,
+                    back: 1,
+                };
+                let (to, from) = (&self.screen.texture, self.page.row(y).cast());
+                let context = &self.gpu.context;
+                unsafe { context.UpdateSubresource(to, 0, Some(&room), from, SIZE.0 * 4, 0) };
+                y
             }
         }
     }
@@ -385,14 +439,29 @@ impl Try<'_> {
     }
 
     /// The page scrolls and stops. Then the same picture comes again and again, at the higher limit.
-    fn stops(&mut self, bits: u32, steps: &[i32], file: &mut File, kept: &mut u32) {
-        for (round, step) in (0..).zip(steps) {
-            // Each round ends somewhere else.
-            let place = |i: i32| scrolled((round * 37 + 5) * STEP + i * step);
+    fn stops(&mut self, bits: u32, moves: &[Move], file: &mut File, kept: &mut u32) {
+        for (round, how) in (0..).zip(moves) {
+            if !matches!(how, Move::Scroll(_)) {
+                self.paint(0, None);
+                // Until nothing is left to make better.
+                let mut small = 0;
+                for _ in 0..200 {
+                    let one = self.encode(MOST_BITS, *kept == 0, Some(file));
+                    *kept += u32::from(one.is_some());
+                    let is_small = one.is_some_and(|it| it.all < 2500);
+                    small = if is_small { small + 1 } else { 0 };
+                    if small == 20 {
+                        break;
+                    }
+                    thread::sleep(PICTURE);
+                }
+            }
+            let mut y = 0;
+            let pictures = if matches!(how, Move::Jump) { 1 } else { 60 };
             let mut made = Vec::new();
             let start = Instant::now();
-            for i in 0..60 {
-                self.paint(place(i as i32), None);
+            for i in 0..pictures {
+                y = self.make_move(*how, round, i as i32);
                 let one = self.encode(bits, *kept == 0, Some(file));
                 *kept += u32::from(one.is_some());
                 made.push(one);
@@ -401,24 +470,14 @@ impl Try<'_> {
                 );
             }
             self.tell("scrolling before it stops", bits, &made, start.elapsed());
-            let y = place(59);
             let (name, limit) = (self.name.clone(), bits / 1_000_000);
-            // Like `Repeats::follow`: only after a picture this big they begin at all.
-            let share = |it: &Made| it.all as u64 * 8 * 60 > u64::from(bits / 2);
             let sizes: Vec<_> = made.iter().flatten().map(|it| it.all).collect();
-            // After the last big one, how many small ones came?
-            let since = made.iter().flatten().rev().position(share);
             note(&format!(
-                "ROUND: {name}, at {limit} round {round}, {step} rows each: last picture {} bytes, big ones {} of {}, small ones after the last big one {}, repeats begin: {}, the last ten {:?}",
-                sizes.last().unwrap_or(&0),
-                made.iter().flatten().filter(|it| share(it)).count(),
-                sizes.len(),
-                since.map_or("-".into(), |count| count.to_string()),
-                since.is_some() && self.running.adapts(),
+                "ROUND: {name}, at {limit} round {round}, {how:?}: the last ten {:?}",
                 &sizes[sizes.len().saturating_sub(10)..]
             ));
             note(&format!(
-                "SHARP: {name}, at {limit} round {round}: picture {} is the last that scrolled, page from row {y}",
+                "SHARP: {name}, at {limit} round {round} {how:?}: picture {} is the last that scrolled, page from row {y}",
                 *kept - 1
             ));
             thread::sleep(STILL);
@@ -430,10 +489,11 @@ impl Try<'_> {
                 thread::sleep(
                     (start + PICTURE * (i + 1)).saturating_duration_since(Instant::now()),
                 );
-                if i == REPEATS / 3 - 1 {
+                if matches!(i + 1, 10 | 20 | 40) {
                     note(&format!(
-                        "SHARP: {name}, at {limit} round {round}: picture {} is the last after a third, page from row {y}",
-                        *kept - 1
+                        "SHARP: {name}, at {limit} round {round} {how:?}: picture {} is the last after {}, page from row {y}",
+                        *kept - 1,
+                        i + 1
                     ));
                 }
             }
@@ -451,7 +511,7 @@ impl Try<'_> {
             ));
             self.tell("the same picture again", MOST_BITS, &made, start.elapsed());
             note(&format!(
-                "SHARP: {name}, at {limit} round {round}: picture {} is the last repeat, page from row {y}",
+                "SHARP: {name}, at {limit} round {round} {how:?}: picture {} is the last repeat, page from row {y}",
                 *kept - 1
             ));
         }
@@ -473,12 +533,13 @@ pub fn compare(folder: &Path) -> Result<()> {
                 if on_card { "card" } else { "windows" },
                 match way {
                     AS_THE_APP => "app".into(),
+                    CLOCK => "clock".into(),
                     CONSTANT => "constant".into(),
                     quality => format!("quality{quality}"),
                 }
             );
             // Known from GitHub's machine, and the card's need the time.
-            if way > CONSTANT && !on_card {
+            if way >= CONSTANT && !on_card {
                 continue;
             }
             if left(LAST).is_zero() {
@@ -528,13 +589,24 @@ pub fn compare(folder: &Path) -> Result<()> {
                 Ok(mut file) => {
                     let mut kept = 0;
                     // Also slowly, where each picture needs less.
-                    let steps: &[i32] = match way {
-                        AS_THE_APP => &[STEP, STEP, STEP, STEP, STEP, 60, 8, 2],
-                        _ => &[STEP, 8],
+                    use Move::{Box, Jump, Scroll};
+                    let moves: &[Move] = match way {
+                        AS_THE_APP | CLOCK => &[
+                            Scroll(STEP),
+                            Scroll(STEP),
+                            Scroll(STEP),
+                            Scroll(60),
+                            Box,
+                            Box,
+                            Box,
+                            Jump,
+                            Jump,
+                            Jump,
+                        ],
+                        _ => &[Scroll(STEP)],
                     };
-                    own.stops(MOST_BITS, steps, &mut file, &mut kept);
-                    let steps = &steps[steps.len().saturating_sub(4)..];
-                    own.stops(RELAY_BITS, steps, &mut file, &mut kept);
+                    own.stops(MOST_BITS, moves, &mut file, &mut kept);
+                    own.stops(RELAY_BITS, moves, &mut file, &mut kept);
                 }
                 Err(error) => note(&format!("couldn't keep the video: {:?}", error.kind())),
             }
