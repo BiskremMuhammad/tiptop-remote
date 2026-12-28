@@ -265,11 +265,28 @@ struct NoticesTests {
         #expect(refused.shown + phone.shown == 0)
     }
 
-    @Test func aStrangerCannotRingAllNight() {
+    @Test func everyNewRequestNotifiesAtOnceAndTheSameOneOnlyOnce() async {
+        let (_, system) = await make(nil, mac: true, .allowed)
+        system.isInFront = false
+        for (count, request) in ["one", "two", "three", "four", "five", "six"].enumerated() {
+            account.requestID = request
+            await until { system.shown == count + 1 }
+            // The person says no, or it ends.
+            if request != "six" { let cleared = system.cleared; account.requestID = nil; await until { system.cleared > cleared } }
+        }
+        account.lookAgain()
+        await aMoment()
+        #expect(system.shown == 6, "The last one is still open")
+    }
+
+    @Test func onlyAFloodIsHeldBack() {
         var limit = NoticeLimit()
         let start = Date.now
-        let rang = [0, 119, 120, 240, 360, 480, 3600, 24 * 3600].map { limit.allows(start + $0) }
-        #expect(rang == [true, false, true, true, true, true, false, true])
+        let first = (0..<10).map { limit.allows(start + Double($0)) }
+        #expect(first == Array(repeating: true, count: 10), "Ten at once are fine")
+        // Each makes room for another one when it is 10 minutes old.
+        let later = [10.0, 599, 600, 600, 601].map { limit.allows(start + $0) }
+        #expect(later == [false, false, true, false, true])
         var wrong = NoticeLimit(rang: [start + 3600])
         let isAllowed = wrong.allows(start)
         #expect(isAllowed, "The clock was wrong")
@@ -282,14 +299,15 @@ struct NoticesTests {
         await until { system.shown == 1 }
         let (_, next) = await make(nil, mac: true, .allowed)
         next.isInFront = false
-        next.rang = system.rang
+        #expect(system.rang.count == 1)
+        next.rang = Array(repeating: system.rang[0], count: 10)
         account.requestID = "two"
         await aMoment()
-        #expect(system.rang.count == 1 && next.shown == 0)
-        next.rang = [.now - 121]
+        #expect(next.shown == 0)
+        next.rang[0] = .now - 601
         account.requestID = "three"
         await until { next.shown == 1 }
-        #expect(next.rang.count == 2)
+        #expect(next.rang.count == 10)
     }
 
     // MARK: A tap

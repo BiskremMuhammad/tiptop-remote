@@ -144,14 +144,19 @@ import Testing
     }
 
     @Test func aRefusedConnectionSaysThatTiptopIsNotRunning() async throws {
-        // A port that was free a moment ago.
-        let listener = try localListener(), port = try await withCheckedThrowingContinuation { (found: CheckedContinuation<NWEndpoint.Port, any Error>) in
-            listener.newConnectionHandler = { $0.cancel() }
-            listener.stateUpdateHandler = { if case .ready = $0 { listener.stateUpdateHandler = nil; found.resume(returning: listener.port!) } else if case .failed(let error) = $0 { listener.stateUpdateHandler = nil; found.resume(throwing: error) } }
-            listener.start(queue: .global())
+        // The calling end of a connection that stays open: no other test can get this port meanwhile, and nobody listens on it.
+        let listening = socket(AF_INET, SOCK_STREAM, 0), calling = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(calling); close(listening) }
+        var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let isConnected = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listening, $0, size) == 0 && listen(listening, 1) == 0 && getsockname(listening, $0, &size) == 0 && connect(calling, $0, size) == 0 && getsockname(calling, $0, &size) == 0
+            }
         }
-        listener.cancel()
-        try await Task.sleep(for: .milliseconds(200))
+        try #require(isConnected)
+        let port = try #require(NWEndpoint.Port(rawValue: UInt16(bigEndian: address.sin_port)))
         do { try await NetworkStream(localCall(port)).start(timeout: 5); Issue.record("Somebody is there") } catch { #expect(OpeningProblem(error) == .notRunning, "\(error)") }
     }
 }

@@ -23,7 +23,7 @@ sealed class Settings
     public bool WasAsked { get; set; }
     /// For this PC's picture on the owner's other devices.
     public bool ShareWallpaper { get; set; } = true;
-    /// When it notified in the last day. See `NoticeLimit`.
+    /// When it notified in the last ten minutes. See `NoticeLimit`.
     public long[] NotifiedAt { get; set; } = [];
     /// The style the person chose for a computer, by its id.
     public Dictionary<string, string> Looks { get; set; } = [];

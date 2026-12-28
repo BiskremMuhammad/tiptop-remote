@@ -284,14 +284,14 @@ public final class Notices {
     }
 }
 
-/// How often a Mac may notify by itself. Somebody with only the sign-in could ask again and again. The same numbers as the server's for an account.
+/// Every new request notifies. Only a flood is held back, when a Mac notifies by itself: at most 10 in any 10 minutes.
 struct NoticeLimit {
     /// Kept by the app, or a restart would set it back.
     var rang: [Date] = []
     mutating func allows(_ now: Date) -> Bool {
         // One from the future is from a clock that was wrong.
-        rang.removeAll { !(0..<24 * 3600).contains(now.timeIntervalSince($0)) }
-        guard rang.count < 5, rang.last.map({ now.timeIntervalSince($0) >= 120 }) ?? true else { return false }
+        rang.removeAll { !(0..<600).contains(now.timeIntervalSince($0)) }
+        guard rang.count < 10 else { return false }
         rang.append(now)
         return true
     }

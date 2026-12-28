@@ -380,8 +380,6 @@ static partial class Demo
         Log($"in front of everything: {Native.GetForegroundWindow() == window.Handle}");
         Must(Native.IsWindowVisible(window.Handle) && Says(window, "Is this new Android device yours?") && model.Notices!.Card == null, "a click brings the window up, with the request");
         await Has(0, "and the notification is gone");
-        // The limit counts from the first one.
-        model.Settings.NotifiedAt = [];
         model.Account.PretendTo(Account("devices"));
         window.AppWindow.Hide();
         await Task.Delay(500);
