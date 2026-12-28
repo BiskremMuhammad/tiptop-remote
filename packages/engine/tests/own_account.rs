@@ -20,7 +20,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, encode, get_current_timestamp};
 use support::*;
 use tiptop_account::{AccountLog, Change, Entry, Id, Platform, Record, entry_message};
 use tiptop_engine::*;
-use tiptop_server::{AddressKey, Config, ProviderConfig, serve};
+use tiptop_server::{AddressKey, Config, GooglePush, ProviderConfig, serve};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -79,6 +79,14 @@ impl World {
         config.providers = vec![ours(ProviderConfig::google), ours(ProviderConfig::apple)];
         config.loose_limits = true;
         config.address_key = Some(AddressKey([0xA7; 32]));
+        // Nobody listens there, so nothing ever goes to the real one.
+        let nowhere = || "127.0.0.1".to_string();
+        config.push.google = Some(GooglePush {
+            token_host: nowhere(),
+            message_host: nowhere(),
+            port: 9,
+            ..GooglePush::new("p".into(), "a@p".into(), "k".into(), keys::rsa_key())
+        });
         let real = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = real.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -1201,4 +1209,32 @@ async fn whoever_waits_can_neither_see_nor_take_off_a_sign_in() {
     assert!(!phone.account.take_off_sign_in("google".into()).await);
     assert_eq!(phone.key.used(), asked);
     assert_eq!(mac.account.sign_ins().await.unwrap().len(), 1);
+}
+
+/// The server has exactly the text that Google gave the app, as an address of Google's, until it is taken back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_address_for_notifications_arrives_as_it_is() {
+    let world = World::start().await;
+    let mac = world.device("Studio");
+    mac.sign_in(world.person(GOOGLE)).await;
+    let there = || {
+        let database = rusqlite::Connection::open(&world.database).unwrap();
+        let mut rows = database
+            .prepare("SELECT address, sandbox FROM push_addresses")
+            .unwrap();
+        let read = |row: &rusqlite::Row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?));
+        let rows = rows.query_map([], read).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>()
+    };
+    let address = "cIdOfThisPhone-_12345A";
+    let answer = mac.account.set_push(address.into()).await;
+    assert_eq!(answer, PushAnswer::Yes);
+    assert_eq!(there(), [(address.as_bytes().to_vec(), 2)]);
+    // An older kind of address.
+    let answer = mac.account.set_push("old:token".into()).await;
+    assert_eq!(answer, PushAnswer::Failed);
+    assert_eq!(mac.state().problem, None);
+    assert_eq!(there().len(), 1);
+    assert_eq!(mac.account.unset_push().await, PushAnswer::Yes);
+    assert_eq!(there(), []);
 }
