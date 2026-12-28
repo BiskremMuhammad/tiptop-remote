@@ -352,9 +352,9 @@ import Testing
         struct Busy: Error {}
         let calls = Counter()
         var drops = 0, fails = false
-        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
             calls.increment()
-            guard calls.value <= drops else { return try super.encode(image, keyframe: keyframe, completion: completion) }
+            guard calls.value <= drops else { return try super.encode(image, keyframe: keyframe, evenly: evenly, completion: completion) }
             if fails { throw Busy() }
             completion(nil)
         }

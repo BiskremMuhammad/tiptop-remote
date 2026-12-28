@@ -16,6 +16,8 @@ public final class VideoSender: @unchecked Sendable {
 
     private var sequence: UInt32 = 0
     private var unconfirmed: Set<UInt32> = []
+    /// When each of them left. Repeats aren't in it: they may be bigger than the line can take.
+    private var left: [UInt32: Double] = [:]
     private var latest: CVPixelBuffer?
     private var latestIsSent = true
     private var needsKeyframe = true
@@ -28,7 +30,9 @@ public final class VideoSender: @unchecked Sendable {
     private var droppedSince: ContinuousClock.Instant?
 
     static let stillAfter = 0.1
-    private let mostBits: Int
+    private let isRelay: Bool
+    private var line: NarrowLine
+    var isNarrow: Bool { queue.sync { line.isNarrow } }
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
     private var repeats = Repeats()
@@ -40,7 +44,9 @@ public final class VideoSender: @unchecked Sendable {
     }
     init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, trying: Duration = .seconds(5)) {
         self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.trying = trying
-        mostBits = min(channel.mostBits, VideoEncoder.mostBits)
+        let mostBits = min(channel.mostBits, VideoEncoder.mostBits)
+        isRelay = mostBits < VideoEncoder.mostBits
+        line = NarrowLine(mostBits: mostBits)
     }
 
     public func submit(_ image: CVPixelBuffer) {
@@ -52,8 +58,11 @@ public final class VideoSender: @unchecked Sendable {
     }
 
     public func confirm(_ sequence: UInt32) {
+        // Now, not when the queue has time: an encoder may keep it waiting.
+        let now = Self.now
         queue.async { [self] in
             unconfirmed.remove(sequence)
+            if let left = left.removeValue(forKey: sequence) { line.confirmed(after: now - left, at: now) }
             pump()
         }
     }
@@ -91,7 +100,7 @@ public final class VideoSender: @unchecked Sendable {
     private func pump() {
         guard let latest, !latestIsSent, unconfirmed.count < window else { return }
         latestIsSent = true
-        send(latest, bits: mostBits, version: version)
+        send(latest, bits: line.bitsPerSecond, version: version)
     }
 
     /// Always leaves a place for a picture with something new.
@@ -107,8 +116,10 @@ public final class VideoSender: @unchecked Sendable {
 
     private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    private func made(_ version: Int) {
+    private func made(_ number: UInt32, _ version: Int) {
+        let now = Self.now
         queue.async { [self] in
+            if unconfirmed.contains(number) { left[number] = now }
             repeats.earn(repeatsForEach)
             queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
         }
@@ -122,9 +133,9 @@ public final class VideoSender: @unchecked Sendable {
         needsKeyframe = false
         encoder.aim(at: bits)
         do {
-            try encoder.encode(image, keyframe: keyframe) { [weak self, channel] output in
+            try encoder.encode(image, keyframe: keyframe, evenly: isRelay && version != nil) { [weak self, channel] output in
                 guard let output else { self?.dropped(number, keyframe: keyframe, isRepeat: version == nil); return }
-                if let version { self?.made(version) }
+                if let version { self?.made(number, version) }
                 if output.isKeyframe { try? channel.send(.videoConfig, json: output.config) }
                 try? channel.send(.videoFrame, VideoFrame(sequence: number, isKeyframe: output.isKeyframe, data: output.data).payload)
             }

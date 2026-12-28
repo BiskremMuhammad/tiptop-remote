@@ -48,9 +48,9 @@ import VideoToolbox
     private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
         private let pause: Double
         init(_ milliseconds: Int) throws { pause = Double(milliseconds) / 1000; try super.init(width: 3024, height: 1964) }
-        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
             Thread.sleep(forTimeInterval: pause)
-            try super.encode(image, keyframe: keyframe, completion: completion)
+            try super.encode(image, keyframe: keyframe, evenly: evenly, completion: completion)
         }
     }
 
