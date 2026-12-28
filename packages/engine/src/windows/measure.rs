@@ -38,6 +38,7 @@ use windows::{
 };
 
 use super::{
+    capture::copy,
     demo::{Memory, SoftKey},
     gpu::Gpu,
     host::{Awake, plain_pc},
@@ -367,9 +368,11 @@ pub fn health(gpu: &Gpu) -> String {
 }
 
 /// The brightest spot, 0 to 255. 0: all black.
-pub fn brightest(gpu: &Gpu, picture: &ID3D11Texture2D, width: u32) -> Answer<u8> {
-    let (readable, mut brightest) = (gpu.readable(picture)?, 0);
-    gpu.read(picture, &readable, |_, row| {
+pub fn brightest(gpu: &Gpu, picture: &ID3D11Texture2D) -> Answer<u8> {
+    // Windows' own picture is a shared one, which can't be read directly.
+    let plain = copy(gpu, picture, &Arc::default())?;
+    let ((width, _), mut brightest) = (plain.size, 0);
+    gpu.read(&plain.texture, &gpu.readable(&plain.texture)?, |_, row| {
         for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
             brightest = brightest.max(pixel[0]).max(pixel[1]).max(pixel[2]);
         }
@@ -398,6 +401,7 @@ mod tests {
     /// Without turning anything off.
     #[test]
     fn every_step_is_written_down() {
+        let _alone = super::super::capture::ONE_AT_A_TIME.lock();
         let file = std::env::temp_dir().join(format!("tiptop-timing-{}.txt", std::process::id()));
         open_book(&file).unwrap();
         listen_to_screen();

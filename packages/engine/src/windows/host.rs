@@ -468,6 +468,7 @@ mod tests {
     /// The whole way between two of these apps: this machine's real screen, over TCP.
     #[test]
     fn only_a_device_the_owner_allowed_sees_this_screen() {
+        let _alone = crate::windows::capture::ONE_AT_A_TIME.lock();
         if start_media().is_err() || main_screen().is_err() {
             return println!("No screen here");
         }

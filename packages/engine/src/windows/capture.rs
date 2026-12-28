@@ -19,6 +19,10 @@ use windows::{
 use super::measure::{answer, brightest, code, health};
 use super::{encode::Screenshot, gpu::Gpu};
 
+/// Windows gives a program only one copy of a screen at a time.
+#[cfg(all(test, feature = "demo"))]
+pub static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// The main screen: the one whose top left corner is at 0, 0.
 pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     unsafe {
@@ -196,7 +200,7 @@ fn watch(
                 let picture: ID3D11Texture2D = picture.cast()?;
                 let mut it = D3D11_TEXTURE2D_DESC::default();
                 unsafe { picture.GetDesc(&mut it) };
-                let light = brightest(gpu, &picture, it.Width);
+                let light = brightest(gpu, &picture);
                 note!(
                     "capture: picture {seen} handed on: {}x{} format {}, brightest {}",
                     it.Width,
