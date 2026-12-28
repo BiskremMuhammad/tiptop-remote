@@ -637,6 +637,7 @@ async fn removing_a_device_ends_its_session() {
     let (viewer, host, _, devices) = opened_with_lists(1 << 20).await;
     let key = host.peer.key.clone();
     let host = HostSession::new(host);
+    let is_over = host.is_over();
     let studio = Studio::new(host.sender(), 0);
     let running = tokio::spawn(async move {
         let mut inputs = Inputs::default();
@@ -644,11 +645,23 @@ async fn removing_a_device_ends_its_session() {
     });
     devices.trust(&[9; 65], "Other".into(), None, None).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!running.is_finished(), "nobody was removed yet");
+    assert!(
+        !running.is_finished() && !is_over(),
+        "nobody was removed yet"
+    );
     devices.remove(&key).unwrap();
+    assert!(is_over(), "also for what comes before the first picture");
     let reason = DenialReason::UnknownDevice;
     assert_eq!(soon(running).await.unwrap(), Error::Denied { reason });
     drop(viewer);
+
+    // Closed from elsewhere.
+    let (_viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let is_over = host.is_over();
+    assert!(!is_over());
+    host.sender().close();
+    assert!(is_over());
 }
 
 #[tokio::test]

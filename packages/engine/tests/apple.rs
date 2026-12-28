@@ -425,7 +425,12 @@ async fn whoever_changes_their_mind_sees_no_page_and_is_not_signed_in() {
     account
         .sign_in_with_apple(WINDOWS, browser(&server, Does::SignsIn))
         .await;
-    assert_eq!(account.state(), AccountState::default());
+    let state = account.state();
+    let nothing = AccountState {
+        stay: state.stay,
+        ..AccountState::default()
+    };
+    assert_eq!(state, nothing);
     let database = rusqlite::Connection::open(&server.database).unwrap();
     let known: u32 = database
         .query_row("SELECT count(*) FROM accounts", [], |row| row.get(0))

@@ -1359,7 +1359,7 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
             new.account.cancel_joining();
             server.network.is_down.send_replace(false);
         }
-        assert_eq!(new.state(), AccountState::default());
+        assert_eq!(new.state(), nothing(new.state().stay));
         compare(&new, &mac).await;
         assert_eq!(server.count_entries(), 4, "it left once");
         until("only the new one is off", || {
@@ -1376,6 +1376,59 @@ async fn cancel_while_it_takes_itself_off_leaves_a_clean_start() {
             (AccountPhase::Active, AccountPhase::Active)
         );
     }
+}
+
+/// Signed out, with nothing to show.
+fn nothing(stay: u64) -> AccountState {
+    AccountState {
+        stay,
+        ..AccountState::default()
+    }
+}
+
+/// Nobody pressed a button for it, so nothing shows, whatever the answer is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_address_for_notifications_never_shows_a_problem() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    let address = || "cIdOfThisPhone-_12345A".to_string();
+    let answer = new.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed, "signed out");
+    compare(&new, &mac).await;
+    let answer = new.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed, "not on the account");
+    assert_eq!(new.account.unset_push().await, PushAnswer::Failed);
+    assert_eq!(new.state().problem, None);
+
+    // This server has no key from Google.
+    let answer = mac.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::NotHere);
+    assert_eq!(mac.account.unset_push().await, PushAnswer::Yes);
+    server.network.is_down.send_replace(true);
+    let answer = mac.account.set_push(address()).await;
+    assert_eq!(answer, PushAnswer::Failed);
+    assert_eq!(mac.account.unset_push().await, PushAnswer::Failed);
+    server.network.is_down.send_replace(false);
+    assert_eq!(mac.state().problem, None);
+    assert_eq!(mac.phase(), AccountPhase::Active);
+}
+
+/// The server forgets the address when the device leaves, so the app has to notice also when it comes back to the same account.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_stay_on_the_account_has_its_number() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let new = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&new, &mac).await;
+    let stay = new.state().stay;
+    new.account.pause();
+    new.account.resume();
+    until("it is back", || new.state().is_connected).await;
+    assert_eq!(new.state().stay, stay, "the same stay");
+    new.account.sign_out().await;
+    add(&new, &mac).await;
+    assert_ne!(new.state().stay, stay);
 }
 
 /// The app may say "Nothing needs you now" only after a look that began later than the tap and also read the requests.
@@ -1437,7 +1490,7 @@ async fn a_look_counts_only_when_it_got_all_the_way_through() {
     assert_eq!(mac.state().last_looked, None);
     mac.account.look_again();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(mac.state(), AccountState::default());
+    assert_eq!(mac.state(), nothing(mac.state().stay));
 }
 
 /// Two devices ask, and from here on neither of them says anything, so the server gives no hint. Returns the id of the one that shows.
@@ -1919,7 +1972,7 @@ async fn work_from_before_a_sign_out_has_no_say_after_it() {
     go.send(()).unwrap();
     signing_in.await.unwrap();
     let state = machine.state();
-    assert_eq!(state, AccountState::default());
+    assert_eq!(state, nothing(state.stay));
     assert_eq!(
         machine.viewer_key.used(),
         0,

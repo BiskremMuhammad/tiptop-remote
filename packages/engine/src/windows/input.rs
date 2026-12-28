@@ -2,11 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use windows::Win32::UI::{
-    Input::KeyboardAndMouse::*,
-    WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-        SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+use windows::Win32::{
+    System::Power::{ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
+    UI::{
+        Input::KeyboardAndMouse::*,
+        WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+            SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        },
     },
 };
 
@@ -26,6 +29,19 @@ const MODIFIERS: [(u8, u16, u16); 4] = [
     (modifier::OPTION, 0xE2, 0xE6),
     (modifier::COMMAND, 0xE3, 0xE7),
 ];
+
+/// Turns on a screen that is off, once. No call of Windows promises that, but it does it for a person at the PC. So the
+/// pointer goes one step down and back up. That clicks and types nothing, and a locked PC stays locked.
+pub fn wake_screen() {
+    unsafe {
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        SendInput(&nudge(), size_of::<INPUT>() as i32);
+    }
+}
+
+fn nudge() -> [INPUT; 2] {
+    [1, -1].map(|step| mouse(0, step, MOUSEEVENTF_MOVE, 0))
+}
 
 type Post = Box<dyn Fn(&[INPUT]) + Send>;
 
@@ -334,6 +350,17 @@ mod tests {
         injector.release_all();
         injector.key(press(0x04, false, 0));
         assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn waking_the_screen_only_moves_the_pointer_and_takes_that_back() {
+        let moves = nudge().map(|event| {
+            assert_eq!(event.r#type, INPUT_MOUSE);
+            let mouse = unsafe { event.Anonymous.mi };
+            assert_eq!((mouse.dwFlags, mouse.mouseData), (MOUSEEVENTF_MOVE, 0));
+            (mouse.dx, mouse.dy)
+        });
+        assert_eq!(moves, [(0, 1), (0, -1)]);
     }
 
     #[test]
