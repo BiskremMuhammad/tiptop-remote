@@ -41,6 +41,17 @@ const ANSWERED: Duration = Duration::from_secs(1);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
+/// The most that pictures take, in bits a second.
+pub const MOST_BITS: u32 = 40_000_000;
+/// The server passes on 20 Mbit/s each way and slows down what is above. This leaves room for everything that isn't a picture.
+pub const RELAY_BITS: u32 = 16_000_000;
+/// With the smaller limit a picture leaves something out while things move. Once the screen stands still for this long, the same one
+/// is sent again and again, each a little sharper, until something new comes.
+const STILL: Duration = Duration::from_millis(100);
+const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
+/// Half a second of them is usually enough.
+const REPEATS: u32 = 90;
+
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
@@ -409,6 +420,16 @@ pub trait Encoder: Send + 'static {
     /// Called once, before anything else. For one that can do better after a while, although the screen is still.
     fn when_better(&mut self, _again: Again) {}
 
+    /// The most that pictures may take from the next one on, in bits a second. Called on the same thread as `encode`, before each
+    /// picture.
+    fn aim(&mut self, _bits_per_second: u32) {}
+
+    /// Whether the last picture followed [`aim`](Self::aim) and is small when little changed. If not, a still one isn't repeated
+    /// either: each would be as big as the first.
+    fn adapts(&self) -> bool {
+        false
+    }
+
     /// Always called on the same thread. `None`: the encoder dropped it.
     fn encode(&mut self, picture: &Self::Picture, keyframe: bool) -> Option<EncodedPicture>;
 }
@@ -454,10 +475,33 @@ struct Slot<P> {
     pause: Option<Instant>,
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
+    repeats: Repeats,
     sequence: u32,
     has_sent: bool,
     gave_up: bool,
     over: bool,
+}
+
+/// How many the newest picture still needs to be sharp. Only one that left something out starts them again: a blinking cursor doesn't.
+#[derive(Default)]
+struct Repeats {
+    left: u32,
+    next: Option<Instant>,
+}
+
+impl Repeats {
+    /// When the next one is due, if any.
+    fn due(&self) -> Option<Instant> {
+        self.next.filter(|_| self.left > 0)
+    }
+
+    /// A new picture was made. One that took a good part of its share probably needed more. A smaller one had room for everything.
+    fn follow(&mut self, bytes: usize, most_bits: u32) {
+        if bytes as u64 * 8 * 60 > u64::from(most_bits / 2) {
+            self.left = REPEATS;
+        }
+        self.next = Some(Instant::now() + STILL);
+    }
 }
 
 impl<P: Send + Sync + 'static> VideoSender<P> {
@@ -471,6 +515,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
+            repeats: Repeats::default(),
             sequence: 0,
             has_sent: false,
             gave_up: false,
@@ -542,6 +587,13 @@ impl<P> Drop for VideoSender<P> {
 }
 
 impl<P> Slot<P> {
+    /// For one more on the way.
+    fn take_number(&mut self) -> u32 {
+        self.sequence = self.sequence.wrapping_add(1);
+        self.unconfirmed.push(self.sequence);
+        self.sequence
+    }
+
     fn start_over(&mut self) {
         self.needs_keyframe = true;
         self.send_latest();
@@ -572,6 +624,7 @@ impl<P> Slot<P> {
 enum Work<P> {
     Use(Vec<String>),
     Encode(Arc<P>, u32, bool),
+    Repeat(Arc<P>, u32),
 }
 
 impl<P> Desk<P> {
@@ -585,9 +638,15 @@ impl<P> Desk<P> {
     }
 
     fn work(&self, mut encoder: impl Encoder<Picture = P>, sender: &Sender) {
+        let most_bits = if sender.is_relayed() {
+            RELAY_BITS
+        } else {
+            MOST_BITS
+        };
         while let Some(work) = self.next() {
-            let (picture, sequence, keyframe) = match work {
-                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe),
+            let (picture, sequence, keyframe, is_new) = match work {
+                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe, true),
+                Work::Repeat(picture, sequence) => (picture, sequence, false, false),
                 Work::Use(codecs) => {
                     let mut wanted = codecs.iter().take(CODECS);
                     if !wanted.any(|codec| encoder.use_codec(codec)) {
@@ -597,14 +656,24 @@ impl<P> Desk<P> {
                     continue;
                 }
             };
+            // Nothing else needs the line while the screen stands still.
+            encoder.aim(if is_new { most_bits } else { MOST_BITS });
             let encoded = encoder.encode(&picture, keyframe);
+            let bytes = encoded.as_ref().map_or(0, |encoded| encoded.data.len());
             // One that is too large to send never gets confirmed either.
             let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
             let mut slot = self.lock();
             if is_sent {
                 slot.has_sent = true;
+                if is_new && most_bits < MOST_BITS && encoder.adapts() {
+                    slot.repeats.follow(bytes, most_bits);
+                }
             } else {
                 slot.unconfirmed.retain(|sent| *sent != sequence);
+                // The next one is due soon anyway.
+                if !is_new {
+                    continue;
+                }
                 slot.needs_keyframe |= keyframe;
                 slot.dropped();
             }
@@ -622,9 +691,24 @@ impl<P> Desk<P> {
                 return Some(Work::Use(codecs));
             }
             if slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW {
-                let changed = self.changed.wait(slot);
-                slot = changed.unwrap_or_else(PoisonError::into_inner);
-                continue;
+                // One place always stays free for something new.
+                let has_room = slot.unconfirmed.len() + 1 < WINDOW;
+                let due = (slot.repeats.due()).filter(|_| slot.latest_is_sent && has_room);
+                let Some(due) = due else {
+                    let changed = self.changed.wait(slot);
+                    slot = changed.unwrap_or_else(PoisonError::into_inner);
+                    continue;
+                };
+                let left = due.saturating_duration_since(Instant::now());
+                if !left.is_zero() {
+                    let changed = self.changed.wait_timeout(slot, left);
+                    slot = changed.unwrap_or_else(PoisonError::into_inner).0;
+                    continue;
+                }
+                let picture = slot.latest.clone()?;
+                slot.repeats.left -= 1;
+                slot.repeats.next = Some(Instant::now() + REPEAT_EVERY);
+                return Some(Work::Repeat(picture, slot.take_number()));
             }
             let pause = slot.pause.map_or(Duration::ZERO, |end| {
                 end.saturating_duration_since(Instant::now())
@@ -636,10 +720,9 @@ impl<P> Desk<P> {
             slot = changed.unwrap_or_else(PoisonError::into_inner).0;
         }
         let picture = slot.latest.clone()?;
-        slot.sequence = slot.sequence.wrapping_add(1);
-        let sequence = slot.sequence;
-        slot.unconfirmed.push(sequence);
+        let sequence = slot.take_number();
         slot.latest_is_sent = true;
+        slot.repeats.next = None;
         let keyframe = std::mem::take(&mut slot.needs_keyframe);
         Some(Work::Encode(picture, sequence, keyframe))
     }
@@ -674,6 +757,7 @@ mod tests {
                 pause: None,
                 needs_keyframe: false,
                 unconfirmed: vec![],
+                repeats: Repeats::default(),
                 sequence: 0,
                 has_sent: false,
                 gave_up: false,

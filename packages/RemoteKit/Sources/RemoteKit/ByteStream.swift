@@ -15,9 +15,12 @@ public protocol ByteStream: AnyObject, Sendable {
     func close()
     /// The other end has proved who it is, so it may send a lot at once.
     func allowLargeFrames()
+    /// The most it is allowed to carry, in bits a second.
+    var limit: Int { get }
 }
 
 public extension ByteStream {
+    var limit: Int { .max }
     func allowLargeFrames() {}
 }
 

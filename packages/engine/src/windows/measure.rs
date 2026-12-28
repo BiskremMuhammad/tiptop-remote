@@ -48,6 +48,7 @@ use super::{
     demo::{Memory, SoftKey},
     gpu::Gpu,
     host::{Awake, plain_pc},
+    rates::{Page, compare, scrolled},
 };
 use crate::{
     Channel, Error, H264, HEVC, HostSession, Opened, PeerStore, SigningKey,
@@ -75,6 +76,13 @@ const NAPS: &[(What, u64)] = &[
     (What::Window, 3),
     (What::Pointer, 10),
 ];
+/// Through the relay: a page scrolls and stops, and only then the repeats begin.
+const STOPS: &[(What, u64)] = &[
+    (What::Page, 3),
+    (What::Nothing, 6),
+    (What::Page, 2),
+    (What::Nothing, 6),
+];
 const BETWEEN: Duration = Duration::from_secs(1);
 /// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
 const LAST: Duration = Duration::from_secs(205);
@@ -96,12 +104,22 @@ static READY: Mutex<Option<Instant>> = Mutex::new(None);
 static COPIED: Mutex<Option<Instant>> = Mutex::new(None);
 
 thread_local! {
+    /// What the encoder gave last on this thread, before anything is taken out.
+    static RAW: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// How long this thread took for each picture that it read back from the graphics card, in milliseconds.
     static READS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
 fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn keep_raw(stream: &[u8]) {
+    RAW.replace(stream.to_vec());
+}
+
+pub fn take_raw() -> Vec<u8> {
+    RAW.take()
 }
 
 /// The card's encoder gets a Direct3D device of its own. It never takes over then.
@@ -248,6 +266,7 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
         only_h264: false,
         keeps: false,
         at_most: None,
+        relayed: false,
     };
     match way.as_str() {
         "first" => {
@@ -257,6 +276,15 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             });
             decode_all(&pictures);
         }
+        "rates" => {
+            let folder = file.parent().unwrap_or(Path::new("."));
+            note(&format!("rates: {}", answer(&compare(folder))));
+        }
+        "relayed" => drop(open(Look {
+            then: STOPS,
+            relayed: true,
+            ..look(seconds(2))
+        })),
         "sleeping" => drop(open(Look {
             then: NAPS,
             ..look(seconds(2))
@@ -297,16 +325,8 @@ fn lead(file: &Path) -> std::io::Result<()> {
     note(&format!("cards and screens: {}", screens()));
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
-    // The most useful ones first.
-    for way in [
-        "first",
-        "h264 only",
-        "card alone",
-        "sleeping",
-        "own device",
-        "again",
-        "dark",
-    ] {
+    // The most useful ones first. The others were measured before.
+    for way in ["rates", "first", "relayed"] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
@@ -336,7 +356,7 @@ fn lead(file: &Path) -> std::io::Result<()> {
 }
 
 /// Until this long after the start of the program.
-fn left(until: Duration) -> Duration {
+pub fn left(until: Duration) -> Duration {
     let start = BOOK.get().map(|(start, _)| start.elapsed());
     until.saturating_sub(start.and_then(Result::ok).unwrap_or_default())
 }
@@ -437,6 +457,7 @@ struct Look {
     /// Its pictures, for the decoder.
     keeps: bool,
     at_most: Option<Duration>,
+    relayed: bool,
 }
 
 fn open(look: Look) -> Vec<Picture> {
@@ -458,6 +479,8 @@ struct Stretch {
     first: Option<(Duration, Duration)>,
     longest: Duration,
     count: u32,
+    bytes: usize,
+    last: Duration,
     /// What the whole program had worked when it began.
     worked: Duration,
 }
@@ -470,12 +493,16 @@ impl Stretch {
             first: None,
             longest: Duration::ZERO,
             count: 0,
+            bytes: 0,
+            last: Duration::ZERO,
             worked: all_worked(),
         }
     }
 
-    fn came(&mut self, gap: Duration) {
+    fn came(&mut self, gap: Duration, bytes: usize) {
         self.count += 1;
+        self.bytes += bytes;
+        self.last = self.began.elapsed();
         if self.first.is_some() {
             self.longest = self.longest.max(gap);
         } else {
@@ -505,6 +532,9 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
         trusted: trusted.clone(),
     });
     let sender = pc.sender();
+    if look.relayed {
+        sender.set_relayed();
+    }
     let host = tokio::spawn(async move {
         plain_pc().show(pc).await;
         sender.close();
@@ -584,7 +614,7 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
                     ));
                 }
                 if let Some(stretch) = stretches.last_mut() {
-                    stretch.came(gap);
+                    stretch.came(gap, bytes);
                 }
                 (viewer.sender).send_json(MessageType::VideoAck, &VideoAck { sequence })?;
                 after += u32::from(!waits);
@@ -612,13 +642,15 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
         ));
         let (first, gap) = own.first.unwrap_or_default();
         note(&format!(
-            "RESULT: {}: {} pictures{}, the first after {:.0} ms and {:.0} ms after the one before, then the longest gap {:.0} ms",
+            "RESULT: {}: {} pictures{}, the first after {:.0} ms and {:.0} ms after the one before, then the longest gap {:.0} ms; {} bytes in all, the last one {:.0} ms after its beginning",
             own.name,
             own.count,
             if own.count == 0 { " (NONE)" } else { "" },
             ms(first),
             ms(gap),
-            ms(own.longest)
+            ms(own.longest),
+            own.bytes,
+            ms(own.last)
         ));
     }
     note("viewer: leaves");
@@ -666,6 +698,8 @@ enum What {
     Window,
     Nothing,
     Pointer,
+    /// The made-up page in a big window.
+    Page,
 }
 
 impl What {
@@ -674,6 +708,7 @@ impl What {
             Self::Window => "moves again",
             Self::Nothing => "still",
             Self::Pointer => "only the pointer moves",
+            Self::Page => "a page scrolls",
         }
     }
 }
@@ -715,10 +750,21 @@ impl Moving {
                 bottom: SIDE,
                 ..Default::default()
             };
+            let page = Page::new();
+            let mut turn = 0;
             for step in (0..400).chain((0..400).rev()).cycle() {
                 let (mut place, mut round) = (POINT::default(), 0i32);
                 let _ = GetCursorPos(&mut place);
                 while now.load(Relaxed) != What::Window as u8 && !ended.load(Relaxed) {
+                    if let (Ok(page), true) = (&page, now.load(Relaxed) == What::Page as u8) {
+                        let how = SWP_NOZORDER | SWP_NOACTIVATE;
+                        let _ = SetWindowPos(window, None, 100, 100, 1600, 900, how);
+                        let to = GetDC(Some(window));
+                        let from = Some(page.paper);
+                        let _ = BitBlt(to, 0, 0, 1600, 900, from, 0, scrolled(turn), SRCCOPY);
+                        ReleaseDC(Some(window), to);
+                        turn += 1;
+                    }
                     if now.load(Relaxed) == What::Pointer as u8 {
                         round = (round + 1) % 20;
                         let _ = SetCursorPos(place.x + (round - 10).abs(), place.y);
@@ -913,6 +959,7 @@ mod tests {
             keeps: true,
             only_h264: false,
             at_most: Some(Duration::from_secs(5)),
+            relayed: false,
         });
         decode_all(&pictures);
         let book = std::fs::read_to_string(&file).unwrap();

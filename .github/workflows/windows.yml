@@ -3,7 +3,7 @@ name: Windows
 on:
   pull_request:
   push:
-    branches: [main, windows]
+    branches: [main, windows, windows-screen-timing]
 
 permissions:
   contents: read
@@ -29,9 +29,21 @@ jobs:
       - name: Media Foundation, which every normal Windows has
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
       - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
+      # A made-up page and its videos, never a screen.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && github.ref_name == 'windows-screen-timing'
+        with:
+          name: rates
+          path: |
+            target/x86_64-pc-windows-msvc/debug/examples/*.txt
+            target/x86_64-pc-windows-msvc/debug/examples/*.h26*
+            target/x86_64-pc-windows-msvc/debug/examples/page.bgra
+          retention-days: 3
       - run: cargo clippy --locked -p tiptop-engine --lib --features demo --target x86_64-pc-windows-msvc -- -D warnings
 
   app:
+    # Not for the measuring branch.
+    if: github.ref_name != 'windows-screen-timing'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

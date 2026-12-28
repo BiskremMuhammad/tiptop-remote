@@ -34,6 +34,8 @@ mod keys;
 #[cfg(feature = "demo")]
 mod measure;
 mod moving;
+#[cfg(feature = "demo")]
+mod rates;
 mod scancodes;
 mod screen;
 mod steps;

@@ -101,7 +101,7 @@ Adding a device, turning on hosting, and setting the PIN each need the owner's b
 | Type | From | Payload |
 |---|---|---|
 | 16 videoConfig | host | `codec` (`hevc` or `h264`), `width`, `height`, `parameterSets` (VPS, SPS, PPS; without the VPS for `h264`). Sent before every keyframe |
-| 17 videoFrame | host | binary: `sequence u32 \| flags u8` (bit 0 keyframe) `\|` NAL units, each with a u32 length |
+| 17 videoFrame | host | binary: `sequence u32 \| flags u8` (bit 0 keyframe) `\|` NAL units, each with a u32 length. While the screen stands still the same picture may come again, sharper |
 | 18 videoAck | viewer | `sequence`. The host keeps at most 3 unconfirmed |
 | 19 keyframeRequest | viewer | empty. The host answers even if its screen is still |
 | 20 videoRequest | viewer | `codecs`: what the viewer can show, best first. See below |

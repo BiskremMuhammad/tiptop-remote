@@ -29,15 +29,18 @@ public class VideoEncoder: @unchecked Sendable {
 
     private let session: VTCompressionSession
     public let codec: VideoCodec
+    /// The most that pictures take, in bits a second.
+    public static let mostBits = 40_000_000
     /// The size of the screen. The encoder scales the picture itself when the codec can't be that big.
     let source: (width: Int, height: Int)
     private let width: Int, height: Int
+    private var bitsPerSecond: Int
 
-    public init(width: Int, height: Int, codec: VideoCodec = .hevc, framesPerSecond: Int = 60, bitsPerSecond: Int = 40_000_000) throws {
+    public init(width: Int, height: Int, codec: VideoCodec = .hevc, framesPerSecond: Int = 60, bitsPerSecond: Int = mostBits) throws {
         self.codec = codec
         source = (width, height)
         let (width, height) = codec.fit(width, height)
-        self.width = width; self.height = height
+        self.width = width; self.height = height; self.bitsPerSecond = bitsPerSecond
         var created: VTCompressionSession?
         try check(VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: codec.type,
                                              encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil,
@@ -61,6 +64,13 @@ public class VideoEncoder: @unchecked Sendable {
     }
 
     deinit { VTCompressionSessionInvalidate(session) }
+
+    /// From the next picture on. The encoder keeps running, so this costs no keyframe. Not while another thread calls `encode`.
+    func aim(at bitsPerSecond: Int) {
+        guard bitsPerSecond != self.bitsPerSecond else { return }
+        self.bitsPerSecond = bitsPerSecond
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitsPerSecond as CFNumber)
+    }
 
     /// `completion` gets nil when the encoder dropped the frame. It may run on any thread.
     public func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
