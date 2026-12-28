@@ -46,7 +46,7 @@ static class Words
     /// Before there is a window. The engine knows one case in which a restart doesn't help.
     public static string CannotStart(Exception error) => error is EngineException.Platform platform && platform.why.Contains("chip was cleared")
         ? "This PC’s security chip was cleared, so Tiptop can’t read its files. Remove Tiptop’s folder to start again."
-        : error is EngineException.Platform other && other.why.Contains("copy of Tiptop is open") ? "Another copy of Tiptop is open. Quit it, then open this one again."
+        : error is EngineException.Platform other && other.why.Contains("copy of Tiptop is open") ? "Another copy of Tiptop is still running. Right-click its icon near the clock and choose “Quit Tiptop Remote”. Then open this one again."
         : Why(error).Words();
 
     public static string For(FileProblem problem) => problem switch
