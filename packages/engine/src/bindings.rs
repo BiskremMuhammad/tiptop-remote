@@ -63,7 +63,7 @@ use crate::FileContent;
 use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
     HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, Met, OPEN_TIMEOUT,
-    Outgoing, Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RelayStream,
+    Outgoing, Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RELAY, RelayStream,
     SessionEvents, SigningKey, Storage, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession,
     WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
@@ -248,7 +248,7 @@ impl Tiptop {
             pin: self.pin.clone(),
             platform: Arc::new(Linked(self.link.clone(), platform)),
         });
-        self.on_call(hosting.door("relay"));
+        self.on_call(hosting.door(RELAY));
         Ok(hosting)
     }
 
