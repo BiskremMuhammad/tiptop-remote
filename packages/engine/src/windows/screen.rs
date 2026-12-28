@@ -429,14 +429,13 @@ mod tests {
         let pool = Arc::new(Mutex::new(Vec::new()));
         let mut encoder = ScreenEncoder::new(gpu.clone(), codec);
         // Another one makes the pictures until this one is ready.
+        let mut is_ready = codec == H264;
         let start = Instant::now();
-        while codec != H264 {
-            let made = encoder.encode(&copy(&gpu, &screen, &pool).unwrap(), false);
-            if made.is_some_and(|made| made.config.codec == codec) {
-                break;
-            }
+        while !is_ready {
             assert!(start.elapsed() < Duration::from_secs(40), "never ready");
             std::thread::sleep(Duration::from_millis(50));
+            let made = encoder.encode(&copy(&gpu, &screen, &pool).unwrap(), false);
+            is_ready = made.is_some_and(|made| made.config.codec == codec);
         }
         let mut decoder: Option<Decoder> = None;
 
