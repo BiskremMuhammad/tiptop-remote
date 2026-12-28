@@ -14,14 +14,19 @@ const COARSEST: i32 = 51;
 const FINEST_NEW: i32 = 30;
 /// So many steps make a picture about half as big.
 const HALF: f64 = 6.0;
-/// The most that the next picture may be finer.
+/// The most that the next picture may be finer, unless the last new one was small.
 const FINER: i32 = 4;
+/// A letter or a cursor takes less than this part of what a picture may take.
+const SMALL: f64 = 1.0 / 8.0;
 const PICTURES_A_SECOND: u32 = 60;
 
 pub(crate) struct Quality {
     last: Option<Made>,
     /// The last that wasn't a repeat. Repeats are small, and say nothing about new ones.
     last_new: Option<Made>,
+    /// How finely the whole screen is drawn, apart from small things that changed on it.
+    screen: i32,
+    share: f64,
     is_new: bool,
     qp: i32,
     asked: Option<Instant>,
@@ -41,6 +46,8 @@ impl Quality {
         Self {
             last: None,
             last_new: None,
+            screen: COARSEST,
+            share: 0.0,
             is_new: true,
             qp: Self::FIRST as i32,
             asked: None,
@@ -58,11 +65,17 @@ impl Quality {
             .min(f64::from(MOST_BITS) / f64::from(PICTURES_A_SECOND));
         let fits = |made: Made| made.qp + (HALF * (made.bits / share).log2()).round() as i32;
         self.qp = match (is_new, self.last, self.last_new) {
-            (false, Some(last), _) => fits(last).clamp(last.qp - FINER, last.qp - 1).max(FINEST),
+            // A new letter gets as fine as the screen around it at once.
+            (false, Some(last), _) => fits(last)
+                .clamp(last.qp.min(self.screen) - FINER, last.qp - 1)
+                .max(FINEST),
+            (_, _, Some(last)) if last.bits < share * SMALL => {
+                fits(last).clamp(FINEST_NEW, COARSEST)
+            }
             (_, _, Some(last)) => fits(last).max(last.qp - FINER).clamp(FINEST_NEW, COARSEST),
             _ => FINEST_NEW,
         };
-        (self.is_new, self.asked) = (is_new, Some(now));
+        (self.is_new, self.asked, self.share) = (is_new, Some(now), share);
         self.qp as u32
     }
 
@@ -75,6 +88,11 @@ impl Quality {
         self.last = Some(made);
         if self.is_new {
             self.last_new = Some(made);
+        }
+        if !self.is_new {
+            self.screen = self.screen.min(made.qp);
+        } else if made.bits >= self.share * SMALL {
+            self.screen = made.qp;
         }
     }
 }
@@ -123,6 +141,47 @@ mod tests {
             now += Duration::from_millis(16);
         }
         assert_eq!(before, FINEST as u32);
+    }
+
+    /// Scrolls, and then stands still for so many repeats.
+    fn scrolled(repeats: u32) -> (Quality, Instant) {
+        let (mut quality, mut now) = (Quality::new(), Instant::now());
+        for number in 0..20 + repeats {
+            let before = quality.qp as u32;
+            let qp = quality.next(number < 20, RELAY_BITS, now);
+            quality.made(if number < 20 {
+                page(qp)
+            } else {
+                page(qp) - page(before)
+            });
+            now += Duration::from_millis(33);
+        }
+        (quality, now)
+    }
+
+    #[test]
+    fn letters_after_a_scroll_are_clear_at_once() {
+        let (mut quality, mut now) = scrolled(20);
+        assert!(
+            quality.next(true, RELAY_BITS, now) > 40,
+            "it could be a page"
+        );
+        quality.made(100);
+        now += Duration::from_millis(100);
+        assert_eq!(quality.next(false, RELAY_BITS, now), FINEST as u32);
+        quality.made(100);
+        now += Duration::from_millis(100);
+        assert_eq!(quality.next(true, RELAY_BITS, now), FINEST_NEW as u32);
+    }
+
+    #[test]
+    fn a_letter_on_a_coarse_page_does_not_bring_the_whole_page_at_once() {
+        let (mut quality, mut now) = scrolled(0);
+        let coarse = quality.qp;
+        quality.next(true, RELAY_BITS, now);
+        quality.made(100);
+        now += Duration::from_millis(100);
+        assert!(quality.next(false, RELAY_BITS, now) as i32 >= coarse - 2 * FINER);
     }
 
     #[test]
