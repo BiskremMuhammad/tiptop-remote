@@ -235,6 +235,7 @@ impl HostPlatform for Pc {
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
         });
+        // It closes the connection before anything else happens here.
         let why = session.run(&video, &mut input).await;
         step(&format!(
             "ended: {}, pictures: {:?}",

@@ -2,13 +2,18 @@
 //! file in the app's own folder, begun anew each time a device opens this PC. It is never sent anywhere.
 //!
 //! Only steps, times, error numbers, sizes, and the names of the graphics card and the encoder. Never who opened it, from where, or
-//! what was on the screen.
+//! what was on the screen. So a step is only fixed text, numbers, and what `answer` here or `number` and `kind` in `host.rs` make of an
+//! error, never the error's own words.
 
 use std::{
-    fs::File,
+    fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread,
     time::Instant,
 };
 
@@ -21,13 +26,21 @@ const LONGEST: usize = 200;
 
 static BOOK: Mutex<Book> = Mutex::new(Book {
     folder: None,
-    open: None,
+    writer: None,
+    start: None,
+    count: 0,
 });
+
+/// A line, and before the first one the file that begins with it.
+type Line = (Option<PathBuf>, String);
 
 struct Book {
     /// `None` until the app has one, and for pretend computers.
     folder: Option<PathBuf>,
-    open: Option<(File, Instant, usize)>,
+    /// To the one thread that writes, so that a slow disk never holds up a picture.
+    writer: Option<Sender<Line>>,
+    start: Option<Instant>,
+    count: usize,
 }
 
 fn book() -> MutexGuard<'static, Book> {
@@ -41,13 +54,19 @@ pub fn keep_in(folder: &Path) {
 /// A device was let in. What the last one left is gone.
 pub fn begin() {
     let now = unsafe { GetLocalTime() };
-    book().begin(&format!(
+    let mut book = book();
+    if book.folder.is_some() && book.writer.is_none() {
+        let (sender, lines) = channel();
+        let thread = thread::Builder::new().name("tiptop-steps".into());
+        book.writer = thread.spawn(|| write(lines)).is_ok().then_some(sender);
+    }
+    book.begin(&format!(
         "{}-{:02}-{:02} {:02}:{:02}:{:02}",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
     ));
 }
 
-/// On the disk at once, so that one that hangs shows where. It may fail: nothing depends on it.
+/// Written at once, so that one that hangs shows where. It may fail: nothing depends on it.
 pub fn step(what: &str) {
     book().step(what);
 }
@@ -60,26 +79,53 @@ pub fn answer<T>(result: &windows::core::Result<T>) -> String {
     }
 }
 
+fn write(lines: Receiver<Line>) {
+    let mut file = None;
+    for (begins, line) in lines {
+        if let Some(path) = begins {
+            // Closed before the next one takes its place.
+            drop(file.take());
+            file = anew(&path);
+        }
+        if let Some(file) = &mut file {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+}
+
+/// Always a new file, never one that is there.
+fn anew(path: &Path) -> Option<File> {
+    let _ = fs::remove_file(path);
+    let mut new = File::options();
+    new.write(true).create_new(true).open(path).ok()
+}
+
 impl Book {
     fn begin(&mut self, when: &str) {
-        self.open = (self.folder.as_ref())
-            .and_then(|folder| File::create(folder.join(FILE)).ok())
-            .map(|file| (file, Instant::now(), 0));
-        self.step(when);
+        (self.start, self.count) = (Some(Instant::now()), 0);
+        self.send(self.folder.as_ref().map(|folder| folder.join(FILE)), when);
     }
 
     fn step(&mut self, what: &str) {
-        let Some((file, start, count)) = &mut self.open else {
+        self.send(None, what);
+    }
+
+    fn send(&mut self, begins: Option<PathBuf>, what: &str) {
+        let (Some(writer), Some(start)) = (&self.writer, self.start) else {
             return;
         };
-        *count += 1;
-        if *count > MOST {
+        self.count += 1;
+        if self.count > MOST {
             return;
         }
         let what: String = what.chars().take(LONGEST).collect();
-        let what = if *count == MOST { "and so on" } else { &what };
+        let what = if self.count == MOST {
+            "and so on"
+        } else {
+            &what
+        };
         let line = format!("{:7.3} {what}\r\n", start.elapsed().as_secs_f64());
-        let _ = file.write_all(line.as_bytes());
+        let _ = writer.send((begins, line));
     }
 }
 
@@ -87,31 +133,55 @@ impl Book {
 mod tests {
     use super::*;
 
+    /// What is in the file after `use_it`, in a folder of its own.
+    fn written(name: &str, use_it: impl FnOnce(&mut Book, &Path)) -> String {
+        let folder = format!("tiptop-steps-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        let (sender, lines) = channel();
+        let mut book = Book {
+            folder: Some(folder.clone()),
+            writer: Some(sender),
+            start: None,
+            count: 0,
+        };
+        use_it(&mut book, &folder);
+        drop(book);
+        write(lines);
+        let text = fs::read_to_string(folder.join(FILE)).unwrap();
+        if let Ok(other) = fs::read_to_string(folder.join("other.txt")) {
+            assert_eq!(other, "mine");
+        }
+        let _ = fs::remove_dir_all(&folder);
+        text
+    }
+
     #[test]
     fn it_holds_only_the_last_time_and_stays_small() {
-        let folder = std::env::temp_dir().join(format!("tiptop-steps-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut book = Book {
-            folder: None,
-            open: None,
-        };
-        // Without a folder there is no file.
-        book.begin("never");
-        book.folder = Some(folder.clone());
-        book.step("too early");
-        assert!(!folder.join(FILE).exists());
-
-        book.begin("first");
-        book.step("only then");
-        book.begin("second");
-        for _ in 0..1_000 {
-            book.step(&"é".repeat(1_000));
-        }
-        let text = std::fs::read_to_string(folder.join(FILE)).unwrap();
-        assert!(text.contains("second") && !text.contains("only then"));
+        let text = written("small", |book, _| {
+            book.step("too early");
+            book.begin("first");
+            book.step("only then");
+            book.begin("second");
+            for _ in 0..1_000 {
+                book.step(&"é".repeat(1_000));
+            }
+        });
+        assert!(text.contains("second"));
+        assert!(!text.contains("only then") && !text.contains("too early"));
         assert_eq!(text.lines().count(), MOST);
         assert!(text.ends_with("and so on\r\n") && text.len() < 100_000);
-        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn it_is_always_a_new_file() {
+        let text = written("new", |book, folder| {
+            let other = folder.join("other.txt");
+            fs::write(&other, "mine").unwrap();
+            fs::hard_link(&other, folder.join(FILE)).unwrap();
+            book.begin("now");
+        });
+        assert!(text.contains("now") && !text.contains("mine"));
     }
 
     #[test]
