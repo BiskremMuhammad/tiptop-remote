@@ -60,7 +60,9 @@ jobs:
       - name: Tests of the new one
         shell: bash
         run: |
-          cd ../new
+          # The commit as it is, without the program for measuring.
+          git worktree add --detach ../tested "${COMMITS##*new=}"
+          cd ../tested
           CARGO_TARGET_DIR="$CARGO_TARGET_DIR/tests" cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc
       # Just like on a PC: one program starts the others.
       - name: Measure
