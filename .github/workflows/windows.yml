@@ -56,6 +56,12 @@ jobs:
             mkdir -p "result/$name"
             cp "target/$name/x86_64-pc-windows-msvc/release/examples/line_speed.exe" "result/$name/"
           done
+      # The same as for a pull request, so that the files for a PC come from a commit whose tests pass.
+      - name: Tests of the new one
+        shell: bash
+        run: |
+          cd ../new
+          CARGO_TARGET_DIR="$CARGO_TARGET_DIR/tests" cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc
       # Just like on a PC: one program starts the others.
       - name: Measure
         run: |
