@@ -37,7 +37,7 @@ jobs:
             cp $own/line_speed.rs $engine/examples/line_speed.rs
             printf '\npub mod line;\n' >> $engine/src/windows/mod.rs
             # Also writes down what the encoder says it uses now.
-            perl -0pi -e 's/(unsafe \{ options\.SetValue\((&CODECAPI_AVEncCommonBufferSize), &VARIANT::from\(bytes\)\) \})\n/let set = $1;\n    let now = unsafe { options.GetValue($2) }.ok().and_then(|now| u32::try_from(&now).ok());\n    step(&format!("buffer asked {bytes}, now {now:?}"));\n    set\n/' $engine/src/windows/encode.rs
+            perl -0pi -e 's/(unsafe \{ options\.SetValue\((&CODECAPI_AVEncCommonBufferSize), &VARIANT::from\(bytes\)\) \})\r?\n/let set = $1;\n    let now = unsafe { options.GetValue($2) }.ok().and_then(|now| u32::try_from(&now).ok());\n    step(&format!("buffer asked {bytes}, now {now:?}"));\n    set\n/' $engine/src/windows/encode.rs
             git -C "../$name" diff --stat
           done
       - run: rustup toolchain install --no-self-update
