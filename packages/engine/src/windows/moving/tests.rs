@@ -172,11 +172,6 @@ fn remove_phone(files: Arc<SealedFiles>) {
     PeerStore::devices(files).unwrap().remove(&PHONE).unwrap();
 }
 
-/// Whether it stopped with the promise that the older copy is as it was.
-fn says_untouched(started: Result<PathBuf>) -> bool {
-    started.unwrap_err().to_string().starts_with(UNTOUCHED)
-}
-
 /// Every file in a folder.
 fn all(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let files = fs::read_dir(folder).unwrap().map(|entry| {
@@ -242,28 +237,6 @@ fn once_the_old_key_is_gone_the_new_folder_counts() {
     assert!(now.remove("moved.sealed").is_some() && before.remove("moved.sealed").is_none());
     assert_eq!(now, before);
     pc.assert_complete("the old key is gone");
-}
-
-/// The app tells the person that nothing in the older copy was changed, so that has to be true.
-#[test]
-fn the_older_copy_is_only_called_untouched_while_it_is() {
-    for (last, is_untouched) in [
-        ("the new folder has its name", true),
-        ("the old key is gone", false),
-        ("the mark is there", false),
-    ] {
-        let pc = Pc::with_lists("untouched");
-        let before = all(&pc.old());
-        let started = pc.start_in(SOFTWARE, false, &|step| {
-            if step == last {
-                Err(failed_because("stopped"))
-            } else {
-                Ok(())
-            }
-        });
-        assert_eq!(says_untouched(started), is_untouched, "{last}");
-        assert_eq!(all(&pc.old()) == before && pc.has_old_key(), is_untouched);
-    }
 }
 
 #[test]
@@ -347,8 +320,7 @@ fn whatever_is_unclear_stops_it_and_changes_nothing() {
         change(&pc);
         let before = all(&pc.old());
         let started = pc.start_in(provider, is_plain_open, &|_| Ok(()));
-        // Without an answer from the key store nobody knows whether there is an older copy.
-        assert_eq!(says_untouched(started), provider == SOFTWARE, "{what}");
+        assert!(started.is_err(), "{what}");
         assert_eq!(all(&pc.old()), before, "{what}");
         assert!(pc.has_old_key(), "{what}");
         assert!(
@@ -421,7 +393,7 @@ fn a_mark_that_cannot_be_opened_stops_it() {
     };
     let stops = |pc: Pc, what| {
         let (old, new) = (all(&pc.old()), all(&pc.new_folder()));
-        assert!(!says_untouched(pc.start()), "{what}");
+        assert!(pc.start().is_err(), "{what}");
         assert_eq!(
             (all(&pc.old()), all(&pc.new_folder())),
             (old, new),

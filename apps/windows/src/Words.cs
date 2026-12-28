@@ -48,9 +48,9 @@ static class Words
     {
         { } why when why.Contains("chip was cleared") => "This PC’s security chip was cleared, so Tiptop can’t read its files. Remove Tiptop’s folder to start again.",
         { } why when why.Contains("copy of Tiptop is open") => "Another copy of Tiptop is still running. Right-click its icon near the clock and choose “Quit Tiptop Remote”. Then open this one again.",
-        // Only as long as that is true.
-        { } why when why.Contains("older copy is untouched") => "Tiptop couldn’t bring over your devices from the older copy. Nothing in the older copy was changed. Check that this PC has free space, then open Tiptop again. If that doesn’t help, go to tiptop.biskremer.com/support.",
-        { } why when why.Contains("folder isn't ready") => "Tiptop couldn’t open its files on this PC. Open Tiptop again. If that doesn’t help, go to tiptop.biskremer.com/support.",
+        { } why when why.Contains("disk is full") => "This PC is full. Make some space, then open Tiptop again.",
+        // Never to restart, remove or install it again: with its files, this PC's place on the account would go.
+        { } why when why.Contains("folder isn't ready") => "Tiptop couldn’t open its files. Open it again. If that doesn’t help, go to tiptop.biskremer.com/support.",
         _ => Why(error).Words(),
     };
 

@@ -36,7 +36,8 @@ use windows::{
 };
 
 use super::keys::{
-    CHIP, Key, Provider, Result, SEALED_KEY, STORAGE_KEY, SealedFiles, failed_because, write,
+    CHIP, Key, Provider, Result, SEALED_KEY, STORAGE_KEY, SealedFiles, failed_because, file_failed,
+    write,
 };
 use crate::{Error, PlatformError};
 
@@ -50,10 +51,6 @@ const UNFINISHED: &str = "moving";
 const MARK: &str = "moved";
 const SETTINGS: &str = "settings.json";
 
-/// What the reasons begin with, for the app's words. The second is only said while the files and the key of the older copy are as they were.
-const STOPPED: &str = "Tiptop's folder isn't ready";
-const UNTOUCHED: &str = "The older copy is untouched";
-
 const MOST_LISTS: usize = 2_000;
 const LARGEST: u64 = 16 << 20;
 
@@ -61,7 +58,9 @@ const LARGEST: u64 = 16 << 20;
 /// are moved first, if there are any. Call it before anything else that reads or makes files or keys. When it fails, nothing may start.
 #[uniffi::export]
 pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
-    Ok(find_own_folder(plain).map_err(|error| because(STOPPED, error))?)
+    // The app's words look for this beginning.
+    let not_ready = |error| failed_because(&format!("Tiptop's folder isn't ready: {error}"));
+    Ok(find_own_folder(plain).map_err(not_ready)?)
 }
 
 fn find_own_folder(plain: String) -> Result<String> {
@@ -116,11 +115,24 @@ impl Move<'_> {
         let store = Provider::open(self.provider)?;
         match store.key(&HSTRING::from(self.old_key))? {
             Some(key) => {
-                // Until the old key goes, whatever stops it leaves the older copy as it was.
-                let held = (self.prepare(&key, &unfinished, &new))
-                    .map_err(|error| because(UNTOUCHED, error))?;
-                self.delete_old_key(&store, key)?;
-                if held.is_none() {
+                // Held until the old key is gone. No plain copy can start meanwhile.
+                let held = hold(&self.old.join(STORAGE_KEY))?;
+                // One that was open before may still save something.
+                if (self.is_plain_open)()? {
+                    return Err(failed_because("Another copy of Tiptop is open"));
+                }
+                if let Some((_, locked)) = &held {
+                    self.copy(&key, locked, &unfinished, &new)?;
+                    self.delete_old_key(&store, key)?;
+                } else {
+                    // Somebody deleted the folder to start again.
+                    if has_lists(self.old)? {
+                        return Err(failed_because(
+                            "The lists are there without what opens them, as if the security chip was cleared",
+                        ));
+                    }
+                    self.throw_away(&new)?;
+                    self.delete_old_key(&store, key)?;
                     self.start_empty(&unfinished, &new)?;
                 }
             }
@@ -132,27 +144,6 @@ impl Move<'_> {
         self.mark(&new)?;
         let _ = self.clear_old();
         Ok(new)
-    }
-
-    /// Everything before the old key goes. Returns the old storage key, which stays held until then: no plain copy can start meanwhile.
-    /// `None`: somebody deleted the old folder to start again.
-    fn prepare(&self, key: &Key, unfinished: &Path, new: &Path) -> Result<Option<fs::File>> {
-        let held = hold(&self.old.join(STORAGE_KEY))?;
-        // One that was open before may still save something.
-        if (self.is_plain_open)()? {
-            return Err(failed_because("Another copy of Tiptop is open"));
-        }
-        if let Some((held, locked)) = held {
-            self.copy(key, &locked, unfinished, new)?;
-            return Ok(Some(held));
-        }
-        if has_lists(self.old)? {
-            return Err(failed_because(
-                "The lists are there without what opens them, as if the security chip was cleared",
-            ));
-        }
-        self.throw_away(new)?;
-        Ok(None)
     }
 
     /// The old lists are the truth, so whatever an earlier try left goes.
@@ -258,12 +249,8 @@ impl Move<'_> {
     }
 }
 
-fn because(what: &str, error: PlatformError) -> PlatformError {
-    failed_because(&format!("{what}: {error}"))
-}
-
 fn unread(error: std::io::Error) -> PlatformError {
-    failed_because(&format!("Tiptop can't move its files: {error}"))
+    file_failed("Tiptop can't move its files", &error)
 }
 
 fn sealed(folder: &Path, name: &str) -> PathBuf {
