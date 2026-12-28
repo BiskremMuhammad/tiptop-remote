@@ -29,7 +29,7 @@ interface INoticeSystem
 /// After a click on the notification, when there is no request to show.
 enum AfterClick { Moment, Nothing, Offline }
 
-/// "Something needs you in Tiptop", when a new device asks to be added and nobody has the app in front of them. It comes only while Tiptop runs. It never
+/// "Are you trying to sign in on a new device?", when a new device asks to be added and nobody has the app in front of them. It comes only while Tiptop runs. It never
 /// says more, and nothing is read from it: a click opens the window, and what waits is asked from the account. The same as `Notices` in RemoteKit.
 /// For the window's thread. `changed`: the card is another one.
 sealed class Notices(INoticeAccount account, INoticeSystem system, Action changed)

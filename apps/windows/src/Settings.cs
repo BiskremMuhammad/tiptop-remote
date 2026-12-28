@@ -13,7 +13,9 @@ sealed class Settings
     public bool ShareClipboard { get; set; } = true;
     public bool AltIsCommand { get; set; }
     /// Minutes, or 0 for never.
-    public int IdleMinutes { get; set; } = 15;
+    [JsonPropertyName("CloseAfter")] public int IdleMinutes { get; set; }
+    /// The name it had when 15 was the default. That one was saved for everybody, so it isn't anybody's choice. Only read, never written.
+    [JsonPropertyName("IdleMinutes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? OldIdleMinutes { get => null; set { if (value is { } chosen and not 15) IdleMinutes = chosen; } }
     public bool StaysAwake { get; set; } = true;
     public bool HostEnabled { get; set; }
     /// What was answered on the pages of the first start. Only about which one to show: they turn nothing on. See `FirstStart`.
