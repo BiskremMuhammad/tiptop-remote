@@ -1,2 +1,2 @@
 /* The whole notification. The server sends only this name, the same for everybody. */
-"SOMETHING_NEEDS_YOU" = "A new device wants to join your account. Is it yours?";
+"SOMETHING_NEEDS_YOU" = "Are you trying to sign in on a new device?";

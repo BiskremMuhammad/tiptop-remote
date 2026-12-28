@@ -64,7 +64,7 @@ public enum PushService: Sendable {
     func openWindow()
 }
 
-/// "A new device wants to join your account. Is it yours?", when one asks to be added. It never says more, and nothing is read from it: a tap opens the app, and what
+/// "Are you trying to sign in on a new device?", when one asks to be added. It never says more, and nothing is read from it: a tap opens the app, and what
 /// waits is asked from the account. See `packages/protocol/ACCOUNT.md`.
 @MainActor @Observable
 public final class Notices {
