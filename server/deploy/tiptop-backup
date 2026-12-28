@@ -27,7 +27,7 @@ dd if="$file" of="$work/copy.db" iflag=nofollow,nonblock bs=1M count=4096 status
 # An empty file would pass the first question.
 check=$(
     cd / && HOME=/ timeout 600 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs \
-        sqlite3 -readonly "$work/copy.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'"
+        sqlite3 -safe -readonly "$work/copy.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'"
 ) || true
 [ "$check" = $'ok\naccounts' ] || { echo "The copy is damaged: ${check:0:200}"; exit 1; }
 chown root:root "$work/copy.db"
