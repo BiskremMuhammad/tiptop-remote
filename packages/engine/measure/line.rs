@@ -66,7 +66,7 @@ const MOVES: [(&str, i32, i32, u32); 4] = [
     ("jump", 480, 1, 1),
     ("letters", 0, 0, 0),
 ];
-/// Letters are typed, and nothing else moves. Only on the slow line. First with long pauses, when the line is free again each time, and
+/// Letters are typed, and nothing else moves. First with long pauses, when the line is free again each time, and
 /// then as fast as people type, when one can come while the last one is still being made finer.
 const SLOWLY: u32 = 3;
 const LETTERS: u32 = SLOWLY + 20;
@@ -611,8 +611,8 @@ fn measure_all(
         let mut cases: Vec<_> = LINES
             .into_iter()
             .flat_map(|line| MOVES.map(|how| (line, how)))
-            // Typing only on the slow line.
-            .filter(|(line, how)| how.3 > 0 || line.2)
+            // On a card there is time for typing on one line in each round: first the slow one, then the fast one.
+            .filter(|(line, how)| how.3 > 0 || !on_card || line.2 == (round == ROUNDS[0]))
             .collect();
         if !on_card || codec == HEVC && round != ROUNDS[0] {
             cases.push((NARROW, MOVES[1]));
