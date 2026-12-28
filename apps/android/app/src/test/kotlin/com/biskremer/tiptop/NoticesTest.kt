@@ -299,16 +299,18 @@ class NoticesTest {
         notices.tapped(); scope.advanceTimeBy(61_000); phone.isInFront = true; scope.advanceTimeBy(20_000); assertNull(notices.card)
     }
 
-    @Test fun `five sounds a day, two minutes apart, and a wrong clock doesn't silence it for long`() {
+    @Test fun `ten sounds in any ten minutes, and a wrong clock doesn't silence it for long`() {
         val minute = 60_000L
         var rang = emptyList<Long>()
         fun ring(now: Long) = NoticeLimit(rang, now).also { rang = it.after }.mayRing
         val start = 1_000 * minute
-        assertTrue(ring(start)); assertFalse(ring(start + minute)); assertTrue(ring(start + 2 * minute))
-        for (n in 2..4) assertTrue(ring(start + n * 2 * minute))
-        assertFalse("The sixth", ring(start + 60 * minute))
-        assertTrue("A day later", ring(start + 24 * 60 * minute))
-        rang = listOf(start + 1_000_000 * minute)
-        assertFalse(ring(start)); assertTrue(ring(start + 2 * minute))
+        for (n in 0..4) assertTrue("At once", ring(start + n))
+        for (n in 0..4) assertTrue("Later", ring(start + 5 * minute + n))
+        assertFalse("The eleventh", ring(start + 9 * minute))
+        for (n in 0..4) assertTrue("Ten minutes after the first ones", ring(start + 10 * minute + n))
+        assertFalse(ring(start + 10 * minute + 5))
+        for (n in 1..100) assertTrue("No limit for a day", ring(start + (20 + n) * minute))
+        rang = List(10) { start + 1_000_000 * minute }
+        assertFalse(ring(start)); assertTrue(ring(start + 10 * minute))
     }
 }
