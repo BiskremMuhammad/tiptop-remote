@@ -103,6 +103,19 @@ class NoticesTest {
         assertEquals(listOf(phone.address, phone.address), account.told)
     }
 
+    @Test fun `when Google didn't answer, it is asked again as soon as the app comes to the front`() = test {
+        start(); turnOn()
+        phone.registers = false; start()
+        assertEquals("none", account.told.last()); assertFalse(notices.worksHere)
+        notices.refresh(); scope.runCurrent()
+        assertFalse(notices.worksHere)
+        phone.registers = true; notices.refresh(); scope.runCurrent()
+        assertEquals(phone.address, account.told.last()); assertTrue(notices.worksHere)
+        val asked = phone.did.size
+        notices.refresh(); scope.runCurrent()
+        assertEquals("Asked again though it works", asked, phone.did.size)
+    }
+
     @Test fun `without Google's services or our project there is nothing about it`() = test {
         phone.canCome = false
         start()

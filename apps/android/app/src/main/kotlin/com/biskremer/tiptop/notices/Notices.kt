@@ -150,6 +150,8 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
         permission = system.permission
         if (permission != NoticeSystem.Permission.NeverAsked) isWanted = false
         hasTriedToForget = false
+        // Google didn't answer the last time.
+        if (address == Word.None) { address = null; hasRegistered = false }
         if (system.isInFront) system.clear()
         if (wanted && permission == NoticeSystem.Permission.Allowed && account.isActive) turnOn() else update()
     }
