@@ -41,22 +41,6 @@ const ANSWERED: Duration = Duration::from_secs(1);
 /// Nobody knows more codecs than this.
 const CODECS: usize = 8;
 
-/// The most that pictures take, in bits a second.
-pub const MOST_BITS: u32 = 40_000_000;
-/// The server passes on 20 Mbit/s each way and slows down what is above. This leaves room for everything that isn't a picture.
-pub const RELAY_BITS: u32 = 16_000_000;
-/// While things move a picture leaves something out. Windows' own encoder does that even at the highest limit, until small text can't be
-/// read. Once the screen stands still for this long, the same one is sent again and again, each a little sharper, until something new
-/// comes.
-const STILL: Duration = Duration::from_millis(100);
-const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
-/// Every new picture earns some, and a long movement earns many. It doesn't go by size: small pictures leave something out too, and a
-/// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once.
-const REPEATS_FOR_EACH: u32 = 10;
-const MOST_REPEATS: u32 = 90;
-/// They come out of a store that fills up slowly, because a cursor may blink for hours. What is owed waits for it.
-const REPEATS_EACH_SECOND: f64 = 5.0;
-
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
@@ -425,16 +409,6 @@ pub trait Encoder: Send + 'static {
     /// Called once, before anything else. For one that can do better after a while, although the screen is still.
     fn when_better(&mut self, _again: Again) {}
 
-    /// The most that pictures may take from the next one on, in bits a second. Called on the same thread as `encode`, before each
-    /// picture.
-    fn aim(&mut self, _bits_per_second: u32) {}
-
-    /// Whether the last picture followed [`aim`](Self::aim) and is small when little changed. If not, a still one isn't repeated
-    /// either: each would be as big as the first.
-    fn adapts(&self) -> bool {
-        false
-    }
-
     /// Always called on the same thread. `None`: the encoder dropped it.
     fn encode(&mut self, picture: &Self::Picture, keyframe: bool) -> Option<EncodedPicture>;
 }
@@ -480,52 +454,10 @@ struct Slot<P> {
     pause: Option<Instant>,
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
-    repeats: Repeats,
     sequence: u32,
     has_sent: bool,
     gave_up: bool,
     over: bool,
-}
-
-/// How often a still picture comes again. The same as in `VideoSender.swift`.
-struct Repeats {
-    owed: u32,
-    next: Option<Instant>,
-    /// At `filled`.
-    store: f64,
-    filled: Instant,
-}
-
-impl Repeats {
-    fn new() -> Self {
-        Self {
-            owed: 0,
-            next: None,
-            store: f64::from(MOST_REPEATS),
-            filled: Instant::now(),
-        }
-    }
-
-    /// When the next one is due, if any.
-    fn due(&self) -> Option<Instant> {
-        let missing = (1.0 - self.store).max(0.0) / REPEATS_EACH_SECOND;
-        let next = self.next.filter(|_| self.owed > 0)?;
-        Some(next.max(self.filled + Duration::from_secs_f64(missing)))
-    }
-
-    /// A new picture was made.
-    fn earn(&mut self) {
-        self.owed = MOST_REPEATS.min(self.owed + REPEATS_FOR_EACH);
-        self.next = Some(Instant::now() + STILL);
-    }
-
-    fn take(&mut self) {
-        let now = Instant::now();
-        let more = now.duration_since(self.filled).as_secs_f64() * REPEATS_EACH_SECOND;
-        self.store = (self.store + more).min(f64::from(MOST_REPEATS)) - 1.0;
-        (self.filled, self.next) = (now, Some(now + REPEAT_EVERY));
-        self.owed -= 1;
-    }
 }
 
 impl<P: Send + Sync + 'static> VideoSender<P> {
@@ -539,7 +471,6 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
-            repeats: Repeats::new(),
             sequence: 0,
             has_sent: false,
             gave_up: false,
@@ -611,13 +542,6 @@ impl<P> Drop for VideoSender<P> {
 }
 
 impl<P> Slot<P> {
-    /// For one more on the way.
-    fn take_number(&mut self) -> u32 {
-        self.sequence = self.sequence.wrapping_add(1);
-        self.unconfirmed.push(self.sequence);
-        self.sequence
-    }
-
     fn start_over(&mut self) {
         self.needs_keyframe = true;
         self.send_latest();
@@ -648,7 +572,6 @@ impl<P> Slot<P> {
 enum Work<P> {
     Use(Vec<String>),
     Encode(Arc<P>, u32, bool),
-    Repeat(Arc<P>, u32),
 }
 
 impl<P> Desk<P> {
@@ -662,15 +585,9 @@ impl<P> Desk<P> {
     }
 
     fn work(&self, mut encoder: impl Encoder<Picture = P>, sender: &Sender) {
-        let most_bits = if sender.is_relayed() {
-            RELAY_BITS
-        } else {
-            MOST_BITS
-        };
         while let Some(work) = self.next() {
-            let (picture, sequence, keyframe, is_new) = match work {
-                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe, true),
-                Work::Repeat(picture, sequence) => (picture, sequence, false, false),
+            let (picture, sequence, keyframe) = match work {
+                Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe),
                 Work::Use(codecs) => {
                     let mut wanted = codecs.iter().take(CODECS);
                     if !wanted.any(|codec| encoder.use_codec(codec)) {
@@ -680,23 +597,14 @@ impl<P> Desk<P> {
                     continue;
                 }
             };
-            // Nothing else needs the line while the screen stands still.
-            encoder.aim(if is_new { most_bits } else { MOST_BITS });
             let encoded = encoder.encode(&picture, keyframe);
             // One that is too large to send never gets confirmed either.
             let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
             let mut slot = self.lock();
             if is_sent {
                 slot.has_sent = true;
-                if is_new && encoder.adapts() {
-                    slot.repeats.earn();
-                }
             } else {
                 slot.unconfirmed.retain(|sent| *sent != sequence);
-                // The next one is due soon anyway.
-                if !is_new {
-                    continue;
-                }
                 slot.needs_keyframe |= keyframe;
                 slot.dropped();
             }
@@ -714,23 +622,9 @@ impl<P> Desk<P> {
                 return Some(Work::Use(codecs));
             }
             if slot.latest_is_sent || slot.unconfirmed.len() >= WINDOW {
-                // One place always stays free for something new.
-                let has_room = slot.unconfirmed.len() + 1 < WINDOW;
-                let due = (slot.repeats.due()).filter(|_| slot.latest_is_sent && has_room);
-                let Some(due) = due else {
-                    let changed = self.changed.wait(slot);
-                    slot = changed.unwrap_or_else(PoisonError::into_inner);
-                    continue;
-                };
-                let left = due.saturating_duration_since(Instant::now());
-                if !left.is_zero() {
-                    let changed = self.changed.wait_timeout(slot, left);
-                    slot = changed.unwrap_or_else(PoisonError::into_inner).0;
-                    continue;
-                }
-                let picture = slot.latest.clone()?;
-                slot.repeats.take();
-                return Some(Work::Repeat(picture, slot.take_number()));
+                let changed = self.changed.wait(slot);
+                slot = changed.unwrap_or_else(PoisonError::into_inner);
+                continue;
             }
             let pause = slot.pause.map_or(Duration::ZERO, |end| {
                 end.saturating_duration_since(Instant::now())
@@ -742,9 +636,10 @@ impl<P> Desk<P> {
             slot = changed.unwrap_or_else(PoisonError::into_inner).0;
         }
         let picture = slot.latest.clone()?;
-        let sequence = slot.take_number();
+        slot.sequence = slot.sequence.wrapping_add(1);
+        let sequence = slot.sequence;
+        slot.unconfirmed.push(sequence);
         slot.latest_is_sent = true;
-        slot.repeats.next = None;
         let keyframe = std::mem::take(&mut slot.needs_keyframe);
         Some(Work::Encode(picture, sequence, keyframe))
     }
@@ -765,39 +660,6 @@ fn send(sender: &Sender, sequence: u32, encoded: &EncodedPicture) -> Result<(), 
 mod tests {
     use super::*;
 
-    /// In pretend time. The same as in `StillPictureTests.swift`.
-    #[tokio::test(start_paused = true)]
-    async fn a_blinking_cursor_costs_little() {
-        async fn run(repeats: &mut Repeats, seconds: f64) -> usize {
-            let (end, mut count) = (Instant::now() + Duration::from_secs_f64(seconds), 0);
-            while let Some(due) = repeats.due().filter(|due| *due < end) {
-                tokio::time::sleep_until(due).await;
-                repeats.take();
-                count += 1;
-            }
-            tokio::time::sleep_until(end).await;
-            count
-        }
-        let mut repeats = Repeats::new();
-        repeats.earn();
-        assert_eq!(run(&mut repeats, 0.3).await, 10);
-        let mut count = 0;
-        for _ in 0..7200 {
-            repeats.earn();
-            count += run(&mut repeats, 0.5).await;
-        }
-        assert!((17_500..=18_200).contains(&count), "{count}");
-        repeats.earn();
-        assert!((9..=11).contains(&run(&mut repeats, 2.1).await));
-        // It ends, and the store is full again after a while.
-        run(&mut repeats, 60.0).await;
-        assert_eq!(repeats.owed, 0);
-        for _ in 0..20 {
-            repeats.earn();
-        }
-        assert_eq!(run(&mut repeats, 1.8).await, 90);
-    }
-
     /// The number of tries has a test in `tests/session.rs`.
     #[test]
     fn trying_a_dropped_picture_again_ends_after_some_seconds() {
@@ -812,7 +674,6 @@ mod tests {
                 pause: None,
                 needs_keyframe: false,
                 unconfirmed: vec![],
-                repeats: Repeats::new(),
                 sequence: 0,
                 has_sent: false,
                 gave_up: false,

@@ -26,8 +26,6 @@ use crate::{
     wallpaper::{WallpaperFile, WallpaperVisits},
 };
 
-/// The address of everyone who comes through the server's relay.
-pub const RELAY: &str = "relay";
 /// Connections that haven't proved anything yet, from one address and in all.
 const STRANGERS: (usize, usize) = (3, 16);
 const PAIRING_TIME: Duration = Duration::from_secs(120);
@@ -392,7 +390,7 @@ impl Hosting {
     }
 
     /// Someone is at the door, over this network or through the relay. Nobody gets further than [`HostAuthenticator`] without
-    /// proof. `address`: where from, or [`RELAY`]. It keeps one of them from taking every place.
+    /// proof. `address`: where from, only to keep one of them from taking every place.
     pub fn welcome<S>(&self, stream: S, address: String)
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
@@ -547,7 +545,6 @@ impl Inner {
             return;
         }
         state.make_room(&address);
-        let is_relayed = address == RELAY;
         let (id, own, turn) = (state.next(), self.clone(), state.turn);
         // It can't be done before it is on the list, because that needs the lock.
         let task = self.runtime.spawn(async move {
@@ -572,9 +569,6 @@ impl Inner {
                 place.map(|place| state.strangers.remove(place)).is_some()
             };
             if let (Ok(opened), true) = (result, is_welcome) {
-                if is_relayed {
-                    opened.channel.sender.set_relayed();
-                }
                 own.serve(opened, turn).await;
             }
         });

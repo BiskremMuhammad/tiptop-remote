@@ -30,8 +30,6 @@ struct Pretend {
     is_chosen: AtomicBool,
     has_relay: AtomicBool,
     shown: Mutex<Vec<String>>,
-    /// Which of them came through the relay.
-    relayed: Mutex<Vec<bool>>,
 }
 
 #[async_trait::async_trait]
@@ -51,8 +49,6 @@ impl HostPlatform for Pretend {
     async fn show(&self, session: HostSession) {
         let name = session.viewer.name.clone();
         self.shown.lock().unwrap().push(name);
-        let is_relayed = session.sender().is_relayed();
-        self.relayed.lock().unwrap().push(is_relayed);
         show_numbers(session).await;
     }
 }
@@ -183,17 +179,7 @@ async fn only_devices_the_owner_allowed_see_this_screen() {
     let refused = office.is_open(&phone).await.err();
     assert_eq!(refused, Some(Error::Denied { reason: closed }));
 
-    // Through the relay it is the same, and the pictures know that they take that way.
-    let (near, far) = duplex(1 << 16);
-    office.hosting.welcome(far, RELAY.into());
-    let known = Picked::Known(office.key.clone());
-    laptop.authenticate(near, &known).await.unwrap();
-    let relayed = || office.platform.relayed.lock().unwrap().clone();
-    until("it is shown", || relayed() == [false, true]).await;
-    assert!(is_over(&first).await);
-
     // The newest wins, also over itself.
-    let first = office.is_open(&laptop).await.unwrap();
     let second = office.pair(&phone).await;
     assert!(is_over(&first).await);
     assert!(second.next_picture().await.is_some());
@@ -237,7 +223,7 @@ async fn a_taken_port_is_tried_again_and_the_relay_goes_on() {
     assert_eq!(office.platform.port.load(Ordering::SeqCst), 0);
     // It is let in like over the network.
     let (near, far) = duplex(1 << 16);
-    office.hosting.welcome(far, RELAY.into());
+    office.hosting.welcome(far, "relay".into());
     assert!(is_let_in(&mut { near }).await);
 
     // A short break changes nothing, a longer one does.
