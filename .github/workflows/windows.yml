@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      COMMITS: main=ad961f8e3dc59c4a75f8722114ba1f36e9583346 new=68e2525bf1adec784a7c76918a047a4a5f930372
+      COMMITS: main=ad961f8e3dc59c4a75f8722114ba1f36e9583346 new=bad26a40b6fc7c462b750c430346a61fbd538e7c
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
