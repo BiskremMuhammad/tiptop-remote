@@ -762,16 +762,36 @@ pub fn save_profile(db: &Transaction, account: Id, version: i64, body: &[u8]) ->
 
 // MARK: Ringing
 
-/// Where Apple reaches a device on the list. Never log this.
+/// Who reaches a device. The number is what the column `sandbox` holds, from when there was only Apple.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Service {
+    Apple = 0,
+    AppleSandbox = 1,
+    Google = 2,
+}
+
+impl Service {
+    /// One by one, so that a number from a later version never counts as one of these.
+    fn numbered(number: i64) -> Option<Service> {
+        match number {
+            0 => Some(Service::Apple),
+            1 => Some(Service::AppleSandbox),
+            2 => Some(Service::Google),
+            _ => None,
+        }
+    }
+}
+
+/// Where Apple or Google reaches a device on the list. Never log this.
 pub struct Reach {
     pub device: Id,
     pub address: Vec<u8>,
-    pub sandbox: bool,
+    pub service: Service,
     pub since: i64,
 }
 
 /// An address belongs to the device that sent it last: it is the same phone, installed or signed in anew.
-pub fn set_reach(db: &Transaction, device: Id, address: &[u8], sandbox: bool) -> Result<()> {
+pub fn set_reach(db: &Transaction, device: Id, address: &[u8], service: Service) -> Result<()> {
     db.execute(
         "DELETE FROM push_addresses WHERE address = ?1 AND device <> ?2",
         params![address, device.0],
@@ -779,7 +799,7 @@ pub fn set_reach(db: &Transaction, device: Id, address: &[u8], sandbox: bool) ->
     db.execute(
         "INSERT INTO push_addresses (device, address, sandbox, since) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (device) DO UPDATE SET address = excluded.address, sandbox = excluded.sandbox, since = excluded.since",
-        params![device.0, address, sandbox, now()],
+        params![device.0, address, service as i64, now()],
     )?;
     Ok(())
 }
@@ -789,7 +809,7 @@ pub fn unset_reach(db: &Transaction, device: Id) -> Result<()> {
     Ok(())
 }
 
-/// Those that Apple gave up, unless the device sent an address again meanwhile.
+/// Those that Apple or Google gave up, unless the device sent an address again meanwhile.
 pub fn forget_reach(db: &Transaction, gone: &[Reach]) -> Result<()> {
     for Reach {
         device,
@@ -813,20 +833,23 @@ pub fn reach(db: &Transaction, account: Id, reaches: Reaches) -> Result<Vec<Reac
         "SELECT devices.id, push_addresses.address, sandbox, since FROM push_addresses
          JOIN devices ON devices.id = push_addresses.device
          JOIN members ON members.device = devices.id AND members.account = devices.account
-         WHERE devices.account = ?1 AND CASE WHEN sandbox THEN ?3 ELSE ?2 END",
+         WHERE devices.account = ?1",
     )?;
-    let rows = query.query_map(
-        params![account.0, reaches.production, reaches.sandbox],
-        |row| {
-            Ok(Reach {
-                device: Id(row.get(0)?),
-                address: row.get(1)?,
-                sandbox: row.get(2)?,
-                since: row.get(3)?,
-            })
-        },
-    )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = query.query_map([account.0], |row| {
+        let service = Service::numbered(row.get(2)?).filter(|service| reaches.has(*service));
+        let Some(service) = service else {
+            return Ok(None);
+        };
+        Ok(Some(Reach {
+            device: Id(row.get(0)?),
+            address: row.get(1)?,
+            service,
+            since: row.get(3)?,
+        }))
+    })?;
+    Ok(rows
+        .filter_map(Result::transpose)
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// When the device's request ends, if it still waits for somebody.

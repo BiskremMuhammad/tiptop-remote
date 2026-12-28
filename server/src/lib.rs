@@ -18,7 +18,9 @@ mod store;
 mod traffic;
 
 pub use address::AddressKey;
-pub use config::{Config, ProviderConfig, PushService, PushServices, database, is_private};
+pub use config::{
+    Config, GooglePush, ProviderConfig, PushService, PushServices, database, is_private,
+};
 pub use store::Store;
 
 use axum::{
@@ -122,13 +124,12 @@ pub async fn serve(
             }
         }
     }
-    let push = config.push.clone();
-    let (bell, rings) = push::Bell::new(&push).unzip();
+    let (bell, sending) = push::Bell::start(&store, config.push.clone());
     if bell.is_none() {
-        tracing::info!("Without a key from Apple nobody is notified when a new device asks");
+        tracing::info!(
+            "Without a key from Apple or Google nobody is notified when a new device asks"
+        );
     }
-    let sending = (bell.as_ref().zip(rings))
-        .map(|(bell, rings)| tokio::spawn(push::send(store.clone(), push, bell.reaches, rings)));
     let relays = config.relays;
     let app = Arc::new(App {
         providers: config
@@ -185,7 +186,7 @@ pub async fn serve(
 
     tracing::info!("stopping");
     cleaning.abort();
-    if let Some(sending) = sending {
+    for sending in sending {
         sending.abort();
     }
     app.hub.close_all();

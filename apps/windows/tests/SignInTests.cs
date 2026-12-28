@@ -572,6 +572,155 @@ await Test("why this PC can't be opened is said without the words of Windows", (
     Same<string?>(null, HostWords.Short(null));
     return Task.CompletedTask;
 });
+
+// Notifications, with a pretend account and a pretend Windows.
+(PretendAsking, PretendWindows, Notices) Noticed()
+{
+    var (account, windows) = (new PretendAsking(), new PretendWindows());
+    return (account, windows, new(account, windows, () => { }) { Times = (30, 200, 40, 5, 60_000) });
+}
+await Test("a request notifies once, and the notification goes with it", () =>
+{
+    var (account, windows, notices) = Noticed();
+    notices.Look();
+    Same((0, 0), (windows.Shown, windows.Cleared));
+    account.RequestId = "1";
+    for (var i = 0; i < 5; i++) notices.Look();
+    Same((1, 0), (windows.Shown, windows.Cleared));
+    account.RequestId = null;
+    notices.Look();
+    notices.Look();
+    Same((1, 1, 0), (windows.Shown, windows.Cleared, windows.Windows));
+    return Task.CompletedTask;
+});
+await Test("in front there is only the card, and coming to the front takes the notification away", () =>
+{
+    var (account, windows, notices) = Noticed();
+    (windows.IsInFront, account.RequestId) = (true, "1");
+    notices.Look();
+    // It was seen, so it doesn't notify afterwards.
+    windows.IsInFront = false;
+    notices.Look();
+    Same(0, windows.Shown);
+    account.RequestId = "2";
+    notices.Look();
+    Same((1, 0), (windows.Shown, windows.Cleared));
+    windows.IsInFront = true;
+    notices.Look();
+    Same((1, 1), (windows.Shown, windows.Cleared));
+    return Task.CompletedTask;
+});
+await Test("turned off in Windows or signed out, nothing comes", () =>
+{
+    var (account, windows, notices) = Noticed();
+    (windows.IsAllowed, account.RequestId) = (false, "1");
+    notices.Look();
+    (windows.IsAllowed, account.IsActive, account.RequestId) = (true, false, "2");
+    notices.Look();
+    Same((0, 0), (windows.Shown, windows.Rang.Length));
+    // Whoever leaves the account while one is there doesn't keep it.
+    account.IsActive = true;
+    notices.Look();
+    account.IsActive = false;
+    notices.Look();
+    Same((1, 1), (windows.Shown, windows.Cleared));
+    return Task.CompletedTask;
+});
+await Test("a stranger can't ring all night", () =>
+{
+    var (account, windows, _) = Noticed();
+    // Each time as after a restart.
+    foreach (var id in (string[])["1", "2", "3"])
+    {
+        account.RequestId = id;
+        new Notices(account, windows, () => { }).Look();
+    }
+    Same(1, windows.Shown);
+    const long minute = 60_000, begin = 1_000_000_000_000;
+    long[] rang = [];
+    bool Rings(long at) { var limit = new NoticeLimit(rang); var may = limit.Allows(at); rang = limit.Rang; return may; }
+    Same("True False True True True True False False True", string.Join(' ', ((long[])[0, 1, 2, 4, 6, 8, 10, 24 * 60 - 1, 24 * 60]).Select(at => Rings(begin + at * minute))));
+    // A clock that was wrong.
+    rang = [begin + 9999 * minute];
+    Same(true, Rings(begin));
+    return Task.CompletedTask;
+});
+await Test("a click with nothing waiting says so", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    notices.Clicked();
+    await Until(() => notices.Card == AfterClick.Nothing);
+    Same((1, 1), (windows.Windows, account.Looks));
+    notices.EndClick();
+    Same<AfterClick?>(null, notices.Card);
+}));
+await Test("a click waits, and then says that this PC is offline", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    // Known from before the click, which says nothing about now.
+    (account.Answers, account.LastLooked) = (false, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1000);
+    notices.Clicked();
+    Same<AfterClick?>(null, notices.Card);
+    await Until(() => notices.Card == AfterClick.Moment);
+    await Until(() => notices.Card == AfterClick.Offline);
+    Same(true, account.Looks > 1);
+}));
+await Test("after a click, a request takes the place of the card, and shows alone", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    account.Answers = false;
+    notices.Clicked();
+    await Until(() => notices.Card == AfterClick.Moment);
+    account.RequestId = "1";
+    notices.Look();
+    Same<AfterClick?>(null, notices.Card);
+    // It is there already when they click.
+    account.Answers = true;
+    notices.Clicked();
+    await Task.Delay(300);
+    Same<AfterClick?>(null, notices.Card);
+    Same(0, windows.Shown);
+}));
+await Test("behind the lock screen nobody waits for a card, and one who cancelled gets none", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    account.Answers = false;
+    notices.Clicked();
+    windows.IsInFront = false;
+    await Task.Delay(400);
+    Same<AfterClick?>(null, notices.Card);
+    windows.IsInFront = true;
+    await Until(() => notices.Card == AfterClick.Moment);
+    notices.EndClick();
+    account.Answers = true;
+    account.LookAgain();
+    await Task.Delay(300);
+    Same<AfterClick?>(null, notices.Card);
+}));
+await Test("whoever doesn't come after a click isn't waited for", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    account.Answers = false;
+    notices.Times.AwayAfter = 200;
+    notices.Clicked();
+    await Until(() => notices.Card == AfterClick.Moment);
+    windows.IsInFront = false;
+    // The card goes too, or it would wait there for ever.
+    await Until(() => notices.Card == null);
+    (account.Answers, windows.IsInFront) = (true, true);
+    account.LookAgain();
+    await Task.Delay(300);
+    Same<AfterClick?>(null, notices.Card);
+}));
+await Test("opening the window by itself shows no card", () => OneAfterTheOther(async () =>
+{
+    var (account, windows, notices) = Noticed();
+    windows.IsInFront = true;
+    notices.Look();
+    await Task.Delay(100);
+    Same<AfterClick?>(null, notices.Card);
+    Same(0, account.Looks);
+}));
 return 0;
 
 static string Here([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
@@ -600,6 +749,35 @@ static StartingOwn Own()
 }
 static StartingOwn AsNew() => new(() => { }, new("other", "google", HadPairs: false));
 static string Rows(WaysToSignIn ways) => string.Join(", ", WaysToSignIn.Rows(ways.Ways!).Select(row => $"{row.Provider} {row.Standing}"));
+
+/// As on the window's thread, where nothing comes in between.
+static Task OneAfterTheOther(Func<Task> work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.None, new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler).Unwrap();
+static async Task Until(Func<bool> check, [CallerArgumentExpression(nameof(check))] string what = "")
+{
+    for (var i = 0; !check(); i++) { if (i > 1000) throw new Exception($"never: {what}"); await Task.Delay(5); }
+}
+
+sealed class PretendAsking : INoticeAccount
+{
+    public bool IsActive { get; set; } = true;
+    public string? RequestId { get; set; }
+    public long? LastLooked { get; set; }
+    public bool Answers = true;
+    public int Looks;
+    public void LookAgain() { Looks++; if (Answers) LastLooked = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
+}
+
+sealed class PretendWindows : INoticeSystem
+{
+    public bool IsAllowed { get; set; } = true;
+    public bool IsInFront { get; set; }
+    public long[] Rang { get; set; } = [];
+    public int Shown, Cleared, Windows, Pages;
+    public void Show() => Shown++;
+    public void Clear() => Cleared++;
+    public void OpenWindow() { Windows++; IsInFront = true; }
+    public void OpenSettings() => Pages++;
+}
 
 sealed class PretendWays : IWaysAccount
 {

@@ -55,10 +55,16 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Join a sign-in that isn't yours to your account | It can, and gains nothing by it: a new device still needs a yes from one of yours, or the recovery code |
 | Learn your device names and when you are online | **Not stopped.** It has to know who may connect to whom. Your email passes by when you sign in and isn't kept, only a fingerprint of a Gmail address, so that Apple and Google open the same account. Whoever breaks in and gets the fingerprints' key too can try addresses against it. It never gets the PIN, the recovery code, or anything they could be guessed from |
 
-### Apple, which delivers the notifications
+### Apple and Google, which deliver the notifications
 | Attack | What stops it |
 |---|---|
-| Learn what waits for you | It gets the same fixed words for everybody, and no name, account or device from us. **Not stopped:** it knows which of your devices have Tiptop and when one asked to be added. Several that ring at the same moment probably belong together |
+| Learn what waits for you | They get the same fixed words for everybody, and no name, account or device from us. Google delivers only to Android. **Not stopped:** each knows which of your devices it reaches have Tiptop, their network addresses, and when one asked to be added. Several that ring at the same moment probably belong together |
+
+### Someone who steals our key for notifications
+| Attack | What stops it |
+|---|---|
+| Notify people for nothing | **Not stopped** until the key is deleted at Apple or Google. With Google's key that may be every Android phone with Tiptop at once. It opens nothing |
+| Write false words in Tiptop's name | On Android the app shows only its own words, whatever comes. **Not stopped** on Mac, iPhone and iPad for somebody who also knows the device's address. Tiptop never asks for your PIN or recovery code because of a notification |
 
 ### Someone holding a device of yours
 | Attack | What stops it |

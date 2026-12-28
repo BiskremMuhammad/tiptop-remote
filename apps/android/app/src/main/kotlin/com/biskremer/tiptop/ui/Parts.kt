@@ -237,9 +237,10 @@ fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.colors.li
 
 @Composable
 fun SettingRow(title: String, note: String = "", control: @Composable () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 10.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
-    Column(Modifier.weight(1f)) {
+    // 12 from the lines, also when the words need more room. The control may come nearer: what one can press there is larger than what one sees.
+    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(title, weight = FontWeight.Medium)
         if (note.isNotEmpty()) Text(note, size = Theme.small, color = Theme.colors.soft)
     }
@@ -260,18 +261,28 @@ fun Switch(label: String, on: Boolean, change: (Boolean) -> Unit) {
     ) { Box(Modifier.offset { IntOffset(place.roundToPx(), 0) }.size(23.dp).background(Color.White, CircleShape)) }
 }
 
-/** A few words side by side; one is chosen. */
+/** A few words side by side; one is chosen. When they don't fit, they stand one below the other, as wide as the row. */
 @Composable
-fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, choose: (T) -> Unit) = Row(
+fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, choose: (T) -> Unit) = Layout(
+    content = {
+        for ((value, name) in options) {
+            val on = value == chosen
+            val shape = RoundedCornerShape(10.dp)
+            Box(
+                Modifier.heightIn(min = 48.dp).semantics { selected = on; role = Role.RadioButton }.tap(shape) { choose(value) }.padding(vertical = 4.dp)
+                    .background(if (on) Theme.colors.raised else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
+                Alignment.Center,
+            ) { Text(name, size = Theme.small, color = if (on) Theme.colors.text else Theme.colors.soft, align = TextAlign.Center) }
+        }
+    },
     modifier.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 4.dp),
-) {
-    for ((value, name) in options) {
-        val on = value == chosen
-        val shape = RoundedCornerShape(11.dp)
-        Box(
-            Modifier.heightIn(min = 48.dp).semantics { selected = on; role = Role.RadioButton }.tap(shape) { choose(value) }.padding(vertical = 4.dp)
-                .background(if (on) Theme.colors.raised else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
-            Alignment.Center,
-        ) { Text(name, size = Theme.small, color = if (on) Theme.colors.text else Theme.colors.soft, lines = 1) }
+) { words, room ->
+    val widths = words.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+    if (widths.sum() <= room.maxWidth) {
+        val placed = words.zip(widths) { word, width -> word.measure(Constraints(minWidth = width, maxWidth = width)) }
+        layout(widths.sum(), placed.maxOf { it.height }) { var x = 0; for (one in placed) { one.placeRelative(x, 0); x += one.width } }
+    } else {
+        val placed = words.map { it.measure(Constraints.fixedWidth(room.maxWidth)) }
+        layout(room.maxWidth, placed.sumOf { it.height }) { var y = 0; for (one in placed) { one.placeRelative(0, y); y += one.height } }
     }
 }

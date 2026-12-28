@@ -68,6 +68,23 @@ final class TiptopUITests: XCTestCase {
         picture("send-link")
     }
 
+    /// The words are measured first, and then the picture goes, as there is no room for it. A page that isn't drawn again after a change shows here, too.
+    func testFirstPageWithLargestText() {
+        let only = size
+        defer { size = only }
+        size = "AccessibilityXXXL"
+        for n in 1...5 {
+            start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
+            for name in ["Continue with Apple", "Continue with Google"] {
+                let button = app.buttons[name]
+                XCTAssert(button.waitForExistence(timeout: 30), "\(name), start \(n)")
+                sleep(1)
+                XCTAssert(button.isHittable && app.frame.contains(button.frame), "\(name) is all there, start \(n)")
+            }
+            app.terminate()
+        }
+    }
+
     /// Every step of adding a device, on both sides.
     func testAddingADevice() {
         for (scene, title, buttons) in [("waiting", "Open Tiptop on your other device", ["I don’t have my other devices", "Cancel"]), ("code", "Same code there?", ["Yes, same code", "No", "Cancel"]), ("agreed", "Now say yes there", ["No", "Cancel"]),

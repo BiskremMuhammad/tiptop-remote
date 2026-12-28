@@ -34,6 +34,8 @@ sealed class AppModel
     public readonly HostModel Host;
     /// Null when this copy was built without a server.
     public readonly AccountModel? Account;
+    /// Null without an account to ask for something.
+    public Notices? Notices;
     public readonly nint Window;
     /// Its keys are gone for good, and another `AppModel` has to go on. Null: they couldn't be deleted. Then it goes on as after a restart.
     public event Action<AsNew?>? Renewed;
