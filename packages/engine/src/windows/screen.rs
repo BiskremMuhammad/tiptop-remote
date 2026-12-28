@@ -508,6 +508,8 @@ mod tests {
     /// The machine's real screen. Its size and colours are whatever they are.
     #[test]
     fn the_real_screen_can_be_taken() {
+        #[cfg(feature = "demo")]
+        let _alone = crate::windows::capture::ONE_AT_A_TIME.lock();
         start_media().unwrap();
         let (adapter, output) = match main_screen() {
             Ok(found) => found,
