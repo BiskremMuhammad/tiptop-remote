@@ -55,6 +55,8 @@ sealed class AppModel
 #endif
         {
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tiptop Remote");
+            // Before anything reads or saves. In a package it is another one, and the lists of a plain copy move there first.
+            folder = EngineTools.OwnFolder(folder);
             Directory.CreateDirectory(folder);
             Settings = kept ?? Settings.Read(Path.Combine(folder, "settings.json"));
             Pc = new(Environment.MachineName, folder);
