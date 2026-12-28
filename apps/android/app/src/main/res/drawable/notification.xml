@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the status bar and notifications, where Android shows only the shape: the wide screen and the fingertip. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M20,9.8V8a3.5,3.5 0 0,0 -3.5,-3.5H6.5a3.5,3.5 0 0,0 -3.5,3.5v5a3.5,3.5 0 0,0 3.5,3.5h5" android:strokeColor="#FFF" android:strokeWidth="2" android:strokeLineCap="round" />
+    <path android:fillColor="#FFF" android:fillType="evenOdd" android:pathData="M18,12a4,4 0 1,0 0.01,0zM18,14.4a1.6,1.6 0 1,1 -0.01,0z" />
+</vector>

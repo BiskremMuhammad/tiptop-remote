@@ -29,6 +29,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import com.biskremer.tiptop.account.SignIn
+import com.biskremer.tiptop.notices.SystemNotices
 import com.biskremer.tiptop.screen.Picked
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private var isDark = false
     /** Only asked for when the person taps Allow, or on the first start. */
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); app.model?.cameBack(this) }
+    private val askForNotices = registerForActivityResult(ActivityResultContracts.RequestPermission()) { permissionAnswered(); app.model?.notices?.answered() }
     private val share = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { permissionAnswered() }
     /** They wait until the app is unlocked. Then the computer opens again, which asks for itself. Who cancels the unlock doesn't send them. */
     private val pickFiles = registerForActivityResult(OpenFiles()) { files ->
@@ -73,7 +75,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         app.asker.attach(this)
         // Android also starts it with an old link: when it makes the page again, and from the list of recent apps.
-        isLink(intent, isNew = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
+        val isNew = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        isLink(intent, isNew)
+        if (isNew) isTap(intent)
         // Asked by the page before this one, which Android has replaced meanwhile.
         app.asker.passcode.name?.let(::passcodeLauncher)
         if (app.model == null) Demo.prepare(intent)
@@ -114,6 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (isLink(intent, isNew = true)) return
+        isTap(intent)
         setIntent(intent)
         app.begin(intent)
     }
@@ -125,6 +130,9 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** On our notification. Any app can pretend one, and gets no further than the lock. */
+    private fun isTap(intent: Intent) { if (intent.action == SystemNotices.TAPPED) app.tapped() }
+
     override fun onStart() {
         super.onStart()
         isOnScreen = true
@@ -135,13 +143,14 @@ class MainActivity : ComponentActivity() {
         app.asker.openPasscodePage = { name, page -> passcodeLauncher(name).launch(page) }
         app.lock.visible()
         app.ready = ::ready
+        app.askForNotices = ::askForNotices
         val running = app.model
         if (running != null) ready(running) else app.begin(intent)
     }
 
     private fun ready(model: AppModel) { if (isOnScreen) model.cameBack(this) }
 
-    override fun onResume() { super.onResume(); if (app.page.isIt(this)) app.lock.toFront() }
+    override fun onResume() { super.onResume(); if (app.page.isIt(this)) app.lock.toFront(); app.model?.notices?.refresh() }
     /** Also when someone looks at the recent apps, where the app goes on being drawn for a while. */
     override fun onPause() { if (app.page.isIt(this)) app.lock.behind(); super.onPause() }
     /**
@@ -185,6 +194,12 @@ class MainActivity : ComponentActivity() {
         val permission = Finder.PERMISSION ?: return
         if (shouldShowRequestPermissionRationale(permission)) ask(askForNetwork, permission)
         else startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    }
+
+    private fun askForNotices(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || permission != null) return false
+        ask(askForNotices, Manifest.permission.POST_NOTIFICATIONS)
+        return true
     }
 
     /** To the other computer, with whatever app the person takes. */

@@ -77,7 +77,7 @@ class BehindTest {
         assertNotNull("The page in front wasn't asked yet", model.account!!.request)
         // The way back belongs to the page in front too.
         press(KeyEvent.KEYCODE_BACK)
-        assertNull(model.account!!.request)
+        until("The page in front is still there") { model.account!!.request == null }
         assertNotNull("The card behind was answered", model.viewer.codeCheck)
     }
 

@@ -102,6 +102,9 @@ class OpeningTest {
         coroutineContext.cancelChildren()
     }
     private suspend fun settle() = delay(20)
+
+    @Test fun `nothing closes by itself until the person chooses it`() = assertEquals(0, settings().idleMinutes)
+
     private val opens = SignReason.Open("a")
 
     @OptIn(ExperimentalCoroutinesApi::class)

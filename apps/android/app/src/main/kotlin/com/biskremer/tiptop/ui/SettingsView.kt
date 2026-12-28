@@ -55,6 +55,7 @@ fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesP
                     Panel("Security") {
                         PinRow(model, typesPin)
                         model.account?.let { if (it.phase == Account.Phase.Active) { Line(); RecoveryRow(it) } }
+                        model.notices?.let { if (it.isOffered) { Line(); NoticesRow(it) } }
                         Line()
                         Wide("Close when I stop using it", "Also when you leave the app") { Choice(listOf(5 to "5 min", 15 to "15 min", 60 to "1 hour", 0 to "Never"), settings.idleMinutes) { settings.idleMinutes = it } }
                     }

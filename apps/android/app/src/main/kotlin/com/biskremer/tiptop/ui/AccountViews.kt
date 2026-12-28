@@ -55,6 +55,7 @@ import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.account.Account.Phase
 import com.biskremer.tiptop.account.SignIn
 import com.biskremer.tiptop.codeTitle
+import com.biskremer.tiptop.notices.Notices
 import com.biskremer.tiptop.screen.ClipboardSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -62,11 +63,11 @@ import kotlinx.coroutines.launch
 /** What to call the device in your hands. */
 val thisDevice: String @Composable get() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
-private enum class Shown { Nothing, RecoveryCode, Request, Waiting, StartOwn, Recover, SignIn, UnsavedCode }
+private enum class Shown { Nothing, RecoveryCode, Request, Waiting, StartOwn, Recover, SignIn, AfterTap, UnsavedCode, Offer }
 
 /** Everything about the account that needs an answer now, one card or page at a time, over whatever is on screen. */
 @Composable
-internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boolean, isWelcome: Boolean, codeCanWait: Boolean, codeLater: () -> Unit, close: () -> Unit) {
+internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boolean, isWelcome: Boolean, codeCanWait: Boolean, notices: Notices?, offers: Boolean, codeLater: () -> Unit, close: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
     val phase = account.phase
     // Any app can send such a link. It never opens the card, and is forgotten where that doesn't show.
@@ -86,7 +87,9 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
         phase != Phase.Active && account.own.isOpen -> Shown.StartOwn
         phase is Phase.Waiting -> if (recovering || stepOf(account) == WaitingStep.OnlyCode) Shown.Recover else Shown.Waiting
         signingIn && phase != Phase.Active -> Shown.SignIn
+        notices?.card != null -> Shown.AfterTap
         phase == Phase.Active && account.needsNewRecoveryCode && !codeCanWait -> Shown.UnsavedCode
+        offers -> Shown.Offer
         else -> Shown.Nothing
     }
     AnimatedContent(shown, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "account") {
@@ -98,6 +101,8 @@ internal fun AccountCards(account: Account, signing: SigningIn, signingIn: Boole
             Shown.Recover -> RecoverPage(account, if (stepOf(account) == WaitingStep.OnlyCode) null else fun() { recover(false) }, own)
             Shown.SignIn -> SignInCard(signing) { close(); signing.stop() }
             Shown.UnsavedCode -> UnsavedCodeCard(account, codeLater)
+            Shown.AfterTap -> notices?.let { AfterTapCard(it) }
+            Shown.Offer -> notices?.let { OfferCard(it) }
             Shown.Nothing -> {}
         }
     }

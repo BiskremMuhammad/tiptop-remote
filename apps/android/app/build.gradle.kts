@@ -33,6 +33,8 @@ android {
         buildConfigField("boolean", "APPLE", "$apple")
         manifestPlaceholders += mapOf("appleSignIn" to "$apple", "serverHost" to if (apple) URI(server).host else "off.invalid")
         buildConfigField("String", "GOOGLE_CLIENT", "\"${providers.gradleProperty("tiptop.google.client").getOrElse("")}\"")
+        // The project for notifications. Not secret. Without all four there are none, and nothing about them on the screen.
+        for (name in listOf("app", "key", "project", "number")) buildConfigField("String", "FIREBASE_${name.uppercase()}", "\"${providers.gradleProperty("tiptop.firebase.$name").getOrElse("")}\"")
     }
     buildTypes {
         release {
@@ -67,6 +69,9 @@ dependencies {
     implementation(libs.credentials)
     implementation(libs.credentials.play)
     implementation(libs.google.id)
+    implementation(libs.firebase.messaging)
+    implementation(libs.play.base)
+    implementation(libs.play.tasks)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.test.runner)

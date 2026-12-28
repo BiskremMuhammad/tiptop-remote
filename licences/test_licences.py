@@ -168,6 +168,15 @@ class Licences(unittest.TestCase):
         google, thing = made("com.google.android.gms", "base", "Android Software Development Kit License", third_party_licenses__json=parts, third_party_licenses__txt=others)
         self.assertEqual(thing, ("Thing", [("MIT", MIT.format("ü"))], ""))
         self.assertIn("Google’s terms\n\nNot open source. More about it:\nhttps://", page([google]))
+        # Only these two of Firebase's may be closed, and the page names them.
+        for plug in ["firebase-iid-interop", "firebase-measurement-connector"]:
+            [(name, [(kind, _)], _)] = made("com.google.firebase", plug, "Android Software Development Kit License")
+            self.assertEqual((name, kind), (f"{plug} 1.2", "Google’s terms"))
+        with self.assertRaisesRegex(Missing, "firebase-new"):
+            made("com.google.firebase", "firebase-new", "Android Software Development Kit License")
+        for group, name in [("com.google.firebase", "firebase-analytics"), ("com.google.firebase", "firebase-analytics-ktx"), ("com.google.android.gms", "play-services-measurement"), ("com.google.android.gms", "play-services-measurement-api")]:
+            with self.assertRaisesRegex(Missing, "measures"):
+                made(group, name, "Apache-2.0")
         for group, licences in [("somebody", ["GNU General Public License"]), ("nobody", [])]:
             with self.assertRaisesRegex(Missing, group):
                 made(group, "one", *licences)

@@ -16,7 +16,9 @@ import com.biskremer.tiptop.engine.AppleWay
 import com.biskremer.tiptop.engine.DevicePlatform
 import com.biskremer.tiptop.engine.IdTokens
 import com.biskremer.tiptop.engine.PlatformException
+import com.biskremer.tiptop.engine.PushAnswer
 import com.biskremer.tiptop.engine.Tiptop
+import com.biskremer.tiptop.notices.NoticeAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +30,7 @@ class EngineAccount(
     context: Context, private val tiptop: Tiptop, server: String, private val scope: CoroutineScope, asNew: AsNew?,
     /** Both keys have to go, and everything that was made with them. */
     private val renew: (AsNew) -> Unit, private val changed: () -> Unit,
-) : Account {
+) : Account, NoticeAccount {
     /** The engine may already call while this is still being made, on another thread. */
     @Volatile private var isMade = false
     private val service: AccountService = tiptop.account(server, DevicePlatform.ANDROID, null, object : AccountEvents {
@@ -162,8 +164,21 @@ class EngineAccount(
     override fun recoveryCodeSaved() = service.recoveryCodeSaved()
     override suspend fun signIns() = service.signIns()?.map { Account.Way(it.provider, it.made) }.also { read() }
     override suspend fun takeOffSignIn(provider: String) = service.takeOffSignIn(provider).also { read() }
-    override suspend fun signOut() = service.signOut()
+    override suspend fun signOut() = leaving { service.signOut() }
+    /** What has to be done first, while this device is still on the account. */
+    var leaving: suspend (goes: suspend () -> Unit) -> Unit = { it() }
     override suspend fun deleteAccount() = service.deleteAccount()
+
+    // MARK: Notifications
+
+    override val isActive get() = phase == Account.Phase.Active
+    override val stay get() = state.stay.toLong()
+    override val requestId get() = state.request?.id
+    override val lastLooked get() = state.lastLooked
+    override fun lookAgain() = service.lookAgain()
+    override suspend fun setAddress(address: String) = answer(service.setPush(address))
+    override suspend fun dropAddress() = answer(service.unsetPush())
+    private fun answer(said: PushAnswer) = when (said) { PushAnswer.YES -> NoticeAccount.Answer.Yes; PushAnswer.NOT_HERE -> NoticeAccount.Answer.NotHere; PushAnswer.FAILED -> NoticeAccount.Answer.Failed }
 
     // MARK: On screen
 

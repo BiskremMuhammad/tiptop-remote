@@ -42,7 +42,8 @@ test-looks:
 	swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos14 -o $(CACHE)/looks/looks apps/apple/DeviceLook.swift apps/apple/DeviceShape.swift apps/apple/Theme.swift apps/mac/Tests/looks.swift
 	$(CACHE)/looks/looks
 
-# Google's client ids, which aren't secret: GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows). Git ignores this file.
+# What isn't secret of Google's: the client ids GOOGLE_APPLE (type iOS), GOOGLE_WEB (for Android) and GOOGLE_DESKTOP (for Windows), and FIREBASE_APP,
+# FIREBASE_KEY, FIREBASE_PROJECT and FIREBASE_NUMBER for notifications on Android. Git ignores this file.
 -include google.local.mk
 comma := ,
 space := $(subst ,, )
@@ -126,6 +127,8 @@ test-opening:
 ios:
 	cd apps/ios && xcodegen generate --quiet
 	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-release CODE_SIGNING_ALLOWED=NO -quiet build
+
+FIREBASE := $(foreach name,app key project number,-Ptiptop.firebase.$(name)=$(FIREBASE_$(shell echo $(name) | tr a-z A-Z)))
 
 # The Android app with the engine inside. See apps/android/README.md for what it needs.
 android:
@@ -247,7 +250,7 @@ test-store-check:
 
 # The same for Android phones and tablets: dist/Tiptop-android-trial.apk, installed with "adb install -r".
 android-trial:
-	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB)
+	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) $(FIREBASE)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/debug/app-debug.apk dist/Tiptop-android-trial.apk
 
 # The Android copy for people, not signed yet: dist/Tiptop-android-unsigned.apk, and the same as a bundle for Google Play (.aab). Holds no demo. Needs SERVER and GOOGLE_WEB.

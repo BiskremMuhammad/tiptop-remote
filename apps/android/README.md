@@ -12,7 +12,7 @@ adb shell am start -S -n com.biskremer.tiptop/.MainActivity --es demo 1   # ever
 
 It needs Rust from rustup, which gets the version in `rust-toolchain.toml` by itself, a JDK 17, and the Android SDK with the versions in `app/build.gradle.kts`. The device pictures come from `apps/mac/Resources/Devices` and the version from `apps/mac/project.yml`, so neither has a copy here. Build products go to `~/Library/Caches/Tiptop/android`.
 
-In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.apple=YES` adds Apple, `tiptop.build` the `versionCode`.
+In `gradle.properties` or with `-P`: `tiptop.server` is the account server's address, `tiptop.google.client` the web client id for Google sign-in (the same Google project also needs an "Android" client with this package name and the SHA-1 of the signing key), `tiptop.apple=YES` adds Apple, `tiptop.build` the `versionCode`. `tiptop.firebase.app`, `.key`, `.project` and `.number` are the four values of the Firebase project for notifications; without them the app has none.
 
 Apple asks in the person's own browser. Its answer goes to our server, whose page leads back to `https://<server>/v1/apple/app`. Android gives that address to the app only when the server has `TIPTOP_APPLE_SERVICES_ID` and, in `TIPTOP_ANDROID_FINGERPRINTS`, the SHA-256 of the key that signed this copy. To see what Android thinks: `adb shell pm get-app-links com.biskremer.tiptop`.
 
