@@ -8,7 +8,7 @@ namespace Tiptop;
 /// and start the app after a click.
 sealed class SystemNotices : INoticeSystem, IDisposable
 {
-    const string Words = "A new device wants to join your account. Is it yours?", Tag = "request";
+    const string Words = "Are you trying to sign in on a new device?", Tag = "request";
     readonly MainWindow window;
     readonly Func<Settings> settings;
     /// Null when Windows shows none for this app at all, as when it was started as an administrator.
