@@ -66,6 +66,11 @@ const SHOWING: Duration = Duration::from_millis(30);
 const WIDENS: Line = ("widens", 5_000_000, true);
 const WIDENS_AFTER: Duration = REST.saturating_add(Duration::from_secs(10));
 const LONG: (&str, i32, i32, u32) = ("long", 24, 1500, 1);
+/// Narrower than the app's smallest step. In rounds of their own, with a page that has little on it: a full one can't be made small
+/// enough. Only without a card.
+const WEAK: [Line; 2] = [("weak3", 3_000_000, true), ("weak2", 2_000_000, true)];
+const WEAK_ROUNDS: [&str; 2] = ["4", "5"];
+const STEADY: (&str, i32, i32, u32) = ("steady", 24, 1200, 1);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
 const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
@@ -582,7 +587,7 @@ pub fn run(own: &Path, quietly: bool, round: Option<&str>) -> std::io::Result<()
     let start = Instant::now();
     // At GitHub nobody waits, and more rounds show what is chance.
     let rounds: &[&str] = if quietly {
-        &["0", "1", "2", "3"]
+        &["0", "1", "2", "3", WEAK_ROUNDS[0], WEAK_ROUNDS[1]]
     } else {
         &ROUNDS
     };
@@ -632,10 +637,16 @@ fn measure_all(
     last: Duration,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     super::start_media()?;
-    let page = Page::new()?;
-    page.save(&folder.join("page.bgra"))?;
+    let is_weak = WEAK_ROUNDS.contains(&round);
+    let page = Page::new(is_weak)?;
+    let name = if is_weak {
+        "page-light.bgra"
+    } else {
+        "page.bgra"
+    };
+    page.save(&folder.join(name))?;
     super::steps::keep_in(folder);
-    for line in LINES {
+    for line in if is_weak { WEAK } else { LINES } {
         try_line(line)?;
     }
     // Without a card this only shows that the program works.
@@ -665,6 +676,9 @@ fn measure_all(
             if round != ROUNDS[0] {
                 cases.push((WIDENS, LONG));
             }
+        }
+        if is_weak {
+            cases = WEAK.map(|line| (line, STEADY)).to_vec();
         }
         for (line, (what, step, pictures, times)) in cases {
             let name = format!("{maker}-{}-{what}-{round}", line.0);
@@ -707,7 +721,8 @@ struct Page {
 }
 
 impl Page {
-    pub fn new() -> Result<Self> {
+    /// `light`: one short column of text, and nothing else.
+    pub fn new(light: bool) -> Result<Self> {
         const WORDS: [&str; 24] = [
             "river",
             "table",
@@ -789,8 +804,11 @@ impl Page {
                     (8, [0x10_10_10, 0xB0_40_10]),
                     (half + 8, [0xE0_E0_E0, 0x60_C0_F0]),
                 ] {
+                    if light && left > half {
+                        continue;
+                    }
                     let mut text = format!("{line:03} ");
-                    while text.len() < 190 {
+                    while text.len() < if light { 45 } else { 190 } {
                         chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                         text.push_str(WORDS[(chance >> 16) as usize % WORDS.len()]);
                         text.push(' ');
