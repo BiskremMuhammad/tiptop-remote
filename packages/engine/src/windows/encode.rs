@@ -2,7 +2,10 @@
 
 use std::{
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -40,6 +43,8 @@ const WARMING_UP: Duration = Duration::from_secs(30);
 /// The least and the most that may count as the time between two pictures.
 const SHORTEST: Duration = Duration::from_nanos(16_666_700);
 const LONGEST: Duration = Duration::from_millis(100);
+/// The lowest QP while things move. Smaller is finer: a whole page of small text takes about 300 KB at this one.
+const COARSE: u32 = 35;
 /// One that takes longer is written down.
 const SLOW: Duration = Duration::from_millis(300);
 
@@ -48,6 +53,13 @@ pub struct Screenshot {
     pub texture: ID3D11Texture2D,
     pub size: (u32, u32),
     pub pool: Arc<Mutex<Vec<ID3D11Texture2D>>>,
+    /// From `next_number`. The same one again is a repeat.
+    pub number: u64,
+}
+
+pub fn next_number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 unsafe impl Send for Screenshot {}
@@ -208,6 +220,8 @@ impl changeover::Running for Running {
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
+        let is_new = self.number.replace(picture.number) != Some(picture.number);
+        self.stay_coarse(is_new || keyframe);
         self.make(&picture.texture, keyframe).ok()?
     }
 }
@@ -327,6 +341,12 @@ struct Running {
     bits_per_second: u32,
     /// It didn't take another limit. Only noted once.
     refused: bool,
+    /// Of the last picture.
+    number: Option<u64>,
+    /// Whether `COARSE` holds. `None`: not said yet.
+    is_coarse: Option<bool>,
+    /// How many of its changes are written down.
+    noted: u32,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -512,12 +532,39 @@ impl Running {
                 varies,
                 bits_per_second: MOST_BITS,
                 refused: false,
+                number: None,
+                is_coarse: None,
+                noted: 0,
             })
         }
     }
 
     fn name(&self) -> String {
         name(self.codec, self.hardware)
+    }
+
+    /// While things move. Repeats of a still picture may be as fine as they like. Only for Windows' own encoder.
+    fn stay_coarse(&mut self, is_coarse: bool) {
+        if self.hardware || self.is_coarse.replace(is_coarse) == Some(is_coarse) {
+            return;
+        }
+        let Ok(options) = self.transform.cast::<ICodecAPI>() else {
+            return;
+        };
+        let lowest = if is_coarse { COARSE } else { 0 };
+        let option = &CODECAPI_AVEncVideoMinQP;
+        let set = unsafe { options.SetValue(option, &VARIANT::from(lowest)) };
+        // Set once and lifted once.
+        if self.noted < 2 {
+            self.noted += 1;
+            let now = unsafe { options.GetValue(option) }.and_then(|now| u32::try_from(&now));
+            let now = now.map_or_else(|error| answer::<()>(&Err(error)), |now| now.to_string());
+            let name = self.name();
+            step(&format!(
+                "{name}: lowest QP {lowest}: {}, now {now}",
+                answer(&set)
+            ));
+        }
     }
 
     /// `None` when it said nothing for too long.
