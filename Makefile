@@ -35,7 +35,7 @@ speed:
 	@mkdir -p $(CACHE)
 	@cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path "$(TESTS)" --filter '$(SPEED_TESTS)' > $(CACHE)/speed.txt 2>&1; ended=$$?; cat $(CACHE)/speed.txt; exit $$ended
 	@[ `grep -o 'SPEED ' $(CACHE)/speed.txt | wc -l` -eq 4 ] || { echo "Not all four speeds were measured."; exit 1; }
-	@cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path "$(TESTS)" --filter 'StillPictureTests/(aStillPage|smallAndSingle)' --no-parallel > $(CACHE)/sharp.txt 2>&1; ended=$$?; cat $(CACHE)/sharp.txt; exit $$ended
+	@cd packages/RemoteKit && TIPTOP_ALONE=1 swift test --skip-build --scratch-path "$(TESTS)" --filter 'StillPictureTests/(aStillPage|smallAndSingle|aPage)|FittingSenderTests/pictureSizes' --no-parallel > $(CACHE)/sharp.txt 2>&1; ended=$$?; cat $(CACHE)/sharp.txt; exit $$ended
 	@grep -q 'SHARP ' $(CACHE)/sharp.txt || { echo "The sharpness wasn't measured."; exit 1; }
 
 # Every device picture stands on the same line on a phone. Uses the app's own code, without a simulator.
