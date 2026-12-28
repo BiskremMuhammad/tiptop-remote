@@ -56,6 +56,10 @@ const LONGEST_SILENT: Duration = Duration::from_secs(4);
 /// still screen the first copy may be all there is.
 const EMPTY: Duration = Duration::from_millis(300);
 
+/// How often it looks for a new picture. Waiting inside `AcquireNextFrame` keeps the Direct3D device locked until something changes on
+/// the screen, and the encoders need that device meanwhile.
+const LOOKS: Duration = Duration::from_millis(2);
+
 /// Takes pictures until it is dropped.
 pub struct Capture {
     over: Arc<AtomicBool>,
@@ -150,12 +154,13 @@ fn watch(
             started = true;
         }
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
-        match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
+        match unsafe { copies.AcquireNextFrame(0, &mut info, &mut picture) } {
             Ok(()) => {}
             Err(error)
                 if error.code() == DXGI_ERROR_WAIT_TIMEOUT
                     && (started || start.elapsed() < silent) =>
             {
+                thread::sleep(LOOKS);
                 continue;
             }
             // Then it begins anew.
