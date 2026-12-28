@@ -145,9 +145,12 @@ import VideoToolbox
         #expect(run(1) == 0 && repeats.wait(at: now) == nil)
         repeats.earn()
         #expect(run(0.2) == 10 && repeats.wait(at: now) == nil)
+        // Each half second ends with a whole step, so the hour is a little longer than one.
+        let start = now
         var count = 0
         for _ in 0..<7200 { repeats.earn(); count += run(0.5) }
-        #expect((18_000...18_200).contains(count), "\(count)")
+        let refilled = Int((now - start) * Repeats.eachSecond)
+        #expect((refilled...refilled + Repeats.most).contains(count), "\(count), \(refilled) refilled")
         repeats.earn()
         #expect((9...11).contains(run(2)))
         // It ends, and the store is full again after a while.
