@@ -162,8 +162,40 @@ fn fit(codec: &str, (width, height): (u32, u32)) -> (u32, u32) {
     (side(width), side(height))
 }
 
+/// Windows' or the graphics card's encoder. Also one that failed while it started has to be shut down, or it may keep the graphics
+/// device for as long as the app runs.
+struct Transform {
+    own: IMFTransform,
+    has_device: bool,
+}
+
+impl std::ops::Deref for Transform {
+    type Target = IMFTransform;
+
+    fn deref(&self) -> &IMFTransform {
+        &self.own
+    }
+}
+
+impl Drop for Transform {
+    fn drop(&mut self) {
+        // One that never started may refuse them.
+        unsafe {
+            let _ = self.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if self.has_device {
+                // None any more: it gives back the one it has.
+                let _ = self.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+            }
+            if let Ok(closing) = self.cast::<IMFShutdown>() {
+                let _ = closing.Shutdown();
+            }
+        }
+    }
+}
+
 struct Running {
-    transform: IMFTransform,
+    transform: Transform,
     /// Hardware encoders work on their own and say when they want something.
     events: Option<IMFMediaEventGenerator>,
     wanted: u32,
@@ -264,7 +296,10 @@ impl Running {
     ) -> Result<Self> {
         let size = fit(codec, source);
         unsafe {
-            let transform: IMFTransform = activate.ActivateObject()?;
+            let mut transform = Transform {
+                own: activate.ActivateObject()?,
+                has_device: false,
+            };
             let mut events = None;
             if let Ok(attributes) = transform.GetAttributes() {
                 if attributes.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) != 0 {
@@ -275,6 +310,8 @@ impl Running {
             }
             let planes = match &gpu.manager {
                 Some(manager) if hardware => {
+                    // Also when it says no: it may have kept it.
+                    transform.has_device = true;
                     transform
                         .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
                     Planes::on_card(gpu, size)?
@@ -531,20 +568,6 @@ impl Running {
             match kind.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut bytes, None) {
                 Ok(()) => Pieces::of(self.codec, &bytes).sets,
                 Err(_) => Vec::new(),
-            }
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-            let _ = self
-                .transform
-                .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-            if let Ok(closing) = self.transform.cast::<IMFShutdown>() {
-                let _ = closing.Shutdown();
             }
         }
     }
