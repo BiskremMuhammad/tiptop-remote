@@ -1051,7 +1051,7 @@ static partial class Demo
         foreach (var (before, now) in ((int, int)[])[(15, 0), (0, 0), (5, 5), (60, 60)])
         {
             File.WriteAllText(file, $"{{\"IdleMinutes\":{before},\"HostEnabled\":true}}");
-            Must(Settings.Read(file) is { HostEnabled: true } old && old.IdleMinutes == now, $"the old default is never now, and a choice stays: {before}");
+            Must(Settings.Read(file) is { HostEnabled: true } earlier && earlier.IdleMinutes == now, $"the old default is never now, and a choice stays: {before}");
         }
         Must(Settings.Read(file) is var chosen && chosen.TryIdleMinutes(15) && Settings.Read(file).IdleMinutes == 15, "who chooses 15 minutes now keeps them");
         File.WriteAllText(file, """{"HostEnabled":true}""");
