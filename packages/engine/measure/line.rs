@@ -62,6 +62,10 @@ const NARROW: Line = ("narrow", 8_000_000, true);
 /// The fast line, and a viewer that shows one picture after the other and needs so long for each. Only without a card.
 const SLOW_VIEWER: Line = ("slowviewer", 300_000_000, false);
 const SHOWING: Duration = Duration::from_millis(30);
+/// Narrow for the first ten seconds of a long scroll, and then as wide as the slow one: does the app come back up? Only without a card.
+const WIDENS: Line = ("widens", 8_000_000, true);
+const WIDENS_AFTER: Duration = REST.saturating_add(Duration::from_secs(10));
+const LONG: (&str, i32, i32, u32) = ("long", 24, 1500, 1);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
 const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
@@ -105,13 +109,13 @@ fn ms(time: Duration) -> f64 {
 /// Assumed for a normal way through the relay, in each direction. Not measured.
 const WAY: Duration = Duration::from_millis(20);
 
-/// One direction. With `bits` it passes on so many a second and keeps little itself, so that what waits does so in the app, as with a
+/// One direction. With `bits` it passes on so many a second, the second number after `WIDENS_AFTER`, and keeps little itself, so that what waits does so in the app, as with a
 /// real network. Everything arrives `way` later. It has threads of its own, because they wake up within a millisecond; the timers that
 /// the app uses may be 16 ms late, and stay as they are.
 fn pass(
     mut from: impl AsyncRead + Unpin + Send + 'static,
     mut to: impl AsyncWrite + Unpin + Send + 'static,
-    bits: Option<u64>,
+    bits: Option<[u64; 2]>,
     way: Duration,
 ) -> std::result::Result<(), Error> {
     /// A thread that woke up late may make up for that much.
@@ -121,9 +125,15 @@ fn pass(
     thread::spawn(move || {
         let mut piece = vec![0; 16 * 1024];
         let start = Instant::now();
-        let mut free = LATE;
+        let (mut free, mut was_later) = (LATE, false);
         while let Ok(count @ 1..) = runtime.block_on(from.read(&mut piece)) {
             if let Some(bits) = bits {
+                let is_later = start.elapsed() >= WIDENS_AFTER;
+                if is_later && !was_later && bits[0] != bits[1] {
+                    note(&format!("WIDENS: from {} to {}", bits[0], bits[1]));
+                }
+                was_later = is_later;
+                let bits = bits[usize::from(is_later)];
                 let time = Duration::from_nanos(count as u64 * 8 * 1_000_000_000 / bits);
                 // `free` runs `LATE` ahead, so that nothing gets below zero.
                 free = free.max(start.elapsed()) + time;
@@ -148,14 +158,15 @@ fn pass(
 }
 
 /// The viewer's end and the computer's. Also the handshake goes through the line.
-fn connect((_, bits, relayed): Line) -> std::result::Result<(Channel, Channel), Error> {
+fn connect((name, bits, relayed): Line) -> std::result::Result<(Channel, Channel), Error> {
     const SMALL: usize = 64 * 1024;
     let runtime = runtime()?;
     let (near, one) = duplex(SMALL);
     let (other, far) = duplex(SMALL);
     let ((one_in, one_out), (other_in, other_out)) = (split(one), split(other));
     let way = if relayed { WAY } else { Duration::ZERO };
-    pass(other_in, one_out, Some(bits), way)?;
+    let later = if name == WIDENS.0 { LINES[0].1 } else { bits };
+    pass(other_in, one_out, Some([bits, later]), way)?;
     pass(one_in, other_out, None, way)?;
     let start = Instant::now();
     let (viewer, pc) =
@@ -650,6 +661,10 @@ fn measure_all(
         }
         if !on_card {
             cases.push((SLOW_VIEWER, MOVES[1]));
+            // The first round has less time.
+            if round != ROUNDS[0] {
+                cases.push((WIDENS, LONG));
+            }
         }
         for (line, (what, step, pictures, times)) in cases {
             let name = format!("{maker}-{}-{what}-{round}", line.0);

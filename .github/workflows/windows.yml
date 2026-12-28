@@ -64,7 +64,7 @@ jobs:
           "ended with $($run.ExitCode)"
           Get-Content result\all.txt
           $texts = @(Get-ChildItem result\*\line_speed-*.txt)
-          $texts | Select-String 'LINE:|CASE:|the card|left out|dropped|nobody|PANIC|STOPPED|FAILED' | ForEach-Object { "$($_.Path.Split('\')[-2]) $($_.Line)" }
+          $texts | Select-String 'LINE:|WIDENS:|CASE:|the card|left out|dropped|nobody|PANIC|STOPPED|FAILED' | ForEach-Object { "$($_.Path.Split('\')[-2]) $($_.Line)" }
           $good = @($texts | Where-Object { (Select-String -Quiet ' finished$' $_) -and -not (Select-String -Quiet PANIC $_) })
           if ($good.Count -ne 8) { exit 1 }
       # A made-up page and its videos, never a screen.
