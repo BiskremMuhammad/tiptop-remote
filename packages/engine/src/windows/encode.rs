@@ -194,37 +194,20 @@ impl Maker for Pc {
 impl changeover::Running for Running {
     type Picture = Screenshot;
 
-    /// Costs no whole picture: the encoder keeps running.
     fn aim(&mut self, bits_per_second: u32) {
-        if self.quality.is_some() {
-            self.bits_per_second = bits_per_second;
-        } else if self.varies
-            && bits_per_second != self.bits_per_second
-            && let Ok(options) = self.transform.cast::<ICodecAPI>()
-        {
-            let limited = limit(&options, bits_per_second, Some(self.bits_per_second)).and(hold(
-                &options,
-                self.codec,
-                bits_per_second,
-            ));
-            if limited.is_err() && !std::mem::replace(&mut self.refused, true) {
-                step(&format!(
-                    "{}: another rate: {}",
-                    self.name(),
-                    answer(&limited)
-                ));
-            }
-            self.bits_per_second = bits_per_second;
-        }
+        self.aimed = bits_per_second;
     }
 
     fn adapts(&self) -> bool {
-        self.varies
+        self.quality.is_some() || self.varies
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         let is_new = self.last.replace(picture.number) != Some(picture.number);
         self.choose_quality(is_new || keyframe);
+        if is_new {
+            self.follow();
+        }
         let made = self.make(&picture.texture, keyframe).ok()??;
         if let Some(quality) = &mut self.quality {
             quality.made(made.data.len());
@@ -362,10 +345,12 @@ struct Running {
     has_begun: bool,
     /// Its pictures are small when little changes, and the limit can change.
     varies: bool,
+    /// The limit that it has, and the one that it should have.
     bits_per_second: u32,
-    /// It didn't take another limit or quality. Only noted once.
-    refused: bool,
-    /// Chooses it for each picture. `None`: the encoder does, within the limit.
+    aimed: u32,
+    /// Another limit, or a quality that it didn't take, is written down. Only once.
+    noted: bool,
+    /// Chooses it for each picture. `None`: the encoder does.
     quality: Option<Quality>,
     /// The number of the last picture.
     last: Option<u64>,
@@ -485,28 +470,36 @@ impl Running {
                     step(&format!("{name}: own quality: {}", answer(&first)));
                     quality = first.is_ok().then(Quality::new);
                 }
-                // With a constant rate a card fills every picture up to its share, however little changed.
-                varies = quality.is_some()
-                    || [
-                        eAVEncCommonRateControlMode_PeakConstrainedVBR,
-                        eAVEncCommonRateControlMode_CBR,
-                    ]
-                    .into_iter()
-                    .find(|mode| takes_mode(&options, mode.0 as u32))
-                        == Some(eAVEncCommonRateControlMode_PeakConstrainedVBR);
+                // At a constant rate a card fills every picture up to its share, however little changed. Only a card may take the
+                // variable one, and only with a limit that holds.
+                if hardware
+                    && takes_mode(
+                        &options,
+                        eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
+                    )
+                {
+                    let limited = limit(&options, MOST_BITS, None);
+                    varies = limited.is_ok();
+                    step(&format!("{name}: limit: {}", answer(&limited)));
+                    if varies {
+                        let held = hold(&options, codec, MOST_BITS);
+                        step(&format!("{name}: buffer: {}", answer(&held)));
+                    }
+                }
                 if quality.is_none() {
-                    step(&format!(
-                        "{name}: {} rate",
-                        if varies { "variable" } else { "constant" }
-                    ));
-                    step(&format!(
-                        "{name}: limit: {}",
-                        answer(&limit(&options, MOST_BITS, None))
-                    ));
-                    step(&format!(
-                        "{name}: buffer: {}",
-                        answer(&hold(&options, codec, MOST_BITS))
-                    ));
+                    let kind = if varies { "variable" } else { "constant" };
+                    step(&format!("{name}: {kind} rate"));
+                }
+                if quality.is_none() && !varies {
+                    for (option, value) in [
+                        (
+                            &CODECAPI_AVEncCommonRateControlMode,
+                            eAVEncCommonRateControlMode_CBR.0 as u32,
+                        ),
+                        (&CODECAPI_AVEncCommonMeanBitRate, MOST_BITS),
+                    ] {
+                        let _ = options.SetValue(option, &VARIANT::from(value));
+                    }
                 }
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
@@ -566,7 +559,8 @@ impl Running {
                 has_begun: false,
                 varies,
                 bits_per_second: MOST_BITS,
-                refused: false,
+                aimed: MOST_BITS,
+                noted: false,
                 quality,
                 last: None,
             })
@@ -577,14 +571,44 @@ impl Running {
         name(self.codec, self.hardware)
     }
 
+    /// Gives a card the limit of the line. Some cards may begin a whole new picture then, so repeats keep the limit of the moving ones, and
+    /// it only grows in big steps. On a line that has enough it is set once.
+    fn follow(&mut self) {
+        let (before, wanted) = (self.bits_per_second, self.aimed);
+        if !self.varies || (before..before / 4 * 5).contains(&wanted) {
+            return;
+        }
+        let Ok(options) = self.transform.cast::<ICodecAPI>() else {
+            return;
+        };
+        let limited = limit(&options, wanted, Some(before));
+        let held = hold(&options, self.codec, wanted);
+        self.bits_per_second = wanted;
+        if !std::mem::replace(&mut self.noted, true) {
+            let now = |option: &GUID| {
+                let value = unsafe { options.GetValue(option) };
+                let value = value.and_then(|value| u32::try_from(&value));
+                value.map_or_else(|error| answer::<()>(&Err(error)), |value| value.to_string())
+            };
+            step(&format!(
+                "{}: limit {wanted}: {}, now {}; buffer: {}, now {}",
+                self.name(),
+                answer(&limited),
+                now(&CODECAPI_AVEncCommonMaxBitRate),
+                answer(&held),
+                now(&CODECAPI_AVEncCommonBufferSize),
+            ));
+        }
+    }
+
     fn choose_quality(&mut self, is_new: bool) {
         let Some(quality) = &mut self.quality else {
             return;
         };
-        let qp = quality.next(is_new, self.bits_per_second, Instant::now());
+        let qp = quality.next(is_new, self.aimed, Instant::now());
         let set =
             (self.transform.cast::<ICodecAPI>()).and_then(|options| set_quality(&options, qp));
-        if set.is_err() && !std::mem::replace(&mut self.refused, true) {
+        if set.is_err() && !std::mem::replace(&mut self.noted, true) {
             step(&format!(
                 "{}: another quality: {}",
                 self.name(),
@@ -621,8 +645,10 @@ impl Running {
         unsafe {
             let sample = self.draw(screen)?;
             // The real time, as on the Mac. The limit is for each second, and after a fast movement the encoder has to know that a pause
-            // went by. Else it saves for so long that small text can't be read.
-            self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
+            // went by. One that keeps to a constant rate counts the pictures instead.
+            if self.quality.is_some() || self.varies {
+                self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
+            }
             sample.SetSampleTime(self.time)?;
             sample.SetSampleDuration(166_667)?;
             self.time += 166_667;
