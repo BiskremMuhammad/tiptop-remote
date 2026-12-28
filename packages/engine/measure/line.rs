@@ -62,9 +62,12 @@ const MOVES: [(&str, i32, i32, u32); 4] = [
     ("jump", 480, 1, 1),
     ("letters", 0, 0, 0),
 ];
-/// A few letters are typed with pauses, and nothing else moves. Only on the slow line.
-const LETTERS: u32 = 5;
-const EACH: Duration = Duration::from_millis(600);
+/// Letters are typed, and nothing else moves. Only on the slow line. First with long pauses, when the line is free again each time, and
+/// then as fast as people type, when one can come while the last one is still being made finer.
+const SLOWLY: u32 = 3;
+const LETTERS: u32 = SLOWLY + 20;
+const LONG_PAUSE: u64 = 600;
+const PAUSES: [u64; 3] = [150, 250, 200];
 /// Where they are, and the size of one. They are taken from so many rows further down the page.
 const LETTER: (u32, u32, u32, u32) = (400, 402, 12, 16);
 const FROM_BELOW: u32 = 400;
@@ -442,7 +445,12 @@ impl<'a> Try<'a> {
         }
         for letter in 1..=if times == 0 { LETTERS } else { 0 } {
             self.show(scrolled(from), letter)?;
-            thread::sleep(EACH);
+            let pause = if letter <= SLOWLY {
+                LONG_PAUSE
+            } else {
+                PAUSES[letter as usize % PAUSES.len()]
+            };
+            thread::sleep(Duration::from_millis(pause));
         }
         thread::sleep(STILL);
         note(&format!(
