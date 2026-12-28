@@ -11,6 +11,14 @@
 //! ```
 #![allow(unsafe_code)]
 
+/// Writes a step down while `measure.rs` measures. Without the feature `demo` it is nothing.
+macro_rules! note {
+    ($($text:tt)*) => {{
+        #[cfg(feature = "demo")]
+        $crate::windows::measure::note(&format!($($text)*));
+    }};
+}
+
 mod capture;
 mod decode;
 #[cfg(feature = "demo")]
@@ -23,6 +31,8 @@ mod host;
 mod input;
 mod keyboard;
 mod keys;
+#[cfg(feature = "demo")]
+mod measure;
 mod moving;
 mod scancodes;
 mod screen;
@@ -46,6 +56,8 @@ use windows::core::PCWSTR;
 
 pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
+#[cfg(feature = "demo")]
+pub use measure::screen_timing;
 
 use crate::{
     Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,

@@ -15,6 +15,8 @@ use windows::{
     core::{Interface, Result},
 };
 
+#[cfg(feature = "demo")]
+use super::measure::{answer, brightest, code, health};
 use super::{encode::Screenshot, gpu::Gpu};
 
 /// The main screen: the one whose top left corner is at 0, 0.
@@ -73,12 +75,39 @@ impl Capture {
                 let mut silent = SILENT;
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
-                    if let Ok(copies) = screen.duplicate(&gpu) {
-                        let _ = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                    note!("capture: asks for copies");
+                    let copies = screen.duplicate(&gpu);
+                    note!(
+                        "capture: copies: {}, card {}",
+                        answer(&copies),
+                        health(&gpu)
+                    );
+                    if let Ok(copies) = copies {
+                        note!("capture: they are {}", shape(&copies));
+                        let _seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                        note!(
+                            "capture: they ended: {}, card {}",
+                            answer(&_seen),
+                            health(&gpu)
+                        );
                         silent = (silent * 2).min(LONGEST_SILENT);
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
-                    if let Ok((adapter, output)) = main_screen()
+                    let now = main_screen();
+                    #[cfg(feature = "demo")]
+                    match &now {
+                        Ok((adapter, output)) => note!(
+                            "capture: main screen now {} on {}, same card: {:?}",
+                            output.cast().map_or_else(
+                                |error| code(&error),
+                                |output| super::measure::screen(&output)
+                            ),
+                            super::measure::card(adapter),
+                            is_same_card(&gpu, adapter)
+                        ),
+                        Err(error) => note!("capture: no main screen: {}", code(error)),
+                    }
+                    if let Ok((adapter, output)) = now
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
                         screen = Screen(output);
@@ -109,6 +138,16 @@ fn is_same_card(gpu: &Gpu, adapter: &IDXGIAdapter1) -> Result<bool> {
     }
 }
 
+#[cfg(feature = "demo")]
+fn shape(copies: &IDXGIOutputDuplication) -> String {
+    let it = unsafe { copies.GetDesc() };
+    let (mode, rate) = (it.ModeDesc, it.ModeDesc.RefreshRate);
+    format!(
+        "{}x{} format {} at {}/{} rotation {}",
+        mode.Width, mode.Height, mode.Format.0, rate.Numerator, rate.Denominator, it.Rotation.0
+    )
+}
+
 fn watch(
     gpu: &Gpu,
     copies: &IDXGIOutputDuplication,
@@ -118,6 +157,8 @@ fn watch(
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
     let (mut started, start) = (false, Instant::now());
+    #[cfg(feature = "demo")]
+    let mut seen = 0;
     while !ended.load(Relaxed) {
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
@@ -131,11 +172,39 @@ fn watch(
             // Then it begins anew.
             Err(error) => return Err(error),
         }
+        #[cfg(feature = "demo")]
+        {
+            seen += 1;
+            if seen <= 8 {
+                note!(
+                    "capture: picture {seen} after {:.3} s, presented {}, {} changes, there {}, started {started}",
+                    start.elapsed().as_secs_f64(),
+                    info.LastPresentTime,
+                    info.AccumulatedFrames,
+                    picture.is_some()
+                );
+            }
+        }
         // Only the pointer moved: nothing to show.
         if (info.LastPresentTime != 0 || !started)
             && let Some(picture) = picture
         {
             submit(copy(gpu, &picture.cast()?, pool)?);
+            // After it was handed on, so that it isn't later than usual.
+            #[cfg(feature = "demo")]
+            if seen <= 4 {
+                let picture: ID3D11Texture2D = picture.cast()?;
+                let mut it = D3D11_TEXTURE2D_DESC::default();
+                unsafe { picture.GetDesc(&mut it) };
+                let light = brightest(gpu, &picture, it.Width);
+                note!(
+                    "capture: picture {seen} handed on: {}x{} format {}, brightest {}",
+                    it.Width,
+                    it.Height,
+                    it.Format.0,
+                    light.map_or_else(|error| code(&error), |light| light.to_string())
+                );
+            }
             started = true;
         }
         unsafe { copies.ReleaseFrame()? };

@@ -169,6 +169,29 @@ impl Host {
     }
 }
 
+/// As when a device opens this PC, but it tells nobody and takes no files.
+#[cfg(feature = "demo")]
+pub fn plain_pc() -> Arc<dyn HostPlatform> {
+    struct Nobody;
+    impl HostEvents for Nobody {
+        fn changed(&self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn clipboard(&self, _: String) -> Result<(), PlatformError> {
+            Ok(())
+        }
+    }
+    Arc::new(Pc {
+        name: String::new(),
+        id: String::new(),
+        look: String::new(),
+        events: Arc::new(Nobody),
+        announcement: Mutex::default(),
+        inbox: Arc::default(),
+        files: Mutex::default(),
+    })
+}
+
 struct Pc {
     name: String,
     id: String,
@@ -212,9 +235,17 @@ impl HostPlatform for Pc {
     async fn show(&self, mut session: HostSession) {
         // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
         let _awake = Awake::new(true, "a device is viewing this PC");
+        note!("host: wakes the screen");
         wake_screen();
+        note!("host: woke it");
         let (sender, is_over) = (session.sender(), session.is_over());
         let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
+        #[cfg(feature = "demo")]
+        match &started {
+            Ok(Ok(_)) => note!("host: started"),
+            Ok(Err(error)) => note!("host: FAILED to start: {error}"),
+            Err(error) => note!("host: FAILED to start, it broke off: {error}"),
+        }
         let Ok(Ok((video, capture))) = started else {
             return;
         };
@@ -223,7 +254,8 @@ impl HostPlatform for Pc {
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
         });
-        let _ = session.run(&video, &mut input).await;
+        let _why = session.run(&video, &mut input).await;
+        note!("host: the session ended: {_why:?}");
         // Waits for its thread.
         let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
     }
@@ -255,15 +287,35 @@ fn start_screen(
     sender: Sender,
     is_over: impl Fn() -> bool,
 ) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
+    note!("start: Media Foundation");
     start_media()?;
+    note!("start: looks for the screen");
     // Some screens aren't there at all while they are off, and take some seconds to come back.
     let (gpu, output) = keep_trying(SCREEN_COMES, &is_over, || {
-        let (adapter, output) = main_screen()?;
-        let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?;
+        let found = main_screen();
+        #[cfg(feature = "demo")]
+        if let Err(error) = &found {
+            note!("start: no screen: {}", super::measure::code(error));
+        }
+        let (adapter, output) = found?;
+        #[cfg(feature = "demo")]
+        note!(
+            "start: takes {} on {}",
+            super::measure::screen(&windows::core::Interface::cast(&output)?),
+            super::measure::card(&adapter)
+        );
+        let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?));
+        #[cfg(feature = "demo")]
+        note!("start: Direct3D: {}", super::measure::answer(&gpu));
+        let gpu = gpu?;
         windows::core::Result::Ok((Arc::new(gpu), output))
     })?;
     // Every viewer can show both, or asks for the other one.
     let codec = if can_make(HEVC) { HEVC } else { H264 };
+    note!(
+        "start: chose {codec}, video on the card {}",
+        gpu.manager.is_some()
+    );
     let encoder = ScreenEncoder::new(gpu.clone(), codec);
     let video = Arc::new(VideoSender::start(encoder, sender)?);
     // Not even one picture for a device that was removed meanwhile.

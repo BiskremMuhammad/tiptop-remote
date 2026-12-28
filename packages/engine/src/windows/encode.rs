@@ -74,6 +74,8 @@ pub struct ScreenEncoder {
     misses: u32,
     hevc_works: bool,
     card_works: bool,
+    #[cfg(feature = "demo")]
+    asked: u32,
 }
 
 // Only the thread it is moved to uses it.
@@ -88,12 +90,15 @@ impl ScreenEncoder {
             misses: 0,
             hevc_works: true,
             card_works: true,
+            #[cfg(feature = "demo")]
+            asked: 0,
         }
     }
 
     fn attempt(&mut self, picture: &Screenshot, keyframe: bool) -> Result<Option<EncodedPicture>> {
         if (self.running.as_ref()).is_none_or(|running| running.source != picture.size) {
             self.running = None;
+            note!("encoder: makes one, {} for {:?}", self.codec, picture.size);
             let running = Running::new(&self.gpu, self.codec, picture.size, self.card_works)?;
             self.running = Some(running);
         }
@@ -103,6 +108,11 @@ impl ScreenEncoder {
 
     /// `false` when there is nothing left to try.
     fn step_down(&mut self) -> bool {
+        note!(
+            "encoder: gives up on {}, on the card {}",
+            self.codec,
+            self.card_works
+        );
         (self.misses, self.running) = (0, None);
         if self.codec == HEVC {
             (self.codec, self.hevc_works) = (H264, false);
@@ -131,8 +141,32 @@ impl Encoder for ScreenEncoder {
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         // The same picture again, because on a still screen no other one comes.
+        #[cfg(feature = "demo")]
+        {
+            self.asked += 1;
+        }
         loop {
-            match self.attempt(picture, keyframe) {
+            let made = self.attempt(picture, keyframe);
+            #[cfg(feature = "demo")]
+            match &made {
+                Ok(Some(made)) if self.asked <= 8 || made.is_keyframe => note!(
+                    "encoder: picture {} done, {} {:?}, wanted whole {keyframe}, is whole {}, {} bytes",
+                    self.asked,
+                    made.config.codec,
+                    (made.config.width, made.config.height),
+                    made.is_keyframe,
+                    made.data.len()
+                ),
+                Ok(Some(_)) => {}
+                Ok(None) => note!("encoder: picture {} DROPPED", self.asked),
+                Err(error) => note!(
+                    "encoder: picture {} FAILED: {}, card {}",
+                    self.asked,
+                    super::measure::code(error),
+                    super::measure::health(&self.gpu)
+                ),
+            }
+            match made {
                 Ok(Some(made)) => {
                     self.misses = 0;
                     return Some(made);
@@ -245,7 +279,13 @@ impl Running {
             };
             for activate in find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind)? {
                 // A PC can have two graphics cards. The encoder of the other one says no here.
-                match Self::start(gpu, &activate, hardware, codec, format, source) {
+                #[cfg(feature = "demo")]
+                let name = super::measure::encoder_name(&activate);
+                note!("encoder: tries \"{name}\", on the card {hardware}");
+                let made = Self::start(gpu, &activate, hardware, codec, format, source);
+                #[cfg(feature = "demo")]
+                note!("encoder: \"{name}\": {}", super::measure::answer(&made));
+                match made {
                     Ok(running) => return Ok(running),
                     Err(error) => last = error,
                 }
@@ -397,6 +437,11 @@ impl Running {
                 },
                 Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
                     if start.elapsed() > PATIENCE {
+                        note!(
+                            "encoder: said nothing for {PATIENCE:?}, wanted {}, ready {}",
+                            self.wanted,
+                            self.ready
+                        );
                         return Ok(false);
                     }
                     std::thread::sleep(Duration::from_micros(300));
