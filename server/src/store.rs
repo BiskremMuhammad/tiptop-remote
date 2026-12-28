@@ -23,10 +23,10 @@ const WAITING_BY_ADDRESS: i64 = 4;
 /// How long such a device is remembered after it was last here.
 const FORGET_AFTER: i64 = 30 * 24 * 60 * 60 * 1000;
 
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
-/// How long what the limits for ringing count is kept, and how long an account stays silent after two noes.
-const WEEK: i64 = 7 * DAY;
+/// For how many requests an account's devices ring in any ten minutes. The only limit for ringing.
+const MOST_RINGS: i64 = 10;
+/// How long a ring counts, and how long it is kept.
+const RING_COUNTS_FOR: i64 = 10 * 60 * 1000;
 
 const SCHEMA: &str = "
 CREATE TABLE accounts (
@@ -690,7 +690,6 @@ pub fn save_entry(db: &Transaction, log: &AccountLog) -> Result<()> {
     }
     for new in (log.devices().iter()).filter(|device| !before.contains(&device.id)) {
         join_sign_in(db, log.account(), new.id)?;
-        settle_noes(db, log.account())?;
     }
     for gone in before.into_iter().filter(|id| log.device(*id).is_none()) {
         let here = "device = ?1 AND device IN (SELECT id FROM devices WHERE account = ?2)";
@@ -850,81 +849,39 @@ pub fn reach(db: &Transaction, account: Id, reaches: Reaches) -> Result<Vec<Reac
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// When the device's request ends, if it still waits for somebody.
-pub fn open_request(db: &Transaction, account: Id, device: Id) -> Result<Option<i64>> {
+/// When this request ends, if it still waits for somebody.
+pub fn open_request(db: &Transaction, id: Id) -> Result<Option<i64>> {
     let found = db.query_row(
-        "SELECT expires FROM joins WHERE account = ?1 AND device = ?2 AND expires > ?3
+        "SELECT expires FROM joins WHERE id = ?1 AND expires > ?2
             AND answer_nonce IS NULL AND declined = 0",
-        params![account.0, device.0, now()],
+        params![id.0, now()],
         |row| row.get(0),
     );
     Ok(found.optional()?)
 }
 
-/// Whether the account's devices ring for this one, which asks to be added. If so, it counts from now on.
+/// Whether the account's devices ring for a new request to be added. If so, it counts from now on.
 ///
-/// Somebody with only the sign-in can make as many new devices as they like, so what counts is the account.
-pub fn may_ring(db: &Transaction, account: Id, device: Id, reaches: Reaches) -> Result<bool> {
+/// Somebody with only the sign-in can make as many new devices as they like, so what counts is the account. Nothing is kept but the
+/// account and the time: `device` stays empty, and other words than `rang` are from before and count for nothing.
+pub fn may_ring(db: &Transaction, account: Id, reaches: Reaches) -> Result<bool> {
     if reach(db, account, reaches)?.is_empty() {
         return Ok(false);
     }
     let now = now();
-    let may = db.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND (
-                what = 'silent' AND at > ?3
-                OR what IN ('no', 'settled') AND device = ?2 AND at > ?4
-                OR what = 'rang' AND device = ?2 AND at > ?5
-                OR what = 'rang' AND at > ?6))",
-        params![
-            account.0,
-            device.0,
-            now - WEEK,
-            now - DAY,
-            now - 10 * MINUTE,
-            now - 2 * MINUTE
-        ],
+    let rang: i64 = db.query_row(
+        "SELECT count(*) FROM rings WHERE account = ?1 AND what = 'rang' AND at > ?2",
+        params![account.0, now - RING_COUNTS_FOR],
         |row| row.get(0),
     )?;
+    let may = rang < MOST_RINGS;
     if may {
-        note(db, account, device, "rang")?;
+        db.execute(
+            "INSERT INTO rings (account, device, at, what) VALUES (?1, x'', ?2, 'rang')",
+            params![account.0, now],
+        )?;
     }
     Ok(may)
-}
-
-/// A device on the list said no. The second one without a yes in between makes the account silent.
-pub fn note_no(db: &Transaction, account: Id, device: Id) -> Result<()> {
-    let is_second: bool = db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM rings WHERE account = ?1 AND what = 'no' AND at > ?2)",
-        params![account.0, now() - WEEK],
-        |row| row.get(0),
-    )?;
-    note(db, account, device, "no")?;
-    if is_second {
-        note(db, account, device, "silent")?;
-    }
-    Ok(())
-}
-
-/// After a yes or the recovery code the account isn't silent, and the noes before count only for the devices that got them. The yes
-/// itself isn't kept.
-fn settle_noes(db: &Transaction, account: Id) -> Result<()> {
-    db.execute(
-        "DELETE FROM rings WHERE account = ?1 AND what = 'silent'",
-        [account.0],
-    )?;
-    db.execute(
-        "UPDATE rings SET what = 'settled' WHERE account = ?1 AND what = 'no'",
-        [account.0],
-    )?;
-    Ok(())
-}
-
-fn note(db: &Transaction, account: Id, device: Id, what: &str) -> Result<()> {
-    db.execute(
-        "INSERT INTO rings (account, device, at, what) VALUES (?1, ?2, ?3, ?4)",
-        params![account.0, device.0, now(), what],
-    )?;
-    Ok(())
 }
 
 pub fn delete_account(db: &Transaction, account: Id) -> Result<()> {
@@ -937,7 +894,7 @@ pub fn clean(db: &Transaction) -> Result<()> {
     let now = now();
     db.execute("DELETE FROM tokens WHERE expires <= ?1", [now])?;
     db.execute("DELETE FROM joins WHERE expires <= ?1", [now])?;
-    db.execute("DELETE FROM rings WHERE at <= ?1", [now - WEEK])?;
+    db.execute("DELETE FROM rings WHERE at <= ?1", [now - RING_COUNTS_FOR])?;
     db.execute(
         "DELETE FROM devices WHERE seen < ?1
             AND NOT EXISTS (SELECT 1 FROM members WHERE device = id AND members.account = devices.account)",

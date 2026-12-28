@@ -55,11 +55,11 @@ const LARGEST_ANSWER: usize = 4 * 1024;
 /// Apple refuses a signature older than an hour, and a new one more often than every 20 minutes.
 const SIGNATURE_LIFETIME: Duration = Duration::from_secs(40 * 60);
 
-/// A device that asks to be added.
+/// A request to be added.
 #[derive(Clone, Copy)]
 pub struct Ring {
     pub account: Id,
-    pub device: Id,
+    pub request: Id,
 }
 
 /// Takes what is to be sent, and never waits for Apple or Google.
@@ -133,9 +133,9 @@ impl Bell {
 
 /// When the request ends, and who is to be rung for it.
 async fn read(store: &Store, ring: Ring, reaches: Reaches) -> Option<(i64, Vec<Reach>)> {
-    let Ring { account, device } = ring;
-    // Read only now: meanwhile the request may be answered, or a device removed.
-    let read = store.run(move |db| match store::open_request(db, account, device)? {
+    let Ring { account, request } = ring;
+    // Read only now: meanwhile the request may be answered or replaced by a newer one, or a device removed.
+    let read = store.run(move |db| match store::open_request(db, request)? {
         Some(expires) => Ok((expires, store::reach(db, account, reaches)?)),
         None => Ok((0, vec![])),
     });
