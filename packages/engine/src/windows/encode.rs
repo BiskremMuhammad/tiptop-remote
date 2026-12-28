@@ -587,6 +587,8 @@ impl Running {
             step(&format!("{}: first picture", self.name()));
         }
         let made = self.make_one(screen, keyframe);
+        #[cfg(feature = "demo")]
+        super::rates::is_done();
         let time = start.elapsed();
         if is_first || time > SLOW || !matches!(made, Ok(Some(_))) {
             let result = match &made {
@@ -607,10 +609,8 @@ impl Running {
         unsafe {
             let sample = self.draw(screen)?;
             #[cfg(feature = "demo")]
-            if super::rates::uses_clock() {
-                static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-                let now = BEGAN.elapsed().as_nanos() as i64 / 100;
-                self.time = now.max(self.time);
+            {
+                self.time = super::rates::time_of_next(self.time);
             }
             sample.SetSampleTime(self.time)?;
             sample.SetSampleDuration(166_667)?;

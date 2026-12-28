@@ -48,7 +48,7 @@ use super::{
     demo::{Memory, SoftKey},
     gpu::Gpu,
     host::{Awake, plain_pc},
-    rates::{Page, compare, scrolled},
+    rates::{Page, compare, scrolled, use_pauses},
 };
 use crate::{
     Channel, Error, H264, HEVC, HostSession, Opened, PeerStore, SigningKey,
@@ -80,10 +80,10 @@ const NAPS: &[(What, u64)] = &[
 const STOPS: &[(What, u64)] = &[(What::Page, 3), (What::Nothing, 6), (What::Cursor, 10)];
 const BETWEEN: Duration = Duration::from_secs(1);
 /// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
-const LAST: Duration = Duration::from_secs(560);
-const LEAVES: Duration = Duration::from_secs(580);
-const ENDS: Duration = Duration::from_secs(590);
-const IS_ENDED: Duration = Duration::from_secs(595);
+const LAST: Duration = Duration::from_secs(850);
+const LEAVES: Duration = Duration::from_secs(870);
+const ENDS: Duration = Duration::from_secs(880);
+const IS_ENDED: Duration = Duration::from_secs(885);
 /// A pause that is worth a line.
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -266,6 +266,7 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
     // How many repeats each new picture earns.
     match way.as_str() {
         "direct 20" => EACH.store(20, Relaxed),
+        "direct pauses" => use_pauses(),
         "direct 40" => EACH.store(40, Relaxed),
         _ => {}
     }
@@ -286,7 +287,7 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             relayed: true,
             ..look(seconds(2))
         })),
-        "direct" | "direct 20" | "direct 40" => drop(open(Look {
+        "direct" | "direct 20" | "direct 40" | "direct pauses" => drop(open(Look {
             then: STOPS,
             ..look(seconds(2))
         })),
@@ -331,14 +332,7 @@ fn lead(file: &Path) -> std::io::Result<()> {
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first. The others were measured before.
-    for way in [
-        "rates",
-        "first",
-        "direct",
-        "relayed",
-        "direct 20",
-        "direct 40",
-    ] {
+    for way in ["rates", "first", "direct", "relayed", "direct pauses"] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
