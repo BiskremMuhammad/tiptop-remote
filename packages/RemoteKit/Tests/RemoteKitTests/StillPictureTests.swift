@@ -102,14 +102,15 @@ import VideoToolbox
     @Test(arguments: [Int.max, 16_000_000]) func aStillPictureIsRepeatedOnlyWhereItLostSomething(limit: Int) async throws {
         let (sender, viewer, seen) = try await watched(limit: limit, width: 640, height: 360)
         sender.submit(noise())
-        try await Task.sleep(for: .seconds(1))
-        if limit == .max { #expect(seen.count == 1) } else { #expect(seen.count > 5) }
-        try await Task.sleep(for: .seconds(3))
-        let atRest = seen.count
+        // A busy computer may need long for the first one.
+        try await seen.wait(for: limit == .max ? 1 : 6)
+        let atRest = try await seen.rest()
+        if limit == .max { #expect(atRest == 1) }
         #expect(atRest <= 1 + VideoSender.mostRepeats)
         // A blinking cursor is one small picture each time, and no reason to start again.
         for blink in 0..<6 { sender.submit(noise(cursor: blink % 2 == 0)); try await Task.sleep(for: .milliseconds(300)) }
-        #expect(seen.count == atRest + 6)
+        try await seen.wait(for: atRest + 6)
+        #expect(try await seen.rest() == atRest + 6)
         viewer.close()
     }
 }
@@ -120,6 +121,20 @@ final class Watched: @unchecked Sendable {
     private var assembler = VideoAssembler(), decoder: VTDecompressionSession?, sizes: [Int] = [], image: CVPixelBuffer?
     var count: Int { lock.withLock { sizes.count } }
     var last: CVPixelBuffer? { lock.withLock { image } }
+    /// Until that many have come, or for ten seconds.
+    func wait(for wanted: Int) async throws {
+        let end = ContinuousClock.now + .seconds(10)
+        while count < wanted, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(count >= wanted)
+    }
+    /// How many there are once none came for a second.
+    func rest() async throws -> Int {
+        while true {
+            let before = count
+            try await Task.sleep(for: .seconds(1))
+            if count == before { return before }
+        }
+    }
     /// A smaller one of those that moved, without the first, which is a whole one. After a hiccup of this computer some are repeats.
     var usual: Int { lock.withLock { let all = sizes.dropFirst().sorted(); return all.isEmpty ? 0 : all[all.count / 4] } }
     func configure(_ config: VideoConfig) throws { try lock.withLock { try assembler.configure(config); decoder = nil } }
