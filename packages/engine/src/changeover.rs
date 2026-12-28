@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::video::{Again, EncodedPicture, H264, HEVC, MOST_BITS};
+use crate::{
+    line::MOST_BITS,
+    video::{Again, EncodedPicture, H264, HEVC},
+};
 
 /// One that fails this often within `FORGETS` never works here.
 const TRIES: u32 = 3;

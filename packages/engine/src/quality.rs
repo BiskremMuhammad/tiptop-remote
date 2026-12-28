@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::video::MOST_BITS;
+use crate::line::MOST_BITS;
 
 /// The QP: smaller is finer, and at 51 it is coarsest. Small text looks the same as on the screen at the finest one.
 const FINEST: i32 = 18;
@@ -82,7 +82,7 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::video::RELAY_BITS;
+    use crate::line::RELAY_BITS;
 
     /// A page of text that is another one each time: as big as the QP makes it.
     fn page(qp: u32) -> usize {

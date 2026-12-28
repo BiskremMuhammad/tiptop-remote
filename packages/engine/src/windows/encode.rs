@@ -25,9 +25,10 @@ use super::{
 };
 use crate::{
     changeover::{self, Changeover, Maker},
+    line::MOST_BITS,
     message::VideoConfig,
     quality::Quality,
-    video::{Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS},
+    video::{Again, EncodedPicture, Encoder, H264, HEVC},
 };
 
 /// Keyframes are big and cause a hitch; the viewer asks when it needs one.

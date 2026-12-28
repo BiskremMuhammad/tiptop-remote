@@ -99,7 +99,7 @@ impl Channel {
             &own,
             theirs,
             [&hello, &answer, &reveal],
-            false,
+            None,
         )
     }
 
@@ -117,8 +117,10 @@ impl Channel {
         let hello: [u8; 37] = read(&mut reader).await?;
         let promised = body(&hello)?;
         let answer: [u8; 69] = join(&HEADER, &own.reveal());
+        let asked = Instant::now();
         write(&mut writer, &answer).await?;
         let reveal: [u8; 64] = read(&mut reader).await?;
+        let round_trip = asked.elapsed();
         if commitment(&reveal) != promised {
             return Err(Error::broken("the viewer changed its key"));
         }
@@ -128,17 +130,18 @@ impl Channel {
             &own,
             &reveal,
             [&hello, &answer, &reveal],
-            true,
+            Some(round_trip),
         )
     }
 
+    /// Only the host measures the round trip.
     fn start<S: AsyncRead + AsyncWrite + Send + 'static>(
         reader: impl AsyncRead + Send + Unpin + 'static,
         writer: WriteHalf<S>,
         own: &Ephemeral,
         theirs: &[u8],
         handshake: [&[u8]; 3],
-        is_host: bool,
+        round_trip: Option<Duration>,
     ) -> Result<Self, Error> {
         let theirs: [u8; 32] = theirs
             .get(..32)
@@ -159,7 +162,7 @@ impl Channel {
             cipher(&keys, b"tiptop viewer-to-host v1")?,
             cipher(&keys, b"tiptop host-to-viewer v1")?,
         );
-        let (seal, open) = if is_host {
+        let (seal, open) = if round_trip.is_some() {
             (to_viewer, to_host)
         } else {
             (to_host, to_viewer)
@@ -171,6 +174,7 @@ impl Channel {
             wake: Notify::new(),
             closed: watch::Sender::new(false),
             is_relayed: AtomicBool::new(false),
+            round_trip,
         });
         let (give_back, reader_back) = oneshot::channel();
         tokio::spawn(write_frames(
@@ -231,6 +235,7 @@ struct Shared {
     wake: Notify,
     closed: watch::Sender<bool>,
     is_relayed: AtomicBool,
+    round_trip: Option<Duration>,
 }
 
 /// Frames not yet encrypted: four empty bytes for the length, the type, the payload.
@@ -294,6 +299,11 @@ impl Sender {
 
     pub fn is_relayed(&self) -> bool {
         self.0.is_relayed.load(Relaxed)
+    }
+
+    /// How long the viewer's answer took in the handshake: the line while it was still empty. `None` on the viewer's side.
+    pub(crate) fn round_trip(&self) -> Option<Duration> {
+        self.0.round_trip
     }
 
     pub fn is_closed(&self) -> bool {
@@ -618,6 +628,7 @@ mod tests {
             assert_eq!(channel.code(), vector["code"]);
             channel.sender.send(MessageType::Ping, b"hello").unwrap();
         }
+        assert!(host.sender.round_trip().is_some() && viewer.sender.round_trip().is_none());
         for channel in [&mut viewer, &mut host] {
             let (kind, payload) = channel.receiver.receive().await.unwrap();
             assert_eq!((kind, &payload[..]), (MessageType::Ping, &b"hello"[..]));
