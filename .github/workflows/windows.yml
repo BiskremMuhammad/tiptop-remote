@@ -16,7 +16,7 @@ jobs:
   # One after the other on the same machine, to compare like with like.
   measure:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       COMMITS: main=origin/main new=54db01e9ea9553ed9362bd4c05afa28b6b985c44
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
@@ -61,7 +61,7 @@ jobs:
           foreach ($it in $env:COMMITS -split ' ') {
             $folder = "result\$(($it -split '=')[0])"
             "=== $folder"
-            $run = Start-Process "$folder\line_speed.exe" -PassThru -Wait
+            $run = Start-Process "$folder\line_speed.exe" quietly -PassThru -Wait
             "ended with $($run.ExitCode)"
             $text = "$folder\line_speed.txt"
             Select-String 'LINE:|encoder:|CASE:|STEP:|left out|dropped|nobody|PANIC|STOPPED|FAILED' $text | ForEach-Object Line

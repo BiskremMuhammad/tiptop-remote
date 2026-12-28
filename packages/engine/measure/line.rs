@@ -18,8 +18,12 @@ use windows::{
         Foundation::COLORREF,
         Graphics::{Direct3D11::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*},
         Media::MediaFoundation::{MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE},
+        UI::WindowsAndMessaging::{
+            IDOK, MB_ICONINFORMATION, MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST,
+            MESSAGEBOX_STYLE, MessageBoxW,
+        },
     },
-    core::{HSTRING, Result, w},
+    core::{HSTRING, PCWSTR, Result, w},
 };
 
 use super::{
@@ -457,7 +461,23 @@ fn scrolled(rows: i32) -> i32 {
     far.min(2 * FAR - far)
 }
 
-pub fn run(file: &Path) -> std::io::Result<()> {
+/// Whether the answer was OK.
+fn say(text: PCWSTR, buttons: MESSAGEBOX_STYLE) -> bool {
+    let look = MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND | buttons;
+    unsafe { MessageBoxW(None, text, w!("Screen test"), look) == IDOK }
+}
+
+pub fn run(file: &Path, quietly: bool) -> std::io::Result<()> {
+    if !quietly
+        && !say(
+            w!(
+                "This takes about 3 minutes. Until it says \"Done\", please run no video or game, and don't open this PC with Tiptop."
+            ),
+            MB_OKCANCEL,
+        )
+    {
+        return Ok(());
+    }
     let _ = BOOK.set((Instant::now(), Mutex::new(File::create(file)?)));
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
     thread::spawn(|| {
@@ -469,6 +489,10 @@ pub fn run(file: &Path) -> std::io::Result<()> {
     match measure_all(folder) {
         Ok(()) => note("finished"),
         Err(why) => note(&format!("FAILED: {why}")),
+    }
+    if !quietly {
+        // The time limit still ends the program if nobody presses OK.
+        say(w!("Done. You can use the PC as usual."), MB_OK);
     }
     Ok(())
 }

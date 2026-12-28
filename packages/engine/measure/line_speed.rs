@@ -1,11 +1,13 @@
-//! Measures how well a scrolling page gets through a slow and a fast line. See `line.rs`. It shows nothing, uses no network, and
-//! writes only beside itself: `line_speed.txt` and the videos of a made-up page.
+//! Measures how well a scrolling page gets through a slow and a fast line. See `line.rs`. Double-click it: it asks before it begins and
+//! says when it is done. It uses no network, takes no picture of the screen, and writes only beside itself: `line_speed.txt` and the
+//! videos of a made-up page. With the argument `quietly` it asks and says nothing.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     let file = std::env::current_exe()?.with_extension("txt");
-    tiptop_engine::windows::line::run(&file)
+    let quietly = std::env::args().any(|word| word == "quietly");
+    tiptop_engine::windows::line::run(&file, quietly)
 }
 
 #[cfg(not(windows))]
