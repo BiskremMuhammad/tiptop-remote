@@ -188,7 +188,11 @@ impl changeover::Running for Running {
             && bits_per_second != self.bits_per_second
             && let Ok(options) = self.transform.cast::<ICodecAPI>()
         {
-            let limited = limit(&options, bits_per_second, Some(self.bits_per_second));
+            let limited = limit(&options, bits_per_second, Some(self.bits_per_second)).and(hold(
+                &options,
+                self.codec,
+                bits_per_second,
+            ));
             if limited.is_err() && !std::mem::replace(&mut self.refused, true) {
                 step(&format!(
                     "{}: another rate: {}",
@@ -293,6 +297,18 @@ fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Resu
     let results =
         order.map(|option| unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) });
     results.into_iter().collect()
+}
+
+/// How much one picture may take beyond its share: a tenth of a second. Without it the encoder saves up while nothing moves, and spends
+/// all of it on a few huge pictures that fill the line. After a fast movement it owes just as much, and text stays soft for long.
+///
+/// Only for H.264, where it counts bytes. For other kinds of video it can be bits, and nothing says which for HEVC.
+fn hold(options: &ICodecAPI, codec: &str, bits_per_second: u32) -> Result<()> {
+    if codec != H264 {
+        return Ok(());
+    }
+    let bytes = bits_per_second / 8 / 10;
+    unsafe { options.SetValue(&CODECAPI_AVEncCommonBufferSize, &VARIANT::from(bytes)) }
 }
 
 struct Running {
@@ -448,6 +464,10 @@ impl Running {
                 step(&format!(
                     "{name}: limit: {}",
                     answer(&limit(&options, MOST_BITS, None))
+                ));
+                step(&format!(
+                    "{name}: buffer: {}",
+                    answer(&hold(&options, codec, MOST_BITS))
                 ));
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
