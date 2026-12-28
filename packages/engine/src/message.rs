@@ -202,6 +202,7 @@ pub struct NoPicture {
 
 impl NoPicture {
     pub const NOT_ALLOWED: &str = "notAllowed";
+    pub const FAILED: &str = "failed";
 }
 
 /// Positions are fractions of the shared display, origin top left.

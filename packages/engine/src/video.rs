@@ -420,6 +420,18 @@ pub struct EncodedPicture {
     pub data: Vec<u8>,
 }
 
+/// How far the pictures have come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// There is no screen to encode yet.
+    NoScreen,
+    /// The encoder has one, and none was ever sent.
+    Encoding,
+    /// The encoder failed too often with the newest one. Only another one or a request of the viewer starts it again.
+    GaveUp,
+    Sent,
+}
+
 /// Encodes and sends the newest picture, never a backlog.
 ///
 /// At most [`WINDOW`] pictures may be unconfirmed by the viewer. While the window is full only the latest is kept, so a slow
@@ -443,6 +455,8 @@ struct Slot<P> {
     needs_keyframe: bool,
     unconfirmed: Vec<u32>,
     sequence: u32,
+    has_sent: bool,
+    gave_up: bool,
     over: bool,
 }
 
@@ -458,6 +472,8 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             needs_keyframe: true,
             unconfirmed: Vec::new(),
             sequence: 0,
+            has_sent: false,
+            gave_up: false,
             over: false,
         };
         let desk = Arc::new(Desk {
@@ -483,6 +499,21 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             slot.latest = Some(Arc::new(picture));
             slot.send_latest();
         });
+    }
+
+    /// An encoder can also fail because its graphics card is gone. Then whoever takes the pictures makes everything anew.
+    pub fn stage(&self) -> Stage {
+        let slot = self.0.lock();
+        match (slot.gave_up, slot.has_sent, &slot.latest) {
+            (true, ..) => Stage::GaveUp,
+            (_, true, _) => Stage::Sent,
+            (.., None) => Stage::NoScreen,
+            _ => Stage::Encoding,
+        }
+    }
+
+    pub(crate) fn has_sent(&self) -> bool {
+        self.0.lock().has_sent
     }
 
     pub(crate) fn confirm(&self, sequence: u32) {
@@ -519,6 +550,7 @@ impl<P> Slot<P> {
     fn send_latest(&mut self) {
         self.latest_is_sent = self.latest.is_none();
         (self.drops, self.dropped_since, self.pause) = (0, None, None);
+        self.gave_up = false;
     }
 
     /// Tries it again a little later, unless there is something newer to send anyway.
@@ -531,6 +563,8 @@ impl<P> Slot<P> {
             self.latest_is_sent = self.latest.is_none();
             self.drops += 1;
             self.pause = Some(Instant::now() + PAUSE);
+        } else {
+            self.gave_up = true;
         }
     }
 }
@@ -563,23 +597,16 @@ impl<P> Desk<P> {
                     continue;
                 }
             };
-            match encoder.encode(&picture, keyframe) {
-                Some(encoded) => {
-                    if encoded.is_keyframe {
-                        let _ = sender.send_json(MessageType::VideoConfig, &encoded.config);
-                    }
-                    let mut frame = start_frame(MessageType::VideoFrame, 5 + encoded.data.len());
-                    frame.extend_from_slice(&sequence.to_be_bytes());
-                    frame.push(if encoded.is_keyframe { KEYFRAME } else { 0 });
-                    frame.extend_from_slice(&encoded.data);
-                    let _ = sender.send_frame(frame);
-                }
-                None => {
-                    let mut slot = self.lock();
-                    slot.unconfirmed.retain(|sent| *sent != sequence);
-                    slot.needs_keyframe |= keyframe;
-                    slot.dropped();
-                }
+            let encoded = encoder.encode(&picture, keyframe);
+            // One that is too large to send never gets confirmed either.
+            let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
+            let mut slot = self.lock();
+            if is_sent {
+                slot.has_sent = true;
+            } else {
+                slot.unconfirmed.retain(|sent| *sent != sequence);
+                slot.needs_keyframe |= keyframe;
+                slot.dropped();
             }
         }
     }
@@ -618,6 +645,17 @@ impl<P> Desk<P> {
     }
 }
 
+fn send(sender: &Sender, sequence: u32, encoded: &EncodedPicture) -> Result<(), Error> {
+    if encoded.is_keyframe {
+        sender.send_json(MessageType::VideoConfig, &encoded.config)?;
+    }
+    let mut frame = start_frame(MessageType::VideoFrame, 5 + encoded.data.len());
+    frame.extend_from_slice(&sequence.to_be_bytes());
+    frame.push(if encoded.is_keyframe { KEYFRAME } else { 0 });
+    frame.extend_from_slice(&encoded.data);
+    sender.send_frame(frame)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,13 +675,16 @@ mod tests {
                 needs_keyframe: false,
                 unconfirmed: vec![],
                 sequence: 0,
+                has_sent: false,
+                gave_up: false,
                 over: false,
             };
             slot.dropped();
             assert_eq!(!slot.latest_is_sent, tries_again);
+            assert_eq!(slot.gave_up, !tries_again);
             // A newer one always gets its chance.
             slot.send_latest();
-            assert!(!slot.latest_is_sent && slot.dropped_since.is_none());
+            assert!(!slot.latest_is_sent && slot.dropped_since.is_none() && !slot.gave_up);
         }
     }
 }

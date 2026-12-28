@@ -69,7 +69,8 @@ unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
 impl Gpu {
-    /// `adapter`: the one a screen is connected to, or `None` for the usual one.
+    /// `adapter`: the one a screen is connected to, or `None` for the usual one. A graphics card that is only just waking may
+    /// refuse. That is an error and worth another try: Windows' own drawing on the processor can't see a screen.
     pub fn new(adapter: Option<&IDXGIAdapter>) -> Result<Self> {
         let video = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         let kind = if adapter.is_some() {
@@ -79,9 +80,11 @@ impl Gpu {
         };
         let (device, context, has_video) = match create(adapter, kind, video) {
             Ok((device, context)) => (device, context, true),
-            // The same adapter first: only it can see its screens.
             Err(_) => create(adapter, kind, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
-                .or_else(|_| create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+                .or_else(|error| match adapter {
+                    Some(_) => Err(error),
+                    None => create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+                })
                 .map(|(device, context)| (device, context, false))?,
         };
         unsafe {
