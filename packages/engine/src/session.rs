@@ -328,12 +328,17 @@ pub trait HostInput: Send {
     fn clipboard(&mut self, text: String);
 }
 
+/// Without a first picture for this long, the host says so and ends the session. The viewer would do the same after [`PATIENCE`], but
+/// without knowing that it isn't the line.
+const FIRST_PICTURE: Duration = Duration::from_secs(13);
+
 /// One authenticated viewer, seen from the computer it opened.
 pub struct HostSession {
     pub viewer: Peer,
     trusted: Arc<PeerStore>,
     sender: Sender,
     receiver: Receiver,
+    first_picture: Instant,
     /// Put them here before [`run`](Self::run), to take and give files.
     pub files: Option<Arc<FileTransfers>>,
 }
@@ -351,6 +356,7 @@ impl HostSession {
             trusted,
             sender: channel.sender,
             receiver: channel.receiver,
+            first_picture: Instant::now() + FIRST_PICTURE,
             files: None,
         }
     }
@@ -368,6 +374,12 @@ impl HostSession {
         move || sender.is_closed() || trusted.peer(&key).is_none()
     }
 
+    /// The time for the first picture. [`run`](Self::run) keeps to it by itself. Whoever needs long until then does it with
+    /// [`Sender::no_picture`].
+    pub fn first_picture_until(&self) -> Instant {
+        self.first_picture
+    }
+
     /// Applies input until the viewer leaves or something breaks, and returns why it ended.
     pub async fn run<P: Send + Sync + 'static>(
         mut self,
@@ -378,11 +390,21 @@ impl HostSession {
         // Every viewer there ever was sends a ping each second, so one that never does is gone too.
         let started = Instant::now();
         let mut removal = pin!(self.trusted.removal(&self.viewer.key));
+        let mut is_first_due = true;
         loop {
             let gone = self.receiver.heard().max(started) + SILENCE;
             let message = tokio::select! {
                 biased;
                 () = &mut removal => Err(Error::Denied { reason: DenialReason::UnknownDevice }),
+                // Before the messages, or a busy viewer could keep it from ever being looked at.
+                () = sleep_until(self.first_picture), if is_first_due => {
+                    is_first_due = false;
+                    if video.has_sent() {
+                        continue;
+                    }
+                    self.sender.no_picture();
+                    Err(Error::NoPicture { allowed: true })
+                }
                 message = self.receiver.receive() => message,
                 () = sleep_until(gone) => {
                     if self.receiver.heard().max(started) + SILENCE > gone {
@@ -465,6 +487,13 @@ impl Pointer {
 }
 
 impl Sender {
+    /// Tells the viewer that this computer can't show its screen, and ends the session.
+    pub fn no_picture(&self) {
+        let reason = NoPicture::FAILED.into();
+        let _ = self.send_json(MessageType::NoPicture, &NoPicture { reason });
+        self.close();
+    }
+
     /// Never call it for text a password manager marked as secret. `false` if it is empty or too long to send.
     pub fn send_clipboard(&self, text: String) -> bool {
         let fits = !text.is_empty() && text.len() <= Clipboard::LIMIT;

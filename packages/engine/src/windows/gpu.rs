@@ -1,6 +1,8 @@
 //! Direct3D, as little as the two directions need: turning a decoded picture into colours, and a screen into what an encoder
 //! takes. Both are one triangle and a pixel shader, so they also work on a PC without a graphics card.
 
+use std::sync::{Mutex, PoisonError};
+
 use windows::{
     Win32::{
         Foundation::HMODULE,
@@ -58,6 +60,8 @@ pub struct Gpu {
     chroma: ID3D11PixelShader,
     smooth: ID3D11SamplerState,
     setup: ID3D11Buffer,
+    /// Drawing takes several calls that belong together, and two encoders may draw at the same time.
+    drawing: Mutex<()>,
 }
 
 // Direct3D 11 objects may be used from any thread, and the context is told to expect it in `new`.
@@ -65,7 +69,8 @@ unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
 impl Gpu {
-    /// `adapter`: the one a screen is connected to, or `None` for the usual one.
+    /// `adapter`: the one a screen is connected to, or `None` for the usual one. A graphics card that is only just waking may
+    /// refuse. That is an error and worth another try: Windows' own drawing on the processor can't see a screen.
     pub fn new(adapter: Option<&IDXGIAdapter>) -> Result<Self> {
         let video = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         let kind = if adapter.is_some() {
@@ -75,9 +80,11 @@ impl Gpu {
         };
         let (device, context, has_video) = match create(adapter, kind, video) {
             Ok((device, context)) => (device, context, true),
-            // The same adapter first: only it can see its screens.
             Err(_) => create(adapter, kind, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
-                .or_else(|_| create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+                .or_else(|error| match adapter {
+                    Some(_) => Err(error),
+                    None => create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+                })
                 .map(|(device, context)| (device, context, false))?,
         };
         unsafe {
@@ -137,6 +144,7 @@ impl Gpu {
                 device,
                 context,
                 manager,
+                drawing: Mutex::default(),
             })
         }
     }
@@ -309,6 +317,7 @@ impl Gpu {
         to: &ID3D11RenderTargetView,
         [x, y, width, height]: [f32; 4],
     ) {
+        let _drawing = self.drawing.lock().unwrap_or_else(PoisonError::into_inner);
         unsafe {
             let context = &self.context;
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

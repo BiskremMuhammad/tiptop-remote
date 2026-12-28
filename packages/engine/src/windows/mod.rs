@@ -26,6 +26,7 @@ mod keys;
 mod moving;
 mod scancodes;
 mod screen;
+mod steps;
 mod wallpaper;
 
 use std::{

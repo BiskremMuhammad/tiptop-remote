@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::time::timeout_at;
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
     System::{
@@ -23,6 +24,7 @@ use super::{
     gpu::Gpu,
     input::{Injector, wake_screen},
     start_media,
+    steps::{self, answer, step},
     wallpaper::Sharing,
 };
 use crate::{
@@ -210,20 +212,36 @@ impl HostPlatform for Pc {
 
     /// Only for a device that was let in, so nobody else can light the screen.
     async fn show(&self, mut session: HostSession) {
+        steps::begin();
         // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
         let _awake = Awake::new(true, "a device is viewing this PC");
         wake_screen();
         let (sender, is_over) = (session.sender(), session.is_over());
-        let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
-        let Ok(Ok((video, capture))) = started else {
-            return;
+        let starting = tokio::task::spawn_blocking(move || start_screen(sender, is_over));
+        let (video, capture) = match timeout_at(session.first_picture_until(), starting).await {
+            Ok(Ok(Ok(started))) => started,
+            failed => {
+                step(&match failed {
+                    Ok(Ok(Err(error))) => format!("FAILED to start: {}", number(&*error)),
+                    Ok(_) => "FAILED to start: it broke off".into(),
+                    // It can't be stopped. When it goes on, it sees that the session is over.
+                    Err(_) => "FAILED to start: it takes too long".into(),
+                });
+                return session.sender().no_picture();
+            }
         };
         session.files = self.start_files(session.sender());
         let events = self.events.clone();
         let mut input = Injector::new(move |text| {
             let _ = events.clipboard(text);
         });
-        let _ = session.run(&video, &mut input).await;
+        // It closes the connection before anything else happens here.
+        let why = session.run(&video, &mut input).await;
+        step(&format!(
+            "ended: {}, pictures: {:?}",
+            kind(&why),
+            video.stage()
+        ));
         // Waits for its thread.
         let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
     }
@@ -249,21 +267,50 @@ fn keep_trying<T, E>(
     }
 }
 
+/// Without its words: see `steps`.
+fn number(error: &(dyn std::error::Error + 'static)) -> String {
+    let own = error.downcast_ref::<windows::core::Error>();
+    own.map_or("not Windows' error".into(), |error| {
+        answer::<()>(&Err(error.clone()))
+    })
+}
+
+/// Only which one it is, such as `Closed`. Some have words inside.
+fn kind(error: &Error) -> String {
+    let all = format!("{error:?}");
+    all.chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect()
+}
+
 type Started = (Arc<VideoSender<Screenshot>>, Capture);
 
 fn start_screen(
     sender: Sender,
     is_over: impl Fn() -> bool,
 ) -> Result<Started, Box<dyn std::error::Error + Send + Sync>> {
+    step("starts Media Foundation");
     start_media()?;
+    step("looks for the screen");
     // Some screens aren't there at all while they are off, and take some seconds to come back.
     let (gpu, output) = keep_trying(SCREEN_COMES, &is_over, || {
         let (adapter, output) = main_screen()?;
         let gpu = Gpu::new(Some(&windows::core::Interface::cast(&adapter)?))?;
+        let (card, place) = unsafe { (adapter.GetDesc1()?, output.GetDesc()?) };
+        let (name, place) = (&card.Description, place.DesktopCoordinates);
+        let end = name.iter().position(|letter| *letter == 0);
+        step(&format!(
+            "{}x{} on {}, video on the card: {}",
+            place.right - place.left,
+            place.bottom - place.top,
+            String::from_utf16_lossy(&name[..end.unwrap_or(name.len())]),
+            gpu.manager.is_some()
+        ));
         windows::core::Result::Ok((Arc::new(gpu), output))
     })?;
     // Every viewer can show both, or asks for the other one.
     let codec = if can_make(HEVC) { HEVC } else { H264 };
+    step(&format!("chose {codec}"));
     let encoder = ScreenEncoder::new(gpu.clone(), codec);
     let video = Arc::new(VideoSender::start(encoder, sender)?);
     // Not even one picture for a device that was removed meanwhile.
@@ -397,6 +444,22 @@ mod tests {
         let start = Instant::now();
         assert!(keep_trying(Duration::from_secs(60), &|| true, off).is_err());
         assert!(start.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn what_is_written_down_about_an_error_has_no_words() {
+        let secret = Error::Platform {
+            why: "C:\\Users\\Somebody".into(),
+        };
+        assert_eq!(kind(&secret), "Platform");
+        assert_eq!(kind(&Error::Closed), "Closed");
+        let own: Box<dyn std::error::Error + Send + Sync> = "C:\\Users\\Somebody".into();
+        assert_eq!(number(&*own), "not Windows' error");
+        use windows::Win32::Graphics::Dxgi::DXGI_ERROR_NOT_FOUND;
+        assert_eq!(
+            number(&windows::core::Error::from(DXGI_ERROR_NOT_FOUND)),
+            "887A0002"
+        );
     }
 
     #[test]

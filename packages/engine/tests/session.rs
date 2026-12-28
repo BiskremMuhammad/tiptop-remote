@@ -5,7 +5,7 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -383,6 +383,11 @@ async fn whoever_goes_silent_is_gone() {
     let studio = Studio::new(host.sender(), 0);
     let inputs = Inputs::default();
     let released = inputs.0.clone();
+    // Its first picture is on the way, or the host would end it for that.
+    studio.video.submit(1);
+    while studio.video.stage() != Stage::Sent {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     // It never said anything at all, not even a first ping.
     let silent = tokio::time::Instant::now();
     let why = host.run(&studio.video, &mut { inputs }).await;
@@ -886,9 +891,11 @@ async fn a_dropped_picture_of_a_still_screen_is_sent_again() {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     assert!(tried > 1);
+    assert_eq!(studio.video.stage(), Stage::GaveUp);
     studio.drops.store(0, Ordering::SeqCst);
     studio.video.submit(4);
     assert_eq!(number(&soon(viewer.next_picture()).await.unwrap()), 4);
+    assert_eq!(studio.video.stage(), Stage::Sent);
 }
 
 /// Input goes the other way, so a picture stuck in the network can't hold it up.
@@ -957,6 +964,71 @@ async fn a_viewer_without_hevc_only_gets_h264() {
     assert!(soon(session.next_picture()).await.is_none());
 }
 
+/// H.264 until its better encoder is ready, and that says so by itself.
+struct Better {
+    again: Arc<Mutex<Option<Again>>>,
+    is_ready: Arc<AtomicBool>,
+    codec: &'static str,
+}
+
+impl Encoder for Better {
+    type Picture = u32;
+    fn use_codec(&mut self, _: &str) -> bool {
+        true
+    }
+    fn when_better(&mut self, again: Again) {
+        *self.again.lock().unwrap() = Some(again);
+    }
+    fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
+        if self.is_ready.load(Ordering::SeqCst) {
+            self.codec = HEVC;
+        }
+        let data = [&4u32.to_be_bytes()[..], &picture.to_be_bytes()].concat();
+        Some(EncodedPicture {
+            is_keyframe: keyframe,
+            config: VideoConfig {
+                codec: self.codec.into(),
+                ..config()
+            },
+            data,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_host_may_change_the_codec_while_the_screen_is_still() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let (again, is_ready) = (Arc::default(), Arc::default());
+    let better = Better {
+        again: Arc::clone(&again),
+        is_ready: Arc::clone(&is_ready),
+        codec: H264,
+    };
+    let video = Arc::new(VideoSender::start(better, host.sender()).unwrap());
+    let running = video.clone();
+    tokio::spawn(async move { host.run(&running, &mut Inputs::default()).await });
+    let session = ViewerSession::start(viewer, Events::new().0);
+    video.submit(1);
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!(picture.config.as_ref().unwrap().codec, H264);
+    session.shown();
+    is_ready.store(true, Ordering::SeqCst);
+    let again = again.lock().unwrap().take().unwrap();
+    again();
+    // The same picture, whole and in the other codec, with what a decoder needs to be set up again.
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!(picture.config.as_ref().unwrap().codec, HEVC);
+    assert!(picture.is_keyframe && number(&picture) == 1);
+    video.submit(2);
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert!(!picture.is_keyframe && picture.config.is_none());
+    assert_eq!(session.problem(), None);
+    // It may come long after the session.
+    drop(video);
+    again();
+}
+
 /// Such as a Mac whose owner hasn't allowed screen recording yet.
 #[tokio::test]
 async fn a_host_that_cant_show_its_screen_says_why() {
@@ -972,6 +1044,43 @@ async fn a_host_that_cant_show_its_screen_says_why() {
         assert!(soon(session.next_picture()).await.is_none());
         assert_eq!(session.problem(), Some(Error::NoPicture { allowed }));
     }
+}
+
+/// Its encoder or its screen may hang, so nothing else would ever say so.
+#[tokio::test(start_paused = true)]
+async fn a_host_without_a_first_picture_says_so_before_the_viewer_gives_up() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let started = tokio::time::Instant::now();
+    assert_eq!(studio.video.stage(), Stage::NoScreen);
+    let mut inputs = Inputs::default();
+    let (ended, picture) =
+        tokio::join!(host.run(&studio.video, &mut inputs), session.next_picture());
+    assert_eq!(ended, Error::NoPicture { allowed: true });
+    assert!(picture.is_none());
+    assert_eq!(session.problem(), Some(ended));
+    assert!((13..15).contains(&started.elapsed().as_secs()));
+}
+
+/// Only the first one is waited for. A still screen brings no other.
+#[tokio::test(start_paused = true)]
+async fn a_still_screen_goes_on_after_its_first_picture() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let studio = Studio::new(host.sender(), 0);
+    studio.video.submit(1);
+    while studio.video.stage() != Stage::Sent {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let video = studio.video.clone();
+    let running = tokio::spawn(async move { host.run(&video, &mut Inputs::default()).await });
+    assert_eq!(number(&session.next_picture().await.unwrap()), 1);
+    session.shown();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(session.problem().is_none() && !running.is_finished());
 }
 
 /// It skips the question, like every message it doesn't know.
