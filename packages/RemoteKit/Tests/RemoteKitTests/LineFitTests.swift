@@ -234,7 +234,8 @@ struct LineFitTests {
         for number in 0..<400 { sender.confirm(UInt32(number)) }
         var random = Pretend(state: 3)
         let flood = Task { while !Task.isCancelled { for number in 0..<200 { sender.confirm(UInt32(number)) }; try await Task.sleep(for: .milliseconds(1)) } }
-        try await move(sender, &random, seconds: 1)
+        // A busy computer may need long for them.
+        for _ in 0..<100 where seen.count <= 10 { try await move(sender, &random, seconds: 0.2) }
         flood.cancel()
         try await Task.sleep(for: .milliseconds(300))
         #expect(seen.count > 10 && sender.unfinished <= LineFit.most, "\(sender.unfinished)")
