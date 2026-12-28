@@ -36,6 +36,8 @@ mod keys;
 pub mod message;
 mod peers;
 mod pin;
+#[cfg(any(test, all(windows, feature = "uniffi")))]
+mod quality;
 mod reach;
 mod session;
 pub mod tcp;

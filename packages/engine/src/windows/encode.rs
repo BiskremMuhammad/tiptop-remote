@@ -2,7 +2,10 @@
 
 use std::{
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,6 +26,7 @@ use super::{
 use crate::{
     changeover::{self, Changeover, Maker},
     message::VideoConfig,
+    quality::Quality,
     video::{Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS},
 };
 
@@ -45,6 +49,13 @@ pub struct Screenshot {
     pub texture: ID3D11Texture2D,
     pub size: (u32, u32),
     pub pool: Arc<Mutex<Vec<ID3D11Texture2D>>>,
+    /// From `next_number`. The same one again is a repeat.
+    pub number: u64,
+}
+
+pub fn next_number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 unsafe impl Send for Screenshot {}
@@ -184,7 +195,9 @@ impl changeover::Running for Running {
 
     /// Costs no whole picture: the encoder keeps running.
     fn aim(&mut self, bits_per_second: u32) {
-        if self.varies
+        if self.quality.is_some() {
+            self.bits_per_second = bits_per_second;
+        } else if self.varies
             && bits_per_second != self.bits_per_second
             && let Ok(options) = self.transform.cast::<ICodecAPI>()
         {
@@ -209,7 +222,13 @@ impl changeover::Running for Running {
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        self.make(&picture.texture, keyframe).ok()?
+        let is_new = self.last.replace(picture.number) != Some(picture.number);
+        self.choose_quality(is_new || keyframe);
+        let made = self.make(&picture.texture, keyframe).ok()??;
+        if let Some(quality) = &mut self.quality {
+            quality.made(made.data.len());
+        }
+        Some(made)
     }
 }
 
@@ -299,8 +318,14 @@ fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Resu
     results.into_iter().collect()
 }
 
-/// How much one picture may take beyond its share: a tenth of a second. Without it the encoder saves up while nothing moves, and spends
-/// all of it on a few huge pictures that fill the line. After a fast movement it owes just as much, and text stays soft for long.
+/// For the next picture. Windows' own encoder can change it at any time.
+fn set_quality(options: &ICodecAPI, qp: u32) -> Result<()> {
+    // The same for all kinds of pictures.
+    let all = (0..4).fold(0, |all, place| all | u64::from(qp) << (16 * place));
+    unsafe { options.SetValue(&CODECAPI_AVEncVideoEncodeQP, &VARIANT::from(all)) }
+}
+
+/// How much a card's encoder may save up, or owe: a tenth of a second. Windows' own says yes and doesn't do it.
 ///
 /// Only for H.264, where it counts bytes. For other kinds of video it can be bits, and nothing says which for HEVC.
 fn hold(options: &ICodecAPI, codec: &str, bits_per_second: u32) -> Result<()> {
@@ -337,8 +362,12 @@ struct Running {
     /// Its pictures are small when little changes, and the limit can change.
     varies: bool,
     bits_per_second: u32,
-    /// It didn't take another limit. Only noted once.
+    /// It didn't take another limit or quality. Only noted once.
     refused: bool,
+    /// Chooses it for each picture. `None`: the encoder does, within the limit.
+    quality: Option<Quality>,
+    /// The number of the last picture.
+    last: Option<u64>,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -447,28 +476,37 @@ impl Running {
             };
 
             // Not every encoder knows all of these, and it works without them.
-            let mut varies = false;
+            let (mut varies, mut quality) = (false, None);
             if let Ok(options) = transform.cast::<ICodecAPI>() {
+                // Windows' own makes huge pictures after a rest, whatever the limit.
+                if !hardware && takes_mode(&options, eAVEncCommonRateControlMode_Quality.0 as u32) {
+                    let first = set_quality(&options, Quality::FIRST);
+                    step(&format!("{name}: own quality: {}", answer(&first)));
+                    quality = first.is_ok().then(Quality::new);
+                }
                 // With a constant rate a card fills every picture up to its share, however little changed.
-                varies = [
-                    eAVEncCommonRateControlMode_PeakConstrainedVBR,
-                    eAVEncCommonRateControlMode_CBR,
-                ]
-                .into_iter()
-                .find(|mode| takes_mode(&options, mode.0 as u32))
-                    == Some(eAVEncCommonRateControlMode_PeakConstrainedVBR);
-                step(&format!(
-                    "{name}: {} rate",
-                    if varies { "variable" } else { "constant" }
-                ));
-                step(&format!(
-                    "{name}: limit: {}",
-                    answer(&limit(&options, MOST_BITS, None))
-                ));
-                step(&format!(
-                    "{name}: buffer: {}",
-                    answer(&hold(&options, codec, MOST_BITS))
-                ));
+                varies = quality.is_some()
+                    || [
+                        eAVEncCommonRateControlMode_PeakConstrainedVBR,
+                        eAVEncCommonRateControlMode_CBR,
+                    ]
+                    .into_iter()
+                    .find(|mode| takes_mode(&options, mode.0 as u32))
+                        == Some(eAVEncCommonRateControlMode_PeakConstrainedVBR);
+                if quality.is_none() {
+                    step(&format!(
+                        "{name}: {} rate",
+                        if varies { "variable" } else { "constant" }
+                    ));
+                    step(&format!(
+                        "{name}: limit: {}",
+                        answer(&limit(&options, MOST_BITS, None))
+                    ));
+                    step(&format!(
+                        "{name}: buffer: {}",
+                        answer(&hold(&options, codec, MOST_BITS))
+                    ));
+                }
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
@@ -528,12 +566,30 @@ impl Running {
                 varies,
                 bits_per_second: MOST_BITS,
                 refused: false,
+                quality,
+                last: None,
             })
         }
     }
 
     fn name(&self) -> String {
         name(self.codec, self.hardware)
+    }
+
+    fn choose_quality(&mut self, is_new: bool) {
+        let Some(quality) = &mut self.quality else {
+            return;
+        };
+        let qp = quality.next(is_new, self.bits_per_second, Instant::now());
+        let set =
+            (self.transform.cast::<ICodecAPI>()).and_then(|options| set_quality(&options, qp));
+        if set.is_err() && !std::mem::replace(&mut self.refused, true) {
+            step(&format!(
+                "{}: another quality: {}",
+                self.name(),
+                answer(&set)
+            ));
+        }
     }
 
     /// `None` when it said nothing for too long.

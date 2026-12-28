@@ -16,7 +16,7 @@ use windows::{
 };
 
 use super::{
-    encode::Screenshot,
+    encode::{Screenshot, next_number},
     gpu::Gpu,
     steps::{answer, step},
 };
@@ -202,5 +202,6 @@ pub fn copy(
         texture,
         size,
         pool: pool.clone(),
+        number: next_number(),
     })
 }
