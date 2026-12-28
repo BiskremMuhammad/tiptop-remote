@@ -309,7 +309,9 @@ struct Running {
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
     sets: Vec<Vec<u8>>,
+    /// Of the next picture at the earliest, since `began`, in steps of 100 ns.
     time: i64,
+    began: Instant,
     room: u32,
     provides: bool,
     patience: Duration,
@@ -494,6 +496,7 @@ impl Running {
                 planes,
                 sets: Vec::new(),
                 time: 0,
+                began: Instant::now(),
                 room: info.cbSize.max(size.0 * size.1 * 3 / 2),
                 provides: info.dwFlags
                     & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0
@@ -540,6 +543,9 @@ impl Running {
     ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(screen)?;
+            // The real time, as on the Mac. The limit is for each second, and after a fast movement the encoder has to know that a pause
+            // went by. Else it saves for so long that small text can't be read.
+            self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
             sample.SetSampleTime(self.time)?;
             sample.SetSampleDuration(166_667)?;
             self.time += 166_667;
