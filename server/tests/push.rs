@@ -660,8 +660,10 @@ async fn every_new_request_rings() {
     asks(&server, &mac, "sam").await;
     assert_eq!(apple.all(&server).await.len(), 1);
     // Answers aren't kept, and neither is who asked.
-    let sams = "account = (SELECT account FROM devices JOIN push_addresses ON device = id WHERE address = x'";
-    let sams = format!("rings WHERE {sams}{}')", hex(&[1; 32]));
+    let sams = format!(
+        "rings WHERE account = (SELECT account FROM devices WHERE id = x'{}')",
+        hex(&mac.id().0)
+    );
     assert_eq!(count(&server, &sams), 6);
     let more = "rings WHERE what <> 'rang' OR length(device) > 0";
     assert_eq!(count(&server, more), 0);
