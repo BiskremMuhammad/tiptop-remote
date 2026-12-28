@@ -10,6 +10,8 @@ Going back changes the program, not the database: apps may have written to it si
 
 **Limits.** 512 MB of memory, one processor. The relay passes on at most 100 GB a day for everyone and 25 GB for one person, and 20 megabits per second each way for one account. An account has at most four relays at once, everyone together 300. Until the public launch, `server.env` says that nobody new gets an account.
 
+**Internet addresses.** nginx writes no access log and no error log for our address, because both would keep the internet addresses of callers: if it answers with an error, look at `docker logs tiptop-server`.
+
 ## By hand, as root on the machine
 
 | | |
