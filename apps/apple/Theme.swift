@@ -136,6 +136,8 @@ struct FadingScroll<Content: View>: View {
                 .coordinateSpace(.named("fading"))
                 // What VoiceOver or a keyboard brings into view stops at these margins. At the top the content begins higher by as much, so it stands as without one.
                 .contentMargins(.vertical, fade, for: .scrollContent).scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true)
+                // While the height changes, the content is a fraction of a point too high for a moment. A Mac with a mouse then puts a bar beside it, and everything moves.
+                .scrollIndicators(hasMore ? .automatic : .never)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
                 .mask { VStack(spacing: 0) { Fade.top(gone).frame(height: fade); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade) } }
         }
