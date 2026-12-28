@@ -385,6 +385,8 @@ impl<'a> Try<'a> {
                 texture,
                 size: SIZE,
                 pool: self.pool.clone(),
+                #[cfg(has_numbers)]
+                number: super::encode::next_number(),
             },
             number: self.number,
             row,

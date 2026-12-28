@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      COMMITS: main=origin/main new=54db01e9ea9553ed9362bd4c05afa28b6b985c44
+      COMMITS: main=origin/main realtime=082c8c4b0d68f9e58a69172a4cd0f55000ee03df quality=89f5f4c1df92727e744f8f216712895ca0542bb3
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +37,7 @@ jobs:
             cp $own/line_speed.rs $engine/examples/line_speed.rs
             printf '\npub mod line;\n' >> $engine/src/windows/mod.rs
             # Also writes down what the encoder says it uses now.
-            perl -0pi -e 's/(unsafe \{ options\.SetValue\((&CODECAPI_AVEncCommonBufferSize), &VARIANT::from\(bytes\)\) \})\r?\n/let set = $1;\n    let now = unsafe { options.GetValue($2) }.ok().and_then(|now| u32::try_from(&now).ok());\n    step(&format!("buffer asked {bytes}, now {now:?}"));\n    set\n/' $engine/src/windows/encode.rs
+            perl -0pi -e 's/(unsafe \{ options\.SetValue\((&CODECAPI_AVEncVideoEncodeQP), &VARIANT::from\(all\)\) \})\r?\n/let set = $1;\n    let now = unsafe { options.GetValue($2) }.ok().and_then(|now| u64::try_from(&now).ok());\n    static TIMES: AtomicU64 = AtomicU64::new(0);\n    if TIMES.fetch_add(1, Ordering::Relaxed) % 7 == 0 {\n        step(&format!("QP asked {qp}, now {:?}", now.map(|now| now & 0xFFFF)));\n    }\n    set\n/' $engine/src/windows/encode.rs
             git -C "../$name" diff --stat
           done
       - run: rustup toolchain install --no-self-update
@@ -51,6 +51,7 @@ jobs:
             name=${it%%=*}
             flags='-Ctarget-feature=+crt-static'
             if grep -q 'fn aim(' "../$name/packages/engine/src/video.rs"; then flags="$flags --cfg has_limits"; fi
+            if grep -q 'fn next_number(' "../$name/packages/engine/src/windows/encode.rs"; then flags="$flags --cfg has_numbers"; fi
             (cd "../$name" && RUSTFLAGS="$flags" CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$name" cargo build --locked --release -p tiptop-engine --example line_speed --target x86_64-pc-windows-msvc)
             mkdir -p "result/$name"
             cp "target/$name/x86_64-pc-windows-msvc/release/examples/line_speed.exe" "result/$name/"
