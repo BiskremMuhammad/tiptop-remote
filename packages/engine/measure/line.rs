@@ -63,7 +63,7 @@ const NARROW: Line = ("narrow", 8_000_000, true);
 const SLOW_VIEWER: Line = ("slowviewer", 300_000_000, false);
 const SHOWING: Duration = Duration::from_millis(30);
 /// Narrow for the first ten seconds of a long scroll, and then as wide as the slow one: does the app come back up? Only without a card.
-const WIDENS: Line = ("widens", 8_000_000, true);
+const WIDENS: Line = ("widens", 5_000_000, true);
 const WIDENS_AFTER: Duration = REST.saturating_add(Duration::from_secs(10));
 const LONG: (&str, i32, i32, u32) = ("long", 24, 1500, 1);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
