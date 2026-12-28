@@ -135,31 +135,30 @@ impl Maker for Pc {
         Running::new(&self.0, H264, size, false).ok()
     }
 
-    fn card(
-        &self,
-        codec: &'static str,
-        size: (u32, u32),
-        is_wanted: &dyn Fn() -> bool,
-    ) -> Option<Running> {
+    fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Running> {
         self.0.manager.as_ref()?;
-        let mut running = Running::new(&self.0, codec, size, true).ok()?;
-        // Nobody sees these.
-        let empty = self
-            .0
-            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)
-            .ok()?;
+        Running::new(&self.0, codec, size, true).ok()
+    }
+
+    fn warm_up(&self, running: &mut Running, is_wanted: &dyn Fn() -> bool) -> bool {
+        let kind = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let empty = (self.0).texture(running.source, kind, D3D11_BIND_SHADER_RESOURCE);
+        let Ok(empty) = empty else {
+            return false;
+        };
         running.patience = FIRST_PATIENCE;
         let (start, mut count, mut in_a_row) = (Instant::now(), 0, 0);
         while in_a_row < IN_A_ROW {
             if !is_wanted() || start.elapsed() > WARMING_UP {
                 step(&format!("{}: not quick after {count}", running.name()));
-                return None;
+                return false;
             }
             let began = Instant::now();
             // Taking over begins with a whole one, so that has to be quick too.
-            running
-                .make(&empty, count == 0 || in_a_row == IN_A_ROW / 2)
-                .ok()??;
+            let whole = count == 0 || in_a_row == IN_A_ROW / 2;
+            if !matches!(running.make(&empty, whole), Ok(Some(_))) {
+                return false;
+            }
             count += 1;
             in_a_row = if began.elapsed() <= QUICK {
                 in_a_row + 1
@@ -170,7 +169,7 @@ impl Maker for Pc {
         }
         step(&format!("{}: quick after {count}", running.name()));
         running.patience = PATIENCE;
-        Some(running)
+        true
     }
 }
 
@@ -252,6 +251,8 @@ struct Running {
     wanted: u32,
     ready: u32,
     codec: &'static str,
+    /// The screen's.
+    source: (u32, u32),
     size: (u32, u32),
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
@@ -422,6 +423,7 @@ impl Running {
                 wanted: 0,
                 ready: 0,
                 codec,
+                source,
                 size,
                 planes,
                 sets: Vec::new(),

@@ -10,12 +10,16 @@ use std::{
         mpsc::{Receiver, channel},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use crate::video::{Again, EncodedPicture, H264, HEVC};
 
-/// One that fails this often in a row never works here.
+/// One that fails this often within `FORGETS` never works here.
 const TRIES: u32 = 3;
+const FORGETS: Duration = Duration::from_secs(60);
+/// A card that needs this long for a picture may need as long for the next. So the processor goes on until the card is quick again.
+const SLOW: Duration = Duration::from_millis(200);
 
 pub(crate) trait Maker: Send + Sync + 'static {
     type Running: Running;
@@ -23,14 +27,12 @@ pub(crate) trait Maker: Send + Sync + 'static {
     /// On the processor, in H.264, for screens of this size.
     fn quick(&self, size: (u32, u32)) -> Option<Self::Running>;
 
-    /// On the graphics card. May take long, and only returns one that delivers quickly by now. Stops early when it isn't wanted any
+    /// On the graphics card. May take long.
+    fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Self::Running>;
+
+    /// Has a card's encoder make pictures that nobody sees, until it is quick. `false` if it doesn't get there, or isn't wanted any
     /// more.
-    fn card(
-        &self,
-        codec: &'static str,
-        size: (u32, u32),
-        is_wanted: &dyn Fn() -> bool,
-    ) -> Option<Self::Running>;
+    fn warm_up(&self, running: &mut Self::Running, is_wanted: &dyn Fn() -> bool) -> bool;
 }
 
 /// It begins with a whole picture. Dropping it ends it.
@@ -55,7 +57,9 @@ pub(crate) struct Changeover<M: Maker> {
     /// The card hasn't sent anything yet, so its next one has to be a whole one.
     is_new: bool,
     starting: Option<Starting<M::Running>>,
+    slow: Duration,
     misses: u32,
+    missed_last: Option<Instant>,
     hevc_works: bool,
     card_works: bool,
 }
@@ -76,7 +80,7 @@ impl<M: Maker> Drop for Changeover<M> {
     /// The card's encoder ends in its turn, before another one starts, and nobody waits for that either.
     fn drop(&mut self) {
         (self.hevc_works, self.card_works) = (false, false);
-        self.start();
+        self.start(false);
     }
 }
 
@@ -92,7 +96,9 @@ impl<M: Maker> Changeover<M> {
             card: None,
             is_new: false,
             starting: None,
+            slow: SLOW,
             misses: 0,
+            missed_last: None,
             hevc_works: true,
             card_works: true,
         }
@@ -110,7 +116,7 @@ impl<M: Maker> Changeover<M> {
         if codec != self.codec {
             (self.codec, self.misses) = (codec, 0);
             if self.size != (0, 0) {
-                self.start();
+                self.start(false);
             }
         }
     }
@@ -124,24 +130,28 @@ impl<M: Maker> Changeover<M> {
     ) -> Option<EncodedPicture> {
         if size != self.size {
             (self.size, self.quick) = (size, None);
-            self.start();
+            self.start(false);
         }
         let ready = self.starting.as_ref().map(|own| own.ready.try_recv());
         if let Some(Ok(made)) = ready {
             (self.starting, self.is_new) = (None, true);
             self.card = made;
             if self.card.is_none() {
-                self.missed();
+                self.missed(false);
             }
         }
         if let Some(card) = &mut self.card {
+            let start = Instant::now();
             let made = card.encode(picture, keyframe || self.is_new);
             // Another kind of video can't go on from the last picture.
             if let Some(made) = made.filter(|made| made.is_keyframe || !self.is_new) {
-                (self.misses, self.is_new, self.quick) = (0, false, None);
+                (self.is_new, self.quick) = (false, None);
+                if start.elapsed() > self.slow {
+                    self.missed(true);
+                }
                 return Some(made);
             }
-            self.missed();
+            self.missed(false);
         }
         for _ in 0..TRIES {
             let is_new = self.quick.is_none();
@@ -168,10 +178,15 @@ impl<M: Maker> Changeover<M> {
         }
     }
 
-    /// The card failed. Tries it again, and at some point something easier.
-    fn missed(&mut self) {
+    /// The card failed. Tries it again, and at some point something easier. `is_slow`: it did deliver, so the same one goes on.
+    fn missed(&mut self, is_slow: bool) {
+        let before = self.missed_last.replace(Instant::now());
+        if before.is_some_and(|before| before.elapsed() > FORGETS) {
+            self.misses = 0;
+        }
         self.misses += 1;
-        if self.misses >= TRIES {
+        let gives_up = self.misses >= TRIES;
+        if gives_up {
             self.misses = 0;
             if self.wanted() == Some(HEVC) {
                 self.hevc_works = false;
@@ -179,10 +194,11 @@ impl<M: Maker> Changeover<M> {
                 self.card_works = false;
             }
         }
-        self.start();
+        self.start(is_slow && !gives_up);
     }
 
-    fn start(&mut self) {
+    /// `keeps`: only until the one that is there is quick again.
+    fn start(&mut self, keeps: bool) {
         let (old, size, codec) = (self.card.take(), self.size, self.wanted());
         self.starting = None;
         if old.is_none() && codec.is_none() {
@@ -200,12 +216,14 @@ impl<M: Maker> Changeover<M> {
             .name("tiptop-card".into())
             .spawn(move || {
                 let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+                let is_wanted = || !is_over.load(Relaxed);
                 // Ending one may take long too.
-                drop(old);
-                let Some(codec) = codec.filter(|_| !is_over.load(Relaxed)) else {
+                let kept = old.filter(|_| keeps);
+                let Some(codec) = codec.filter(|_| is_wanted()) else {
                     return;
                 };
-                let made = maker.card(codec, size, &|| !is_over.load(Relaxed));
+                let made = (kept.or_else(|| maker.card(codec, size)))
+                    .and_then(|mut card| maker.warm_up(&mut card, &is_wanted).then_some(card));
                 let works = made.is_some();
                 // If nobody wants it any more it ends here, still in its turn.
                 if send.send(made).is_ok() && works {
@@ -242,6 +260,8 @@ mod tests {
         never_starts: AtomicBool,
         fails: AtomicBool,
         forgets_keyframes: AtomicBool,
+        is_slow: AtomicBool,
+        is_cold: AtomicBool,
         again: AtomicUsize,
     }
 
@@ -272,13 +292,13 @@ mod tests {
                 has_begun: false,
             })
         }
-        fn card(
-            &self,
-            codec: &'static str,
-            size: (u32, u32),
-            is_wanted: &dyn Fn() -> bool,
-        ) -> Option<FakeRunning> {
-            assert!(is_wanted());
+        fn warm_up(&self, _: &mut FakeRunning, is_wanted: &dyn Fn() -> bool) -> bool {
+            while self.0.is_cold.load(SeqCst) && is_wanted() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            is_wanted()
+        }
+        fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<FakeRunning> {
             let own = &self.0;
             own.most
                 .fetch_max(own.busy.fetch_add(1, SeqCst) + 1, SeqCst);
@@ -303,6 +323,9 @@ mod tests {
                     return None;
                 }
                 is_keyframe &= !card.forgets_keyframes.load(SeqCst);
+                if card.is_slow.load(SeqCst) {
+                    thread::sleep(Duration::from_millis(80));
+                }
             }
             Some(EncodedPicture {
                 is_keyframe,
@@ -323,6 +346,8 @@ mod tests {
 
     fn new(card: &Arc<Card>, turn: &'static Mutex<()>) -> Changeover<Fake> {
         let mut own = Changeover::new(Fake(card.clone()), HEVC, turn);
+        // A busy machine isn't a slow card.
+        own.slow = Duration::from_secs(20);
         let told = card.clone();
         own.when_better(Arc::new(move || {
             told.again.fetch_add(1, SeqCst);
@@ -395,6 +420,35 @@ mod tests {
         assert_eq!(next(&mut own, false), is(H264, true));
         assert_eq!(next(&mut own, false), is(H264, false));
         until(|| card.began() == 2);
+    }
+
+    #[test]
+    fn a_card_that_gets_slow_waits_until_it_is_quick_again() {
+        let card = Arc::new(Card::default());
+        let mut own = new(&card, turn());
+        own.slow = Duration::from_millis(50);
+        card.allow(1);
+        assert_eq!(next(&mut own, true), is(H264, true));
+        until(|| card.again.load(SeqCst) == 1);
+        card.is_slow.store(true, SeqCst);
+        card.is_cold.store(true, SeqCst);
+        // The slow one still counts. The next ones don't wait for the card.
+        assert_eq!(next(&mut own, false), is(HEVC, true));
+        assert_eq!(next(&mut own, false), is(H264, true));
+        assert_eq!(next(&mut own, false), is(H264, false));
+        assert_eq!(card.again.load(SeqCst), 1);
+        card.is_slow.store(false, SeqCst);
+        card.is_cold.store(false, SeqCst);
+        until(|| card.again.load(SeqCst) == 2);
+        assert_eq!(next(&mut own, false), is(HEVC, true));
+        // The same encoder all the time.
+        assert_eq!(card.began(), 1);
+        // And leaving ends the warming up.
+        card.is_cold.store(true, SeqCst);
+        own.missed(true);
+        let turn = own.turn;
+        drop(own);
+        drop(turn.lock().unwrap());
     }
 
     #[test]
