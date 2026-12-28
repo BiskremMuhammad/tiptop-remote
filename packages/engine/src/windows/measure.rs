@@ -11,7 +11,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -30,7 +30,10 @@ use windows::{
             },
             StationsAndDesktops::*,
             SystemServices::GUID_CONSOLE_DISPLAY_STATE,
-            Threading::{GetCurrentThread, GetCurrentThreadId, GetThreadTimes},
+            Threading::{
+                GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, GetProcessTimes,
+                GetThreadTimes,
+            },
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
@@ -61,9 +64,17 @@ const DARK: Duration = Duration::from_secs(15);
 const FOR_CARD: Duration = Duration::from_secs(45);
 /// Without one there is nothing to wait for.
 const WITHOUT_CARD: Duration = Duration::from_secs(6);
-/// How long the screen is still, and then moves again.
-const STILL: Duration = Duration::from_secs(30);
-const MOVES_AGAIN: Duration = Duration::from_secs(4);
+/// Three times still and then moving again, each within a minute of the last one: after three slow pictures like that the card's
+/// encoder is given up.
+const NAPS: &[(What, u64)] = &[
+    (What::Nothing, 35),
+    (What::Window, 3),
+    (What::Nothing, 35),
+    (What::Window, 3),
+    (What::Nothing, 35),
+    (What::Window, 3),
+    (What::Pointer, 10),
+];
 const BETWEEN: Duration = Duration::from_secs(1);
 /// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
 const LAST: Duration = Duration::from_secs(205);
@@ -148,6 +159,18 @@ fn worked() -> Duration {
     let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
     let own = unsafe { GetCurrentThread() };
     let _ = unsafe { GetThreadTimes(own, &mut made, &mut ended, &mut kernel, &mut user) };
+    sum(kernel, user)
+}
+
+/// The same for the whole program.
+fn all_worked() -> Duration {
+    let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+    let own = unsafe { GetCurrentProcess() };
+    let _ = unsafe { GetProcessTimes(own, &mut made, &mut ended, &mut kernel, &mut user) };
+    sum(kernel, user)
+}
+
+fn sum(kernel: FILETIME, user: FILETIME) -> Duration {
     let time = |it: FILETIME| u64::from(it.dwHighDateTime) << 32 | u64::from(it.dwLowDateTime);
     Duration::from_nanos((time(kernel) + time(user)) * 100)
 }
@@ -221,7 +244,7 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
     let seconds = Duration::from_secs;
     let look = |after| Look {
         after,
-        naps: 0,
+        then: &[],
         only_h264: false,
         keeps: false,
         at_most: None,
@@ -229,13 +252,15 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
     match way.as_str() {
         "first" => {
             let pictures = open(Look {
-                naps: 2,
                 keeps: true,
                 ..look(seconds(10))
             });
             decode_all(&pictures);
         }
-        "moving" => drop(open(look(seconds(5)))),
+        "sleeping" => drop(open(Look {
+            then: NAPS,
+            ..look(seconds(2))
+        })),
         "own device" => {
             OWN_DEVICE.store(true, Relaxed);
             open(look(seconds(2)));
@@ -275,12 +300,12 @@ fn lead(file: &Path) -> std::io::Result<()> {
     // The most useful ones first.
     for way in [
         "first",
-        "own device",
         "h264 only",
         "card alone",
+        "sleeping",
+        "own device",
         "again",
         "dark",
-        "moving",
     ] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
@@ -406,8 +431,8 @@ fn open_book(file: &Path, start: SystemTime) -> std::io::Result<()> {
 struct Look {
     /// How long it goes on after the card's encoder took over.
     after: Duration,
-    /// How often the screen is still for a while after that, and then moves again.
-    naps: u32,
+    /// What moves after that, and for how many seconds.
+    then: &'static [(What, u64)],
     only_h264: bool,
     /// Its pictures, for the decoder.
     keeps: bool,
@@ -433,6 +458,8 @@ struct Stretch {
     first: Option<(Duration, Duration)>,
     longest: Duration,
     count: u32,
+    /// What the whole program had worked when it began.
+    worked: Duration,
 }
 
 impl Stretch {
@@ -443,6 +470,7 @@ impl Stretch {
             first: None,
             longest: Duration::ZERO,
             count: 0,
+            worked: all_worked(),
         }
     }
 
@@ -489,7 +517,7 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
         .unwrap_or(if has_card() { FOR_CARD } else { WITHOUT_CARD });
     let mut end = start + wait.min(left(LEAVES));
     let last_end = start + left(LEAVES);
-    let (mut last, mut waits, mut naps) = (start, true, look.naps);
+    let (mut last, mut waits, mut then) = (start, true, look.then.iter());
     let mut stretches = vec![Stretch::begin("until the card is ready", start)];
     let (mut config, mut kept, mut after) = (None, Vec::new(), 0);
     let mut pings = interval(Duration::from_secs(1));
@@ -521,24 +549,14 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
         }
         let now = Instant::now();
         if now >= end {
-            if naps == 0 || now >= last_end {
+            let Some((what, seconds)) = then.next().filter(|_| now < last_end) else {
                 break;
-            }
+            };
             waits = false;
-            let is_still = moving.rests(!moving.is_resting());
-            stretches.push(Stretch::begin(
-                if is_still { "still" } else { "moves again" },
-                now,
-            ));
-            note(if is_still {
-                "--- still from here"
-            } else {
-                "--- moves again from here"
-            });
-            if !is_still {
-                naps -= 1;
-            }
-            end = last_end.min(now + if is_still { STILL } else { MOVES_AGAIN });
+            moving.now(*what);
+            stretches.push(Stretch::begin(what.name(), now));
+            note(&format!("--- {} from here", what.name()));
+            end = last_end.min(now + Duration::from_secs(*seconds));
         }
         let Some((kind, payload)) = message else {
             continue;
@@ -578,7 +596,20 @@ async fn show(look: Look, moving: &Moving) -> Result<Vec<Picture>, Error> {
             _ => {}
         }
     }
-    for own in &stretches {
+    let ends = stretches[1..].iter().map(|next| (next.began, next.worked));
+    let ends: Vec<_> = ends.chain([(Instant::now(), all_worked())]).collect();
+    for (own, (ended, worked)) in stretches.iter().zip(ends) {
+        let (time, worked) = (
+            ended.saturating_duration_since(own.began),
+            worked.saturating_sub(own.worked),
+        );
+        note(&format!(
+            "PROCESSOR: {}: {:.0} ms in {:.0} ms, {:.1} % of one core, both ends and this measuring together",
+            own.name,
+            ms(worked),
+            ms(time),
+            100.0 * worked.as_secs_f64() / time.as_secs_f64().max(0.001)
+        ));
         let (first, gap) = own.first.unwrap_or_default();
         note(&format!(
             "RESULT: {}: {} pictures{}, the first after {:.0} ms and {:.0} ms after the one before, then the longest gap {:.0} ms",
@@ -628,20 +659,37 @@ fn input_desktop() -> String {
     }
 }
 
+/// What moves on the screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum What {
+    Window,
+    Nothing,
+    Pointer,
+}
+
+impl What {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Window => "moves again",
+            Self::Nothing => "still",
+            Self::Pointer => "only the pointer moves",
+        }
+    }
+}
+
 /// A small grey window that slides slowly to and fro. It moves about 30 times a second, or a pause of the pictures wouldn't show.
 struct Moving {
     is_over: Arc<AtomicBool>,
-    is_resting: Arc<AtomicBool>,
+    what: Arc<AtomicU8>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Moving {
     fn start() -> Self {
-        let (is_over, is_resting) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let (ended, rests) = (is_over.clone(), is_resting.clone());
+        let is_over = Arc::new(AtomicBool::new(false));
+        let what = Arc::new(AtomicU8::new(What::Window as u8));
+        let (ended, now) = (is_over.clone(), what.clone());
         let thread = thread::spawn(move || unsafe {
             const SIDE: i32 = 200;
             let made = CreateWindowExW(
@@ -668,8 +716,14 @@ impl Moving {
                 ..Default::default()
             };
             for step in (0..400).chain((0..400).rev()).cycle() {
-                while rests.load(Relaxed) && !ended.load(Relaxed) {
-                    thread::sleep(Duration::from_millis(5));
+                let (mut place, mut round) = (POINT::default(), 0i32);
+                let _ = GetCursorPos(&mut place);
+                while now.load(Relaxed) != What::Window as u8 && !ended.load(Relaxed) {
+                    if now.load(Relaxed) == What::Pointer as u8 {
+                        round = (round + 1) % 20;
+                        let _ = SetCursorPos(place.x + (round - 10).abs(), place.y);
+                    }
+                    thread::sleep(Duration::from_millis(16));
                 }
                 if ended.load(Relaxed) {
                     break;
@@ -689,18 +743,13 @@ impl Moving {
         });
         Self {
             is_over,
-            is_resting,
+            what,
             thread: Some(thread),
         }
     }
 
-    fn is_resting(&self) -> bool {
-        self.is_resting.load(Relaxed)
-    }
-
-    fn rests(&self, rests: bool) -> bool {
-        self.is_resting.store(rests, Relaxed);
-        rests
+    fn now(&self, what: What) {
+        self.what.store(what as u8, Relaxed);
     }
 }
 
@@ -860,7 +909,7 @@ mod tests {
         note(&screens());
         let pictures = open(Look {
             after: Duration::ZERO,
-            naps: 0,
+            then: &[(What::Nothing, 2), (What::Window, 1), (What::Pointer, 2)],
             keeps: true,
             only_h264: false,
             at_most: Some(Duration::from_secs(5)),
