@@ -172,6 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    outputs: { new: "${{ steps.push.outputs.digest }}" }
     env: { IMAGE: ghcr.io/biskremmuhammad/tiptop-server, BUILD: "${{ needs.container.outputs.build }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,10 +215,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - env: { BUILD: "${{ needs.container.outputs.build }}" }
+      - env: { BUILD: "${{ needs.container.outputs.build }}", NEW: "${{ needs.publish.outputs.new }}" }
+        # Now and then one of GitHub's machines gets no connection at all, for as long as it lives, while others do. So this says why,
+        # and gives up early when nothing new was published: "Server is up" looks whether it answers. Another build is always waited for,
+        # because the run that published may have been cancelled.
         run: |
-          for i in $(seq 60); do
-            curl -sf -m 10 https://api.tiptop.biskremer.com/v1/health | grep "\"$BUILD\"" && exit
+          silent=0 last="nothing yet"
+          while [ $SECONDS -lt 1080 ]; do
+            if answer=$(curl -sSf -m 10 https://api.tiptop.biskremer.com/v1/health 2>why); then
+              silent=0 last="build $(sed -nE 's/^\{"build":"([0-9a-f]{16})"\}$/\1/p' <<<"$answer")"
+              [ "$last" != "build $BUILD" ] || { echo "It runs $last."; exit 0; }
+            else
+              code=$? last="no answer: $(cat why)"
+              if [ $code = 22 ]; then silent=0; else silent=$((silent + 1)); fi # 22: it did answer, with an error.
+              if [ -z "$NEW" ] && [ $silent -ge 3 ]; then echo "::warning::Not checked, $last. Nothing new was published."; exit 0; fi
+            fi
+            echo "$(date +%T) $last"
             sleep 15
           done
-          echo "The server doesn't run build $BUILD. See server/deploy/README.md."; exit 1
+          echo "Wanted build $BUILD, last seen: $last. If there was no answer, run this job again: another machine may get one. See server/deploy/README.md."; exit 1
