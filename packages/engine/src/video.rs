@@ -13,6 +13,7 @@ use crate::{
     PATIENCE,
     channel::{Sender, start_frame},
     error::Error,
+    line::NarrowLine,
     message::{MessageType, VideoAck, VideoConfig},
 };
 
@@ -479,7 +480,9 @@ struct Slot<P> {
     dropped_since: Option<Instant>,
     pause: Option<Instant>,
     needs_keyframe: bool,
-    unconfirmed: Vec<u32>,
+    /// And when each left. `None`: it is still being made, or it is a repeat. Those may be bigger than the line can take.
+    unconfirmed: Vec<(u32, Option<Instant>)>,
+    line: NarrowLine,
     repeats: Repeats,
     sequence: u32,
     has_sent: bool,
@@ -539,6 +542,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
+            line: NarrowLine::new(sender.is_relayed()),
             repeats: Repeats::new(),
             sequence: 0,
             has_sent: false,
@@ -586,8 +590,14 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
     }
 
     pub(crate) fn confirm(&self, sequence: u32) {
-        self.0
-            .change(|slot| slot.unconfirmed.retain(|sent| *sent != sequence));
+        self.0.change(|slot| {
+            let Some(at) = slot.unconfirmed.iter().position(|one| one.0 == sequence) else {
+                return;
+            };
+            if let (_, Some(left)) = slot.unconfirmed.remove(at) {
+                slot.line.confirmed(left.elapsed(), Instant::now());
+            }
+        });
     }
 
     /// The screen may be still, so this sends the last picture again.
@@ -614,7 +624,7 @@ impl<P> Slot<P> {
     /// For one more on the way.
     fn take_number(&mut self) -> u32 {
         self.sequence = self.sequence.wrapping_add(1);
-        self.unconfirmed.push(self.sequence);
+        self.unconfirmed.push((self.sequence, None));
         self.sequence
     }
 
@@ -662,11 +672,6 @@ impl<P> Desk<P> {
     }
 
     fn work(&self, mut encoder: impl Encoder<Picture = P>, sender: &Sender) {
-        let most_bits = if sender.is_relayed() {
-            RELAY_BITS
-        } else {
-            MOST_BITS
-        };
         while let Some(work) = self.next() {
             let (picture, sequence, keyframe, is_new) = match work {
                 Work::Encode(picture, sequence, keyframe) => (picture, sequence, keyframe, true),
@@ -681,8 +686,20 @@ impl<P> Desk<P> {
                 }
             };
             // Nothing else needs the line while the screen stands still.
-            encoder.aim(if is_new { most_bits } else { MOST_BITS });
+            let bits = if is_new {
+                self.lock().line.bits_per_second()
+            } else {
+                MOST_BITS
+            };
+            encoder.aim(bits);
             let encoded = encoder.encode(&picture, keyframe);
+            if is_new {
+                let mut slot = self.lock();
+                let one = slot.unconfirmed.iter_mut().find(|one| one.0 == sequence);
+                if let Some((_, left)) = one {
+                    *left = Some(Instant::now());
+                }
+            }
             // One that is too large to send never gets confirmed either.
             let is_sent = encoded.is_some_and(|encoded| send(sender, sequence, &encoded).is_ok());
             let mut slot = self.lock();
@@ -692,7 +709,7 @@ impl<P> Desk<P> {
                     slot.repeats.earn();
                 }
             } else {
-                slot.unconfirmed.retain(|sent| *sent != sequence);
+                slot.unconfirmed.retain(|sent| sent.0 != sequence);
                 // The next one is due soon anyway.
                 if !is_new {
                     continue;
@@ -812,6 +829,7 @@ mod tests {
                 pause: None,
                 needs_keyframe: false,
                 unconfirmed: vec![],
+                line: NarrowLine::new(false),
                 repeats: Repeats::new(),
                 sequence: 0,
                 has_sent: false,
