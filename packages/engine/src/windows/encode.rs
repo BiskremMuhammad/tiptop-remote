@@ -288,8 +288,13 @@ fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
 }
 
 /// The usual rate and the highest one are the same: small pictures may be as small as they like.
-/// The highest one must never be below the usual one, not even for a moment. `before`: what it was until now.
-fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Result<()> {
+/// The highest one must never be below the usual one, not even for a moment, so it ends with the first that is refused. `before`: what it
+/// was until now.
+fn limit(
+    bits_per_second: u32,
+    before: Option<u32>,
+    mut set: impl FnMut(&GUID, u32) -> Result<()>,
+) -> Result<()> {
     let mut order = [
         &CODECAPI_AVEncCommonMaxBitRate,
         &CODECAPI_AVEncCommonMeanBitRate,
@@ -297,9 +302,11 @@ fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Resu
     if before.is_some_and(|before| bits_per_second < before) {
         order.reverse();
     }
-    let results =
-        order.map(|option| unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) });
-    results.into_iter().collect()
+    (order.into_iter()).try_for_each(|option| set(option, bits_per_second))
+}
+
+fn set(options: &ICodecAPI, option: &GUID, value: u32) -> Result<()> {
+    unsafe { options.SetValue(option, &VARIANT::from(value)) }
 }
 
 /// For the next picture. Windows' own encoder can change it at any time.
@@ -348,6 +355,8 @@ struct Running {
     /// The limit that it has, and the one that it should have.
     bits_per_second: u32,
     aimed: u32,
+    /// The last one that it was asked to take.
+    asked: u32,
     /// The line may be narrow. Set by the first limit below the highest.
     is_relay: bool,
     /// Another limit, or a quality that it didn't take, is written down. Only once.
@@ -480,7 +489,9 @@ impl Running {
                         eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
                     )
                 {
-                    let limited = limit(&options, MOST_BITS, None);
+                    let limited = limit(MOST_BITS, None, |option, value| {
+                        set(&options, option, value)
+                    });
                     varies = limited.is_ok();
                     step(&format!("{name}: limit: {}", answer(&limited)));
                     if varies {
@@ -562,6 +573,7 @@ impl Running {
                 varies,
                 bits_per_second: MOST_BITS,
                 aimed: MOST_BITS,
+                asked: MOST_BITS,
                 is_relay: false,
                 noted: false,
                 quality,
@@ -575,18 +587,24 @@ impl Running {
     }
 
     /// Gives a card the limit of the line. Some cards may begin a whole new picture then, so repeats keep the limit of the moving ones, and
-    /// it only grows in big steps. On a line that has enough it is set once.
+    /// it only grows in big steps. On a line that has enough it is set once. One that is refused isn't asked for with every picture.
     fn follow(&mut self) {
         let (before, wanted) = (self.bits_per_second, self.aimed);
-        if !self.varies || (before..before / 4 * 5).contains(&wanted) {
+        let is_asked = std::mem::replace(&mut self.asked, wanted) == wanted;
+        if !self.varies || is_asked || (before..before / 4 * 5).contains(&wanted) {
             return;
         }
         let Ok(options) = self.transform.cast::<ICodecAPI>() else {
             return;
         };
-        let limited = limit(&options, wanted, Some(before));
-        let held = hold(&options, self.codec, wanted);
-        self.bits_per_second = wanted;
+        let limited = limit(wanted, Some(before), |option, value| {
+            set(&options, option, value)
+        });
+        let mut held = Ok(());
+        if limited.is_ok() {
+            held = hold(&options, self.codec, wanted);
+            self.bits_per_second = wanted;
+        }
         if !std::mem::replace(&mut self.noted, true) {
             let now = |option: &GUID| {
                 let value = unsafe { options.GetValue(option) };
@@ -928,6 +946,36 @@ fn units(stream: &[u8]) -> Vec<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever a card refuses, the highest rate never gets below the usual one.
+    #[test]
+    fn a_refused_limit_leaves_a_valid_one() {
+        for refused in [
+            None,
+            Some(CODECAPI_AVEncCommonMaxBitRate),
+            Some(CODECAPI_AVEncCommonMeanBitRate),
+        ] {
+            let (mut most, mut usual, mut taken) = (40, 40, 40);
+            for wanted in [16, 4, 16, 4, 40] {
+                let limited = limit(wanted, Some(taken), |option, value| {
+                    if refused == Some(*option) {
+                        return Err(MF_E_TOPO_CODEC_NOT_FOUND.into());
+                    }
+                    if *option == CODECAPI_AVEncCommonMaxBitRate {
+                        most = value;
+                    } else {
+                        usual = value;
+                    }
+                    assert!(most >= usual, "{most} {usual}");
+                    Ok(())
+                });
+                assert_eq!(limited.is_ok(), refused.is_none());
+                if limited.is_ok() {
+                    taken = wanted;
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_stream_is_sorted_for_the_protocol() {
