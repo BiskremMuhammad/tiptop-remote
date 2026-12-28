@@ -49,9 +49,11 @@ public final class VideoSender: @unchecked Sendable {
     }
 
     public func confirm(_ sequence: UInt32) {
+        // The queue may be busy with a slow encoder, and that isn't the line.
+        let now = Self.now
         queue.async { [self] in
             unconfirmed.remove(sequence)
-            fit.confirmed(sequence, at: Self.now)
+            fit.confirmed(sequence, at: now)
             pump()
         }
     }
@@ -104,8 +106,9 @@ public final class VideoSender: @unchecked Sendable {
 
     private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    /// For tests: how many pictures the line rules still wait for.
+    /// For tests: how many pictures the line rules still wait for, and the rate they chose.
     var unfinished: Int { queue.sync { fit.flights.count } }
+    var bitsPerSecond: Int { queue.sync { fit.bitsPerSecond } }
 
     /// Before it is sent, so that its confirmation can't be faster.
     private func left(_ number: UInt32, bytes: Int, version: Int?) {

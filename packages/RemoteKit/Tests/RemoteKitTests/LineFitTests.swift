@@ -13,6 +13,8 @@ struct LineFitTests {
         var now = 0.0
         private var free = 0.0, number: UInt32 = 0, coming: [(at: Double, number: UInt32)] = []
         private(set) var longest = 0.0
+        /// How long the viewer needs for each, however small.
+        var viewer = 0.0
 
         init(_ fit: LineFit, roundTrip: Double, bits: Double) { self.fit = fit; self.roundTrip = roundTrip; self.bits = bits }
 
@@ -27,7 +29,7 @@ struct LineFitTests {
                     number += 1
                     let bytes = size ?? fit.bitsPerSecond / 8 / 60
                     free = max(free, now) + Double(bytes * 8) / bits
-                    let at = max(free + roundTrip + stall(now), coming.last?.at ?? 0)
+                    let at = max(free + roundTrip + stall(now), coming.last?.at ?? 0) + viewer
                     fit.sent(number, bytes: bytes, at: now)
                     coming.append((at, number))
                     longest = max(longest, at - now)
@@ -160,24 +162,86 @@ struct LineFitTests {
         line.run(45)
         #expect(line.fit.bitsPerSecond == 16_000_000)
     }
+
+    /// Pictures wait at the viewer then, whatever their size, so smaller ones are no use.
+    @Test(arguments: [16_000_000, LineFit.highestRate], [0.03, 0.08]) func aSlowViewerIsNoNarrowLine(most: Int, roundTrip: Double) {
+        for (viewer, uneven) in [(0.03, 0.0), (0.03, 0.06), (0.06, 0.0), (0.06, 0.06), (0.1, 0.06)] {
+            var random = Pretend(state: 1), line = Line(LineFit(mostBits: most, roundTrip: roundTrip), roundTrip: roundTrip, bits: 60e6)
+            line.viewer = viewer
+            line.run(4) { _ in .random(in: 0...max(uneven, 1e-9), using: &random) }
+            var small = 0, stretch = 0, longest = 0, delay = 0.0
+            for _ in 0..<1200 {
+                line.run(0.1) { _ in .random(in: 0...max(uneven, 1e-9), using: &random) }
+                stretch = line.fit.bitsPerSecond < most / 5 * 3 ? stretch + 1 : 0
+                small += stretch > 0 ? 1 : 0
+                longest = max(longest, stretch)
+                delay = max(delay, line.longest)
+            }
+            // Once in minutes an uneven line may cost a moment.
+            #expect(small <= 12 && longest <= 10 && delay < 0.32, "\(small), \(longest), \(delay) at \(viewer), \(uneven)")
+        }
+    }
+
+    @Test func aViewerBecomesSlowAndThenTheLineNarrow() {
+        var line = Line(LineFit(mostBits: 16_000_000, roundTrip: 0.03), roundTrip: 0.03, bits: 60e6)
+        line.run(20)
+        line.viewer = 0.06
+        line.run(4)
+        #expect(line.fit.bitsPerSecond == 16_000_000)
+        line.run(20)
+        #expect(line.fit.bitsPerSecond >= 9_600_000)
+        (line.viewer, line.bits) = (0, 5e6)
+        line.run(14)
+        #expect(line.fit.bitsPerSecond < 10_000_000)
+        line.run(10)
+        #expect(line.longest < 0.25, "\(line.longest)")
+    }
+
+    /// Small already, and then the viewer gets slow too. That must not keep them small once the line has room again.
+    @Test(arguments: [0.03, 0.06, 0.1]) func aNarrowLineGetsBetterWhileTheViewerIsSlow(viewer: Double) {
+        var line = Line(LineFit(mostBits: 16_000_000, roundTrip: 0.03), roundTrip: 0.03, bits: 2e6)
+        line.run(10)
+        line.viewer = viewer
+        line.run(10)
+        line.bits = 60e6
+        line.run(30)
+        #expect(line.fit.bitsPerSecond >= 9_600_000, "\(line.fit.bitsPerSecond)")
+    }
+
+    /// Up to 120 ms more, as on bad Wi-Fi. There was room all the time.
+    /// The handshake may be the unlucky one.
+    @Test(arguments: [16_000_000, LineFit.highestRate], [(0.09, 0.03), (0.12, 0.03), (0.12, 0.15)]) func aVeryUnevenLineWithRoomKeepsItsRate(most: Int, line known: (uneven: Double, handshake: Double)) {
+        let uneven = known.uneven
+        var small = 0
+        for seed in 1...6 as ClosedRange<UInt64> {
+            var random = Pretend(state: seed), line = Line(LineFit(mostBits: most, roundTrip: known.handshake), roundTrip: 0.03, bits: 60e6)
+            line.run(4) { _ in .random(in: 0...uneven, using: &random) }
+            for _ in 0..<1200 {
+                line.run(0.1) { _ in .random(in: 0...uneven, using: &random) }
+                small += line.fit.bitsPerSecond < most / 5 * 3 ? 1 : 0
+            }
+        }
+        // Before the tries it was nearly all of them.
+        #expect(small < 7200 / 7, "\(small) of 7200")
+    }
 }
 
 /// The real sender, encoder and channel. Only the line between them is pretended.
 @Suite(.serialized) struct FittingSenderTests {
     /// A sender on a line, and a viewer that confirms every picture. `sizes`: when each came, and its bytes.
-    func watched(_ line: NarrowStream, near: NetworkStream, confirm: (@Sendable (VideoSender, UInt32) -> Void)? = nil) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Seen) {
+    func watched(_ line: NarrowStream, near: NetworkStream, encoder: VideoEncoder? = nil, confirm: (@Sendable (VideoSender, UInt32) async -> Void)? = nil) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Seen) {
         async let v = SecureChannel.connect(over: near)
         async let h = SecureChannel.accept(over: line)
         let (viewer, host) = try await (v, h)
         #expect(host.roundTrip != nil && viewer.roundTrip == nil)
         viewer.allowLargeFrames(); host.allowLargeFrames()
         // As the app makes it: what the stream may carry has to reach the encoder by itself.
-        let sender = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host), seen = Seen()
+        let sender = VideoSender(encoder: try encoder ?? VideoEncoder(width: 640, height: 360), channel: host), seen = Seen()
         Task {
             while let message = try? await viewer.receive() {
                 guard message.type == .videoFrame, let frame = VideoFrame(payload: message.payload) else { continue }
                 seen.add(frame.data.count)
-                if let confirm { confirm(sender, frame.sequence) } else { sender.confirm(frame.sequence) }
+                if let confirm { await confirm(sender, frame.sequence) } else { sender.confirm(frame.sequence) }
             }
         }
         return (sender, viewer, seen)
@@ -228,6 +292,26 @@ struct LineFitTests {
         viewer.close()
     }
 
+    /// A slow computer on either side of a line with room. Smaller pictures wouldn't make it quicker.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"), arguments: [(0.06, 0.0), (0.0, 0.03), (0.0, 0.06)])
+    func pictureSizesStayWithASlowComputer(encoder: Double, viewer: Double) async throws {
+        let (near, far) = try await connectedPair(), line = NarrowStream(far, limit: 16_000_000, bits: 60e6, delay: 0.02)
+        let (sender, channel, seen) = try await watched(line, near: near, encoder: BlockingEncoder(encoder)) { sender, number in
+            if viewer > 0 { try? await Task.sleep(for: .seconds(viewer)) }
+            sender.confirm(number)
+        }
+        var random = Pretend(state: 3), small = 0
+        try await move(sender, &random, seconds: 5)
+        for _ in 0..<20 {
+            try await move(sender, &random, seconds: 0.5)
+            // Now and then it checks with smaller ones, for a moment.
+            if sender.bitsPerSecond < 9_600_000 { small += 1 }
+        }
+        print("SIZES encoder \(encoder), viewer \(viewer): \(small) of 20 small, \(seen.usual(5)) bytes")
+        #expect(small <= 4 && seen.usual(5) > 18_000, "\(small) of 20, \(seen.usual(5)) bytes")
+        channel.close()
+    }
+
     /// Confirming what wasn't sent yet must not leave anything behind.
     @Test func confirmingInAdvanceLeavesNothingBehind() async throws {
         let (near, far) = try await connectedPair()
@@ -242,6 +326,16 @@ struct LineFitTests {
         try await Task.sleep(for: .milliseconds(300))
         #expect(seen.count > 10 && sender.unfinished <= LineFit.most, "\(sender.unfinished)")
         viewer.close()
+    }
+}
+
+/// Keeps the sender waiting for each picture, as one without a chip for it does.
+private final class BlockingEncoder: VideoEncoder, @unchecked Sendable {
+    private let pause: Double
+    init(_ pause: Double) throws { self.pause = pause; try super.init(width: 640, height: 360) }
+    override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+        try super.encode(image, keyframe: keyframe, evenly: evenly, completion: completion)
     }
 }
 
