@@ -13,55 +13,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # One after the other on the same machine, to compare like with like.
   measure:
     runs-on: windows-2025
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: main
-            commit: main
-          - name: real-time
-            commit: 082c8c4b0d68f9e58a69172a4cd0f55000ee03df
-    name: ${{ matrix.name }}
+    env:
+      COMMITS: main=origin/main new=54db01e9ea9553ed9362bd4c05afa28b6b985c44
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.commit }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: measuring
-          sparse-checkout: packages/engine/measure
-      - name: The program goes onto this commit
+          fetch-depth: 0
+      - name: The program goes onto each commit
         shell: bash
         run: |
-          git log -1 --format='%H %s'
-          engine=packages/engine
-          cp measuring/$engine/measure/line.rs $engine/src/windows/line.rs
-          cp measuring/$engine/measure/line_speed.rs $engine/examples/line_speed.rs
-          printf '\npub mod line;\n' >> $engine/src/windows/mod.rs
-          flags='-Ctarget-feature=+crt-static'
-          if grep -q 'fn aim(' $engine/src/video.rs; then flags="$flags --cfg has_limits"; fi
-          echo "RUSTFLAGS=$flags" | tee -a "$GITHUB_ENV"
+          for it in $COMMITS; do
+            name=${it%%=*}
+            git worktree add --detach "../$name" "${it#*=}"
+            git -C "../$name" log -1 --format="$name: %H %s"
+            own=packages/engine/measure
+            engine=../$name/packages/engine
+            cp $own/line.rs $engine/src/windows/line.rs
+            cp $own/line_speed.rs $engine/examples/line_speed.rs
+            printf '\npub mod line;\n' >> $engine/src/windows/mod.rs
+            # Also writes down what the encoder says it uses now.
+            perl -0pi -e 's/(unsafe \{ options\.SetValue\((&CODECAPI_AVEncCommonBufferSize), &VARIANT::from\(bytes\)\) \})\n/let set = $1;\n    let now = unsafe { options.GetValue($2) }.ok().and_then(|now| u32::try_from(&now).ok());\n    step(&format!("buffer asked {bytes}, now {now:?}"));\n    set\n/' $engine/src/windows/encode.rs
+            git -C "../$name" diff --stat
+          done
       - run: rustup toolchain install --no-self-update
       - name: Media Foundation, which every normal Windows has
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
       # As fast as in a release: else the encryption is what slows the line down.
-      - run: cargo build --locked --release -p tiptop-engine --example line_speed --target x86_64-pc-windows-msvc
+      - name: Build
+        shell: bash
+        run: |
+          for it in $COMMITS; do
+            name=${it%%=*}
+            flags='-Ctarget-feature=+crt-static'
+            if grep -q 'fn aim(' "../$name/packages/engine/src/video.rs"; then flags="$flags --cfg has_limits"; fi
+            (cd "../$name" && RUSTFLAGS="$flags" CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$name" cargo build --locked --release -p tiptop-engine --example line_speed --target x86_64-pc-windows-msvc)
+            mkdir -p "result/$name"
+            cp "target/$name/x86_64-pc-windows-msvc/release/examples/line_speed.exe" "result/$name/"
+          done
       - name: Measure
         run: |
-          $folder = "target\x86_64-pc-windows-msvc\release\examples"
-          New-Item -ItemType Directory result | Out-Null
-          Copy-Item "$folder\line_speed.exe" result
-          $run = Start-Process result\line_speed.exe -PassThru -Wait
-          "ended with $($run.ExitCode)"
-          Select-String 'LINE:|encoder:|CASE:|card|left out|dropped|nobody|PANIC|STOPPED|FAILED' result\line_speed.txt | ForEach-Object Line
-          if (-not (Select-String -Quiet ' finished$' result\line_speed.txt) -or (Select-String -Quiet PANIC result\line_speed.txt)) { exit 1 }
+          $bad = 0
+          foreach ($it in $env:COMMITS -split ' ') {
+            $folder = "result\$(($it -split '=')[0])"
+            "=== $folder"
+            $run = Start-Process "$folder\line_speed.exe" -PassThru -Wait
+            "ended with $($run.ExitCode)"
+            $text = "$folder\line_speed.txt"
+            Select-String 'LINE:|encoder:|CASE:|STEP:|left out|dropped|nobody|PANIC|STOPPED|FAILED' $text | ForEach-Object Line
+            if (-not (Select-String -Quiet ' finished$' $text) -or (Select-String -Quiet PANIC $text)) { $bad++ }
+          }
+          exit $bad
       # A made-up page and its videos, never a screen.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: line-${{ matrix.name }}
+          name: line
           path: result
           retention-days: 3

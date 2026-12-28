@@ -48,10 +48,17 @@ const LAST: Duration = Duration::from_secs(400);
 const ENDS: Duration = Duration::from_secs(460);
 const ROUNDS: i32 = 2;
 
-/// In bits a second. The server passes on 20 Mbit/s; the other one is like a good network at home.
-const LINES: [(&str, u64, bool); 2] = [("slow", 20_000_000, true), ("fast", 300_000_000, false)];
-/// A name, rows with each picture, and pictures.
-const MOVES: [(&str, i32, i32); 3] = [("veryfast", 60, 120), ("normal", 24, 300), ("jump", 480, 1)];
+/// In bits a second. The slow one carries just what pictures may take through the relay; the other is like a good network at home.
+const LINES: [(&str, u64, bool); 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
+/// A name, rows with each picture, pictures, and how often, two seconds apart.
+const MOVES: [(&str, i32, i32, u32); 4] = [
+    ("veryfast", 60, 120, 1),
+    ("normal", 24, 300, 1),
+    ("twice", 24, 180, 2),
+    ("jump", 480, 1, 1),
+];
+/// On a PC that somebody uses, only what the question needs.
+const ON_CARD: usize = 2;
 
 static BOOK: OnceLock<(Instant, Mutex<File>)> = OnceLock::new();
 
@@ -382,15 +389,28 @@ impl<'a> Try<'a> {
         Ok(())
     }
 
-    fn measure(&mut self, name: &str, from: i32, step: i32, pictures: i32) -> Result<()> {
+    fn measure(
+        &mut self,
+        name: &str,
+        from: i32,
+        (step, pictures, times): (i32, i32, u32),
+    ) -> Result<()> {
         thread::sleep(REST);
         let (start, first) = (Instant::now(), self.number + 1);
-        for i in 1..=pictures {
-            self.show(scrolled(from + i * step))?;
-            thread::sleep((start + PICTURE * i as u32).saturating_duration_since(Instant::now()));
+        let mut moved = Duration::ZERO;
+        for time in 0..times {
+            if time > 0 {
+                thread::sleep(Duration::from_secs(2));
+            }
+            let begun = Instant::now();
+            for i in 1..=pictures {
+                self.show(scrolled(from + (time as i32 * pictures + i) * step))?;
+                let next = begun + PICTURE * i as u32;
+                thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            // When the last one was shown.
+            moved = start.elapsed().saturating_sub(PICTURE);
         }
-        // When the last one was shown.
-        let moved = start.elapsed().saturating_sub(PICTURE);
         thread::sleep(STILL);
         note(&format!(
             "CASE: {name} numbers {first} to {} moved {:.0} ms",
@@ -457,6 +477,7 @@ fn measure_all(folder: &Path) -> std::result::Result<(), Box<dyn std::error::Err
     super::start_media()?;
     let page = Page::new()?;
     page.save(&folder.join("page.bgra"))?;
+    super::steps::keep_in(folder);
     for (name, bits, _) in LINES {
         try_line(name, bits)?;
     }
@@ -476,17 +497,16 @@ fn measure_all(folder: &Path) -> std::result::Result<(), Box<dyn std::error::Err
     let gpu = Arc::new(Gpu::new(None)?);
     for round in 0..ROUNDS {
         for line in LINES {
-            for (what, step, pictures) in MOVES {
-                // On a PC that somebody uses, only what the question needs.
-                if on_card && pictures == 1 {
-                    continue;
-                }
+            for (what, step, pictures, times) in
+                &MOVES[..if on_card { ON_CARD } else { MOVES.len() }]
+            {
                 let name = format!("{maker}-{}-{what}-{round}", line.0);
                 let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
                 if start >= LAST {
                     note(&format!("{name}: left out, no time"));
                     continue;
                 }
+                super::steps::begin();
                 let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
                 let from = round * 97;
                 own.show(scrolled(from))?;
@@ -500,7 +520,12 @@ fn measure_all(folder: &Path) -> std::result::Result<(), Box<dyn std::error::Err
                         "{name}: the card makes the pictures: {took}, after {time:.1} s"
                     ));
                 }
-                own.measure(&name, from, step, pictures)?;
+                own.measure(&name, from, (*step, *pictures, *times))?;
+                // What the app itself wrote down about its encoder.
+                let steps = std::fs::read_to_string(folder.join("last-screen.txt"));
+                for step in steps.unwrap_or_default().lines().skip(1) {
+                    note(&format!("STEP: {name}: {step}"));
+                }
             }
         }
     }
