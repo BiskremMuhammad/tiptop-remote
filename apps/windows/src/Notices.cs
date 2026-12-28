@@ -39,6 +39,8 @@ sealed class Notices(INoticeAccount account, INoticeSystem system, Action change
     public AfterClick? Card { get; private set; }
     public bool IsAllowed => system.IsAllowed;
     string? seen;
+    /// The last one that notified. When it was gone for a moment and is back, it stays silent.
+    string? rung;
     bool isShown;
     /// Goes up with every click and every end of one.
     int click;
@@ -54,10 +56,11 @@ sealed class Notices(INoticeAccount account, INoticeSystem system, Action change
         if (now == null) return;
         // The request takes the place of the card.
         EndClick();
-        if (system.IsInFront || !system.IsAllowed) return;
+        if (now == rung || system.IsInFront || !system.IsAllowed) return;
         var limit = new NoticeLimit(system.Rang);
         if (!limit.Allows(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())) return;
         system.Rang = limit.Rang;
+        rung = now;
         isShown = true;
         system.Show();
     }
@@ -109,18 +112,19 @@ sealed class Notices(INoticeAccount account, INoticeSystem system, Action change
     public void OpenSettings() => system.OpenSettings();
 }
 
-/// How often it may notify. Somebody with only the sign-in could ask again and again. The same numbers as on the Mac and as the server's for an account.
+/// Every new request notifies. This only stops a flood: at most ten in any ten minutes.
 /// `rang`: kept by the app, or a restart would set it back.
 sealed class NoticeLimit(long[] rang)
 {
-    const long Day = 24 * 3600_000L, Between = 120_000;
+    const long Window = 600_000;
+    const int Most = 10;
     public long[] Rang { get; private set; } = rang;
 
     public bool Allows(long now)
     {
         // One from the future is from a clock that was wrong.
-        Rang = [.. Rang.Where(one => one <= now && now - one < Day)];
-        if (Rang.Length >= 5 || Rang.Length > 0 && now - Rang[^1] < Between) return false;
+        Rang = [.. Rang.Where(one => one <= now && now - one < Window)];
+        if (Rang.Length >= Most) return false;
         Rang = [.. Rang, now];
         return true;
     }
