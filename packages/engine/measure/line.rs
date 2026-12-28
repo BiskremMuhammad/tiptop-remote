@@ -48,13 +48,15 @@ const PICTURE: Duration = Duration::from_micros(16_667);
 const REST: Duration = Duration::from_secs(3);
 const STILL: Duration = Duration::from_secs(3);
 const FOR_CARD: Duration = Duration::from_secs(10);
-/// Nothing new begins after this, and the program ends. Four of them, one after the other, stay below ten minutes.
-const LAST: Duration = Duration::from_secs(135);
-const ENDS: Duration = Duration::from_secs(147);
+/// Nothing new begins after the first, and the program ends after the second, in seconds. Two of each round, one after the other, stay
+/// below ten minutes.
+const LIMITS: [(u64, u64); 2] = [(130, 141), (142, 156)];
 const ROUNDS: [&str; 2] = ["0", "1"];
 
 /// In bits a second. The slow one carries just what pictures may take through the relay; the other is like a good network at home.
 const LINES: [(&str, u64, bool); 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
+/// Narrower than the relay's limit, to see whether the app fits itself to it. Only with normal scrolling, and on a card only once.
+const NARROW: (&str, u64, bool) = ("narrow", 8_000_000, true);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
 const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
@@ -540,12 +542,13 @@ fn measure(folder: &Path, round: &str) -> std::io::Result<()> {
     let file = File::create(folder.join(format!("line_speed-{round}.txt")))?;
     let _ = BOOK.set((Instant::now(), Mutex::new(file)));
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
-    thread::spawn(|| {
-        thread::sleep(ENDS);
+    let (last, ends) = LIMITS[usize::from(round != ROUNDS[0])];
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(ends));
         note("STOPPED: no time any more");
         std::process::exit(99);
     });
-    match measure_all(folder, round) {
+    match measure_all(folder, round, Duration::from_secs(last)) {
         Ok(()) => note("finished"),
         Err(why) => note(&format!("FAILED: {why}")),
     }
@@ -557,7 +560,11 @@ fn has_card(codec: &str) -> bool {
     find(MFT_CATEGORY_VIDEO_ENCODER, None, kind_of(codec), kind).is_ok_and(|all| !all.is_empty())
 }
 
-fn measure_all(folder: &Path, round: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn measure_all(
+    folder: &Path,
+    round: &str,
+    last: Duration,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
     super::start_media()?;
     let page = Page::new()?;
     page.save(&folder.join("page.bgra"))?;
@@ -577,36 +584,40 @@ fn measure_all(folder: &Path, round: &str) -> std::result::Result<(), Box<dyn st
     let gpu = Arc::new(Gpu::new(None)?);
     let from = round.parse::<i32>().unwrap_or(0) * 97;
     for (codec, maker, on_card) in ways {
-        for line in LINES {
-            for (what, step, pictures, times) in MOVES {
-                if times == 0 && !line.2 {
-                    continue;
-                }
-                let name = format!("{maker}-{}-{what}-{round}", line.0);
-                let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
-                if start >= LAST {
-                    note(&format!("{name}: left out, no time"));
-                    continue;
-                }
-                super::steps::begin();
-                let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
-                own.show(scrolled(from), 0)?;
-                let start = Instant::now();
-                while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                if on_card {
-                    let (took, time) = (own.uses_card(), start.elapsed().as_secs_f64());
-                    note(&format!(
-                        "{name}: the card makes the pictures: {took}, after {time:.1} s"
-                    ));
-                }
-                own.measure(&name, from, (step, pictures, times))?;
-                // What the app itself wrote down about its encoder.
-                let steps = std::fs::read_to_string(folder.join("last-screen.txt"));
-                for step in steps.unwrap_or_default().lines().skip(1) {
-                    note(&format!("STEP: {name}: {step}"));
-                }
+        let mut cases: Vec<_> = LINES
+            .into_iter()
+            .flat_map(|line| MOVES.map(|how| (line, how)))
+            // Typing only on the slow line.
+            .filter(|(line, how)| how.3 > 0 || line.2)
+            .collect();
+        if !on_card || codec == HEVC && round != ROUNDS[0] {
+            cases.push((NARROW, MOVES[1]));
+        }
+        for (line, (what, step, pictures, times)) in cases {
+            let name = format!("{maker}-{}-{what}-{round}", line.0);
+            let start = BOOK.get().map_or(last, |(start, _)| start.elapsed());
+            if start >= last {
+                note(&format!("{name}: left out, no time"));
+                continue;
+            }
+            super::steps::begin();
+            let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
+            own.show(scrolled(from), 0)?;
+            let start = Instant::now();
+            while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if on_card {
+                let (took, time) = (own.uses_card(), start.elapsed().as_secs_f64());
+                note(&format!(
+                    "{name}: the card makes the pictures: {took}, after {time:.1} s"
+                ));
+            }
+            own.measure(&name, from, (step, pictures, times))?;
+            // What the app itself wrote down about its encoder.
+            let steps = std::fs::read_to_string(folder.join("last-screen.txt"));
+            for step in steps.unwrap_or_default().lines().skip(1) {
+                note(&format!("STEP: {name}: {step}"));
             }
         }
     }
