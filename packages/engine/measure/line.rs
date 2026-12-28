@@ -59,6 +59,9 @@ type Line = (&'static str, u64, bool);
 const LINES: [Line; 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
 /// Narrower than the relay's limit, to see whether the app fits itself to it. Only with normal scrolling, and on a card only once.
 const NARROW: Line = ("narrow", 8_000_000, true);
+/// The fast line, and a viewer that shows one picture after the other and needs so long for each. Only without a card.
+const SLOW_VIEWER: Line = ("slowviewer", 300_000_000, false);
+const SHOWING: Duration = Duration::from_millis(30);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
 const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
@@ -367,8 +370,18 @@ impl<'a> Try<'a> {
             came: Vec::new(),
         }));
         let own = seen.clone();
+        let (answers, needs_time) = (viewer.sender.clone(), line.0 == SLOW_VIEWER.0);
+        let (arrived, waiting) = channel();
         runtime.spawn(async move {
-            while let Ok((kind, payload)) = viewer.receiver.receive().await {
+            while let Ok(message) = viewer.receiver.receive().await {
+                if arrived.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        // Its own thread, which wakes up in time.
+        thread::spawn(move || {
+            while let Ok((kind, payload)) = waiting.recv() {
                 match kind {
                     MessageType::VideoConfig => {
                         lock(&own).config = decode::<VideoConfig>(&payload).ok();
@@ -378,6 +391,9 @@ impl<'a> Try<'a> {
                             break;
                         };
                         let sequence = picture.sequence;
+                        if needs_time {
+                            thread::sleep(SHOWING);
+                        }
                         // They come in order. One that was made but never sent is passed over.
                         let which = {
                             let mut made = lock(&made);
@@ -390,7 +406,7 @@ impl<'a> Try<'a> {
                         };
                         lock(&own).take(&picture, which);
                         let ack = VideoAck { sequence };
-                        let sent = viewer.sender.send_json(MessageType::VideoAck, &ack);
+                        let sent = answers.send_json(MessageType::VideoAck, &ack);
                         if sent.is_err() {
                             break;
                         }
@@ -631,6 +647,9 @@ fn measure_all(
             .collect();
         if !on_card || codec == HEVC && round != ROUNDS[0] {
             cases.push((NARROW, MOVES[1]));
+        }
+        if !on_card {
+            cases.push((SLOW_VIEWER, MOVES[1]));
         }
         for (line, (what, step, pictures, times)) in cases {
             let name = format!("{maker}-{}-{what}-{round}", line.0);
