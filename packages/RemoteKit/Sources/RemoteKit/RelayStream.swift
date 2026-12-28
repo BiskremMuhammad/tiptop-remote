@@ -4,6 +4,8 @@ import Foundation
 /// The server passes the bytes on and can't read them: the whole protocol, encryption included, runs inside.
 public final class RelayStream: ByteStream, @unchecked Sendable {
     private static let largest = 64 * 1024
+    /// The server passes on 20 Mbit/s each way and slows down what is above. This leaves room for everything that isn't a picture.
+    public let limit = 16_000_000
     private let socket: URLSessionWebSocketTask
     private let lock = NSLock()
     private let backlog = Backlog()
@@ -11,7 +13,7 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
     /// How much of the inbox was already handed out.
     private var used = 0
     /// How much may wait to be read. Little, until the other end has proved who it is.
-    private var limit = 128 * 1024
+    private var mostUnread = 128 * 1024
     private var waiting: (count: Int, continuation: CheckedContinuation<Data, Error>)?
     /// The other end left. What it sent before may still be read.
     private var isOver = false
@@ -40,10 +42,10 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
             // Still listening for a moment, because only then the last thing we sent gets out.
             guard !isClosed else { return (nil, true) }
             inbox.append(data)
-            guard let (count, continuation) = waiting, unread >= count else { return (nil, unread <= limit) }
+            guard let (count, continuation) = waiting, unread >= count else { return (nil, unread <= mostUnread) }
             waiting = nil
             let part = take(count)
-            return ({ continuation.resume(returning: part) }, unread <= limit)
+            return ({ continuation.resume(returning: part) }, unread <= mostUnread)
         }
         ready?()
         return fits
@@ -59,7 +61,7 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
         return part
     }
 
-    public func allowLargeFrames() { lock.withLock { limit = 2 * SecureChannel.largestFrame } }
+    public func allowLargeFrames() { lock.withLock { mostUnread = 2 * SecureChannel.largestFrame } }
 
     public func send(_ data: Data) {
         guard backlog.add(data.count) else { finish(); return }

@@ -74,6 +74,7 @@ import VideoToolbox
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
         let sender = VideoSender(encoder: encoder, channel: host), bare = try BareVideo(codec, 3024, 1964)
+        sender.repeatsForEach = 0
         let acks = Task { while let m = try? await host.receive() { if m.type == .videoAck { sender.confirm(try m.payload.decoded(as: VideoAck.self).sequence) } } }
 
         var assembler = VideoAssembler(), decoder: VTDecompressionSession?, whole: [Duration] = [], bareTimes: [Duration] = []

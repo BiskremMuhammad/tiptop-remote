@@ -99,6 +99,9 @@ public final class SecureChannel: @unchecked Sendable {
 
     // MARK: Messages
 
+    /// The most the way in between is allowed to carry, in bits a second.
+    var mostBits: Int { stream.limit }
+
     /// Strangers only get small frames. Call once the other side has proved who it is.
     public func allowLargeFrames() {
         lock.withLock { limit = Self.largestFrame }
