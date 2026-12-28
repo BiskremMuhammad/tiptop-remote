@@ -42,6 +42,7 @@ class EngineComputer(
     private val lock = ReentrantLock()
     private val surfaceCame = lock.newCondition()
     private var surface: Surface? = null
+    private var hadSurface = false
     private var decoder: PictureDecoder? = null
     /** What comes at the moment. A computer may change it in the middle. */
     private var isHevc = false
@@ -133,9 +134,11 @@ class EngineComputer(
     override fun draw(on: Surface?) = lock.withLock {
         decoder?.close()
         decoder = null
-        val isNew = surface != null || on == null
         surface = on
-        if (isNew && !isOver) session.restartVideo()
+        // Not for the first one: its picture may be waiting already. Nor when it goes: what comes then has nowhere to go, and on a
+        // still screen no other one follows.
+        if (on != null && hadSurface && !isOver) session.restartVideo()
+        if (on != null) hadSurface = true
         surfaceCame.signalAll()
     }
 
