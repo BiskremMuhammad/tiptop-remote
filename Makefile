@@ -4,7 +4,7 @@ APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
 
-.PHONY: sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial mac ios android run install package version server test-accounts suites-ran
+.PHONY: testflight testflight-upload test-store-check sparkle test-updates update-key feed licences chip-guard test-looks test-opening speed profile test-keychain release demo test trial phone android-trial android-release android-sign android-sign-bundle mac ios android run install package version server test-accounts suites-ran
 # Stamp today's date as the version. MAJOR moves only on the owner's word. See VERSIONING.md.
 version:
 	@major=$$(sed -nE 's/.*MARKETING_VERSION: "([0-9]+)\..*/\1/p' apps/mac/project.yml); \
@@ -95,7 +95,7 @@ mac: profile
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac -quiet build
 	$(call check-signature,$(APP))
 
-# Tries moving keys into the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
+# Tries keeping keys in the real keychain, signed like the app but with keys made for this test. And that another program can't get at them.
 test-keychain: chip-guard mac
 	mkdir -p $(CACHE)/keychain-test && apps/mac/Tests/keychain.sh "$(APP)" $(CACHE)/keychain-test
 
@@ -108,6 +108,7 @@ sparkle:
 
 # A changed, foreign or older version is refused, and a good one waits until nobody is busy. With keys that are thrown away. Takes two minutes.
 test-updates: sparkle
+	apps/mac/Tests/release-number.sh
 	apps/mac/Tests/updates.sh $(SPARKLE) $(CACHE)/test-updates
 
 # Once, by the owner: makes the key that signs updates, takes it over the clipboard into the password manager, and shows its public half for
@@ -154,21 +155,21 @@ trial: profile
 	ditto -c -k --keepParent "$(CACHE)/mac-trial/Build/Products/Release/Tiptop Remote.app" dist/Tiptop-mac-trial.zip
 
 # The copy for people: signed with the Developer ID and scanned by Apple, so it opens without a warning. Needs SERVER, Xcode signed in to the team, and its Developer ID profile in Signing.local.xcconfig.
-# Only from main exactly as it is at GitHub, so that everyone can see what they got. Its zip has a name of its own, because the one of "make package" isn't scanned.
+# Only from main exactly as it is at GitHub, so that everyone can see what they got. Or from BRANCH=release/…, when it must not take along what is new in main.
+# Its zip has a name of its own, because the one of "make package" isn't scanned.
 RELEASE := $(CACHE)/mac-release
 UPDATES := https://tiptop.biskremer.com/updates/mac.xml
+BRANCH := main
 release: profile
-	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
-	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
+	@apps/mac/Scripts/release-number.sh source "$(BRANCH)"
 	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
 	@test "$(call signing,TIPTOP_IDENTITY)" = "Developer ID Application" || { echo "A release needs TIPTOP_IDENTITY = Developer ID Application, and a profile of that kind. See apps/mac/Config/Signing.example.xcconfig."; exit 1; }
-	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
-	@grep -qE '^TIPTOP_UPDATE_KEY = .+' apps/mac/Config/App.xcconfig || echo "This copy will never update itself, because there is no update key yet: make update-key. Don't give it to anybody else."
 	cd apps/mac && xcodegen generate --quiet
 	rm -rf $(RELEASE) && mkdir -p $(RELEASE) dist
 	xcodebuild -project apps/mac/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=macOS" -derivedDataPath $(CACHE)/mac-trial \
 		-archivePath $(RELEASE)/Tiptop.xcarchive 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES \
 		'TIPTOP_UPDATES=$(subst //,/$$()/,$(UPDATES))' CURRENT_PROJECT_VERSION=$$(git rev-list --count HEAD) -quiet archive
+	@apps/mac/Scripts/release-number.sh made "$(RELEASE)/Tiptop.xcarchive/Products/Applications/Tiptop Remote.app" "$$(git rev-list --count HEAD)"
 	plutil -create xml1 $(RELEASE)/export.plist
 	plutil -insert method -string developer-id $(RELEASE)/export.plist
 	plutil -insert destination -string upload $(RELEASE)/export.plist
@@ -197,7 +198,7 @@ feed: sparkle
 	codesign --verify --deep --strict -R='anchor apple generic and identifier "com.biskremer.tiptop" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "28ZZZUC7C5"' "$(RELEASE)/feed/Tiptop Remote.app"
 	xcrun stapler validate -q "$(RELEASE)/feed/Tiptop Remote.app"
 	@apps/mac/Scripts/feed.sh dist/Tiptop-mac-release.zip "$(RELEASE)/feed/Tiptop Remote.app" $(FEED) $(UPDATES) \
-		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE)
+		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE) origin
 
 # The same for your own iPhone or iPad, connected by cable and unlocked: builds it, signed by your team, and installs it.
 phone:
@@ -206,10 +207,70 @@ phone:
 		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	xcrun devicectl device install app --device "$(PHONE)" "$(CACHE)/ios-trial/Build/Products/Release-iphoneos/Tiptop Remote.app"
 
+# The iPhone and iPad app for TestFlight, only for people of the owner's own team at Apple: builds and signs it for the store, and looks at it. Sends nothing.
+# Needs SERVER, and Xcode signed in to the team. The first time, Xcode makes a certificate and a profile for the store in the team's account at Apple.
+# The team is given here, because the local file with it isn't in git, and with another team Xcode would make those there.
+# Every commit has its own folder, so what was sent is still there.
+STORE = $(CACHE)/testflight/$(shell git rev-parse --short=12 HEAD)
+IOS_VERSION = $(shell sed -nE 's/.*MARKETING_VERSION: "(.*)"/\1/p' apps/ios/project.yml)
+testflight: test-store-check
+	@apps/mac/Scripts/release-number.sh source "$(BRANCH)" >/dev/null
+	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
+	@test -n "$(GOOGLE_APPLE)" || { echo "Google's client id is missing: GOOGLE_APPLE in google.local.mk."; exit 1; }
+	@test ! -e "$(STORE)" || { echo "There is one from this commit already, or one that broke off. Look at it and take it away first: $(STORE)"; exit 1; }
+	cd apps/ios && xcodegen generate --quiet
+	mkdir -p "$(STORE)"
+	xcodebuild -project apps/ios/Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=iOS" -derivedDataPath $(CACHE)/ios-trial -allowProvisioningUpdates \
+		-archivePath "$(STORE)/Tiptop.xcarchive" DEVELOPMENT_TEAM=28ZZZUC7C5 'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES -quiet archive
+	plutil -create xml1 "$(STORE)/export.plist"
+	plutil -insert method -string app-store-connect "$(STORE)/export.plist"
+	plutil -insert destination -string export "$(STORE)/export.plist"
+	plutil -insert teamID -string 28ZZZUC7C5 "$(STORE)/export.plist"
+	plutil -insert testFlightInternalTestingOnly -bool true "$(STORE)/export.plist"
+	xcodebuild -exportArchive -archivePath "$(STORE)/Tiptop.xcarchive" -exportOptionsPlist "$(STORE)/export.plist" -exportPath "$(STORE)/ready" -allowProvisioningUpdates
+	@apps/ios/Scripts/check-store.sh "$(STORE)"/ready/*.ipa "$(SERVER)" "$(IOS_VERSION)"
+	@echo "Nothing was sent. After the owner's yes: make testflight-upload"
+
+# Sends what "make testflight" made from this commit to Apple, after the owner's yes to this one. It can't be taken back, only stopped.
+# All in one line for the shell, so that "make -i" doesn't go on after a no. Apple gives it its build number. Nobody outside the team can get it, because it is marked as only for tests inside.
+testflight-upload:
+	@test -d "$(STORE)/ready" || { echo "Run make testflight first, from this commit."; exit 1; }; \
+	test ! -e "$(STORE)/sent" || { echo "This one was sent already."; exit 1; }; \
+	apps/ios/Scripts/check-store.sh "$(STORE)"/ready/*.ipa "$(SERVER)" "$(IOS_VERSION)" || exit 1; \
+	test -t 0 || { echo "Run this in a terminal: it asks first."; exit 1; }; \
+	printf 'This sends version $(IOS_VERSION) to Apple. Type the version to go on: '; read answer; test "$$answer" = "$(IOS_VERSION)" || { echo "Nothing was sent."; exit 1; }; \
+	cp "$(STORE)/export.plist" "$(STORE)/upload.plist" && plutil -replace destination -string upload "$(STORE)/upload.plist" && \
+	xcodebuild -exportArchive -archivePath "$(STORE)/Tiptop.xcarchive" -exportOptionsPlist "$(STORE)/upload.plist" -exportPath "$(STORE)/sent" -allowProvisioningUpdates
+
+test-store-check:
+	@apps/ios/Tests/check-store.sh
+
 # The same for Android phones and tablets: dist/Tiptop-android-trial.apk, installed with "adb install -r".
 android-trial:
 	cd apps/android && ./gradlew :app:assembleDebug -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB)
 	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/debug/app-debug.apk dist/Tiptop-android-trial.apk
+
+# The Android copy for people, not signed yet: dist/Tiptop-android-unsigned.apk, and the same as a bundle for Google Play (.aab). Holds no demo. Needs SERVER and GOOGLE_WEB.
+# Only from main exactly as it is at GitHub, so that everyone can see what they got. The build number counts the commits, because Android never takes a lower one.
+android-release:
+	@test -z "$$(git status --porcelain)" || { echo "There are changes that aren't committed. A release is made only from main as it is at GitHub."; exit 1; }
+	@git fetch -q origin main && test "$$(git rev-parse HEAD)" = "$$(git rev-parse FETCH_HEAD)" || { echo "This isn't main as it is at GitHub. A release is made only from that."; exit 1; }
+	@test "$$(git rev-parse --is-shallow-repository)" = false || { echo "The build number counts every commit, and this copy doesn't have them all."; exit 1; }
+	@case "$(SERVER)" in https://*) ;; *) echo "Set SERVER to the real server first."; exit 1;; esac
+	@test -n "$(GOOGLE_WEB)" || { echo "Set GOOGLE_WEB in google.local.mk first, or nobody can sign in."; exit 1; }
+	cd apps/android && ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.server=$(SERVER) -Ptiptop.google.client=$(GOOGLE_WEB) -Ptiptop.apple=$(ANDROID_APPLE) -Ptiptop.build=$$(git rev-list --count HEAD)
+	mkdir -p dist && cp $(CACHE)/android/app/outputs/apk/release/app-release-unsigned.apk dist/Tiptop-android-unsigned.apk
+	cp $(CACHE)/android/app/outputs/bundle/release/app-release.aab dist/Tiptop-android-unsigned.aab
+
+# By the owner: signs that copy as dist/Tiptop-android.apk. Asks for the password itself, and stops when it isn't our key or a debug build.
+# The fingerprint is no secret: every copy carries it.
+ANDROID_KEY := FE:6D:7A:AA:FF:DD:2C:6A:AE:F5:AC:28:00:A2:6A:02:A6:8F:F9:7C:DE:32:FE:98:A5:62:5D:D9:52:BB:8B:07
+android-sign:
+	@apps/android/sign.sh "$(KEY)" dist/Tiptop-android-unsigned.apk dist/Tiptop-android.apk "$(ANDROID_KEY)"
+
+# By the owner: the same for the bundle, dist/Tiptop-android.aab. Google Play puts its own signature on what people get; ours only says that it is from us.
+android-sign-bundle:
+	@apps/android/sign-bundle.sh "$(KEY)" dist/Tiptop-android-unsigned.aab dist/Tiptop-android.aab "$(ANDROID_KEY)"
 
 install: mac
 	mkdir -p $(HOME)/Applications && rm -rf "$(HOME)/Applications/Tiptop Remote.app" && ditto "$(APP)" "$(HOME)/Applications/Tiptop Remote.app"

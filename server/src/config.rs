@@ -22,7 +22,7 @@ pub struct Config {
     pub new_accounts: bool,
     /// For the fingerprints of confirmed addresses, by which Apple and Google open the same account. Without it they don't.
     pub address_key: Option<AddressKey>,
-    /// For notifications through Apple. Without a key there are none.
+    /// For notifications through Apple and Google. Without a key there are none.
     pub push: PushServices,
     /// Take the caller's address from the proxy's `X-Forwarded-For`.
     pub behind_proxy: bool,
@@ -78,16 +78,18 @@ impl ProviderConfig {
     }
 }
 
-/// Apple's two services for notifications. An address is only good at the one it was made for.
+/// Who delivers notifications: Apple's two services and Google's. An address is only good at the one it was made for.
 #[derive(Clone, Default)]
 pub struct PushServices {
     /// For apps from the App Store and TestFlight, and with a Developer ID.
     pub production: Option<PushService>,
     /// For apps that Xcode installed.
     pub sandbox: Option<PushService>,
+    /// For Android.
+    pub google: Option<GooglePush>,
 }
 
-/// One of them, and our key for it. Never log this.
+/// One of Apple's, and our key for it. Never log this.
 #[derive(Clone)]
 pub struct PushService {
     pub team_id: String,
@@ -117,6 +119,39 @@ impl PushService {
             key_id,
             key,
             host: host.into(),
+            port: 443,
+            patience: Duration::from_secs(10),
+            only_trust: None,
+        }
+    }
+}
+
+/// Google's service, and our key for it: that of a service account which may only send messages. Never log this.
+#[derive(Clone)]
+pub struct GooglePush {
+    pub project: String,
+    pub account: String,
+    pub key_id: String,
+    pub key: EncodingKey,
+    /// Gives a token for an hour in exchange for our signature.
+    pub token_host: String,
+    pub message_host: String,
+    pub port: u16,
+    /// As for Apple.
+    pub patience: Duration,
+    /// As for Apple, only for tests.
+    pub only_trust: Option<Vec<u8>>,
+}
+
+impl GooglePush {
+    pub fn new(project: String, account: String, key_id: String, key: EncodingKey) -> Self {
+        GooglePush {
+            project,
+            account,
+            key_id,
+            key,
+            token_host: "oauth2.googleapis.com".into(),
+            message_host: "fcm.googleapis.com".into(),
             port: 443,
             patience: Duration::from_secs(10),
             only_trust: None,
@@ -286,7 +321,50 @@ fn push_services() -> PushServices {
             "TIPTOP_PUSH_SANDBOX_KEY",
             PushService::sandbox,
         ),
+        google: google_push(),
     }
+}
+
+fn google_push() -> Option<GooglePush> {
+    let names = ["PROJECT", "ACCOUNT", "KEY_ID", "KEY"];
+    let values = names.map(|name| env::var(format!("TIPTOP_GOOGLE_PUSH_{name}")));
+    let values = values.map(|value| value.unwrap_or_default().trim().to_owned());
+    if values.iter().all(String::is_empty) {
+        return None;
+    }
+    let [project, account, key_id, text] = values;
+    let is_word = |text: &str| {
+        let good = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        !text.is_empty() && text.bytes().all(good)
+    };
+    // The account has to be one of this project. With another project's, every address would seem to be wrong.
+    let name = account.strip_suffix(&format!("@{project}.iam.gserviceaccount.com"));
+    let fits = is_word(&project) && is_word(&key_id) && name.is_some_and(is_word);
+    let key = google_key(&text).filter(|_| fits);
+    if key.is_none() {
+        tracing::error!(
+            "TIPTOP_GOOGLE_PUSH_PROJECT, _ACCOUNT, _KEY_ID and _KEY aren't a project, its service account and a key, so nobody is notified with them"
+        );
+    }
+    Some(GooglePush::new(project, account, key_id, key?))
+}
+
+/// The `private_key` of Google's file in one line, without its first and last one. Tried at once, like Apple's.
+fn google_key(text: &str) -> Option<EncodingKey> {
+    // Around the key itself is only that it is one for RSA (RFC 5208), which `jsonwebtoken` doesn't want to see.
+    const RSA: [u8; 15] = [
+        0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00,
+    ];
+    let around = BASE64_STANDARD.decode(text).ok()?;
+    let [0x30, 0x82, _, _, 0x02, 0x01, 0x00, rest @ ..] = around.as_slice() else {
+        return None;
+    };
+    let [0x04, 0x82, _, _, key @ ..] = rest.strip_prefix(&RSA)? else {
+        return None;
+    };
+    let key = EncodingKey::from_rsa_der(key);
+    let works = jsonwebtoken::encode(&Header::new(Algorithm::RS256), &(), &key).is_ok();
+    works.then_some(key)
 }
 
 /// Ten letters and digits, for a team as for a key.

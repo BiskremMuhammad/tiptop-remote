@@ -100,7 +100,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Row of the home list.** No ground and no lines. The device, its name, its state, "…". Pressed or under the mouse: `fill`, corner 20.
 
-**Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10.
+**Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10. If the words don't fit side by side, the choices stand one below the other, as wide as the row. Words are never made smaller or cut.
 
 **Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
 

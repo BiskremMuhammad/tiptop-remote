@@ -67,7 +67,8 @@ final class LockKeeper {
         if !isWatching { isWatching = true; watchForComputer() }
         if scene.activationState == .foregroundActive { lock.becameActive(); model.cameBack() }
         update()
-        isUp = true
+        // After this layout and not in the middle of it: a page that came then was sometimes never drawn again when something changed.
+        Task { if self.window === window { isUp = true } }
         if isOff { Task { await Biometric.isUsable(within: 5) }; model.unlocked() }
     }
 

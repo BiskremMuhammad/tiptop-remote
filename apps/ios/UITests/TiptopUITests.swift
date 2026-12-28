@@ -68,6 +68,23 @@ final class TiptopUITests: XCTestCase {
         picture("send-link")
     }
 
+    /// The words are measured first, and then the picture goes, as there is no room for it. A page that isn't drawn again after a change shows here, too.
+    func testFirstPageWithLargestText() {
+        let only = size
+        defer { size = only }
+        size = "AccessibilityXXXL"
+        for n in 1...5 {
+            start(["TIPTOP_DEMO": "empty", "TIPTOP_ACCOUNT": "signin", "TIPTOP_FIRST": "welcome"])
+            for name in ["Continue with Apple", "Continue with Google"] {
+                let button = app.buttons[name]
+                XCTAssert(button.waitForExistence(timeout: 30), "\(name), start \(n)")
+                sleep(1)
+                XCTAssert(button.isHittable && app.frame.contains(button.frame), "\(name) is all there, start \(n)")
+            }
+            app.terminate()
+        }
+    }
+
     /// Every step of adding a device, on both sides.
     func testAddingADevice() {
         for (scene, title, buttons) in [("waiting", "Open Tiptop on your other device", ["I don’t have my other devices", "Cancel"]), ("code", "Same code there?", ["Yes, same code", "No", "Cancel"]), ("agreed", "Now say yes there", ["No", "Cancel"]),
@@ -117,6 +134,17 @@ final class TiptopUITests: XCTestCase {
         let all = try String(contentsOf: heard, encoding: .utf8).split(separator: "\n").map(String.init)
         // 4 is A and 19 is P, which may be let go just before the page is there.
         XCTAssertEqual(all.filter { $0 != "19 up" }, ["4 down", "4 up", "19 down", "all up", "4 down", "4 up"])
+    }
+
+    /// VoiceOver doesn't find the list behind an open computer, and finds it again afterwards.
+    func testNothingBehindAnOpenComputer() {
+        start(["TIPTOP_DEMO": "1", "TIPTOP_COMPUTERS": "8", "TIPTOP_LIST": "1"])
+        press("Home server")
+        XCTAssert(screen.waitForExistence(timeout: 30))
+        sleep(3)
+        XCTAssertFalse(app.buttons["MacBook Air"].exists)
+        press("Leave")
+        XCTAssert(app.buttons["MacBook Air"].waitForExistence(timeout: 10))
     }
 
     /// It says what it waits for, and what went wrong stands in place of the state, with a button that tries again.
@@ -467,6 +495,8 @@ final class TiptopUITests: XCTestCase {
         let away = app.buttons["Studio Mac"], near = app.buttons["Office PC"]
         XCTAssert(away.waitForExistence(timeout: 30))
         sleep(3)
+        XCTAssert(near.isEnabled && !away.isEnabled, "VoiceOver says that it isn't available")
+        XCTAssertEqual(away.value as? String, "Not on this network")
         for one in [near, away] {
             if one.frame.maxY > app.frame.maxY - 60 { app.swipeUp(); sleep(1) }
             one.press(forDuration: 1.2)
@@ -476,6 +506,16 @@ final class TiptopUITests: XCTestCase {
             place(0.5, 0.95).tap()
             sleep(2)
         }
+        near.tap()
+        XCTAssert(screen.waitForExistence(timeout: 30), "A tap after the menu opens as before")
+        press("Leave")
+        XCTAssert(away.waitForExistence(timeout: 20))
+        sleep(2)
+        near.press(forDuration: 1.2)
+        XCTAssert(app.buttons["Change look"].waitForExistence(timeout: 5), "Its menu comes again after it was open")
+        XCTAssertFalse(screen.exists)
+        place(0.5, 0.95).tap()
+        sleep(2)
         away.tap()
         sleep(2)
         XCTAssert(away.exists && app.buttons["Settings"].exists, "Nothing opens")

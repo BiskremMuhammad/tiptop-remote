@@ -185,6 +185,10 @@ static partial class Demo
                         break;
                     case "keys": await Keys(window); break;
                     case "front": await InFront(window, model); break;
+                    case "notify": await Notify(window, model, value); break;
+                    // As if somebody had clicked a notification.
+                    case "clicked": model.Notices!.Clicked(); break;
+                    case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
                     case "cancelled": await Cancelled(window, model); break;
@@ -225,6 +229,7 @@ static partial class Demo
         catch (Exception error) { Fail(error); }
     }
 
+    public static void Note(string text) => Log(text);
     static void Log(string text) => File.AppendAllText(Path.Combine(Folder, "log.txt"), text + "\n");
 
     public static void Fail(Exception error)
@@ -330,6 +335,91 @@ static partial class Demo
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
     }
 
+    /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.
+    static async Task Notify(MainWindow window, AppModel model, string picture)
+    {
+        var own = SystemNotices.Last!;
+        async Task Has(int wanted, string what)
+        {
+            var count = -1;
+            for (var i = 0; i < 50 && (count = await own.Count()) != wanted; i++) await Task.Delay(100);
+            Must(count == wanted, $"{what} ({count})");
+        }
+        Log($"notifications, says Windows: {own.Says}, locked: {Native.IsLocked()?.ToString() ?? "no answer"}");
+        Must(own.IsAllowed, "Windows shows what this app notifies");
+        window.ComeForward();
+        window.Front.Touched();
+        await Task.Delay(700);
+        model.Account!.PretendTo(Account("request"));
+        await Task.Delay(900);
+        Must(window.Front.Is && Says(window, "Is this new Android device yours?") && await own.Count() == 0, "in front there is only the page");
+        model.Account.PretendTo(Account("devices"));
+        await Task.Delay(900);
+        window.AppWindow.Hide();
+        await Task.Delay(500);
+        // Another request than the one before.
+        var asks = Account("request");
+        model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "2" } });
+        await Has(1, "with the window closed, there is one notification");
+        Must(!Native.IsWindowVisible(window.Handle), "and the window stays closed");
+        await Task.Delay(1000);
+        // Windows' list of notifications, with the Windows key and N. On GitHub's machines "Do not disturb" is on, so nothing pops up.
+        async Task Turn()
+        {
+            foreach (var (key, up) in ((byte, uint)[])[(0x5B, 0), (0x4E, 0), (0x4E, 2), (0x5B, 2)]) keybd_event(key, 0, up, 0);
+            await Task.Delay(2500);
+        }
+        await Turn();
+        var (width, height) = (Native.GetSystemMetrics(0), Native.GetSystemMetrics(1));
+        await Save(picture, new(width, height), Copy(0, 0, width, height));
+        await Turn();
+        // The desktop of GitHub's machines runs as an administrator, and its clicks don't reach an app that doesn't. So another program does what Windows does after a click.
+        using (var other = System.Diagnostics.Process.Start(Environment.ProcessPath!, ["--click"])) await other.WaitForExitAsync();
+        for (var i = 0; !Native.IsWindowVisible(window.Handle) && i < 50; i++) await Task.Delay(100);
+        await Task.Delay(1500);
+        Log($"in front of everything: {Native.GetForegroundWindow() == window.Handle}");
+        Must(Native.IsWindowVisible(window.Handle) && Says(window, "Is this new Android device yours?") && model.Notices!.Card == null, "a click brings the window up, with the request");
+        await Has(0, "and the notification is gone");
+        // The limit counts from the first one.
+        model.Settings.NotifiedAt = [];
+        model.Account.PretendTo(Account("devices"));
+        window.AppWindow.Hide();
+        await Task.Delay(500);
+        model.Account.PretendTo(asks with { Request = asks.Request! with { Id = "3" } });
+        await Has(1, "the next request notifies too");
+        // The menu near the clock, while it waits. Not on the window's own thread, which the menu keeps busy.
+        mouse_event(0x8001, (width - 300) * 65535 / (width - 1), (height - 60) * 65535 / (height - 1), 0, 0);
+        PostMessage(window.Handle, 0x8001, 0, 0x205);
+        var menu = await Task.Run(async () =>
+        {
+            await Task.Delay(1500);
+            var pixels = Copy(width - 700, height - 400, 700, 400);
+            keybd_event(0x1B, 0, 0, 0);
+            keybd_event(0x1B, 0, 2, 0);
+            return pixels;
+        });
+        await Save(picture + "-menu", new(700, 400), menu);
+        model.Account.PretendTo(Account("devices"));
+        await Has(0, "and when it ends, so does the notification");
+        window.ComeForward();
+    }
+
+    public static bool IsClick => Has("--click");
+    [LibraryImport("ole32.dll")] private static partial int CoCreateInstance(in Guid what, nint outer, uint where, in Guid asWhat, out nint made);
+
+    /// Calls the running app by the name that it left in the registry for Windows, as Windows does after a click on a notification.
+    public static unsafe void Click()
+    {
+        const string apps = @"HKEY_CURRENT_USER\Software\Classes\AppUserModelId\";
+        var app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
+        var name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        // INotificationActivationCallback, in a program that runs already or is started.
+        Marshal.ThrowExceptionForHR(CoCreateInstance(name, 0, 4, new Guid("53E31837-6600-4A81-9395-75CFFE746F94"), out var made));
+        fixed (char* id = (string)app!, words = "") Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, char*, char*, void*, uint, int>)(*(void***)made)[3])(made, id, words, null, 0));
+        Marshal.Release(made);
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessage(nint window, uint message, nint w, nint l);
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] private static partial nint SendMessage(nint window, uint message, nint w, nint l);
 
     /// Other computers are asked for their wallpapers only while the window is in front. What the engine then does has tests of its own.
@@ -342,6 +432,14 @@ static partial class Demo
             await Task.Delay(300);
             Must(model.Wallpapers.IsAsking == wanted, what);
         }
+        var room = 0.0;
+        // News comes at any time, also when Windows has no good answer about its own buttons.
+        void Draws(string how)
+        {
+            Log($"{how}, Windows says its buttons take {window.AppWindow.TitleBar.RightInset}");
+            window.Layout();
+            Must(window.CaptionWidth == room, $"{how}, the bar keeps its room for them");
+        }
         var isLocked = Native.IsLocked();
         Log($"locked, says Windows: {isLocked?.ToString() ?? "no answer"}");
         window.ComeForward();
@@ -351,12 +449,15 @@ static partial class Demo
             window.Front.Touched();
         }
         await Asks(true, "in front, other computers are asked for their wallpapers");
+        room = window.CaptionWidth;
         ((Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter).Minimize();
         await Asks(false, "minimised, nobody is asked");
+        Draws("minimised");
         window.ComeForward();
         await Asks(true, "and again when it is back");
         window.AppWindow.Hide();
         await Asks(false, "closed to the icon near the clock, nobody is asked");
+        Draws("closed to the icon near the clock");
         window.ComeForward();
         await Asks(true, "and again when it is opened");
         var other = new Window();

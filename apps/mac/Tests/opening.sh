@@ -49,6 +49,16 @@ for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
     if [ "$(tr '\n' ',' < "$heard")" = "4 down,4 up,225 down,$usage down,all up,4 down,4 up," ] && ! grep -q '^never said' "$out"; then echo "ok     keys behind a $2"
     else echo "FAILED keys behind a $2:"; cat "$out" "$heard"; result=1; fi
 done
+# Shift pressed and let go for a question means nothing afterwards: its next press is the computer's again.
+heard=$folder/heardshift; out=$folder/keysshift
+open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_ACCOUNT=devices --env "TIPTOP_HEARD=$heard" --env "TIPTOP_STEPS=wait:2500 return says:Leave wait:2500 key:p,down says:Is_this_new wait:500 key:p,up key:shift press:No wait:1000 key:shift says:Leave" "$app" --args -homeIsList 0
+if [ "$(tr '\n' ',' < "$heard")" = "19 down,all up,225 down,225 up," ] && ! grep -q '^never said' "$out"; then echo "ok     shift after a page"
+else echo "FAILED shift after a page:"; cat "$out" "$heard"; result=1; fi
+# VoiceOver finds the neighbours of the one in front, but not while that one opens or is open, and nothing of an open computer behind a page.
+out=$folder/neighbours
+open -g -n -W --stdout "$out" --env TIPTOP_DEMO=1 --env TIPTOP_COMPUTERS=8 --env "TIPTOP_STEPS=wait:2500 arrow:right,1 wait:800 says return says:Touch_ID_to_open wait:2500 says:Leave press:Leave wait:1500 says" "$app" --args -homeIsList 0
+found=$(grep '^says' "$out" | sed "$bare" | awk '{ printf "%s,", /MacBook Pro/ ? "yes" : "no" }')
+if [ "$found" = "yes,no,no,yes," ]; then echo "ok     neighbours for VoiceOver"; else echo "FAILED neighbours for VoiceOver: $found"; cat "$out"; result=1; fi
 # A page or a card covers the strip at the top of the window too: a click there doesn't reach "Leave" behind it. Once it is gone, the same click does.
 for ask in "p request Is_this_new" "o pairing open_this_Mac"; do
     set -- $ask; out=$folder/strip$1

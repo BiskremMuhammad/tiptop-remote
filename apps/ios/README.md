@@ -9,6 +9,10 @@ Opens your computers with Face ID or Touch ID; never controlled itself. SwiftUI 
 - The keys are files in the app's own folder, not in the keychain as on the Mac. No other app can read them there, they stay out of backups, and they go when the app is deleted. Things in the keychain would stay. The lists of devices are plain files there for the same reason.
 - The clipboard is only read when the person pastes (⌘V or the paste button), because iOS asks otherwise.
 
+## For TestFlight
+
+`make testflight SERVER=…` builds the app from `main`, signs it for the store and checks the finished package. It sends nothing. `make testflight-upload SERVER=…` sends the same build, signed once more by Xcode, and asks first. It can only go to people of the team, never to the store. The build number comes from App Store Connect.
+
 ## Seeing it in the simulator
 
 Debug builds take these from the environment (in `xcrun simctl launch`, put `SIMCTL_CHILD_` in front):

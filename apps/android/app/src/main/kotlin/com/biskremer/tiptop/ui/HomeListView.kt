@@ -44,16 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,6 +66,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -114,7 +112,7 @@ internal fun HomeListView(
         val needs = (end * unit).roundToInt() - scroll.viewportSize
         if (needs > scroll.value) scroll.animateScrollTo(needs)
     }
-    Column(Modifier.fillMaxSize().fadesAtTop(scroll).verticalScroll(scroll)) {
+    ClearOfFades(HomeList.FADE * unit, if (plan.scrolls) plan.fade * unit else 0f) { Column(Modifier.fillMaxSize().fadesAtTop(HomeList.FADE * unit) { scroll.value.toFloat() }.verticalScroll(scroll)) {
         Column(Modifier.fillMaxWidth().wrapContentWidth(AbsoluteAlignment.Left).absolutePadding(left = plan.left.dp).width(plan.wide.dp)) {
             Spacer(Modifier.height((plan.first - plan.top + HomeList.ABOVE).dp))
             for (device in devices) key(device.id) {
@@ -123,19 +121,9 @@ internal fun HomeListView(
             }
             Spacer(Modifier.height((plan.below + if (loose != null) lostHigh else 0f).dp))
         }
-    }
-    if (plan.scrolls) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plan.fade.dp).background(Theme.colors.base.let { Brush.verticalGradient(listOf(it.copy(alpha = 0f), it.copy(alpha = 0.9f))) }))
+    } }
+    if (plan.scrolls && !isReadAloud()) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plan.fade.dp).background(Theme.colors.base.let { Brush.verticalGradient(listOf(it.copy(alpha = 0f), it.copy(alpha = 0.9f))) }))
     if (loose != null) LooseMessage(loose, Modifier.align(Alignment.BottomCenter).padding(bottom = plan.least.dp).onSizeChanged { lostHigh = it.height / unit }, actions.dismiss)
-}
-
-/** There is no fade at rest. It comes with the first scrolling, and slowly at its beginning, or a dark computer would show a straight edge there. */
-private fun Modifier.fadesAtTop(scroll: ScrollState) = graphicsLayer { compositingStrategy = if (scroll.value > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto }.drawWithContent {
-    drawContent()
-    val high = HomeList.FADE.dp.toPx()
-    val gone = (scroll.value / high).coerceAtMost(1f)
-    if (gone == 0f) return@drawWithContent
-    val curve = listOf(0f to 0f, 0.3f to 0.12f, 0.65f to 0.55f, 1f to 1f).map { (place, strength) -> place to Color.Black.copy(alpha = 1 - gone * (1 - strength)) }
-    drawRect(Brush.verticalGradient(*curve.toTypedArray(), startY = 0f, endY = high), size = Size(size.width, high), blendMode = BlendMode.DstIn)
 }
 
 /** A message that has no computer to stand with, below the name of the one that is gone. It goes by itself once it was there to be read. In a list it stands at the bottom, and every row can still be scrolled clear of it. */
@@ -213,6 +201,8 @@ private fun PressableRow(device: ViewerService.Device, state: String, problem: S
         if (opens) onClick(main.name) { main.run(); true }
         // Not for one that is only away: with it Android leaves out the other actions too.
         if (!canPress) disabled()
+        // TalkBack follows a connected keyboard by this.
+        if (canPress && isReachable) this.focused = focused
         customActions = if (canPress) choices.map { (name, action) -> CustomAccessibilityAction(name) { action(); true } } else emptyList()
     }) {
         Row(
