@@ -63,7 +63,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 ### Someone who steals our key for notifications
 | Attack | What stops it |
 |---|---|
-| Notify people for nothing | **Not stopped** until the key is deleted at Apple or Google. With Google's key that may be every Android phone with Tiptop at once. It opens nothing |
+| Notify people for nothing | **Not stopped** until the key is deleted at Apple or Google. With Google's key that may be every Android phone with Tiptop at once. On 28 December 2026 we tried one such message, to a condition instead of a phone: Google refused it (`400 INVALID_ARGUMENT`), and nothing was sent. Other ways were not tried. It opens nothing |
 | Write false words in Tiptop's name | On Android the app shows only its own words, whatever comes. **Not stopped** on Mac, iPhone and iPad for somebody who also knows the device's address. Tiptop never asks for your PIN or recovery code because of a notification |
 
 ### Someone holding a device of yours
