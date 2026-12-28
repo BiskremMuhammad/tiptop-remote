@@ -146,6 +146,10 @@ impl Encoder for ScreenEncoder {
             self.asked += 1;
         }
         loop {
+            #[cfg(feature = "demo")]
+            if self.asked <= 8 {
+                note!("encoder: begins with picture {}", self.asked);
+            }
             let made = self.attempt(picture, keyframe);
             #[cfg(feature = "demo")]
             match &made {

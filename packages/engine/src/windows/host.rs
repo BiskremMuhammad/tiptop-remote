@@ -237,13 +237,13 @@ impl HostPlatform for Pc {
         let _awake = Awake::new(true, "a device is viewing this PC");
         note!("host: wakes the screen");
         #[cfg(feature = "demo")]
-        let is_new_way = !super::measure::is_earlier_way();
+        let nudges = super::measure::nudges(super::measure::Nudge::First);
         #[cfg(not(feature = "demo"))]
-        let is_new_way = true;
-        if is_new_way {
+        let nudges = true;
+        if nudges {
             wake_screen();
         }
-        note!("host: woke it: {is_new_way}");
+        note!("host: nudged: {nudges}");
         let (sender, is_over) = (session.sender(), session.is_over());
         let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
         #[cfg(feature = "demo")]

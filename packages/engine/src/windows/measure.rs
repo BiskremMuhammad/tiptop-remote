@@ -7,25 +7,20 @@ use std::{
     fs::File,
     io::Write,
     path::Path,
-    process::Command,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 
-use tokio::time::{Instant as Then, timeout, timeout_at};
+use tokio::time::{Instant as Then, interval, sleep_until, timeout};
 use windows::{
     Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress},
     Win32::{
         Foundation::*,
-        Graphics::{
-            Direct3D11::*,
-            Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, *},
-            Gdi::*,
-        },
+        Graphics::{Direct3D11::*, Dxgi::*, Gdi::*},
         Media::MediaFoundation::{IMFActivate, MFT_FRIENDLY_NAME_Attribute},
         System::{
             Com::CoTaskMemFree,
@@ -51,39 +46,54 @@ use windows::{
 };
 
 use super::{
-    capture::{Capture, copy, main_screen},
     demo::{Memory, SoftKey},
-    encode::{ScreenEncoder, can_make},
     gpu::Gpu,
     host::{Awake, plain_pc},
 };
 use crate::{
-    Channel, Encoder, Error, FileProgress, H264, HEVC, HostSession, Opened, PeerStore,
-    PlatformError, SessionEvents, SigningKey, ViewerSession, bindings::runtime,
+    Channel, Error, HostSession, Opened, PeerStore, SigningKey,
+    bindings::runtime,
+    channel::decode,
+    message::{MessageType, VideoAck, VideoConfig},
 };
 
 /// Time to let go of the mouse.
 const HANDS_OFF: Duration = Duration::from_secs(5);
-const DARK: Duration = Duration::from_secs(20);
-/// A viewer gives up after 15 seconds without a picture, and that belongs to it.
-const OPENING: Duration = Duration::from_secs(17);
+const DARK: Duration = Duration::from_secs(15);
+/// Longer than the 15 seconds a real viewer waits: a late picture isn't a missing one.
+const OPENING: Duration = Duration::from_secs(40);
 /// How long it goes on after the first picture.
-const AFTER_FIRST: Duration = Duration::from_secs(3);
-const BETWEEN: Duration = Duration::from_secs(3);
-/// Whatever hangs, each process ends.
-const AT_MOST: Duration = Duration::from_secs(160);
+const AFTER_FIRST: Duration = Duration::from_secs(2);
+const BETWEEN: Duration = Duration::from_secs(2);
+/// No opening begins when it could last longer than this.
+const LAST: Duration = Duration::from_secs(340);
+/// Whatever hangs, the program ends.
+const AT_MOST: Duration = Duration::from_secs(355);
 
 /// When it began, and where it writes.
 static BOOK: OnceLock<(SystemTime, Mutex<File>)> = OnceLock::new();
 /// What Windows says about the screen: 0 off, 1 on, 2 dimmed.
 static SCREEN: AtomicU32 = AtomicU32::new(u32::MAX);
-/// The way of the version before this one: one copy of the screen for the whole session, always of the same screen, and no nudge.
-static EARLIER_WAY: AtomicBool = AtomicBool::new(false);
-/// Tells Direct3D to really let go of what isn't used any more.
-static FLUSHES: AtomicBool = AtomicBool::new(false);
+/// One copy of the screen for the whole session instead of new ones after a silence, as before.
+static WAITS_ON: AtomicBool = AtomicBool::new(false);
+static NUDGE: Mutex<Nudge> = Mutex::new(Nudge::First);
 
-pub fn is_earlier_way() -> bool {
-    EARLIER_WAY.load(Relaxed)
+/// When the pointer takes its step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nudge {
+    /// Before anything else, as it is.
+    First,
+    Never,
+    /// Once the copies began.
+    Later,
+}
+
+pub fn waits_on() -> bool {
+    WAITS_ON.load(Relaxed)
+}
+
+pub fn nudges(when: Nudge) -> bool {
+    *NUDGE.lock().unwrap_or_else(PoisonError::into_inner) == when
 }
 
 /// Does nothing unless a measurement runs. Every line is in the file at once, so that one that hangs shows where.
@@ -96,113 +106,77 @@ pub fn note(text: &str) {
     }
 }
 
-/// Opens this PC's screen again and again in one process, with the screen on. If that fails, new processes try the same with one thing
-/// changed each. Without arguments it is the one that starts the others. Returns the number of openings without a picture.
-pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<i32> {
-    let [way, start] = arguments else {
-        return lead(file);
-    };
-    let start = Duration::from_millis(start.parse().unwrap_or_default());
-    open_book(file, UNIX_EPOCH + start)?;
+/// Opens this PC's screen again and again in one process, in the ways that are to be compared.
+pub fn screen_timing(file: &Path) -> std::io::Result<()> {
+    File::create(file)?;
+    open_book(file, SystemTime::now())?;
     // Like the app: otherwise Windows tells other sizes.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
     thread::spawn(|| {
         thread::sleep(AT_MOST);
         note("STOPPED: something hangs. The last lines above say where.");
-        std::process::exit(99);
+        std::process::exit(1);
     });
     listen_to_screen();
     let _awake = Awake::new(false, "measuring its screen");
+    let start = Instant::now();
     note(&format!("cards and screens: {}", screens()));
-    let mut failures = 0;
-    let mut openings = |count| {
-        for number in 1..=count {
-            note(&format!("--- opening {number} of {count}"));
-            failures += i32::from(!open(OPENING));
-            note(&format!("threads: {}", threads()));
-            thread::sleep(BETWEEN);
-        }
-    };
-    match way.as_str() {
-        "as it is" => openings(4),
-        "the earlier way" => {
-            EARLIER_WAY.store(true, Relaxed);
-            openings(3);
-        }
-        "something moves" => {
-            let moving = Moving::start();
-            openings(2);
-            drop(moving);
-        }
-        "flush" => {
-            FLUSHES.store(true, Relaxed);
-            openings(3);
-        }
-        "copies first" => {
-            copy_only();
-            openings(1);
-        }
-        "encoder first" => {
-            if let Err(error) = encode_only() {
-                note(&format!("couldn't encode: {}", code(&error)));
-            }
-            openings(1);
-        }
-        "only copies" => copy_only(),
-        "dark" => {
-            thread::sleep(HANDS_OFF);
-            stay_dark();
-            let watcher = Watcher::start();
-            openings(2);
-            drop(watcher);
-        }
-        _ => note("nobody knows this way"),
-    }
-    if way == "as it is" && failures > 0 {
-        note("--- another process copies the screen while this one still runs");
-        run("only copies", start);
-    }
-    note(&format!("=== {way}: {failures} openings without a picture"));
-    Ok(failures)
-}
+    note(&format!("threads: {}", threads()));
+    thread::sleep(HANDS_OFF);
 
-fn lead(file: &Path) -> std::io::Result<i32> {
-    let start = SystemTime::now();
-    File::create(file)?;
-    open_book(file, start)?;
-    let start = start.duration_since(UNIX_EPOCH).unwrap_or_default();
-    note(&format!(
-        "started at {} s of the Unix time",
-        start.as_secs()
-    ));
-    let failures = run("as it is", start);
-    if failures != 0 {
-        for way in [
-            "the earlier way",
-            "something moves",
-            "flush",
-            "copies first",
-            "encoder first",
-        ] {
-            run(way, start);
+    // The most useful ones first.
+    for (name, is_dark, waits_on, nudge, moves) in [
+        ("lit, as it is", false, false, Nudge::First, false),
+        ("lit, one copy", false, true, Nudge::First, false),
+        ("lit, as it is, again", false, false, Nudge::First, false),
+        ("lit, one copy, again", false, true, Nudge::First, false),
+        ("dark, as it is", true, false, Nudge::First, false),
+        ("dark, one copy", true, true, Nudge::First, false),
+        ("lit, without the nudge", false, false, Nudge::Never, false),
+        (
+            "lit, one copy, nudge after it began",
+            false,
+            true,
+            Nudge::Later,
+            false,
+        ),
+        ("lit, something moves", false, false, Nudge::First, true),
+    ] {
+        let dark = if is_dark { DARK } else { Duration::ZERO };
+        if start.elapsed() + dark + OPENING > LAST {
+            note(&format!("=== {name}: left out, no time"));
+            continue;
         }
+        note(&format!("=== {name}"));
+        WAITS_ON.store(waits_on, Relaxed);
+        *NUDGE.lock().unwrap_or_else(PoisonError::into_inner) = nudge;
+        if is_dark {
+            stay_dark();
+        }
+        let moving = moves.then(Moving::start);
+        let first = open(OPENING);
+        drop(moving);
+        note(&match first {
+            Some(first) => format!("RESULT: {name}: {:.3} s", first.as_secs_f64()),
+            None => format!("RESULT: {name}: NO PICTURE"),
+        });
+        note(&format!("threads: {}", threads()));
+        thread::sleep(BETWEEN);
     }
     note("finished");
-    Ok(failures)
+    Ok(())
 }
 
-/// A new process.
-fn run(way: &str, start: Duration) -> i32 {
-    note(&format!("=== a new process: {way}"));
-    let ended = std::env::current_exe().and_then(|own| {
-        Command::new(own)
-            .args([way, &start.as_millis().to_string()])
-            .status()
+/// Goes away by itself after a minute.
+pub fn say_done() {
+    thread::spawn(|| {
+        let (text, title) = (w!("Done. You can use the PC again."), w!("Screen test"));
+        let look = MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND;
+        unsafe { MessageBoxW(None, text, title, look) };
+        std::process::exit(0);
     });
-    let code = ended.map(|ended| ended.code().unwrap_or(-1));
-    note(&format!("=== it ended with {code:?}"));
-    code.unwrap_or(-1)
+    thread::sleep(Duration::from_secs(60));
 }
 
 fn open_book(file: &Path, start: SystemTime) -> std::io::Result<()> {
@@ -211,170 +185,93 @@ fn open_book(file: &Path, start: SystemTime) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copies the screen without any encoder.
-fn copy_only() {
-    note("--- copies only, no encoder");
-    let start = || -> Answer<_> {
-        let (adapter, output) = main_screen()?;
-        let gpu = Arc::new(Gpu::new(Some(&adapter.cast()?))?);
-        let count = AtomicU32::new(0);
-        Ok(Capture::start(gpu, output, move |_| {
-            if count.fetch_add(1, Relaxed) == 0 {
-                note("RESULT: copies only: the first picture");
-            }
-        }))
-    };
-    match start() {
-        Ok(Ok(capture)) => {
-            thread::sleep(Duration::from_secs(4));
-            drop(capture);
-        }
-        Ok(Err(error)) => note(&format!("no thread: {error}")),
-        Err(error) => note(&format!("couldn't copy: {}", code(&error))),
-    }
-    note(&format!("threads: {}", threads()));
-    thread::sleep(BETWEEN);
-}
-
-/// Encodes a painted picture without copying the screen.
-fn encode_only() -> Answer<()> {
-    note("--- encoder only, no copies");
-    super::start_media()?;
-    let (adapter, output) = main_screen()?;
-    let place = unsafe { output.GetDesc()? }.DesktopCoordinates;
-    let size = (
-        (place.right - place.left) as u32,
-        (place.bottom - place.top) as u32,
-    );
-    let gpu = Arc::new(Gpu::new(Some(&adapter.cast()?))?);
-    let painted = gpu.texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
-    let codec = if can_make(HEVC) { HEVC } else { H264 };
-    let (mut encoder, pool) = (ScreenEncoder::new(gpu.clone(), codec), Arc::default());
-    for number in 0..5u32 {
-        let pixels = vec![0xFF40_3020 + number * 16; (size.0 * size.1) as usize];
-        let row = size.0 * 4;
-        unsafe {
-            (gpu.context).UpdateSubresource(&painted, 0, None, pixels.as_ptr().cast(), row, 0)
-        };
-        let is_made = encoder.encode(&copy(&gpu, &painted, &pool)?, number == 0);
-        note(&format!(
-            "encoder only: picture {number}: {}",
-            is_made.is_some()
-        ));
-    }
-    drop((encoder, pool, painted, gpu));
-    note(&format!("threads: {}", threads()));
-    thread::sleep(BETWEEN);
-    Ok(())
-}
-
-/// Whether a picture came.
-fn open(at_most: Duration) -> bool {
+/// How long the first picture took.
+fn open(at_most: Duration) -> Option<Duration> {
     note(&format!("input goes to the desktop {}", input_desktop()));
     let done = runtime().and_then(|runtime| runtime.block_on(show(at_most)));
     done.unwrap_or_else(|error| {
         note(&format!("couldn't measure: {error}"));
-        false
+        None
     })
 }
 
-/// What `Hosting` and a viewer do once a device was let in.
-async fn show(at_most: Duration) -> Result<bool, Error> {
+/// What `Hosting` does once a device was let in, and a viewer that confirms every picture and is more patient than a real one.
+async fn show(at_most: Duration) -> Result<Option<Duration>, Error> {
     let key = SoftKey::new(true)?.public_key()?;
     let trusted = Arc::new(PeerStore::devices(Arc::new(Memory::default()))?);
     trusted.trust(&key, "Both ends".into(), None, None)?;
-    let opened = |mut channel: Channel| {
-        channel.allow_large_frames();
-        Ok::<_, Error>(Opened {
-            channel,
-            peer: trusted.peer(&key).ok_or(Error::Closed)?,
-            offers_wallpaper: false,
-            trusted: trusted.clone(),
-        })
-    };
     let (near, far) = tokio::io::duplex(1 << 20);
     let (viewer, pc) = tokio::join!(Channel::connect(near), Channel::accept(far));
-    let (viewer, pc) = (opened(viewer?)?, HostSession::new(opened(pc?)?));
-
-    let codecs = vec![HEVC.into(), H264.into()];
-    let viewer = ViewerSession::showing(viewer, codecs, None, Arc::new(Nobody));
+    let (mut viewer, mut pc) = (viewer?, pc?);
+    viewer.allow_large_frames();
+    pc.allow_large_frames();
+    let pc = HostSession::new(Opened {
+        channel: pc,
+        peer: trusted.peer(&key).ok_or(Error::Closed)?,
+        offers_wallpaper: false,
+        trusted: trusted.clone(),
+    });
     let sender = pc.sender();
     let host = tokio::spawn(async move {
         plain_pc().show(pc).await;
         sender.close();
         note("host: its side ended");
     });
+
     let start = Then::now();
-    let (mut end, mut count) = (start + at_most, 0);
+    let (mut end, mut count, mut first) = (start + at_most, 0, None);
+    let mut pings = interval(Duration::from_secs(1));
     loop {
-        match timeout_at(end, viewer.next_picture()).await {
-            Err(_) => break,
-            Ok(None) => {
-                note(&format!("viewer: it ended: {:?}", viewer.problem()));
-                break;
+        let (kind, payload) = tokio::select! {
+            message = viewer.receiver.receive() => match message {
+                Ok(message) => message,
+                Err(error) => {
+                    note(&format!("viewer: it ended: {error}"));
+                    break;
+                }
+            },
+            _ = pings.tick() => {
+                let _ = viewer.sender.send(MessageType::Ping, &[0; 8]);
+                continue;
             }
-            Ok(Some(picture)) => {
+            () = sleep_until(end) => break,
+        };
+        match kind {
+            MessageType::VideoConfig => {
+                let config: VideoConfig = decode(&payload)?;
+                let size = (config.width, config.height);
+                note(&format!("viewer: set up for {} {size:?}", config.codec));
+            }
+            MessageType::VideoFrame if payload.len() > 5 => {
+                let sequence = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
                 count += 1;
-                if count == 1 {
-                    viewer.shown();
+                if first.is_none() {
+                    first = Some(start.elapsed());
                     end = end.min(Then::now() + AFTER_FIRST);
                 }
-                if count <= 5 || picture.config.is_some() {
-                    let size = picture.config.as_ref();
-                    let size =
-                        size.map(|new| format!("{} {}x{}", new.codec, new.width, new.height));
+                if count <= 5 {
                     note(&format!(
-                        "viewer: picture {count}, number {}, whole {}, {} bytes, set up {size:?}, {:.3} s after opening",
-                        picture.sequence,
-                        picture.is_keyframe,
-                        picture.data.len(),
+                        "viewer: picture {count}, number {sequence}, whole {}, {} bytes, {:.3} s after opening",
+                        payload[4] & 1 != 0,
+                        payload.len(),
                         start.elapsed().as_secs_f64()
                     ));
                 }
+                (viewer.sender).send_json(MessageType::VideoAck, &VideoAck { sequence })?;
             }
+            _ => {}
         }
     }
-    note(&format!("RESULT: the viewer got {count} pictures"));
+    note(&format!("viewer: leaves with {count} pictures"));
+    viewer.sender.close();
     drop(viewer);
     if timeout(Duration::from_secs(10), host).await.is_err() {
         note("host: it still hasn't ended after 10 seconds");
     }
-    Ok(count > 0)
-}
-
-struct Nobody;
-
-impl SessionEvents for Nobody {
-    fn clipboard(&self, _: String) -> Result<(), PlatformError> {
-        Ok(())
-    }
-    fn round_trip(&self, _: f64) -> Result<(), PlatformError> {
-        Ok(())
-    }
-    fn files_copied(&self, _: u32, _: u32, _: String) -> Result<(), PlatformError> {
-        Ok(())
-    }
-    fn files_moved(&self, _: FileProgress) -> Result<(), PlatformError> {
-        Ok(())
-    }
-    fn ended(&self) -> Result<(), PlatformError> {
-        Ok(())
-    }
+    Ok(first)
 }
 
 // MARK: What stays
-
-/// Lets go of everything that isn't used any more, if this way does that.
-pub fn flush(gpu: &Gpu) {
-    if FLUSHES.load(Relaxed) {
-        unsafe {
-            gpu.context.ClearState();
-            gpu.context.Flush();
-        }
-        thread::sleep(Duration::from_millis(100));
-        note("flushed");
-    }
-}
 
 /// How many hold it, this one included.
 pub fn holders<T: Interface>(it: &T) -> u32 {
@@ -523,9 +420,9 @@ impl Drop for Moving {
 
 // MARK: The screen
 
-/// Turns it off and waits. A hand on the mouse lights it again, so it tries that three times.
+/// Turns it off and waits. A hand on the mouse lights it again, so it tries that twice.
 fn stay_dark() {
-    for _ in 0..3 {
+    for _ in 0..2 {
         note("turning the screen off");
         turn_off();
         let start = Instant::now();
@@ -597,37 +494,6 @@ fn listen_to_screen() {
     note(&format!("listening to the screen's state: {answer:?}"));
 }
 
-/// Notes each change of cards and screens.
-struct Watcher(Arc<AtomicBool>, Option<thread::JoinHandle<()>>);
-
-impl Watcher {
-    fn start() -> Self {
-        let over = Arc::new(AtomicBool::new(false));
-        let ended = over.clone();
-        let thread = thread::spawn(move || {
-            let mut last = String::new();
-            while !ended.load(Relaxed) {
-                let now = screens();
-                if now != last {
-                    note(&format!("screens: {now}"));
-                    last = now;
-                }
-                thread::sleep(Duration::from_millis(200));
-            }
-        });
-        Self(over, Some(thread))
-    }
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        self.0.store(true, Relaxed);
-        if let Some(thread) = self.1.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
 fn screens() -> String {
     let all = || -> Answer<String> {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
@@ -693,7 +559,7 @@ pub fn health(gpu: &Gpu) -> String {
 /// The brightest spot, 0 to 255. 0: all black.
 pub fn brightest(gpu: &Gpu, picture: &ID3D11Texture2D) -> Answer<u8> {
     // Windows' own picture is a shared one, which can't be read directly.
-    let plain = copy(gpu, picture, &Arc::default())?;
+    let plain = super::capture::copy(gpu, picture, &Arc::default())?;
     let ((width, _), mut brightest) = (plain.size, 0);
     gpu.read(&plain.texture, &gpu.readable(&plain.texture)?, |_, row| {
         for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
@@ -728,18 +594,14 @@ mod tests {
         let file = std::env::temp_dir().join(format!("tiptop-timing-{}.txt", std::process::id()));
         open_book(&file, SystemTime::now()).unwrap();
         listen_to_screen();
-        let watcher = Watcher::start();
-        open(OPENING);
-        copy_only();
-        encode_only().unwrap();
-        note(&format!("threads: {}", threads()));
-        drop(watcher);
+        note(&format!("{}; threads: {}", screens(), threads()));
+        let first = open(OPENING);
         let book = std::fs::read_to_string(&file).unwrap();
         println!("{book}");
         let _ = std::fs::remove_file(&file);
-        assert!(book.contains("screens: ") && book.contains("RESULT: "));
+        assert!(book.contains("threads: ") && book.contains("host: its side ended"));
         if super::super::capture::main_screen().is_ok() {
-            assert!(book.contains("viewer: picture 1,"));
+            assert!(first.is_some() && book.contains("viewer: picture 1,"));
         }
     }
 }

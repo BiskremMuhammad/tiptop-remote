@@ -57,7 +57,7 @@ use windows::core::PCWSTR;
 pub use discovery::Nearby;
 pub use host::{Host, HostEvents, HostState, PairingRequest};
 #[cfg(feature = "demo")]
-pub use measure::screen_timing;
+pub use measure::{say_done, screen_timing};
 
 use crate::{
     Error, H264, HEVC, PlatformError, SessionEvents, SignReason, SigningKey, ViewerPrompts,

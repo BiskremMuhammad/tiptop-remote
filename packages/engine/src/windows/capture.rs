@@ -77,14 +77,10 @@ impl Capture {
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
                 #[cfg(feature = "demo")]
-                let is_earlier_way = super::measure::is_earlier_way();
+                let waits_on = super::measure::waits_on();
                 #[cfg(not(feature = "demo"))]
-                let is_earlier_way = false;
-                let mut silent = if is_earlier_way {
-                    Duration::MAX
-                } else {
-                    SILENT
-                };
+                let waits_on = false;
+                let mut silent = if waits_on { Duration::MAX } else { SILENT };
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     note!("capture: asks for copies");
@@ -97,6 +93,11 @@ impl Capture {
                     );
                     if let Ok(copies) = copies {
                         note!("capture: they are {}", shape(&copies));
+                        #[cfg(feature = "demo")]
+                        if super::measure::nudges(super::measure::Nudge::Later) {
+                            super::input::wake_screen();
+                            note!("capture: nudged");
+                        }
                         let seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
                         note!(
                             "capture: they ended: {}, card {}",
@@ -108,9 +109,7 @@ impl Capture {
                             super::measure::holders(&copies)
                         );
                         drop((seen, copies));
-                        #[cfg(feature = "demo")]
-                        super::measure::flush(&gpu);
-                        if !is_earlier_way {
+                        if !waits_on {
                             silent = (silent * 2).min(LONGEST_SILENT);
                         }
                     }
@@ -129,7 +128,7 @@ impl Capture {
                         ),
                         Err(error) => note!("capture: no main screen: {}", code(error)),
                     }
-                    if !is_earlier_way
+                    if !waits_on
                         && let Ok((adapter, output)) = now
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
@@ -223,6 +222,10 @@ fn watch(
             && let Some(picture) = picture
         {
             submit(copy(gpu, &picture.cast()?, pool)?);
+            #[cfg(feature = "demo")]
+            if seen <= 8 {
+                note!("capture: picture {seen} submitted");
+            }
             // After it was handed on, so that it isn't later than usual.
             #[cfg(feature = "demo")]
             if seen <= 4 {
@@ -231,7 +234,7 @@ fn watch(
                 unsafe { picture.GetDesc(&mut it) };
                 let light = brightest(gpu, &picture);
                 note!(
-                    "capture: picture {seen} handed on: {}x{} format {}, brightest {}",
+                    "capture: picture {seen} was {}x{} format {}, brightest {}",
                     it.Width,
                     it.Height,
                     it.Format.0,
