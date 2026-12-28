@@ -214,8 +214,10 @@ impl<M: Maker> Changeover<M> {
 
     /// `keeps`: only until the one that is there is quick again.
     fn start(&mut self, keeps: bool) {
-        self.old = self.card.take().or(self.old.take());
-        (self.starting, self.due) = (None, Some(keeps));
+        // One that is ready, but that no picture has taken yet, ends in its turn too.
+        let ready = (self.starting.take()).and_then(|own| own.ready.try_recv().ok().flatten());
+        self.old = self.card.take().or(ready).or(self.old.take());
+        self.due = Some(keeps);
         self.start_due();
     }
 
@@ -297,6 +299,8 @@ mod tests {
         is_slow: AtomicBool,
         is_cold: AtomicBool,
         again: AtomicUsize,
+        /// The threads that ended one.
+        ended_on: Mutex<Vec<Option<String>>>,
     }
 
     impl Card {
@@ -345,6 +349,15 @@ mod tests {
                 card: Some(own.clone()),
                 has_begun: true,
             })
+        }
+    }
+
+    impl Drop for FakeRunning {
+        fn drop(&mut self) {
+            if let Some(card) = &self.card {
+                let name = thread::current().name().map(Into::into);
+                card.ended_on.lock().unwrap().push(name);
+            }
         }
     }
 
@@ -547,6 +560,23 @@ mod tests {
         until(|| card.again.load(SeqCst) == 2);
         assert_eq!(next(&mut own, false), is(HEVC, true));
         assert_eq!((card.began(), card.again.load(SeqCst)), (2, 2));
+    }
+
+    #[test]
+    fn one_that_nobody_has_taken_yet_ends_on_the_thread_too() {
+        let card = Arc::new(Card::default());
+        let mut own = new(&card, turn());
+        assert_eq!(next(&mut own, true), is(H264, true));
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 1);
+        own.encode(&(), (800, 600), false).unwrap();
+        until(|| card.began() == 2);
+        card.allow(1);
+        until(|| card.again.load(SeqCst) == 2);
+        drop(own);
+        until(|| card.ended_on.lock().unwrap().len() == 2);
+        let ended_on = card.ended_on.lock().unwrap().clone();
+        assert_eq!(ended_on, vec![Some("tiptop-card".to_string()); 2]);
     }
 
     /// Somebody leaves and opens again while the card still starts.
