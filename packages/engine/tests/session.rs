@@ -5,7 +5,7 @@ mod support;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -955,6 +955,71 @@ async fn a_viewer_without_hevc_only_gets_h264() {
     let ended = soon(host.run(&studio.video, &mut inputs)).await;
     assert_eq!(ended, Error::Closed);
     assert!(soon(session.next_picture()).await.is_none());
+}
+
+/// H.264 until its better encoder is ready, and that says so by itself.
+struct Better {
+    again: Arc<Mutex<Option<Again>>>,
+    is_ready: Arc<AtomicBool>,
+    codec: &'static str,
+}
+
+impl Encoder for Better {
+    type Picture = u32;
+    fn use_codec(&mut self, _: &str) -> bool {
+        true
+    }
+    fn when_better(&mut self, again: Again) {
+        *self.again.lock().unwrap() = Some(again);
+    }
+    fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
+        if self.is_ready.load(Ordering::SeqCst) {
+            self.codec = HEVC;
+        }
+        let data = [&4u32.to_be_bytes()[..], &picture.to_be_bytes()].concat();
+        Some(EncodedPicture {
+            is_keyframe: keyframe,
+            config: VideoConfig {
+                codec: self.codec.into(),
+                ..config()
+            },
+            data,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_host_may_change_the_codec_while_the_screen_is_still() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    let (again, is_ready) = (Arc::default(), Arc::default());
+    let better = Better {
+        again: Arc::clone(&again),
+        is_ready: Arc::clone(&is_ready),
+        codec: H264,
+    };
+    let video = Arc::new(VideoSender::start(better, host.sender()).unwrap());
+    let running = video.clone();
+    tokio::spawn(async move { host.run(&running, &mut Inputs::default()).await });
+    let session = ViewerSession::start(viewer, Events::new().0);
+    video.submit(1);
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!(picture.config.as_ref().unwrap().codec, H264);
+    session.shown();
+    is_ready.store(true, Ordering::SeqCst);
+    let again = again.lock().unwrap().take().unwrap();
+    again();
+    // The same picture, whole and in the other codec, with what a decoder needs to be set up again.
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert_eq!(picture.config.as_ref().unwrap().codec, HEVC);
+    assert!(picture.is_keyframe && number(&picture) == 1);
+    video.submit(2);
+    let picture = soon(session.next_picture()).await.unwrap();
+    assert!(!picture.is_keyframe && picture.config.is_none());
+    assert_eq!(session.problem(), None);
+    // It may come long after the session.
+    drop(video);
+    again();
 }
 
 /// Such as a Mac whose owner hasn't allowed screen recording yet.

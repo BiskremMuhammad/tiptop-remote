@@ -1,6 +1,8 @@
 //! Direct3D, as little as the two directions need: turning a decoded picture into colours, and a screen into what an encoder
 //! takes. Both are one triangle and a pixel shader, so they also work on a PC without a graphics card.
 
+use std::sync::{Mutex, PoisonError};
+
 use windows::{
     Win32::{
         Foundation::HMODULE,
@@ -58,6 +60,8 @@ pub struct Gpu {
     chroma: ID3D11PixelShader,
     smooth: ID3D11SamplerState,
     setup: ID3D11Buffer,
+    /// Drawing takes several calls that belong together, and two encoders may draw at the same time.
+    drawing: Mutex<()>,
 }
 
 // Direct3D 11 objects may be used from any thread, and the context is told to expect it in `new`.
@@ -137,6 +141,7 @@ impl Gpu {
                 device,
                 context,
                 manager,
+                drawing: Mutex::default(),
             })
         }
     }
@@ -309,6 +314,7 @@ impl Gpu {
         to: &ID3D11RenderTargetView,
         [x, y, width, height]: [f32; 4],
     ) {
+        let _drawing = self.drawing.lock().unwrap_or_else(PoisonError::into_inner);
         unsafe {
             let context = &self.context;
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

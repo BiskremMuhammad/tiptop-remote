@@ -394,7 +394,10 @@ impl Pictures {
 
 // MARK: Host
 
-/// The platform's hardware encoder, set up for delay: real time, no reordering, nothing held back.
+/// Asks for the newest picture once more, as a whole one.
+pub type Again = Arc<dyn Fn() + Send + Sync>;
+
+/// The platform's encoder, set up for delay: real time, no reordering, nothing held back.
 pub trait Encoder: Send + 'static {
     /// A captured screen, such as a texture handle. Dropping it gives it back.
     type Picture: Send + Sync + 'static;
@@ -402,6 +405,9 @@ pub trait Encoder: Send + 'static {
     /// Whether this computer can make `codec`, [`HEVC`] or [`H264`]. If so, it uses it from the next picture on, which will be a
     /// keyframe. Pictures bigger than 4096 x 2304 are scaled down for H.264. Called on the same thread as `encode`.
     fn use_codec(&mut self, codec: &str) -> bool;
+
+    /// Called once, before anything else. For one that can do better after a while, although the screen is still.
+    fn when_better(&mut self, _again: Again) {}
 
     /// Always called on the same thread. `None`: the encoder dropped it.
     fn encode(&mut self, picture: &Self::Picture, keyframe: bool) -> Option<EncodedPicture>;
@@ -441,7 +447,7 @@ struct Slot<P> {
 }
 
 impl<P: Send + Sync + 'static> VideoSender<P> {
-    pub fn start(encoder: impl Encoder<Picture = P>, sender: Sender) -> std::io::Result<Self> {
+    pub fn start(mut encoder: impl Encoder<Picture = P>, sender: Sender) -> std::io::Result<Self> {
         let slot = Slot {
             codecs: None,
             latest: None,
@@ -458,6 +464,12 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             state: Mutex::new(slot),
             changed: Condvar::new(),
         });
+        let weak = Arc::downgrade(&desk);
+        encoder.when_better(Arc::new(move || {
+            if let Some(desk) = weak.upgrade() {
+                desk.change(Slot::start_over);
+            }
+        }));
         let own = desk.clone();
         std::thread::Builder::new()
             .name("tiptop-video".into())

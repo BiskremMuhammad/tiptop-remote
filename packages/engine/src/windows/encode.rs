@@ -20,8 +20,9 @@ use super::{
     gpu::Gpu,
 };
 use crate::{
+    changeover::{self, Changeover, Maker},
     message::VideoConfig,
-    video::{EncodedPicture, Encoder, H264, HEVC},
+    video::{Again, EncodedPicture, Encoder, H264, HEVC},
 };
 
 /// The same as the Mac.
@@ -30,8 +31,8 @@ const BITS_PER_SECOND: u32 = 40_000_000;
 const PICTURES_PER_KEYFRAME: u32 = 100_000;
 /// An encoder that takes longer gave up on the picture.
 const PATIENCE: Duration = Duration::from_millis(500);
-/// An encoder that fails this often in a row never works on this PC.
-const TRIES: u32 = 3;
+/// For the first picture of a graphics card's encoder. Up to 5 seconds were seen.
+const FIRST_PATIENCE: Duration = Duration::from_secs(10);
 
 /// A copy of the screen. Dropping it gives the texture back to the pool.
 pub struct Screenshot {
@@ -65,51 +66,16 @@ pub fn can_make(codec: &str) -> bool {
     list(MFT_ENUM_FLAG_HARDWARE) || (codec == "h264" && list(MFT_ENUM_FLAG_SYNCMFT))
 }
 
-/// Encodes screens of any size, and starts over when the size changes. What a graphics card says it can do isn't always true:
-/// when it keeps failing, this goes from HEVC to H.264, and then to Windows' own encoder, which every PC has.
-pub struct ScreenEncoder {
-    gpu: Arc<Gpu>,
-    codec: &'static str,
-    running: Option<Running>,
-    misses: u32,
-    hevc_works: bool,
-    card_works: bool,
-}
+/// Encodes screens of any size. What a graphics card says it can do isn't always true, and it may need long to start: see
+/// `changeover.rs`.
+pub struct ScreenEncoder(Changeover<Pc>);
 
-// Only the thread it is moved to uses it.
-unsafe impl Send for ScreenEncoder {}
+/// For the whole app.
+static CARD: Mutex<()> = Mutex::new(());
 
 impl ScreenEncoder {
     pub fn new(gpu: Arc<Gpu>, codec: &'static str) -> Self {
-        Self {
-            gpu,
-            codec,
-            running: None,
-            misses: 0,
-            hevc_works: true,
-            card_works: true,
-        }
-    }
-
-    fn attempt(&mut self, picture: &Screenshot, keyframe: bool) -> Result<Option<EncodedPicture>> {
-        if (self.running.as_ref()).is_none_or(|running| running.source != picture.size) {
-            self.running = None;
-            let running = Running::new(&self.gpu, self.codec, picture.size, self.card_works)?;
-            self.running = Some(running);
-        }
-        let running = self.running.as_mut().expect("made above");
-        running.encode(&self.gpu, picture, keyframe)
-    }
-
-    /// `false` when there is nothing left to try.
-    fn step_down(&mut self) -> bool {
-        (self.misses, self.running) = (0, None);
-        if self.codec == HEVC {
-            (self.codec, self.hevc_works) = (H264, false);
-            true
-        } else {
-            std::mem::replace(&mut self.card_works, false)
-        }
+        Self(Changeover::new(Pc(gpu), codec, &CARD))
     }
 }
 
@@ -120,32 +86,51 @@ impl Encoder for ScreenEncoder {
         let Some(codec) = [HEVC, H264].into_iter().find(|known| *known == codec) else {
             return false;
         };
-        if codec != self.codec {
-            if !can_make(codec) || codec == HEVC && !self.hevc_works {
-                return false;
-            }
-            (self.codec, self.running, self.misses) = (codec, None, 0);
+        let can = can_make(codec) && (codec == H264 || self.0.hevc_works());
+        if can {
+            self.0.use_codec(codec);
         }
-        true
+        can
+    }
+
+    fn when_better(&mut self, again: Again) {
+        self.0.when_better(again);
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        // The same picture again, because on a still screen no other one comes.
-        loop {
-            match self.attempt(picture, keyframe) {
-                Ok(Some(made)) => {
-                    self.misses = 0;
-                    return Some(made);
-                }
-                Ok(None) => {}
-                // A new one starts with a keyframe.
-                Err(_) => self.running = None,
-            }
-            self.misses += 1;
-            if self.misses >= TRIES && !self.step_down() {
-                return None;
-            }
-        }
+        self.0.encode(picture, picture.size, keyframe)
+    }
+}
+
+struct Pc(Arc<Gpu>);
+
+impl Maker for Pc {
+    type Running = Running;
+
+    fn quick(&self, size: (u32, u32)) -> Option<Running> {
+        Running::new(&self.0, H264, size, false).ok()
+    }
+
+    fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Running> {
+        self.0.manager.as_ref()?;
+        let mut running = Running::new(&self.0, codec, size, true).ok()?;
+        // Nobody sees it. The first one can take long too.
+        let empty = self
+            .0
+            .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)
+            .ok()?;
+        running.patience = FIRST_PATIENCE;
+        running.make(&empty, true).ok()??;
+        running.patience = PATIENCE;
+        Some(running)
+    }
+}
+
+impl changeover::Running for Running {
+    type Picture = Screenshot;
+
+    fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
+        self.make(&picture.texture, keyframe).ok()?
     }
 }
 
@@ -195,13 +180,13 @@ impl Drop for Transform {
 }
 
 struct Running {
+    gpu: Arc<Gpu>,
     transform: Transform,
     /// Hardware encoders work on their own and say when they want something.
     events: Option<IMFMediaEventGenerator>,
     wanted: u32,
     ready: u32,
     codec: &'static str,
-    source: (u32, u32),
     size: (u32, u32),
     planes: Planes,
     /// From the encoder itself, for those that don't repeat them in the stream.
@@ -209,7 +194,11 @@ struct Running {
     time: i64,
     room: u32,
     provides: bool,
+    patience: Duration,
 }
+
+// These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
+unsafe impl Send for Running {}
 
 /// What the screen is drawn into. An encoder on the graphics card reads both planes from there.
 enum Planes {
@@ -257,37 +246,28 @@ impl Planes {
 }
 
 impl Running {
-    fn new(gpu: &Gpu, codec: &'static str, source: (u32, u32), card_works: bool) -> Result<Self> {
+    /// `on_card`, or else on the processor.
+    fn new(gpu: &Arc<Gpu>, codec: &'static str, source: (u32, u32), on_card: bool) -> Result<Self> {
         let missing = || Error::from(MF_E_TOPO_CODEC_NOT_FOUND);
         let format = format(codec).ok_or_else(missing)?;
         let mut last = missing();
-        for hardware in [true, false] {
-            let is_possible = if hardware {
-                card_works && gpu.manager.is_some()
-            } else {
-                codec == H264
-            };
-            if !is_possible {
-                continue;
-            }
-            let kind = if hardware {
-                MFT_ENUM_FLAG_HARDWARE
-            } else {
-                MFT_ENUM_FLAG_SYNCMFT
-            };
-            for activate in find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind)? {
-                // A PC can have two graphics cards. The encoder of the other one says no here.
-                match Self::start(gpu, &activate, hardware, codec, format, source) {
-                    Ok(running) => return Ok(running),
-                    Err(error) => last = error,
-                }
+        let kind = if on_card {
+            MFT_ENUM_FLAG_HARDWARE
+        } else {
+            MFT_ENUM_FLAG_SYNCMFT
+        };
+        for activate in find(MFT_CATEGORY_VIDEO_ENCODER, None, Some(format), kind)? {
+            // A PC can have two graphics cards. The encoder of the other one says no here.
+            match Self::start(gpu, &activate, on_card, codec, format, source) {
+                Ok(running) => return Ok(running),
+                Err(error) => last = error,
             }
         }
         Err(last)
     }
 
     fn start(
-        gpu: &Gpu,
+        gpu: &Arc<Gpu>,
         activate: &IMFActivate,
         hardware: bool,
         codec: &'static str,
@@ -359,12 +339,12 @@ impl Running {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(Self {
+                gpu: gpu.clone(),
                 transform,
                 events,
                 wanted: 0,
                 ready: 0,
                 codec,
-                source,
                 size,
                 planes,
                 sets: Vec::new(),
@@ -374,18 +354,15 @@ impl Running {
                     & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0
                         | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32
                     != 0,
+                patience: PATIENCE,
             })
         }
     }
 
-    fn encode(
-        &mut self,
-        gpu: &Gpu,
-        picture: &Screenshot,
-        keyframe: bool,
-    ) -> Result<Option<EncodedPicture>> {
+    /// `None` when it said nothing for too long.
+    fn make(&mut self, screen: &ID3D11Texture2D, keyframe: bool) -> Result<Option<EncodedPicture>> {
         unsafe {
-            let sample = self.draw(gpu, picture)?;
+            let sample = self.draw(screen)?;
             sample.SetSampleTime(self.time)?;
             sample.SetSampleDuration(166_667)?;
             self.time += 166_667;
@@ -433,7 +410,7 @@ impl Running {
                     _ => {}
                 },
                 Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
-                    if start.elapsed() > PATIENCE {
+                    if start.elapsed() > self.patience {
                         return Ok(false);
                     }
                     std::thread::sleep(Duration::from_micros(300));
@@ -444,8 +421,9 @@ impl Running {
         Ok(true)
     }
 
-    unsafe fn draw(&self, gpu: &Gpu, picture: &Screenshot) -> Result<IMFSample> {
-        let screen = gpu.source(&picture.texture, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+    unsafe fn draw(&self, screen: &ID3D11Texture2D) -> Result<IMFSample> {
+        let gpu = &self.gpu;
+        let screen = gpu.source(screen, DXGI_FORMAT_B8G8R8A8_UNORM)?;
         unsafe {
             let sample = MFCreateSample()?;
             match &self.planes {
