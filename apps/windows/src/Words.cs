@@ -47,6 +47,7 @@ static class Words
     public static string CannotStart(Exception error) => (error as EngineException.Platform)?.why switch
     {
         { } why when why.Contains("chip was cleared") => "This PC’s security chip was cleared, so Tiptop can’t read its files. Remove Tiptop’s folder to start again.",
+        { } why when why.Contains("no security chip") => "Tiptop needs a security chip (TPM 2.0). This PC has none, or it’s turned off. Look for “TPM” in the PC’s start-up settings (BIOS) and turn it on. For help, go to tiptop.biskremer.com/support.",
         { } why when why.Contains("copy of Tiptop is open") => "Another copy of Tiptop is still running. Right-click its icon near the clock and choose “Quit Tiptop Remote”. Then open this one again.",
         { } why when why.Contains("disk is full") => "This PC is full. Make some space, then open Tiptop again.",
         // Never to restart, remove or install it again: with its files, this PC's place on the account would go.
