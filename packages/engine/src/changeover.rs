@@ -23,8 +23,14 @@ pub(crate) trait Maker: Send + Sync + 'static {
     /// On the processor, in H.264, for screens of this size.
     fn quick(&self, size: (u32, u32)) -> Option<Self::Running>;
 
-    /// On the graphics card. May take long, and only returns one that has delivered a picture already.
-    fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Self::Running>;
+    /// On the graphics card. May take long, and only returns one that delivers quickly by now. Stops early when it isn't wanted any
+    /// more.
+    fn card(
+        &self,
+        codec: &'static str,
+        size: (u32, u32),
+        is_wanted: &dyn Fn() -> bool,
+    ) -> Option<Self::Running>;
 }
 
 /// It begins with a whole picture. Dropping it ends it.
@@ -199,7 +205,7 @@ impl<M: Maker> Changeover<M> {
                 let Some(codec) = codec.filter(|_| !is_over.load(Relaxed)) else {
                     return;
                 };
-                let made = maker.card(codec, size);
+                let made = maker.card(codec, size, &|| !is_over.load(Relaxed));
                 let works = made.is_some();
                 // If nobody wants it any more it ends here, still in its turn.
                 if send.send(made).is_ok() && works {
@@ -266,7 +272,13 @@ mod tests {
                 has_begun: false,
             })
         }
-        fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<FakeRunning> {
+        fn card(
+            &self,
+            codec: &'static str,
+            size: (u32, u32),
+            is_wanted: &dyn Fn() -> bool,
+        ) -> Option<FakeRunning> {
+            assert!(is_wanted());
             let own = &self.0;
             own.most
                 .fetch_max(own.busy.fetch_add(1, SeqCst) + 1, SeqCst);

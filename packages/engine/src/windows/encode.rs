@@ -18,6 +18,7 @@ use windows::{
 use super::{
     decode::{find, format, pair},
     gpu::Gpu,
+    steps::{answer, step},
 };
 use crate::{
     changeover::{self, Changeover, Maker},
@@ -31,8 +32,15 @@ const BITS_PER_SECOND: u32 = 40_000_000;
 const PICTURES_PER_KEYFRAME: u32 = 100_000;
 /// An encoder that takes longer gave up on the picture.
 const PATIENCE: Duration = Duration::from_millis(500);
-/// For the first picture of a graphics card's encoder. Up to 5 seconds were seen.
+/// For the first pictures of a graphics card's encoder. Up to 5 seconds were seen for one.
 const FIRST_PATIENCE: Duration = Duration::from_secs(10);
+/// It can deliver and then stand still for seconds. So it only takes over after this many pictures in a row that were quick.
+const IN_A_ROW: u32 = 10;
+const QUICK: Duration = Duration::from_millis(50);
+/// For all of that together, after the start.
+const WARMING_UP: Duration = Duration::from_secs(30);
+/// One that takes longer is written down.
+const SLOW: Duration = Duration::from_millis(300);
 
 /// A copy of the screen. Dropping it gives the texture back to the pool.
 pub struct Screenshot {
@@ -68,14 +76,21 @@ pub fn can_make(codec: &str) -> bool {
 
 /// Encodes screens of any size. What a graphics card says it can do isn't always true, and it may need long to start: see
 /// `changeover.rs`.
-pub struct ScreenEncoder(Changeover<Pc>);
+pub struct ScreenEncoder {
+    own: Changeover<Pc>,
+    /// Of the last picture.
+    codec: String,
+}
 
 /// For the whole app.
 static CARD: Mutex<()> = Mutex::new(());
 
 impl ScreenEncoder {
     pub fn new(gpu: Arc<Gpu>, codec: &'static str) -> Self {
-        Self(Changeover::new(Pc(gpu), codec, &CARD))
+        Self {
+            own: Changeover::new(Pc(gpu), codec, &CARD),
+            codec: String::new(),
+        }
     }
 }
 
@@ -86,19 +101,28 @@ impl Encoder for ScreenEncoder {
         let Some(codec) = [HEVC, H264].into_iter().find(|known| *known == codec) else {
             return false;
         };
-        let can = can_make(codec) && (codec == H264 || self.0.hevc_works());
+        let can = can_make(codec) && (codec == H264 || self.own.hevc_works());
         if can {
-            self.0.use_codec(codec);
+            self.own.use_codec(codec);
         }
         can
     }
 
     fn when_better(&mut self, again: Again) {
-        self.0.when_better(again);
+        self.own.when_better(again);
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
-        self.0.encode(picture, picture.size, keyframe)
+        let made = self.own.encode(picture, picture.size, keyframe);
+        match &made {
+            Some(made) if made.config.codec != self.codec => {
+                self.codec.clone_from(&made.config.codec);
+                step(&format!("pictures are {} now", self.codec));
+            }
+            Some(_) => {}
+            None => step("no encoder works"),
+        }
+        made
     }
 }
 
@@ -111,16 +135,40 @@ impl Maker for Pc {
         Running::new(&self.0, H264, size, false).ok()
     }
 
-    fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Running> {
+    fn card(
+        &self,
+        codec: &'static str,
+        size: (u32, u32),
+        is_wanted: &dyn Fn() -> bool,
+    ) -> Option<Running> {
         self.0.manager.as_ref()?;
         let mut running = Running::new(&self.0, codec, size, true).ok()?;
-        // Nobody sees it. The first one can take long too.
+        // Nobody sees these.
         let empty = self
             .0
             .texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)
             .ok()?;
         running.patience = FIRST_PATIENCE;
-        running.make(&empty, true).ok()??;
+        let (start, mut count, mut in_a_row) = (Instant::now(), 0, 0);
+        while in_a_row < IN_A_ROW {
+            if !is_wanted() || start.elapsed() > WARMING_UP {
+                step(&format!("{}: not quick after {count}", running.name()));
+                return None;
+            }
+            let began = Instant::now();
+            // Taking over begins with a whole one, so that has to be quick too.
+            running
+                .make(&empty, count == 0 || in_a_row == IN_A_ROW / 2)
+                .ok()??;
+            count += 1;
+            in_a_row = if began.elapsed() <= QUICK {
+                in_a_row + 1
+            } else {
+                0
+            };
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        step(&format!("{}: quick after {count}", running.name()));
         running.patience = PATIENCE;
         Some(running)
     }
@@ -164,6 +212,7 @@ impl std::ops::Deref for Transform {
 
 impl Drop for Transform {
     fn drop(&mut self) {
+        step("an encoder ends");
         // One that never started may refuse them.
         unsafe {
             let _ = self.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
@@ -176,7 +225,23 @@ impl Drop for Transform {
                 let _ = closing.Shutdown();
             }
         }
+        step("an encoder has ended");
     }
+}
+
+/// Writes down before and after, so that a call that hangs shows.
+fn told<T>(name: &str, what: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    step(&format!("{name}: {what}"));
+    let result = work();
+    step(&format!("{name}: {what}: {}", answer(&result)));
+    result
+}
+
+fn name(codec: &str, hardware: bool) -> String {
+    format!(
+        "{codec} by {}",
+        if hardware { "the card" } else { "Windows" }
+    )
 }
 
 struct Running {
@@ -195,6 +260,9 @@ struct Running {
     room: u32,
     provides: bool,
     patience: Duration,
+    hardware: bool,
+    /// It has made a picture.
+    has_begun: bool,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -276,8 +344,9 @@ impl Running {
     ) -> Result<Self> {
         let size = fit(codec, source);
         unsafe {
+            let name = &name(codec, hardware);
             let mut transform = Transform {
-                own: activate.ActivateObject()?,
+                own: told(name, "make", || activate.ActivateObject())?,
                 has_device: false,
             };
             let mut events = None;
@@ -292,8 +361,10 @@ impl Running {
                 Some(manager) if hardware => {
                     // Also when it says no: it may have kept it.
                     transform.has_device = true;
-                    transform
-                        .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+                    told(name, "device", || {
+                        transform
+                            .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)
+                    })?;
                     Planes::on_card(gpu, size)?
                 }
                 _ => Planes::in_memory(gpu, size)?,
@@ -330,14 +401,20 @@ impl Running {
                 eAVEncH265VProfile_Main_420_8.0
             };
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile as u32)?;
-            transform.SetOutputType(0, &output, 0)?;
+            told(name, "output type", || {
+                transform.SetOutputType(0, &output, 0)
+            })?;
             let input = MFCreateMediaType()?;
             describe(&input, &MFVideoFormat_NV12, size)?;
-            transform.SetInputType(0, &input, 0)?;
+            told(name, "input type", || transform.SetInputType(0, &input, 0))?;
 
-            let info = transform.GetOutputStreamInfo(0)?;
-            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
-            transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+            let info = told(name, "stream info", || transform.GetOutputStreamInfo(0))?;
+            for (what, message) in [
+                ("begin", MFT_MESSAGE_NOTIFY_BEGIN_STREAMING),
+                ("start", MFT_MESSAGE_NOTIFY_START_OF_STREAM),
+            ] {
+                told(name, what, || transform.ProcessMessage(message, 0))?;
+            }
             Ok(Self {
                 gpu: gpu.clone(),
                 transform,
@@ -355,12 +432,41 @@ impl Running {
                         | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32
                     != 0,
                 patience: PATIENCE,
+                hardware,
+                has_begun: false,
             })
         }
     }
 
+    fn name(&self) -> String {
+        name(self.codec, self.hardware)
+    }
+
     /// `None` when it said nothing for too long.
     fn make(&mut self, screen: &ID3D11Texture2D, keyframe: bool) -> Result<Option<EncodedPicture>> {
+        let start = Instant::now();
+        let is_first = !std::mem::replace(&mut self.has_begun, true);
+        if is_first {
+            step(&format!("{}: first picture", self.name()));
+        }
+        let made = self.make_one(screen, keyframe);
+        let time = start.elapsed();
+        if is_first || time > SLOW || !matches!(made, Ok(Some(_))) {
+            let result = match &made {
+                Ok(None) => "nothing".into(),
+                other => answer(other),
+            };
+            let time = time.as_secs_f64();
+            step(&format!("{}: {result} after {time:.3}", self.name()));
+        }
+        made
+    }
+
+    fn make_one(
+        &mut self,
+        screen: &ID3D11Texture2D,
+        keyframe: bool,
+    ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(screen)?;
             sample.SetSampleTime(self.time)?;
