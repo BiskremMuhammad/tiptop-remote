@@ -17,6 +17,18 @@ struct SettingsView: View {
     private var shown: Page { page ?? (model.account == nil ? .thisMac : .account) }
 
     var body: some View {
+        ScrollViewReader { reader in pages.environment(\.focusScroll, reader) }
+        .background(Backdrop())
+        .overlay(alignment: .topTrailing) {
+            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
+        }
+        .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
+        .task { await model.host.watchPermissions() }
+        // The person may answer the system's question, or change it in its settings, beside this window.
+        .task { while !Task.isCancelled { await model.notices?.readPermission(); try? await Task.sleep(for: .seconds(2)) } }
+    }
+
+    private var pages: some View {
         ScrollView {
             VStack(spacing: 28) {
                 Choice((model.account == nil ? [] : [(Page.account, "Account")]) + [(.thisMac, "This Mac"), (.security, "Security"), (.experience, "Experience")], Binding { shown } set: { page = $0 })
@@ -34,14 +46,6 @@ struct SettingsView: View {
             .frame(maxWidth: 560).padding(.horizontal, 24).padding(.top, 56).padding(.bottom, 40).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Backdrop())
-        .overlay(alignment: .topTrailing) {
-            Button("Done", action: done).buttonStyle(QuietButton()).keyboardShortcut(isTyping ? nil : .cancelAction).padding(.trailing, 12).padding(.top, 8).ignoresSafeArea()
-        }
-        .onPreferenceChange(IsTypingName.self) { now in MainActor.assumeIsolated { isTyping = now } }
-        .task { await model.host.watchPermissions() }
-        // The person may answer the system's question, or change it in its settings, beside this window.
-        .task { while !Task.isCancelled { await model.notices?.readPermission(); try? await Task.sleep(for: .seconds(2)) } }
     }
 }
 
