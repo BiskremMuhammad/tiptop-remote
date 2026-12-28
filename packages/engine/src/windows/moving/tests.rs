@@ -290,12 +290,19 @@ fn forgetting_the_keys_goes_on_in_the_package() {
     let key = |kind| DeviceKey::open_in(SOFTWARE, &pc.key(kind)).unwrap();
     let public = |key: DeviceKey| crate::SigningKey::public_key(&key).unwrap();
     let (device, viewer) = (public(key("device")), public(key("viewer")));
-    pc.plain()
+    let plain = pc.plain();
+    plain
         .save(crate::windows::FORGETTING.into(), vec![1])
         .unwrap();
+    // The app itself starts here, so it has to be a real one.
+    plain.remove("pin".into()).unwrap();
+    let store = crate::PinStore::open(plain.clone()).unwrap();
+    store.set("246810").unwrap();
+    let pin = plain.load("pin".into()).unwrap();
 
     pc.start().unwrap();
     let files = pc.package();
+    assert!(pin.is_some() && files.load("pin".into()).unwrap() == pin);
     let windows = WindowsPc::with(SOFTWARE, &pc.keys, "Office".into(), files.clone()).unwrap();
     assert!(!windows.has_key());
     assert_ne!(public(key("device")), device);
