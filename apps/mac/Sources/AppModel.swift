@@ -23,7 +23,7 @@ final class AppModel {
     }
 
     init(_ way: Way = .normal) throws {
-        UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, StayAwake.setting: true, IdleClose.setting: 15])
+        UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, StayAwake.setting: true, IdleClose.setting: 0])
         FileTransfers.removeLeftovers(in: Inbox.folder)
         let macName = Host.current().localizedName ?? "Mac"
         #if DEBUG

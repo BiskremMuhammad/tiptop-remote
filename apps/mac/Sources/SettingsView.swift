@@ -7,7 +7,7 @@ struct SettingsView: View {
     let signIn: () -> Void
     let done: () -> Void
     fileprivate var pictures: RealWallpapers { model.viewer.pictures }
-    @AppStorage(IdleClose.setting) fileprivate var idleMinutes = 15
+    @AppStorage(IdleClose.setting) fileprivate var idleMinutes = 0
     @AppStorage(ClipboardSync.setting) fileprivate var clipboard = true
     @AppStorage(KeySwap.setting) fileprivate var altIsCommand = false
 
