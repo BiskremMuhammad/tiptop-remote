@@ -80,9 +80,9 @@ class NoticeServiceTest {
             val shown = shown()
             assertEquals(prefix, 1, shown.size)
             val said = shown.single().notification
-            assertEquals("Something needs you in Tiptop", said.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals("Are you trying to sign in on a new device?", said.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             assertNull(said.extras.getCharSequence(Notification.EXTRA_TITLE))
-            assertNull(said.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+            assertEquals("Are you trying to sign in on a new device?", said.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
             assertNull(said.getLargeIcon())
             assertEquals(SystemNotices.CHANNEL, said.channelId)
             manager.cancelAll()

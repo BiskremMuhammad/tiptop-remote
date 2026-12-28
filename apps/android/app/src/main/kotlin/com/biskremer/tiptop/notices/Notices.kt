@@ -66,7 +66,7 @@ interface NoticeMemory {
 }
 
 /**
- * "Something needs you in Tiptop", when a new device asks to be added. It never says more, and nothing is read from it: a tap opens the app, and what
+ * "Are you trying to sign in on a new device?", when a new device asks to be added. It never says more, and nothing is read from it: a tap opens the app, and what
  * waits is asked from the account. The same as `Notices` in Swift, only that nothing goes to Google before "Turn on". On the main thread.
  */
 class Notices(private val account: NoticeAccount, private val system: NoticeSystem, private val memory: NoticeMemory, private val scope: CoroutineScope, private val now: () -> Long = System::currentTimeMillis) {

@@ -114,9 +114,12 @@ class SystemNotices(private val app: TiptopApp, private val memory: NoticeMemory
             // The request is on the screen already.
             if ((context.applicationContext as? TiptopApp)?.isInUse == true) return
             val open = Intent(context, MainActivity::class.java).setAction(TAPPED).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val words = context.getString(R.string.something_needs_you)
             val notice = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.notification).setColor(context.getColor(R.color.notification))
-                .setContentText(context.getString(R.string.something_needs_you))
+                .setContentText(words)
+                // Large text doesn't fit on one line.
+                .setStyle(NotificationCompat.BigTextStyle().bigText(words))
                 .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .setAutoCancel(true)
                 .setSilent(!SavedNotices(context).mayRing(System.currentTimeMillis()))
