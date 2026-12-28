@@ -14,7 +14,7 @@ final class AppModel {
     @ObservationIgnored private var isAway = false
 
     init() throws {
-        UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, IdleClose.setting: 15])
+        UserDefaults.standard.register(defaults: [ClipboardSync.setting: true, IdleClose.setting: 0])
         FileTransfers.removeLeftovers(in: Inbox.folder)
         PhotoCopy.removeLeftovers()
         #if DEBUG

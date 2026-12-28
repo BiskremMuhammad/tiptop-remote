@@ -4,6 +4,7 @@ import UIKit
 /// Closes an open computer when nobody is touching this device, and keeps the screen on until then. Opening it again asks again.
 @MainActor
 final class IdleClose {
+    /// Minutes. 0 is never, and that is how it begins.
     static let setting = "idleMinutes"
     private static var lastTouch = ProcessInfo.processInfo.systemUptime
     static func touched() { lastTouch = ProcessInfo.processInfo.systemUptime }

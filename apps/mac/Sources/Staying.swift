@@ -42,14 +42,19 @@ final class StayAwake {
     }
 }
 
-/// Closes an open device when nobody is using it, or when this Mac locks or sleeps. Opening it again asks again.
+/// Closes an open device when nobody is using it, or when this Mac locks or sleeps, and keeps this screen on until then. Opening it again asks again.
 @MainActor
 final class IdleClose {
+    /// Minutes. 0 is never, and that is how it begins.
     static let setting = "idleMinutes"
+    private var awake: IOPMAssertionID?
     private var timer: Timer?
     private var watching: [(NotificationCenter, Any)] = []
 
     init(close: @escaping @MainActor (OpeningProblem?) -> Void) {
+        // Nobody touches anything while they only watch. A screen that goes dark by itself would lock this Mac and close the device, whatever was chosen.
+        var id: IOPMAssertionID = 0
+        if IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Viewing another computer" as CFString, &id) == kIOReturnSuccess { awake = id }
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let minutes = UserDefaults.standard.integer(forKey: Self.setting)
@@ -69,5 +74,7 @@ final class IdleClose {
         timer?.invalidate()
         for (center, token) in watching { center.removeObserver(token) }
         watching = []
+        if let awake { IOPMAssertionRelease(awake) }
+        awake = nil
     }
 }
