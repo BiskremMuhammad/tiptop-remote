@@ -188,7 +188,14 @@ impl changeover::Running for Running {
             && bits_per_second != self.bits_per_second
             && let Ok(options) = self.transform.cast::<ICodecAPI>()
         {
-            limit(&options, bits_per_second);
+            let limited = limit(&options, bits_per_second, Some(self.bits_per_second));
+            if limited.is_err() && !std::mem::replace(&mut self.refused, true) {
+                step(&format!(
+                    "{}: another rate: {}",
+                    self.name(),
+                    answer(&limited)
+                ));
+            }
             self.bits_per_second = bits_per_second;
         }
     }
@@ -274,13 +281,18 @@ fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
 }
 
 /// The usual rate and the highest one are the same: small pictures may be as small as they like.
-fn limit(options: &ICodecAPI, bits_per_second: u32) {
-    for option in [
+/// The highest one must never be below the usual one, not even for a moment. `before`: what it was until now.
+fn limit(options: &ICodecAPI, bits_per_second: u32, before: Option<u32>) -> Result<()> {
+    let mut order = [
         &CODECAPI_AVEncCommonMaxBitRate,
         &CODECAPI_AVEncCommonMeanBitRate,
-    ] {
-        let _ = unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) };
+    ];
+    if before.is_some_and(|before| bits_per_second < before) {
+        order.reverse();
     }
+    let results =
+        order.map(|option| unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) });
+    results.into_iter().collect()
 }
 
 struct Running {
@@ -307,6 +319,8 @@ struct Running {
     /// Its pictures are small when little changes, and the limit can change.
     varies: bool,
     bits_per_second: u32,
+    /// It didn't take another limit. Only noted once.
+    refused: bool,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -429,7 +443,10 @@ impl Running {
                     "{name}: {} rate",
                     if varies { "variable" } else { "constant" }
                 ));
-                limit(&options, MOST_BITS);
+                step(&format!(
+                    "{name}: limit: {}",
+                    answer(&limit(&options, MOST_BITS, None))
+                ));
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
@@ -487,6 +504,7 @@ impl Running {
                 has_begun: false,
                 varies,
                 bits_per_second: MOST_BITS,
+                refused: false,
             })
         }
     }
