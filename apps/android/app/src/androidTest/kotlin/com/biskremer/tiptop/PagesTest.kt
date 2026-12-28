@@ -72,10 +72,11 @@ class PagesTest {
     private fun choices(): List<Rect> {
         val four = listOf("5 min", "15 min", "1 hour", "Never")
         choose("Settings"); until("No settings") { "Done" in names() }
-        repeat(20) {
-            if (!names().containsAll(four)) { all().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); settle() }
-        }
-        return four.map { name -> Rect().also { place -> generateSequence(all().first { name(it) == name }) { it.parent }.first { it.isClickable }.getBoundsInScreen(place) } }
+        // In small steps: a whole screen at once can jump over them.
+        repeat(20) { if (!names().containsAll(four)) drag(600) }
+        assertTrue("Not all four are there: ${names()}", names().containsAll(four))
+        // The chosen one can't be clicked, but all of them can be chosen.
+        return four.map { name -> Rect().also { place -> generateSequence(nodes().first { name(it) == name }) { it.parent }.first { it.isCheckable }.getBoundsInScreen(place) } }
     }
 
     /** Down to the end with Tab, then up again. */
