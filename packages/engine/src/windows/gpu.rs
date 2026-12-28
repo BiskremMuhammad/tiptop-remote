@@ -333,13 +333,24 @@ impl Gpu {
     }
 }
 
+#[cfg(feature = "demo")]
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        note!(
+            "Direct3D: device {:?} goes, {} hold it",
+            self.device.as_raw(),
+            super::measure::holders(&self.device)
+        );
+    }
+}
+
 fn create(
     adapter: Option<&IDXGIAdapter>,
     kind: D3D_DRIVER_TYPE,
     flags: D3D11_CREATE_DEVICE_FLAG,
 ) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
-    unsafe {
+    let made = unsafe {
         D3D11CreateDevice(
             adapter,
             kind,
@@ -350,8 +361,10 @@ fn create(
             Some(&mut device),
             None,
             Some(&mut context),
-        )?
+        )
     };
+    note!("Direct3D: kind {}, flags {:x}: {made:?}", kind.0, flags.0);
+    made?;
     Ok((
         device.expect("made by the call above"),
         context.expect("made by the call above"),

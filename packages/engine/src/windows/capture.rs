@@ -76,25 +76,43 @@ impl Capture {
             .name("tiptop-capture".into())
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
-                let mut silent = SILENT;
+                #[cfg(feature = "demo")]
+                let is_earlier_way = super::measure::is_earlier_way();
+                #[cfg(not(feature = "demo"))]
+                let is_earlier_way = false;
+                let mut silent = if is_earlier_way {
+                    Duration::MAX
+                } else {
+                    SILENT
+                };
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     note!("capture: asks for copies");
                     let copies = screen.duplicate(&gpu);
                     note!(
-                        "capture: copies: {}, card {}",
+                        "capture: copies: {}, device {:?}, card {}",
                         answer(&copies),
+                        gpu.device.as_raw(),
                         health(&gpu)
                     );
                     if let Ok(copies) = copies {
                         note!("capture: they are {}", shape(&copies));
-                        let _seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
+                        let seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
                         note!(
                             "capture: they ended: {}, card {}",
-                            answer(&_seen),
+                            answer(&seen),
                             health(&gpu)
                         );
-                        silent = (silent * 2).min(LONGEST_SILENT);
+                        note!(
+                            "capture: {} hold the copies before they go",
+                            super::measure::holders(&copies)
+                        );
+                        drop((seen, copies));
+                        #[cfg(feature = "demo")]
+                        super::measure::flush(&gpu);
+                        if !is_earlier_way {
+                            silent = (silent * 2).min(LONGEST_SILENT);
+                        }
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
                     let now = main_screen();
@@ -111,7 +129,8 @@ impl Capture {
                         ),
                         Err(error) => note!("capture: no main screen: {}", code(error)),
                     }
-                    if let Ok((adapter, output)) = now
+                    if !is_earlier_way
+                        && let Ok((adapter, output)) = now
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
                         screen = Screen(output);
@@ -162,7 +181,7 @@ fn watch(
 ) -> Result<()> {
     let (mut started, start) = (false, Instant::now());
     #[cfg(feature = "demo")]
-    let mut seen = 0;
+    let (mut seen, mut idle) = (0, 0);
     while !ended.load(Relaxed) {
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
@@ -171,10 +190,20 @@ fn watch(
                 if error.code() == DXGI_ERROR_WAIT_TIMEOUT
                     && (started || start.elapsed() < silent) =>
             {
+                #[cfg(feature = "demo")]
+                {
+                    idle += 1;
+                }
                 continue;
             }
             // Then it begins anew.
-            Err(error) => return Err(error),
+            Err(error) => {
+                note!(
+                    "capture: {seen} pictures and {idle} times nothing, then {}",
+                    code(&error)
+                );
+                return Err(error);
+            }
         }
         #[cfg(feature = "demo")]
         {
@@ -211,8 +240,14 @@ fn watch(
             }
             started = true;
         }
-        unsafe { copies.ReleaseFrame()? };
+        let released = unsafe { copies.ReleaseFrame() };
+        #[cfg(feature = "demo")]
+        if let Err(error) = &released {
+            note!("capture: ReleaseFrame: {}", code(error));
+        }
+        released?;
     }
+    note!("capture: told to end, {seen} pictures and {idle} times nothing");
     Ok(())
 }
 

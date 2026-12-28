@@ -305,6 +305,7 @@ impl Running {
         let size = fit(codec, source);
         unsafe {
             let transform: IMFTransform = activate.ActivateObject()?;
+            note!("encoder: activated");
             let mut events = None;
             if let Ok(attributes) = transform.GetAttributes() {
                 if attributes.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) != 0 {
@@ -322,6 +323,10 @@ impl Running {
                 _ => Planes::in_memory(gpu, size)?,
             };
 
+            note!(
+                "encoder: has the device and the textures, works on its own {}",
+                events.is_some()
+            );
             // Not every encoder knows all of these, and it works without them.
             if let Ok(options) = transform.cast::<ICodecAPI>() {
                 for (option, value) in [
@@ -354,9 +359,11 @@ impl Running {
             };
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile as u32)?;
             transform.SetOutputType(0, &output, 0)?;
+            note!("encoder: took the output type");
             let input = MFCreateMediaType()?;
             describe(&input, &MFVideoFormat_NV12, size)?;
             transform.SetInputType(0, &input, 0)?;
+            note!("encoder: took the input type");
 
             let info = transform.GetOutputStreamInfo(0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
@@ -584,13 +591,19 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         unsafe {
-            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-            let _ = self
+            let _flushed = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ended = self
                 .transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            note!("encoder: ends: flush {_flushed:?}, end {_ended:?}");
             if let Ok(closing) = self.transform.cast::<IMFShutdown>() {
-                let _ = closing.Shutdown();
+                let _closed = closing.Shutdown();
+                note!("encoder: shutdown {_closed:?}");
             }
+            note!(
+                "encoder: {} hold it before it goes",
+                super::measure::holders(&self.transform)
+            );
         }
     }
 }
