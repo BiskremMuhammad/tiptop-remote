@@ -15,6 +15,8 @@ struct AccountCards: View {
 
     var body: some View {
         ZStack {
+            // One ground for all steps, so that what is behind them never shows between two. At the back, also behind a page that fades out.
+            if isStep { Backdrop().contentShape(.rect).onTapGesture {}.ignoresSafeArea().transition(.opacity).zIndex(-1) }
             if let code = account.recoveryCode { RecoveryCodeCard(code: code) { account.recoveryCodeSaved() } }
             else if let request = account.request { RequestPage(account: account, request: request).id(request.id) }
             // Before the page that waits, so that the six digits never come up over it.
@@ -43,6 +45,13 @@ struct AccountCards: View {
     /// Last of all, and never over something that is being opened.
     private var offers: Bool { isAtHome && notices?.offersNow == true }
 
+    /// One of the pages below is up, and not a card.
+    private var isStep: Bool {
+        guard account.recoveryCode == nil else { return false }
+        if case .waiting = account.phase { return true }
+        return account.request != nil || account.ownStart != nil
+    }
+
     private var shows: Bool {
         if case .waiting = account.phase { return true }
         return account.recoveryCode != nil || account.ownStart != nil || account.request != nil || signingIn && account.phase != .active || account.needsRecoveryCode && !codeCanWait || notices?.card != nil || offers
@@ -54,16 +63,15 @@ struct AccountCards: View {
     private func startOwn() { account.openOwnStart(); recovering = false }
 }
 
-/// One step of adding a device, in place of everything else.
+/// One step of adding a device, in place of everything else. The old words are gone before the new ones come, and nothing glides.
 private struct StepPage<Content: View>: View {
+    /// Another one when the page asks something else.
+    var step = 0
     /// Leaves all of it, and signs out.
     var cancel: (() -> Void)?
     @ViewBuilder let content: Content
     var body: some View {
-        ZStack {
-            Backdrop().contentShape(.rect).onTapGesture {}.ignoresSafeArea()
-            QuestionPage { content }
-        }
+        ZStack { QuestionPage { content }.id(step).transition(.ofOneView) }
         .overlay(alignment: .topTrailing) {
             if let cancel {
                 #if os(macOS)
@@ -73,7 +81,7 @@ private struct StepPage<Content: View>: View {
                 #endif
             }
         }
-        .accessibilityAddTraits(.isModal).transition(.opacity)
+        .accessibilityAddTraits(.isModal).transition(.ofOneView)
     }
 }
 
@@ -203,7 +211,7 @@ private struct WaitingPage: View {
     @State private var busy = false
 
     var body: some View {
-        StepPage(cancel: { account.cancelJoining() }) {
+        StepPage(step: code != nil ? 1 : account.mayBeListed ? 2 : account.requestEnded ? 3 : 0, cancel: { account.cancelJoining() }) {
             if let code {
                 PageTitle(account.hasAgreed ? "Now say yes there" : "Same code there?")
                 Trouble(account: account)
@@ -249,7 +257,7 @@ private struct OwnPage: View {
     private var name: String { AccountService.names[own.provider] ?? "your test account" }
 
     var body: some View {
-        StepPage {
+        StepPage(step: place) {
             switch own.step {
             case .takingOff: TakingOff(note: "This \(ThisDevice.name) may still be on that account. Taking it off.", back: account.closeOwnStart)
             case .madeAccount: end("This account was made with your \(name) sign-in, so \(name) can’t leave it.")
@@ -266,6 +274,10 @@ private struct OwnPage: View {
         }
     }
 
+    /// The button that works and what went wrong with it stay on the page they are on.
+    private var place: Int {
+        switch own.step { case .asks, .working, .onceMore, .failed: 0; case .takingOff: 1; case .madeAccount: 2; case .noNewAccounts: 3; case .sameAccount: 4 }
+    }
     private let title = "Start your own"
     private var isWorking: Bool { own.step == .working }
     private var trouble: String? {
@@ -492,7 +504,7 @@ private struct RequestPage: View {
     }
 
     var body: some View {
-        StepPage {
+        StepPage(step: request.code == nil ? 0 : 1) {
             if let code = request.code {
                 PageTitle(NameWords.code(request.name ?? "it"))
                 Trouble(account: account)

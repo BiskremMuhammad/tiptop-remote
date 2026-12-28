@@ -1,2 +1,2 @@
 /* The whole notification. The server sends only this name, the same for everybody. */
-"SOMETHING_NEEDS_YOU" = "Something needs you in Tiptop";
+"SOMETHING_NEEDS_YOU" = "Are you trying to sign in on a new device?";

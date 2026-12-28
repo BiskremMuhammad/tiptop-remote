@@ -88,7 +88,7 @@ private struct StatusMenu: View {
     var body: some View {
         // For somebody who refused notifications.
         if model?.account?.request != nil {
-            Button("Something needs you…") { openWindow(id: "main"); NSApp.activate() }
+            Button("New sign-in request…") { openWindow(id: "main"); NSApp.activate() }
             Divider()
         }
         if let model, let name = model.host.viewerName {
