@@ -51,10 +51,11 @@ pub const RELAY_BITS: u32 = 16_000_000;
 const STILL: Duration = Duration::from_millis(100);
 const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
 /// Every new picture earns some, and a long movement earns many. It doesn't go by size: small pictures leave something out too, and a
-/// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once. More would only cost data
-/// each time a cursor blinks.
+/// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once.
 const REPEATS_FOR_EACH: u32 = 10;
 const MOST_REPEATS: u32 = 90;
+/// They come out of a store that fills up slowly, because a cursor may blink for hours. What is owed waits for it.
+const REPEATS_EACH_SECOND: f64 = 5.0;
 
 const KEYFRAME: u8 = 1;
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -486,23 +487,44 @@ struct Slot<P> {
     over: bool,
 }
 
-/// How many the newest picture still gets.
-#[derive(Default)]
+/// How often a still picture comes again. The same as in `VideoSender.swift`.
 struct Repeats {
-    left: u32,
+    owed: u32,
     next: Option<Instant>,
+    /// At `filled`.
+    store: f64,
+    filled: Instant,
 }
 
 impl Repeats {
+    fn new() -> Self {
+        Self {
+            owed: 0,
+            next: None,
+            store: f64::from(MOST_REPEATS),
+            filled: Instant::now(),
+        }
+    }
+
     /// When the next one is due, if any.
     fn due(&self) -> Option<Instant> {
-        self.next.filter(|_| self.left > 0)
+        let missing = (1.0 - self.store).max(0.0) / REPEATS_EACH_SECOND;
+        let next = self.next.filter(|_| self.owed > 0)?;
+        Some(next.max(self.filled + Duration::from_secs_f64(missing)))
     }
 
     /// A new picture was made.
-    fn follow(&mut self) {
-        self.left = MOST_REPEATS.min(self.left + REPEATS_FOR_EACH);
+    fn earn(&mut self) {
+        self.owed = MOST_REPEATS.min(self.owed + REPEATS_FOR_EACH);
         self.next = Some(Instant::now() + STILL);
+    }
+
+    fn take(&mut self) {
+        let now = Instant::now();
+        let more = now.duration_since(self.filled).as_secs_f64() * REPEATS_EACH_SECOND;
+        self.store = (self.store + more).min(f64::from(MOST_REPEATS)) - 1.0;
+        (self.filled, self.next) = (now, Some(now + REPEAT_EVERY));
+        self.owed -= 1;
     }
 }
 
@@ -517,7 +539,7 @@ impl<P: Send + Sync + 'static> VideoSender<P> {
             pause: None,
             needs_keyframe: true,
             unconfirmed: Vec::new(),
-            repeats: Repeats::default(),
+            repeats: Repeats::new(),
             sequence: 0,
             has_sent: false,
             gave_up: false,
@@ -667,7 +689,7 @@ impl<P> Desk<P> {
             if is_sent {
                 slot.has_sent = true;
                 if is_new && encoder.adapts() {
-                    slot.repeats.follow();
+                    slot.repeats.earn();
                 }
             } else {
                 slot.unconfirmed.retain(|sent| *sent != sequence);
@@ -707,8 +729,7 @@ impl<P> Desk<P> {
                     continue;
                 }
                 let picture = slot.latest.clone()?;
-                slot.repeats.left -= 1;
-                slot.repeats.next = Some(Instant::now() + REPEAT_EVERY);
+                slot.repeats.take();
                 return Some(Work::Repeat(picture, slot.take_number()));
             }
             let pause = slot.pause.map_or(Duration::ZERO, |end| {
@@ -744,6 +765,39 @@ fn send(sender: &Sender, sequence: u32, encoded: &EncodedPicture) -> Result<(), 
 mod tests {
     use super::*;
 
+    /// In pretend time. The same as in `StillPictureTests.swift`.
+    #[tokio::test(start_paused = true)]
+    async fn a_blinking_cursor_costs_little() {
+        async fn run(repeats: &mut Repeats, seconds: f64) -> usize {
+            let (end, mut count) = (Instant::now() + Duration::from_secs_f64(seconds), 0);
+            while let Some(due) = repeats.due().filter(|due| *due < end) {
+                tokio::time::sleep_until(due).await;
+                repeats.take();
+                count += 1;
+            }
+            tokio::time::sleep_until(end).await;
+            count
+        }
+        let mut repeats = Repeats::new();
+        repeats.earn();
+        assert_eq!(run(&mut repeats, 0.3).await, 10);
+        let mut count = 0;
+        for _ in 0..7200 {
+            repeats.earn();
+            count += run(&mut repeats, 0.5).await;
+        }
+        assert!((17_500..=18_200).contains(&count), "{count}");
+        repeats.earn();
+        assert!((9..=11).contains(&run(&mut repeats, 2.1).await));
+        // It ends, and the store is full again after a while.
+        run(&mut repeats, 60.0).await;
+        assert_eq!(repeats.owed, 0);
+        for _ in 0..20 {
+            repeats.earn();
+        }
+        assert_eq!(run(&mut repeats, 1.8).await, 90);
+    }
+
     /// The number of tries has a test in `tests/session.rs`.
     #[test]
     fn trying_a_dropped_picture_again_ends_after_some_seconds() {
@@ -758,7 +812,7 @@ mod tests {
                 pause: None,
                 needs_keyframe: false,
                 unconfirmed: vec![],
-                repeats: Repeats::default(),
+                repeats: Repeats::new(),
                 sequence: 0,
                 has_sent: false,
                 gave_up: false,

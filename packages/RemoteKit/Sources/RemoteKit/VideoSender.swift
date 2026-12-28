@@ -28,18 +28,12 @@ public final class VideoSender: @unchecked Sendable {
     private var droppedSince: ContinuousClock.Instant?
 
     static let stillAfter = 0.1
-    /// Every new picture earns some, and a long movement earns many. It doesn't go by size: small pictures leave something out too, and a
-    /// cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that jumped once. More would only cost data
-    /// each time a cursor blinks.
-    static let repeatsForEach = 10
-    static let mostRepeats = 90
     private let mostBits: Int
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
+    private var repeats = Repeats()
     /// Tests that look at single pictures set it to 0, before the first one.
-    var repeatsForEach = VideoSender.repeatsForEach
-    /// How many repeats the picture still gets.
-    private var repeatsLeft = 0
+    var repeatsForEach = Repeats.forEach
 
     public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
         self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
@@ -102,18 +96,20 @@ public final class VideoSender: @unchecked Sendable {
 
     /// Always leaves a place for a picture with something new.
     private func sharpen(_ version: Int) {
-        guard version == self.version, repeatsLeft > 0, let latest else { return }
-        if unconfirmed.count < window - 1 {
-            repeatsLeft -= 1
+        guard version == self.version, let latest, let wait = repeats.wait(at: Self.now) else { return }
+        if wait == 0, unconfirmed.count < window - 1 {
+            repeats.take(at: Self.now)
             // Nothing else needs the line now.
             send(latest, bits: VideoEncoder.mostBits)
         }
-        queue.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.sharpen(version) }
+        queue.asyncAfter(deadline: .now() + max(wait, 1.0 / 60)) { [weak self] in self?.sharpen(version) }
     }
+
+    private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
     private func made(_ version: Int) {
         queue.async { [self] in
-            repeatsLeft = min(Self.mostRepeats, repeatsLeft + repeatsForEach)
+            repeats.earn(repeatsForEach)
             queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
         }
     }
@@ -157,4 +153,28 @@ public final class VideoSender: @unchecked Sendable {
             }
         }
     }
+}
+
+/// How often a still picture comes again. Every new picture earns some, and a long movement earns many. It doesn't go by size: small
+/// pictures leave something out too, and a cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that
+/// jumped once.
+///
+/// They come out of a store that fills up slowly, because a cursor may blink for hours. What is owed waits for it. Times are in seconds.
+struct Repeats {
+    static let forEach = 10, most = 90, eachSecond = 5.0
+    private(set) var owed = 0
+    private var store = Double(most), filled = 0.0
+
+    mutating func earn(_ count: Int = forEach) { owed = min(Self.most, owed + count) }
+
+    /// How long until the store has one. `nil`: nothing is owed.
+    func wait(at now: Double) -> Double? { owed > 0 ? max(0, (1 - filledStore(at: now)) / Self.eachSecond) : nil }
+
+    mutating func take(at now: Double) {
+        store = filledStore(at: now) - 1
+        filled = now
+        owed -= 1
+    }
+
+    private func filledStore(at now: Double) -> Double { min(Double(Self.most), store + (now - filled) * Self.eachSecond) }
 }
