@@ -312,13 +312,13 @@ class Notices(private val account: NoticeAccount, private val system: NoticeSyst
 }
 
 /**
- * When a notification may make a sound: once in two minutes, five times a day. A stolen key doesn't care about our server's limit. The rest is shown without
- * sound, so that false ones can't hide a real one. `rang`: when it did, in milliseconds.
+ * When a notification may make a sound: ten times in any ten minutes, as on our server. A stolen key doesn't care about the server's limit. The rest is shown
+ * without sound, so that false ones can't hide a real one. `rang`: when it did, in milliseconds.
  */
 internal class NoticeLimit(rang: List<Long>, private val now: Long) {
     // A time in the future is from a clock that was wrong.
-    private val recent = rang.map { it.coerceAtMost(now) }.filter { now - it < 24 * 3_600_000 }
-    val mayRing = recent.size < 5 && recent.all { now - it >= 120_000 }
+    private val recent = rang.map { it.coerceAtMost(now) }.filter { now - it < 600_000 }
+    val mayRing = recent.size < 10
     /** To keep. */
     val after = if (mayRing) recent + now else recent
 }
