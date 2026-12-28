@@ -46,7 +46,7 @@ const FAR: i32 = 1200;
 const PICTURE: Duration = Duration::from_micros(16_667);
 /// Before each movement, and after it.
 const REST: Duration = Duration::from_secs(3);
-const STILL: Duration = Duration::from_secs(4);
+const STILL: Duration = Duration::from_secs(3);
 const FOR_CARD: Duration = Duration::from_secs(10);
 /// Nothing new begins after this, and the program ends. Four of them, one after the other, stay below ten minutes.
 const LAST: Duration = Duration::from_secs(135);
@@ -56,11 +56,19 @@ const ROUNDS: [&str; 2] = ["0", "1"];
 /// In bits a second. The slow one carries just what pictures may take through the relay; the other is like a good network at home.
 const LINES: [(&str, u64, bool); 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
-const MOVES: [(&str, i32, i32, u32); 3] = [
+const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
     ("normal", 24, 300, 1),
     ("jump", 480, 1, 1),
+    ("letters", 0, 0, 0),
 ];
+/// A few letters are typed with pauses, and nothing else moves. Only on the slow line.
+const LETTERS: u32 = 5;
+const EACH: Duration = Duration::from_millis(600);
+/// Where they are, and the size of one. They are taken from so many rows further down the page.
+const LETTER: (u32, u32, u32, u32) = (400, 402, 12, 16);
+const FROM_BELOW: u32 = 400;
+
 /// The folders beside the program that was double-clicked.
 const VERSIONS: [&str; 2] = ["main", "new"];
 
@@ -365,7 +373,7 @@ impl<'a> Try<'a> {
     }
 
     /// As if the screen had just changed to this.
-    fn show(&mut self, row: i32) -> Result<()> {
+    fn show(&mut self, row: i32, letters: u32) -> Result<()> {
         let at = Instant::now();
         let free = lock(&self.pool).pop();
         let texture = match free {
@@ -378,6 +386,21 @@ impl<'a> Try<'a> {
         let from = self.page.row(row).cast();
         unsafe {
             (self.gpu.context).UpdateSubresource(&texture, 0, None, from, SIZE.0 * 4, 0);
+            if letters > 0 {
+                let (left, top, width, height) = LETTER;
+                let room = D3D11_BOX {
+                    left,
+                    top,
+                    front: 0,
+                    right: left + width * letters,
+                    bottom: top + height,
+                    back: 1,
+                };
+                // Within the page: `row` is at most `FAR`, and the letters are near the top of the screen.
+                let start = ((top + FROM_BELOW) * SIZE.0 + left) as usize * 4;
+                let from = self.page.row(row).add(start).cast();
+                (self.gpu.context).UpdateSubresource(&texture, 0, Some(&room), from, SIZE.0 * 4, 0);
+            }
         }
         self.number += 1;
         self.video.submit(Shown {
@@ -410,12 +433,16 @@ impl<'a> Try<'a> {
             }
             let begun = Instant::now();
             for i in 1..=pictures {
-                self.show(scrolled(from + (time as i32 * pictures + i) * step))?;
+                self.show(scrolled(from + (time as i32 * pictures + i) * step), 0)?;
                 let next = begun + PICTURE * i as u32;
                 thread::sleep(next.saturating_duration_since(Instant::now()));
             }
             // When the last one was shown.
             moved = start.elapsed().saturating_sub(PICTURE);
+        }
+        for letter in 1..=if times == 0 { LETTERS } else { 0 } {
+            self.show(scrolled(from), letter)?;
+            thread::sleep(EACH);
         }
         thread::sleep(STILL);
         note(&format!(
@@ -544,6 +571,9 @@ fn measure_all(folder: &Path, round: &str) -> std::result::Result<(), Box<dyn st
     for (codec, maker, on_card) in ways {
         for line in LINES {
             for (what, step, pictures, times) in MOVES {
+                if times == 0 && !line.2 {
+                    continue;
+                }
                 let name = format!("{maker}-{}-{what}-{round}", line.0);
                 let start = BOOK.get().map_or(LAST, |(start, _)| start.elapsed());
                 if start >= LAST {
@@ -552,7 +582,7 @@ fn measure_all(folder: &Path, round: &str) -> std::result::Result<(), Box<dyn st
                 }
                 super::steps::begin();
                 let mut own = Try::open(&gpu, &page, codec, line, folder.join(&name))?;
-                own.show(scrolled(from))?;
+                own.show(scrolled(from), 0)?;
                 let start = Instant::now();
                 while on_card && !own.uses_card() && start.elapsed() < FOR_CARD {
                     thread::sleep(Duration::from_millis(20));
