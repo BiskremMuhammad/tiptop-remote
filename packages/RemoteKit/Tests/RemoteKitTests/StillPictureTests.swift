@@ -196,6 +196,9 @@ final class Watched: @unchecked Sendable {
     }
     /// A smaller one of those that moved, without the first, which is a whole one. After a hiccup of this computer some are repeats.
     var usual: Int { lock.withLock { let all = sizes.dropFirst().sorted(); return all.isEmpty ? 0 : all[all.count / 4] } }
+    private var check: ((CVPixelBuffer) -> Double)?, looks: [(at: ContinuousClock.Instant, bytes: Int, sharp: Double)] = []
+    func compare(_ check: @escaping (CVPixelBuffer) -> Double) { lock.withLock { self.check = check } }
+    var all: [(at: ContinuousClock.Instant, bytes: Int, sharp: Double)] { lock.withLock { looks } }
     func configure(_ config: VideoConfig) throws { try lock.withLock { try assembler.configure(config); decoder = nil } }
     func add(_ frame: VideoFrame) throws {
         try lock.withLock {
@@ -211,6 +214,7 @@ final class Watched: @unchecked Sendable {
             VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { _, _, image, _, _ in box.image = image }
             VTDecompressionSessionWaitForAsynchronousFrames(decoder)
             image = box.image ?? image
+            if let image { looks.append((ContinuousClock.now, frame.data.count, check?(image) ?? 0)) }
         }
     }
     private final class Box: @unchecked Sendable { var image: CVPixelBuffer? }
