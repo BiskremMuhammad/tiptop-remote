@@ -45,8 +45,9 @@ const CODECS: usize = 8;
 pub const MOST_BITS: u32 = 40_000_000;
 /// The server passes on 20 Mbit/s each way and slows down what is above. This leaves room for everything that isn't a picture.
 pub const RELAY_BITS: u32 = 16_000_000;
-/// With the smaller limit a picture leaves something out while things move. Once the screen stands still for this long, the same one
-/// is sent again and again, each a little sharper, until something new comes.
+/// While things move a picture leaves something out. Windows' own encoder does that even at the highest limit, until small text can't be
+/// read. Once the screen stands still for this long, the same one is sent again and again, each a little sharper, until something new
+/// comes.
 const STILL: Duration = Duration::from_millis(100);
 const REPEAT_EVERY: Duration = Duration::from_micros(16_667);
 /// Half a second of them is usually enough.
@@ -665,7 +666,7 @@ impl<P> Desk<P> {
             let mut slot = self.lock();
             if is_sent {
                 slot.has_sent = true;
-                if is_new && most_bits < MOST_BITS && encoder.adapts() {
+                if is_new && encoder.adapts() {
                     slot.repeats.follow(bytes, most_bits);
                 }
             } else {

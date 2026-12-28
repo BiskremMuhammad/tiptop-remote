@@ -44,7 +44,7 @@ const PICTURE: Duration = Duration::from_micros(16_667);
 const STILL: Duration = Duration::from_millis(100);
 const REPEATS: u32 = 90;
 /// From the start of the program. The openings after it need the rest.
-const LAST: Duration = Duration::from_secs(150);
+const LAST: Duration = Duration::from_secs(200);
 
 /// The ways to share out the bits, tried in this order. The number is the quality of the last two.
 const AS_THE_APP: u32 = 0;
@@ -252,9 +252,9 @@ impl Drop for Page {
     }
 }
 
-/// Where the page is in the `i`th picture: down and up again.
-pub fn scrolled(i: u32) -> i32 {
-    let far = i as i32 * STEP % (2 * FAR);
+/// Where the page is after so many rows: down and up again.
+pub fn scrolled(rows: i32) -> i32 {
+    let far = rows % (2 * FAR);
     far.min(2 * FAR - far)
 }
 
@@ -338,7 +338,7 @@ impl Try<'_> {
         for i in 0..pictures {
             match scene {
                 Scene::Square => self.paint(0, Some((100 + i, 100, 200, 200, 0xFF80_8080))),
-                Scene::Scroll => self.paint(scrolled(i), None),
+                Scene::Scroll => self.paint(scrolled(i as i32 * STEP), None),
                 Scene::Cursor => {
                     self.paint(0, (i % 2 == 0).then_some((300, 402, 2, 16, 0xFF00_0000)));
                 }
@@ -384,15 +384,15 @@ impl Try<'_> {
         ));
     }
 
-    /// The page scrolls and stops. Through the relay the same picture then comes again and again, at the higher limit.
-    fn stops(&mut self, bits: u32, file: &mut File, kept: &mut u32) {
-        for round in 0..2u32 {
+    /// The page scrolls and stops. Then the same picture comes again and again, at the higher limit.
+    fn stops(&mut self, bits: u32, steps: &[i32], file: &mut File, kept: &mut u32) {
+        for (round, step) in (0..).zip(steps) {
             // Each round ends somewhere else.
-            let from = round * 37 + 5;
+            let place = |i: i32| scrolled((round * 37 + 5) * STEP + i * step);
             let mut made = Vec::new();
             let start = Instant::now();
             for i in 0..60 {
-                self.paint(scrolled(from + i), None);
+                self.paint(place(i as i32), None);
                 let one = self.encode(bits, *kept == 0, Some(file));
                 *kept += u32::from(one.is_some());
                 made.push(one);
@@ -401,17 +401,27 @@ impl Try<'_> {
                 );
             }
             self.tell("scrolling before it stops", bits, &made, start.elapsed());
-            let y = scrolled(from + 59);
-            let name = &self.name;
+            let y = place(59);
+            let (name, limit) = (self.name.clone(), bits / 1_000_000);
+            // Like `Repeats::follow`: only after a picture this big they begin at all.
+            let share = |it: &Made| it.all as u64 * 8 * 60 > u64::from(bits / 2);
+            let sizes: Vec<_> = made.iter().flatten().map(|it| it.all).collect();
+            // After the last big one, how many small ones came?
+            let since = made.iter().flatten().rev().position(share);
             note(&format!(
-                "SHARP: {name}, at {} round {round}: picture {} is the last that scrolled, page from row {y}",
-                bits / 1_000_000,
+                "ROUND: {name}, at {limit} round {round}, {step} rows each: last picture {} bytes, big ones {} of {}, small ones after the last big one {}, repeats begin: {}, the last ten {:?}",
+                sizes.last().unwrap_or(&0),
+                made.iter().flatten().filter(|it| share(it)).count(),
+                sizes.len(),
+                since.map_or("-".into(), |count| count.to_string()),
+                since.is_some() && self.running.adapts(),
+                &sizes[sizes.len().saturating_sub(10)..]
+            ));
+            note(&format!(
+                "SHARP: {name}, at {limit} round {round}: picture {} is the last that scrolled, page from row {y}",
                 *kept - 1
             ));
             thread::sleep(STILL);
-            if bits == MOST_BITS {
-                continue;
-            }
             let (mut made, start) = (Vec::new(), Instant::now());
             for i in 0..REPEATS {
                 let one = self.encode(MOST_BITS, false, Some(file));
@@ -420,6 +430,12 @@ impl Try<'_> {
                 thread::sleep(
                     (start + PICTURE * (i + 1)).saturating_duration_since(Instant::now()),
                 );
+                if i == REPEATS / 3 - 1 {
+                    note(&format!(
+                        "SHARP: {name}, at {limit} round {round}: picture {} is the last after a third, page from row {y}",
+                        *kept - 1
+                    ));
+                }
             }
             let begin: Vec<_> = (made.iter().take(6))
                 .map(|one| {
@@ -435,9 +451,7 @@ impl Try<'_> {
             ));
             self.tell("the same picture again", MOST_BITS, &made, start.elapsed());
             note(&format!(
-                "SHARP: {}, at {} round {round}: picture {} is the last repeat, page from row {y}",
-                self.name,
-                bits / 1_000_000,
+                "SHARP: {name}, at {limit} round {round}: picture {} is the last repeat, page from row {y}",
                 *kept - 1
             ));
         }
@@ -463,6 +477,10 @@ pub fn compare(folder: &Path) -> Result<()> {
                     quality => format!("quality{quality}"),
                 }
             );
+            // Known from GitHub's machine, and the card's need the time.
+            if way > CONSTANT && !on_card {
+                continue;
+            }
             if left(LAST).is_zero() {
                 note(&format!("{name}: left out, no time"));
                 continue;
@@ -509,8 +527,14 @@ pub fn compare(folder: &Path) -> Result<()> {
             match File::create(folder.join(format!("{}.{end}", own.name))) {
                 Ok(mut file) => {
                     let mut kept = 0;
-                    own.stops(MOST_BITS, &mut file, &mut kept);
-                    own.stops(RELAY_BITS, &mut file, &mut kept);
+                    // Also slowly, where each picture needs less.
+                    let steps: &[i32] = match way {
+                        AS_THE_APP => &[STEP, STEP, STEP, STEP, STEP, 60, 8, 2],
+                        _ => &[STEP, 8],
+                    };
+                    own.stops(MOST_BITS, steps, &mut file, &mut kept);
+                    let steps = &steps[steps.len().saturating_sub(4)..];
+                    own.stops(RELAY_BITS, steps, &mut file, &mut kept);
                 }
                 Err(error) => note(&format!("couldn't keep the video: {:?}", error.kind())),
             }
@@ -539,6 +563,6 @@ mod tests {
 
     #[test]
     fn the_page_stays_inside() {
-        assert!((0..1000).all(|i| (0..=FAR).contains(&scrolled(i))));
+        assert!((0..9000).all(|i| (0..=FAR).contains(&scrolled(i))));
     }
 }

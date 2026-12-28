@@ -6,8 +6,8 @@ import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.engine.PickedFile
 import com.biskremer.tiptop.engine.PictureFormat
-import com.biskremer.tiptop.engine.Session
 import com.biskremer.tiptop.engine.SessionEvents
+import com.biskremer.tiptop.engine.SessionInterface
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
@@ -26,12 +26,15 @@ class EngineEvents(private val saved: (List<String>) -> Unit) : SessionEvents {
     }
     override fun clipboard(text: String) { listener?.clipboard(text) }
     override fun roundTrip(milliseconds: Double) { listener?.roundTrip(milliseconds) }
-    @Volatile var session: Session? = null
+    @Volatile var session: SessionInterface? = null
     override fun ended() { listener?.ended(OpeningProblem.ofEnd(session?.problem())) }
 }
 
 /** An open computer: the engine's session on one side, the decoder on the other. */
-class EngineComputer(private val session: Session, events: EngineEvents, override val listener: Computer.Listener) : Computer {
+class EngineComputer(
+    private val session: SessionInterface, events: EngineEvents, override val listener: Computer.Listener,
+    private val make: (PictureFormat, Surface, shown: () -> Unit, failed: () -> Unit) -> PictureDecoder = ::Decoder,
+) : Computer {
     override val key = session.host().key
     override val name = session.host().name
 
@@ -39,7 +42,15 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     private val lock = ReentrantLock()
     private val surfaceCame = lock.newCondition()
     private var surface: Surface? = null
-    private var decoder: Decoder? = null
+    private var hadSurface = false
+    private var decoder: PictureDecoder? = null
+    /** What comes at the moment. A computer may change it in the middle. */
+    private var isHevc = false
+    /** Since when HEVC isn't wanted any more, because this device can't cope with it. */
+    private var gaveUp: Long? = null
+    /** In a row, with nothing on the screen in between. */
+    @Volatile private var failures = 0
+    @Volatile private var hasShownHevc = false
     @Volatile private var isOver = false
     /** The engine ends the session when that takes too long. */
     @Volatile private var hasShown = false
@@ -58,9 +69,15 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
                 var index = waiting?.awaitRoom()
                 val picture = session.nextPicture() ?: return
                 lock.withLock {
+                    if (decoder?.hasFailed == true) failed()
                     picture.format?.let { format -> index = null; restart(format) }
+                    if (isHevc) gaveUp?.let { since ->
+                        // Still the old kind: the other computer doesn't know another.
+                        check(System.nanoTime() - since < PATIENCE) { "nothing but HEVC" }
+                        return@withLock
+                    }
                     val decoder = decoder
-                    if (decoder == null || decoder.hasFailed || (picture.format == null && decoder !== waiting)) {
+                    if (decoder == null || (picture.format == null && decoder !== waiting)) {
                         // Without the pictures before it, this one means nothing. Ask for a whole one.
                         if (surface != null) session.restartVideo()
                         this.decoder?.close(); this.decoder = null
@@ -68,7 +85,8 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
                     }
                     val place = index ?: decoder.awaitRoom(500)
                     val bytes = session.readPicture()
-                    if (place == null || bytes == null || !decoder.feed(place, bytes)) session.restartVideo()
+                    val isTaken = try { place != null && bytes != null && decoder.feed(place, bytes) } catch (_: IllegalStateException) { failed(); false }
+                    if (!isTaken && !(isHevc && gaveUp != null)) session.restartVideo()
                 }
             }
         } catch (_: Exception) {
@@ -79,20 +97,48 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
     private fun restart(format: PictureFormat) {
         decoder?.close()
         decoder = null
+        isHevc = format.codec == "hevc"
+        if (isHevc && gaveUp != null) return
         val surface = surface ?: return
         listener.size(format.width.toInt(), format.height.toInt())
-        decoder = Decoder(format, surface) {
+        val isHevc = isHevc
+        val shown = {
+            failures = 0
+            if (isHevc) hasShownHevc = true
             if (!hasShown) { hasShown = true; session.shown() }
             listener.shown()
         }
+        // On a still screen no other picture comes by itself, and only with one does the failure count.
+        try { decoder = make(format, surface, shown) { session.restartVideo() } } catch (error: Exception) { if (isHevc) onlyH264() else throw error }
+    }
+
+    /** The same rule as in the Windows viewer. Each try takes a whole picture, which can be long on a slow network, and an HEVC that
+     *  never showed anything may just not work here. */
+    private fun failed() {
+        decoder?.close()
+        decoder = null
+        failures += 1
+        val tries = if (isHevc && !hasShownHevc) 1 else 5
+        if (failures <= tries) return
+        check(isHevc) { "H.264 fails too" }
+        onlyH264()
+    }
+
+    /** Only once: from here on nothing in HEVC is even tried. */
+    private fun onlyH264() {
+        gaveUp = System.nanoTime()
+        failures = 0
+        session.showOnlyH264()
     }
 
     override fun draw(on: Surface?) = lock.withLock {
         decoder?.close()
         decoder = null
-        val isNew = surface != null || on == null
         surface = on
-        if (isNew && !isOver) session.restartVideo()
+        // Not for the first one: its picture may be waiting already. Nor when it goes: what comes then has nowhere to go, and on a
+        // still screen no other one follows.
+        if (on != null && hadSurface && !isOver) session.restartVideo()
+        if (on != null) hadSurface = true
         surfaceCame.signalAll()
     }
 
@@ -112,5 +158,10 @@ class EngineComputer(private val session: Session, events: EngineEvents, overrid
         isOver = true
         session.leave()
         lock.withLock { decoder?.close(); decoder = null; surface = null; surfaceCame.signalAll() }
+    }
+
+    private companion object {
+        /** In nanoseconds, how long HEVC may still come after asking for H.264. */
+        const val PATIENCE = 15_000_000_000
     }
 }

@@ -222,13 +222,13 @@ impl Line {
     }
 
     /// One notification for each of `left`. `judge` says what a refusal is called in the log, and whether the address is gone for
-    /// good. Returns those that are.
+    /// good. Returns how many were taken, and those that are gone.
     async fn notify(
         &mut self,
         mut left: Vec<Reach>,
         request: impl Fn(&Reach) -> Option<Request<Body>>,
         mut judge: impl FnMut(StatusCode, &[u8], &Reach) -> (String, bool),
-    ) -> Vec<Reach> {
+    ) -> (usize, Vec<Reach>) {
         let (mut sent, mut problems, mut gone) = (0, BTreeMap::new(), vec![]);
         // A connection may have ended since the last time, or not come about, so once more on a new one. Nothing that was refused or
         // had no answer is tried again: Apple wants 15 minutes before that and Google up to one, and a request lives 10.
@@ -283,7 +283,7 @@ impl Line {
         for (problem, count) in problems {
             tracing::warn!(service, problem, count, "not notified");
         }
-        gone
+        (sent, gone)
     }
 
     async fn connection(&mut self) -> Result<SendRequest<Body>, &'static str> {
@@ -389,7 +389,7 @@ impl Apple {
             let answer: Answer = serde_json::from_slice(body).unwrap_or_default();
             (answer.name(status), answer.is_gone(status, reach.since))
         };
-        self.line.notify(left, request, judge).await
+        self.line.notify(left, request, judge).await.1
     }
 
     /// The same one for everybody, for 40 minutes.

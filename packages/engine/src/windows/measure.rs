@@ -85,10 +85,10 @@ const STOPS: &[(What, u64)] = &[
 ];
 const BETWEEN: Duration = Duration::from_secs(1);
 /// All from the start of the program: nothing new begins, openings end, processes end by themselves, and are ended.
-const LAST: Duration = Duration::from_secs(205);
-const LEAVES: Duration = Duration::from_secs(222);
-const ENDS: Duration = Duration::from_secs(230);
-const IS_ENDED: Duration = Duration::from_secs(234);
+const LAST: Duration = Duration::from_secs(255);
+const LEAVES: Duration = Duration::from_secs(272);
+const ENDS: Duration = Duration::from_secs(280);
+const IS_ENDED: Duration = Duration::from_secs(284);
 /// A pause that is worth a line.
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -285,6 +285,10 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             relayed: true,
             ..look(seconds(2))
         })),
+        "direct" => drop(open(Look {
+            then: STOPS,
+            ..look(seconds(2))
+        })),
         "sleeping" => drop(open(Look {
             then: NAPS,
             ..look(seconds(2))
@@ -326,7 +330,7 @@ fn lead(file: &Path) -> std::io::Result<()> {
     thread::sleep(HANDS_OFF);
     let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first. The others were measured before.
-    for way in ["rates", "first", "relayed"] {
+    for way in ["rates", "first", "direct", "relayed"] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
             continue;
@@ -761,7 +765,7 @@ impl Moving {
                         let _ = SetWindowPos(window, None, 100, 100, 1600, 900, how);
                         let to = GetDC(Some(window));
                         let from = Some(page.paper);
-                        let _ = BitBlt(to, 0, 0, 1600, 900, from, 0, scrolled(turn), SRCCOPY);
+                        let _ = BitBlt(to, 0, 0, 1600, 900, from, 0, scrolled(turn * 24), SRCCOPY);
                         ReleaseDC(Some(window), to);
                         turn += 1;
                     }
