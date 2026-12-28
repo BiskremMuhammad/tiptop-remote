@@ -7,12 +7,13 @@ use std::{
     fs::File,
     io::Write,
     path::Path,
+    process::Command,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
     },
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use tokio::time::{Instant as Then, interval, sleep_until, timeout};
@@ -51,7 +52,7 @@ use super::{
     host::{Awake, plain_pc},
 };
 use crate::{
-    Channel, Error, HostSession, Opened, PeerStore, SigningKey,
+    Channel, Error, H264, HEVC, HostSession, Opened, PeerStore, SigningKey,
     bindings::runtime,
     channel::decode,
     message::{MessageType, VideoAck, VideoConfig},
@@ -60,40 +61,43 @@ use crate::{
 /// Time to let go of the mouse.
 const HANDS_OFF: Duration = Duration::from_secs(5);
 const DARK: Duration = Duration::from_secs(15);
-/// Longer than the 15 seconds a real viewer waits: a late picture isn't a missing one.
-const OPENING: Duration = Duration::from_secs(40);
-/// How long it goes on after the first picture.
-const AFTER_FIRST: Duration = Duration::from_secs(2);
-const BETWEEN: Duration = Duration::from_secs(2);
-/// No opening begins when it could last longer than this.
-const LAST: Duration = Duration::from_secs(340);
-/// Whatever hangs, the program ends.
-const AT_MOST: Duration = Duration::from_secs(355);
+/// How long each opening is looked at.
+const LONG: Duration = Duration::from_secs(20);
+const SHORT: Duration = Duration::from_secs(12);
+const BETWEEN: Duration = Duration::from_secs(1);
+/// No process begins after this.
+const LAST: Duration = Duration::from_secs(300);
+/// Whatever hangs, each process ends.
+const AT_MOST: Duration = Duration::from_secs(50);
 
 /// When it began, and where it writes.
 static BOOK: OnceLock<(SystemTime, Mutex<File>)> = OnceLock::new();
 /// What Windows says about the screen: 0 off, 1 on, 2 dimmed.
 static SCREEN: AtomicU32 = AtomicU32::new(u32::MAX);
-/// One copy of the screen for the whole session instead of new ones after a silence, as before.
-static WAITS_ON: AtomicBool = AtomicBool::new(false);
-static NUDGE: Mutex<Nudge> = Mutex::new(Nudge::First);
+/// Millionths of a second that reading pictures back from the graphics card took.
+static READING: AtomicU64 = AtomicU64::new(0);
 
-/// When the pointer takes its step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Nudge {
-    /// Before anything else, as it is.
-    First,
-    Never,
-    /// Once the copies began.
-    Later,
+pub struct Reading(Instant);
+
+impl Reading {
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+
+    pub fn reset() {
+        READING.store(0, Relaxed);
+    }
+
+    /// In milliseconds.
+    pub fn so_far() -> f64 {
+        READING.load(Relaxed) as f64 / 1000.0
+    }
 }
 
-pub fn waits_on() -> bool {
-    WAITS_ON.load(Relaxed)
-}
-
-pub fn nudges(when: Nudge) -> bool {
-    *NUDGE.lock().unwrap_or_else(PoisonError::into_inner) == when
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.fetch_add(self.0.elapsed().as_micros() as u64, Relaxed);
+    }
 }
 
 /// Does nothing unless a measurement runs. Every line is in the file at once, so that one that hangs shows where.
@@ -106,66 +110,120 @@ pub fn note(text: &str) {
     }
 }
 
-/// Opens this PC's screen again and again in one process, in the ways that are to be compared.
-pub fn screen_timing(file: &Path) -> std::io::Result<()> {
-    File::create(file)?;
-    open_book(file, SystemTime::now())?;
+/// Without arguments it starts itself again for each part, because the first time in a process may be another one.
+pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
+    let [way, start] = arguments else {
+        return lead(file);
+    };
+    let start = Duration::from_millis(start.parse().unwrap_or_default());
+    open_book(file, UNIX_EPOCH + start)?;
     // Like the app: otherwise Windows tells other sizes.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     std::panic::set_hook(Box::new(|why| note(&format!("PANIC {why}"))));
     thread::spawn(|| {
         thread::sleep(AT_MOST);
         note("STOPPED: something hangs. The last lines above say where.");
-        std::process::exit(1);
+        std::process::exit(99);
     });
     listen_to_screen();
     let _awake = Awake::new(false, "measuring its screen");
-    let start = Instant::now();
-    note(&format!("cards and screens: {}", screens()));
+    match way.as_str() {
+        "moving" => {
+            let moving = Moving::start();
+            open(LONG);
+            drop(moving);
+        }
+        "still" => open(LONG),
+        "dark" => {
+            stay_dark();
+            open(SHORT);
+        }
+        "again" => {
+            let moving = Moving::start();
+            open(Duration::from_secs(1));
+            note("--- opened again at once");
+            open(SHORT);
+            drop(moving);
+        }
+        "quit" => {
+            thread::spawn(|| {
+                thread::sleep(Duration::from_secs(1));
+                note("quits now");
+                std::process::exit(0);
+            });
+            open(SHORT);
+        }
+        "h264 alone" => alone(H264),
+        "hevc alone" => alone(HEVC),
+        _ => note("nobody knows this way"),
+    }
     note(&format!("threads: {}", threads()));
-    thread::sleep(HANDS_OFF);
+    Ok(())
+}
 
+fn lead(file: &Path) -> std::io::Result<()> {
+    let start = SystemTime::now();
+    File::create(file)?;
+    open_book(file, start)?;
+    note(&format!("cards and screens: {}", screens()));
+    thread::sleep(HANDS_OFF);
+    let since = start.duration_since(UNIX_EPOCH).unwrap_or_default();
     // The most useful ones first.
-    for (name, is_dark, waits_on, nudge, moves) in [
-        ("lit, as it is", false, false, Nudge::First, false),
-        ("lit, one copy", false, true, Nudge::First, false),
-        ("lit, as it is, again", false, false, Nudge::First, false),
-        ("lit, one copy, again", false, true, Nudge::First, false),
-        ("dark, as it is", true, false, Nudge::First, false),
-        ("dark, one copy", true, true, Nudge::First, false),
-        ("lit, without the nudge", false, false, Nudge::Never, false),
-        (
-            "lit, one copy, nudge after it began",
-            false,
-            true,
-            Nudge::Later,
-            false,
-        ),
-        ("lit, something moves", false, false, Nudge::First, true),
+    for way in [
+        "moving",
+        "still",
+        "dark",
+        "moving",
+        "again",
+        "quit",
+        "h264 alone",
+        "hevc alone",
+        "h264 alone",
+        "hevc alone",
+        "moving",
+        "h264 alone",
+        "hevc alone",
     ] {
-        let dark = if is_dark { DARK } else { Duration::ZERO };
-        if start.elapsed() + dark + OPENING > LAST {
-            note(&format!("=== {name}: left out, no time"));
+        if start.elapsed().unwrap_or_default() > LAST {
+            note(&format!("=== {way}: left out, no time"));
             continue;
         }
-        note(&format!("=== {name}"));
-        WAITS_ON.store(waits_on, Relaxed);
-        *NUDGE.lock().unwrap_or_else(PoisonError::into_inner) = nudge;
-        if is_dark {
-            stay_dark();
-        }
-        let moving = moves.then(Moving::start);
-        let first = open(OPENING);
-        drop(moving);
-        note(&match first {
-            Some(first) => format!("RESULT: {name}: {:.3} s", first.as_secs_f64()),
-            None => format!("RESULT: {name}: NO PICTURE"),
+        note(&format!("=== {way}"));
+        let ended = std::env::current_exe().and_then(|own| {
+            Command::new(own)
+                .args([way, &since.as_millis().to_string()])
+                .status()
         });
-        note(&format!("threads: {}", threads()));
+        note(&format!(
+            "the process is gone: {:?}",
+            ended.map(|ended| ended.code())
+        ));
         thread::sleep(BETWEEN);
     }
     note("finished");
     Ok(())
+}
+
+fn alone(codec: &'static str) {
+    let start = || -> Answer<bool> {
+        super::start_media()?;
+        let (adapter, output) = super::capture::main_screen()?;
+        let place = unsafe { output.GetDesc()? }.DesktopCoordinates;
+        let size = (
+            (place.right - place.left) as u32,
+            (place.bottom - place.top) as u32,
+        );
+        let gpu = Arc::new(Gpu::new(Some(&adapter.cast()?))?);
+        Ok(super::encode::card_alone(gpu, codec, size))
+    };
+    let begin = Instant::now();
+    match start() {
+        Ok(works) => note(&format!(
+            "RESULT: {codec} alone works: {works}, {:.3} s in all",
+            begin.elapsed().as_secs_f64()
+        )),
+        Err(error) => note(&format!("couldn't start: {}", code(&error))),
+    }
 }
 
 /// Goes away by itself after a minute.
@@ -185,18 +243,16 @@ fn open_book(file: &Path, start: SystemTime) -> std::io::Result<()> {
     Ok(())
 }
 
-/// How long the first picture took.
-fn open(at_most: Duration) -> Option<Duration> {
+fn open(how_long: Duration) {
     note(&format!("input goes to the desktop {}", input_desktop()));
-    let done = runtime().and_then(|runtime| runtime.block_on(show(at_most)));
-    done.unwrap_or_else(|error| {
+    let done = runtime().and_then(|runtime| runtime.block_on(show(how_long)));
+    if let Err(error) = done {
         note(&format!("couldn't measure: {error}"));
-        None
-    })
+    }
 }
 
-/// What `Hosting` does once a device was let in, and a viewer that confirms every picture and is more patient than a real one.
-async fn show(at_most: Duration) -> Result<Option<Duration>, Error> {
+/// What `Hosting` does once a device was let in, and a viewer that confirms every picture.
+async fn show(how_long: Duration) -> Result<(), Error> {
     let key = SoftKey::new(true)?.public_key()?;
     let trusted = Arc::new(PeerStore::devices(Arc::new(Memory::default()))?);
     trusted.trust(&key, "Both ends".into(), None, None)?;
@@ -219,7 +275,9 @@ async fn show(at_most: Duration) -> Result<Option<Duration>, Error> {
     });
 
     let start = Then::now();
-    let (mut end, mut count, mut first) = (start + at_most, 0, None);
+    let end = start + how_long;
+    let (mut codec, mut last) = (String::new(), start);
+    let mut all = Vec::new();
     let mut pings = interval(Duration::from_secs(1));
     loop {
         let (kind, payload) = tokio::select! {
@@ -239,36 +297,67 @@ async fn show(at_most: Duration) -> Result<Option<Duration>, Error> {
         match kind {
             MessageType::VideoConfig => {
                 let config: VideoConfig = decode(&payload)?;
-                let size = (config.width, config.height);
-                note(&format!("viewer: set up for {} {size:?}", config.codec));
+                if config.codec != codec {
+                    note(&format!(
+                        "viewer: now {} {}x{}",
+                        config.codec, config.width, config.height
+                    ));
+                    codec.clone_from(&config.codec);
+                    all.push((codec.clone(), Shows::default()));
+                }
             }
             MessageType::VideoFrame if payload.len() > 5 => {
                 let sequence = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                count += 1;
-                if first.is_none() {
-                    first = Some(start.elapsed());
-                    end = end.min(Then::now() + AFTER_FIRST);
-                }
-                if count <= 5 {
-                    note(&format!(
-                        "viewer: picture {count}, number {sequence}, whole {}, {} bytes, {:.3} s after opening",
-                        payload[4] & 1 != 0,
-                        payload.len(),
-                        start.elapsed().as_secs_f64()
-                    ));
+                let gap = last.elapsed();
+                last = Then::now();
+                let since = start.elapsed().as_secs_f64();
+                note(&format!(
+                    "viewer: {codec} {sequence}, whole {}, {} bytes, {since:.3} s after opening, gap {:.0} ms",
+                    payload[4] & 1 != 0,
+                    payload.len(),
+                    gap.as_secs_f64() * 1000.0
+                ));
+                // The first gap of a kind is the wait for it, or the change.
+                if let Some((_, shows)) = all.last_mut() {
+                    if shows.count == 0 {
+                        (shows.first, shows.wait) = (since, gap);
+                    } else {
+                        shows.longest = shows.longest.max(gap);
+                    }
+                    shows.count += 1;
                 }
                 (viewer.sender).send_json(MessageType::VideoAck, &VideoAck { sequence })?;
             }
             _ => {}
         }
     }
-    note(&format!("viewer: leaves with {count} pictures"));
+    if all.is_empty() {
+        note("RESULT: NO PICTURE");
+    }
+    for (codec, shows) in all {
+        note(&format!(
+            "RESULT: {codec}: the first after {:.3} s, {:.0} ms after the one before; then {} pictures, longest gap {:.0} ms",
+            shows.first,
+            shows.wait.as_secs_f64() * 1000.0,
+            shows.count,
+            shows.longest.as_secs_f64() * 1000.0
+        ));
+    }
     viewer.sender.close();
     drop(viewer);
     if timeout(Duration::from_secs(10), host).await.is_err() {
         note("host: it still hasn't ended after 10 seconds");
     }
-    Ok(first)
+    Ok(())
+}
+
+/// What a viewer got in one codec.
+#[derive(Default)]
+struct Shows {
+    first: f64,
+    wait: Duration,
+    count: u32,
+    longest: Duration,
 }
 
 // MARK: What stays
@@ -374,8 +463,8 @@ impl Moving {
                 WS_POPUP | WS_VISIBLE,
                 100,
                 100,
-                120,
-                120,
+                400,
+                400,
                 None,
                 None,
                 None,
@@ -385,8 +474,8 @@ impl Moving {
                 return note("no window that moves");
             };
             let all = RECT {
-                right: 120,
-                bottom: 120,
+                right: 400,
+                bottom: 400,
                 ..Default::default()
             };
             let brushes = [0x40_60_90, 0x60_90_C0].map(|colour| CreateSolidBrush(COLORREF(colour)));
@@ -401,7 +490,8 @@ impl Moving {
                 let paper = GetDC(Some(window));
                 FillRect(paper, &all, *brush);
                 ReleaseDC(Some(window), paper);
-                thread::sleep(Duration::from_millis(50));
+                // About 30 times a second.
+                thread::sleep(Duration::from_millis(33));
             }
             let _ = DestroyWindow(window);
         });
@@ -595,13 +685,13 @@ mod tests {
         open_book(&file, SystemTime::now()).unwrap();
         listen_to_screen();
         note(&format!("{}; threads: {}", screens(), threads()));
-        let first = open(OPENING);
+        open(Duration::from_secs(5));
         let book = std::fs::read_to_string(&file).unwrap();
         println!("{book}");
         let _ = std::fs::remove_file(&file);
         assert!(book.contains("threads: ") && book.contains("host: its side ended"));
         if super::super::capture::main_screen().is_ok() {
-            assert!(first.is_some() && book.contains("viewer: picture 1,"));
+            assert!(book.contains("RESULT: h264: the first"));
         }
     }
 }

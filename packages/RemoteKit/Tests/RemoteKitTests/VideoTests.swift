@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import Testing
@@ -206,6 +207,29 @@ import VideoToolbox
         #expect(seen.all == ["4096x2304"])
         #expect(throws: ChannelError.self) { try sender.use(VideoRequest(codecs: ["av9"])) }
         viewer.close()
+    }
+
+    /// A PC sends H.264 until its graphics card is ready for HEVC, and goes back when that fails. What shows the pictures takes both in turns.
+    @Test @MainActor func aComputerMayChangeTheCodecInTheMiddle() async throws {
+        let layer = AVSampleBufferDisplayLayer(), renderer = layer.sampleBufferRenderer
+        var assembler = VideoAssembler(), sequence: UInt32 = 0
+        for codec in [VideoCodec.h264, .hevc, .h264] {
+            let encoder = try VideoEncoder(width: 1280, height: 720, codec: codec)
+            for (index, shade) in [UInt8(60), 120, 180].enumerated() {
+                let image = picture(1280, 720, shade: shade)
+                let made = try #require(try await withCheckedThrowingContinuation { (answer: CheckedContinuation<VideoEncoder.Output?, any Error>) in
+                    do { try encoder.encode(image, keyframe: index == 0) { answer.resume(returning: $0) } } catch { answer.resume(throwing: error) }
+                })
+                #expect(made.isKeyframe == (index == 0))
+                if made.isKeyframe { try assembler.configure(made.config) }
+                sequence += 1
+                let frame = VideoFrame(sequence: sequence, isKeyframe: made.isKeyframe, data: made.data)
+                renderer.enqueue(try #require(try assembler.sample(frame)))
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(renderer.status != .failed && !renderer.requiresFlushToResumeDecoding, "\(codec) \(index): \(String(describing: renderer.error))")
+            }
+        }
+        #expect(renderer.status == .rendering)
     }
 
     @Test func frameBytesFollowTheProtocol() throws {

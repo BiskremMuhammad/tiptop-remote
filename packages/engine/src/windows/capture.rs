@@ -50,6 +50,10 @@ pub fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
 const SILENT: Duration = Duration::from_secs(1);
 const LONGEST_SILENT: Duration = Duration::from_secs(4);
 
+/// The first copy is often black, with no time of its own, and the real one comes a moment later. This is how long that one gets: on a
+/// still screen the first copy may be all there is.
+const EMPTY: Duration = Duration::from_millis(300);
+
 /// Takes pictures until it is dropped.
 pub struct Capture {
     over: Arc<AtomicBool>,
@@ -76,11 +80,7 @@ impl Capture {
             .name("tiptop-capture".into())
             .spawn(move || {
                 let pool = Arc::new(Mutex::new(Vec::new()));
-                #[cfg(feature = "demo")]
-                let waits_on = super::measure::waits_on();
-                #[cfg(not(feature = "demo"))]
-                let waits_on = false;
-                let mut silent = if waits_on { Duration::MAX } else { SILENT };
+                let mut silent = SILENT;
                 while !ended.load(Relaxed) {
                     // Windows takes the screen away for its own questions, on the lock screen, and when its size changes.
                     note!("capture: asks for copies");
@@ -93,11 +93,6 @@ impl Capture {
                     );
                     if let Ok(copies) = copies {
                         note!("capture: they are {}", shape(&copies));
-                        #[cfg(feature = "demo")]
-                        if super::measure::nudges(super::measure::Nudge::Later) {
-                            super::input::wake_screen();
-                            note!("capture: nudged");
-                        }
                         let seen = watch(&gpu, &copies, &pool, &ended, silent, &submit);
                         note!(
                             "capture: they ended: {}, card {}",
@@ -109,9 +104,7 @@ impl Capture {
                             super::measure::holders(&copies)
                         );
                         drop((seen, copies));
-                        if !waits_on {
-                            silent = (silent * 2).min(LONGEST_SILENT);
-                        }
+                        silent = (silent * 2).min(LONGEST_SILENT);
                     }
                     // One that was off may come back as another one. On another graphics card `gpu` can't copy it.
                     let now = main_screen();
@@ -128,8 +121,7 @@ impl Capture {
                         ),
                         Err(error) => note!("capture: no main screen: {}", code(error)),
                     }
-                    if !waits_on
-                        && let Ok((adapter, output)) = now
+                    if let Ok((adapter, output)) = now
                         && is_same_card(&gpu, &adapter).unwrap_or(false)
                     {
                         screen = Screen(output);
@@ -178,10 +170,17 @@ fn watch(
     silent: Duration,
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
-    let (mut started, start) = (false, Instant::now());
+    let (mut started, mut empty, start) = (false, None, Instant::now());
     #[cfg(feature = "demo")]
     let (mut seen, mut idle) = (0, 0);
     while !ended.load(Relaxed) {
+        if start.elapsed() >= EMPTY
+            && let Some(picture) = empty.take()
+        {
+            note!("capture: only an empty picture came, submits it");
+            submit(picture);
+            started = true;
+        }
         let (mut info, mut picture) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         match unsafe { copies.AcquireNextFrame(100, &mut info, &mut picture) } {
             Ok(()) => {}
@@ -207,7 +206,7 @@ fn watch(
         #[cfg(feature = "demo")]
         {
             seen += 1;
-            if seen <= 8 {
+            if seen <= 4 {
                 note!(
                     "capture: picture {seen} after {:.3} s, presented {}, {} changes, there {}, started {started}",
                     start.elapsed().as_secs_f64(),
@@ -217,31 +216,26 @@ fn watch(
                 );
             }
         }
-        // Only the pointer moved: nothing to show.
-        if (info.LastPresentTime != 0 || !started)
-            && let Some(picture) = picture
-        {
-            submit(copy(gpu, &picture.cast()?, pool)?);
-            #[cfg(feature = "demo")]
-            if seen <= 8 {
-                note!("capture: picture {seen} submitted");
-            }
-            // After it was handed on, so that it isn't later than usual.
-            #[cfg(feature = "demo")]
-            if seen <= 4 {
-                let picture: ID3D11Texture2D = picture.cast()?;
-                let mut it = D3D11_TEXTURE2D_DESC::default();
-                unsafe { picture.GetDesc(&mut it) };
-                let light = brightest(gpu, &picture);
+        if let Some(picture) = picture {
+            if info.LastPresentTime != 0 {
+                submit(copy(gpu, &picture.cast()?, pool)?);
                 note!(
-                    "capture: picture {seen} was {}x{} format {}, brightest {}",
-                    it.Width,
-                    it.Height,
-                    it.Format.0,
+                    "capture: picture {seen} submitted, there were {} changes",
+                    info.AccumulatedFrames
+                );
+                (started, empty) = (true, None);
+            } else if !started && empty.is_none() {
+                empty = Some(copy(gpu, &picture.cast()?, pool)?);
+            }
+            // Otherwise only the pointer moved: nothing to show.
+            #[cfg(feature = "demo")]
+            if seen <= 2 {
+                let light = brightest(gpu, &picture.cast()?);
+                note!(
+                    "capture: picture {seen} had the brightest spot {}",
                     light.map_or_else(|error| code(&error), |light| light.to_string())
                 );
             }
-            started = true;
         }
         let released = unsafe { copies.ReleaseFrame() };
         #[cfg(feature = "demo")]

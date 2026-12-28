@@ -236,14 +236,8 @@ impl HostPlatform for Pc {
         // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
         let _awake = Awake::new(true, "a device is viewing this PC");
         note!("host: wakes the screen");
-        #[cfg(feature = "demo")]
-        let nudges = super::measure::nudges(super::measure::Nudge::First);
-        #[cfg(not(feature = "demo"))]
-        let nudges = true;
-        if nudges {
-            wake_screen();
-        }
-        note!("host: nudged: {nudges}");
+        wake_screen();
+        note!("host: nudged");
         let (sender, is_over) = (session.sender(), session.is_over());
         let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
         #[cfg(feature = "demo")]

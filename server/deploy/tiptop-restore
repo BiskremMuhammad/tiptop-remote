@@ -26,7 +26,7 @@ for file in "${files[@]}"; do
 done
 check=$(
     cd / && HOME=/ timeout 600 setpriv --reuid 65532 --regid 65532 --clear-groups --no-new-privs \
-        sqlite3 "$work/checked/tiptop.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'" 2>&1
+        sqlite3 -safe "$work/checked/tiptop.db" 'PRAGMA integrity_check' "SELECT name FROM sqlite_master WHERE name = 'accounts'" 2>&1
 ) || true
 [ "$check" = $'ok\naccounts' ] || { echo "$copy is damaged or not our database: ${check:0:200}"; echo "Nothing was changed."; exit 1; }
 rm -f "$work/checked/tiptop.db-shm"
