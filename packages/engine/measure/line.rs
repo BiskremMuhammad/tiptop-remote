@@ -8,12 +8,12 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc::channel},
     thread,
     time::{Duration, Instant},
 };
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, duplex, split};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, duplex, split};
 use windows::{
     Win32::{
         Foundation::COLORREF,
@@ -53,10 +53,12 @@ const FOR_CARD: Duration = Duration::from_secs(10);
 const LIMITS: [(u64, u64); 2] = [(130, 141), (142, 156)];
 const ROUNDS: [&str; 2] = ["0", "1"];
 
-/// In bits a second. The slow one carries just what pictures may take through the relay; the other is like a good network at home.
-const LINES: [(&str, u64, bool); 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
+/// A name, bits a second, and whether it goes through the relay.
+type Line = (&'static str, u64, bool);
+/// The slow one carries just what pictures may take through the relay; the other is like a good network at home.
+const LINES: [Line; 2] = [("slow", 16_000_000, true), ("fast", 300_000_000, false)];
 /// Narrower than the relay's limit, to see whether the app fits itself to it. Only with normal scrolling, and on a card only once.
-const NARROW: (&str, u64, bool) = ("narrow", 8_000_000, true);
+const NARROW: Line = ("narrow", 8_000_000, true);
 /// A name, rows with each picture, pictures, and how often, two seconds apart.
 const MOVES: [(&str, i32, i32, u32); 4] = [
     ("veryfast", 60, 120, 1),
@@ -97,55 +99,75 @@ fn ms(time: Duration) -> f64 {
 
 // MARK: The line
 
-/// Passes on so many bits a second and keeps little itself, so that what waits does so in the app, as with a real network.
-async fn pass(
-    mut from: impl AsyncRead + Unpin,
-    mut to: impl AsyncWrite + Unpin,
-    bits: u64,
-) -> std::io::Result<()> {
-    /// Windows wakes a program up to 16 ms late. That may be made up for.
-    const LATE: Duration = Duration::from_millis(30);
-    let mut piece = vec![0; 16 * 1024];
-    let start = tokio::time::Instant::now();
-    let mut free = LATE;
-    loop {
-        let count = from.read(&mut piece).await?;
-        if count == 0 {
-            return to.shutdown().await;
+/// Assumed for a normal way through the relay, in each direction. Not measured.
+const WAY: Duration = Duration::from_millis(20);
+
+/// One direction. With `bits` it passes on so many a second and keeps little itself, so that what waits does so in the app, as with a
+/// real network. Everything arrives `way` later. It has threads of its own, because they wake up within a millisecond; the timers that
+/// the app uses may be 16 ms late, and stay as they are.
+fn pass(
+    mut from: impl AsyncRead + Unpin + Send + 'static,
+    mut to: impl AsyncWrite + Unpin + Send + 'static,
+    bits: Option<u64>,
+    way: Duration,
+) -> std::result::Result<(), Error> {
+    /// A thread that woke up late may make up for that much.
+    const LATE: Duration = Duration::from_millis(3);
+    let runtime = runtime()?;
+    let (sender, on_the_way) = channel::<(Instant, Vec<u8>)>();
+    thread::spawn(move || {
+        let mut piece = vec![0; 16 * 1024];
+        let start = Instant::now();
+        let mut free = LATE;
+        while let Ok(count @ 1..) = runtime.block_on(from.read(&mut piece)) {
+            if let Some(bits) = bits {
+                let time = Duration::from_nanos(count as u64 * 8 * 1_000_000_000 / bits);
+                // `free` runs `LATE` ahead, so that nothing gets below zero.
+                free = free.max(start.elapsed()) + time;
+                thread::sleep(free.saturating_sub(LATE).saturating_sub(start.elapsed()));
+            }
+            let arrives = Instant::now() + way;
+            if sender.send((arrives, piece[..count].to_vec())).is_err() {
+                break;
+            }
         }
-        let time = Duration::from_nanos(count as u64 * 8 * 1_000_000_000 / bits);
-        // `free` runs `LATE` ahead, so that nothing gets below zero.
-        free = free.max(start.elapsed()) + time;
-        tokio::time::sleep_until(start + free.saturating_sub(LATE)).await;
-        to.write_all(&piece[..count]).await?;
-    }
+    });
+    thread::spawn(move || {
+        for (arrives, piece) in on_the_way {
+            thread::sleep(arrives.saturating_duration_since(Instant::now()));
+            if runtime.block_on(to.write_all(&piece)).is_err() {
+                break;
+            }
+        }
+        let _ = runtime.block_on(to.shutdown());
+    });
+    Ok(())
 }
 
-/// The viewer's end and the computer's.
-fn connect(bits: u64) -> std::result::Result<(Channel, Channel), Error> {
+/// The viewer's end and the computer's. Also the handshake goes through the line.
+fn connect((_, bits, relayed): Line) -> std::result::Result<(Channel, Channel), Error> {
     const SMALL: usize = 64 * 1024;
     let runtime = runtime()?;
     let (near, one) = duplex(SMALL);
     let (other, far) = duplex(SMALL);
-    let ((mut one_in, mut one_out), (other_in, mut other_out)) = (split(one), split(other));
-    runtime.spawn(async move {
-        let back = async {
-            let _ = copy(&mut one_in, &mut other_out).await;
-            let _ = other_out.shutdown().await;
-        };
-        let _ = tokio::join!(pass(other_in, &mut one_out, bits), back);
-    });
+    let ((one_in, one_out), (other_in, other_out)) = (split(one), split(other));
+    let way = if relayed { WAY } else { Duration::ZERO };
+    pass(other_in, one_out, Some(bits), way)?;
+    pass(one_in, other_out, None, way)?;
+    let start = Instant::now();
     let (viewer, pc) =
         runtime.block_on(async { tokio::join!(Channel::connect(near), Channel::accept(far)) });
     let (mut viewer, mut pc) = (viewer?, pc?);
+    note(&format!("handshake: {:.0} ms", ms(start.elapsed())));
     viewer.allow_large_frames();
     pc.allow_large_frames();
     Ok((viewer, pc))
 }
 
 /// What the line really carries, with the app's encryption at both ends.
-fn try_line(name: &str, bits: u64) -> std::result::Result<(), Error> {
-    let (mut viewer, pc) = connect(bits)?;
+fn try_line(line: Line) -> std::result::Result<(), Error> {
+    let (name, bits, relayed) = line;
+    let (mut viewer, pc) = connect(line)?;
     let quarter = vec![7; (bits / 8 / 4) as usize];
     for _ in 0..5 {
         pc.sender.send(MessageType::VideoFrame, &quarter)?;
@@ -160,8 +182,9 @@ fn try_line(name: &str, bits: u64) -> std::result::Result<(), Error> {
     })?;
     let real = 4.0 * quarter.len() as f64 * 8.0 / time.as_secs_f64() / 1e6;
     note(&format!(
-        "LINE: {name} should carry {} Mbit/s and carries {real:.0}",
-        bits / 1_000_000
+        "LINE: {name} should carry {} Mbit/s and carries {real:.1}, {} ms each way",
+        bits / 1_000_000,
+        if relayed { WAY.as_millis() } else { 0 }
     ));
     pc.sender.close();
     Ok(())
@@ -295,11 +318,12 @@ impl<'a> Try<'a> {
         gpu: &'a Arc<Gpu>,
         page: &'a Page,
         codec: &'static str,
-        (_, bits, relayed): (&str, u64, bool),
+        line: Line,
         path: PathBuf,
     ) -> std::result::Result<Self, Error> {
         let runtime = runtime()?;
-        let (mut viewer, mut pc) = connect(bits)?;
+        let (mut viewer, mut pc) = connect(line)?;
+        let relayed = line.2;
         let sender = pc.sender.clone();
         #[cfg(has_limits)]
         if relayed {
@@ -569,8 +593,8 @@ fn measure_all(
     let page = Page::new()?;
     page.save(&folder.join("page.bgra"))?;
     super::steps::keep_in(folder);
-    for (name, bits, _) in LINES {
-        try_line(name, bits)?;
+    for line in LINES {
+        try_line(line)?;
     }
     // Without a card this only shows that the program works.
     let mut ways: Vec<_> = [(HEVC, "hevc"), (H264, "h264")]
