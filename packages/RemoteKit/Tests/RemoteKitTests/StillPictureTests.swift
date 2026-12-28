@@ -63,10 +63,10 @@ import VideoToolbox
     }
 
     /// A sender whose way carries `limit`, and a viewer that confirms and decodes every picture.
-    func watched(limit: Int, width: Int, height: Int) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Watched) {
+    func watched(limit: Int, bits: Double = 1e9, delay: Double = 0, width: Int, height: Int) async throws -> (sender: VideoSender, viewer: SecureChannel, seen: Watched) {
         let (near, far) = try await connectedPair()
         async let v = SecureChannel.connect(over: near)
-        async let h = SecureChannel.accept(over: LimitedStream(far, limit: limit))
+        async let h = SecureChannel.accept(over: NarrowStream(far, limit: limit, bits: bits, delay: delay))
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
         // As the app makes it: what the stream may carry has to reach the encoder by itself.
@@ -111,6 +111,27 @@ import VideoToolbox
         #expect(sharp[1] > 45 && sharp[1] > sharp[0] - 2, "\(sharp)")
     }
 
+    /// Text is there to be read once it stands still, on every line.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"), arguments: [10.0, 5, 2])
+    func aPageGetsSharpOnEveryLine(megabits: Double) async throws {
+        let (sender, viewer, seen) = try await watched(limit: 16_000_000, bits: megabits * 1e6, delay: 0.02, width: Self.width, height: Self.height)
+        let pages = (0..<40).map { page($0 * 23) }
+        for step in 0..<240 { sender.submit(pages[step % 40]); try await Task.sleep(for: .milliseconds(17)) }
+        // It stops, and later jumps once.
+        for last in [pages[39], page(700)] {
+            if last !== pages[39] { sender.submit(last) }
+            let since = ContinuousClock.now
+            var closeness = 0.0
+            while closeness < 45, .now - since < .seconds(30) {
+                try await Task.sleep(for: .milliseconds(250))
+                closeness = seen.last.map { Self.closeness($0, last) } ?? 0
+            }
+            print("SHARP on \(megabits) Mbit/s: \(String(format: "%.1f dB", closeness)) after \(ContinuousClock.now - since)")
+            #expect(closeness >= 45)
+        }
+        viewer.close()
+    }
+
     /// Whatever moved, on both ways: a small list, a single letter, one jump of the page.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TIPTOP_ALONE"] == "1"), arguments: [Int.max, 16_000_000]) func smallAndSingleMovementsGetSharpToo(limit: Int) async throws {
         for (what, size, count) in [("list", (320, 200), 40), ("letter", (16, 20), 1), ("jump", nil, 1)] as [(String, (width: Int, height: Int)?, Int)] {
@@ -150,7 +171,7 @@ import VideoToolbox
         var count = 0
         for _ in 0..<7200 { repeats.earn(); count += run(0.5) }
         let refilled = Int((now - start) * Repeats.eachSecond)
-        #expect((refilled...refilled + Repeats.most).contains(count), "\(count), \(refilled) refilled")
+        #expect((refilled...refilled + repeats.most).contains(count), "\(count), \(refilled) refilled")
         repeats.earn()
         #expect((9...11).contains(run(2)))
         // It ends, and the store is full again after a while.
@@ -158,12 +179,21 @@ import VideoToolbox
         #expect(repeats.owed == 0)
         for _ in 0..<20 { repeats.earn() }
         #expect(run(1.6) == 90)
+        // A tight line has more to give at once, also when it only just became one.
+        repeats.most = 300
+        for _ in 0..<20 { repeats.earn() }
+        #expect((210...240).contains(run(4)))
+        // And when it gets better, a jump doesn't wait for all of that.
+        _ = run(60)
+        repeats.most = 90
+        repeats.earn()
+        #expect(run(2.5) == 10)
     }
 
     /// It comes again, sharper, and that ends. Also while a cursor blinks: each blink gets a few, not a long row.
     @Test(arguments: [Int.max, 16_000_000]) func aStillPictureIsRepeatedAndThatEnds(limit: Int) async throws {
         let (sender, viewer, seen) = try await watched(limit: limit, width: 640, height: 360)
-        let each = 1 + Repeats.forEach
+        let each = 1 + Repeats().forEach
         sender.submit(noise())
         // A busy computer may need long for the first one.
         try await seen.wait(for: each)
@@ -217,21 +247,4 @@ final class Watched: @unchecked Sendable {
         }
     }
     private final class Box: @unchecked Sendable { var image: CVPixelBuffer? }
-}
-
-/// A real connection that says how much it may carry.
-private final class LimitedStream: ByteStream, @unchecked Sendable {
-    let limit: Int
-    private let stream: NetworkStream
-    init(_ stream: NetworkStream, limit: Int) { self.stream = stream; self.limit = limit }
-    func send(_ data: Data) { stream.send(data) }
-    func receive(exactly count: Int) async throws -> Data { try await stream.receive(exactly: count) }
-    func close() { stream.close() }
-    func allowLargeFrames() { stream.allowLargeFrames() }
-}
-
-/// The same numbers every time.
-private struct Pretend {
-    var state: UInt64
-    mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; var x = state; x ^= x >> 33; x = x &* 0xff51afd7ed558ccd; x ^= x >> 33; return x }
 }

@@ -3,8 +3,8 @@ import Foundation
 
 /// Encodes and sends the newest picture, never a backlog.
 ///
-/// At most `window` frames may be unconfirmed by the viewer. While the window is full only the latest picture is kept,
-/// so a slow network costs frame rate instead of building up delay.
+/// Only a few pictures may be unconfirmed by the viewer; `LineFit` says how many and how big. While there is no room only the
+/// latest picture is kept, so a slow network costs frame rate and sharpness instead of building up delay.
 ///
 /// Moving pictures leave something out. Once the screen stands still, the same picture is
 /// sent again and again, each a little sharper, until something new comes.
@@ -12,7 +12,7 @@ public final class VideoSender: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tiptop.video", qos: .userInteractive)
     private var encoder: VideoEncoder
     private let channel: SecureChannel
-    private let window: Int
+    private var fit: LineFit
 
     private var sequence: UInt32 = 0
     private var unconfirmed: Set<UInt32> = []
@@ -27,20 +27,17 @@ public final class VideoSender: @unchecked Sendable {
     private let trying: Duration
     private var droppedSince: ContinuousClock.Instant?
 
-    static let stillAfter = 0.1
-    private let mostBits: Int
     /// Goes up with every new picture, so that repeats of an older one stop.
     private var version = 0
     private var repeats = Repeats()
     /// Tests that look at single pictures set it to 0, before the first one.
-    var repeatsForEach = Repeats.forEach
+    var repeatsForEach: Int?
 
-    public convenience init(encoder: VideoEncoder, channel: SecureChannel, window: Int = 3) {
-        self.init(encoder: encoder, channel: channel, window: window, pause: .milliseconds(100))
+    public convenience init(encoder: VideoEncoder, channel: SecureChannel) {
+        self.init(encoder: encoder, channel: channel, fit: LineFit(mostBits: channel.mostBits, roundTrip: channel.roundTrip))
     }
-    init(encoder: VideoEncoder, channel: SecureChannel, window: Int, pause: DispatchTimeInterval, trying: Duration = .seconds(5)) {
-        self.encoder = encoder; self.channel = channel; self.window = window; self.pause = pause; self.trying = trying
-        mostBits = min(channel.mostBits, VideoEncoder.mostBits)
+    init(encoder: VideoEncoder, channel: SecureChannel, fit: LineFit, pause: DispatchTimeInterval = .milliseconds(100), trying: Duration = .seconds(5)) {
+        self.encoder = encoder; self.channel = channel; self.fit = fit; self.pause = pause; self.trying = trying
     }
 
     public func submit(_ image: CVPixelBuffer) {
@@ -54,6 +51,7 @@ public final class VideoSender: @unchecked Sendable {
     public func confirm(_ sequence: UInt32) {
         queue.async { [self] in
             unconfirmed.remove(sequence)
+            fit.confirmed(sequence, at: Self.now)
             pump()
         }
     }
@@ -89,28 +87,36 @@ public final class VideoSender: @unchecked Sendable {
     }
 
     private func pump() {
-        guard let latest, !latestIsSent, unconfirmed.count < window else { return }
+        guard let latest, !latestIsSent, unconfirmed.count < fit.pictures else { return }
         latestIsSent = true
-        send(latest, bits: mostBits, version: version)
+        send(latest, bits: fit.bitsPerSecond, version: version)
     }
 
     /// Always leaves a place for a picture with something new.
     private func sharpen(_ version: Int) {
         guard version == self.version, let latest, let wait = repeats.wait(at: Self.now) else { return }
-        if wait == 0, unconfirmed.count < window - 1 {
+        if wait == 0, unconfirmed.count < fit.repeatsOnTheWay {
             repeats.take(at: Self.now)
-            // Nothing else needs the line now.
-            send(latest, bits: VideoEncoder.mostBits)
+            send(latest, bits: fit.repeatBits)
         }
         queue.asyncAfter(deadline: .now() + max(wait, 1.0 / 60)) { [weak self] in self?.sharpen(version) }
     }
 
     private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    private func made(_ version: Int) {
+    /// For tests: how many pictures the line rules still wait for.
+    var unfinished: Int { queue.sync { fit.flights.count } }
+
+    /// Before it is sent, so that its confirmation can't be faster.
+    private func left(_ number: UInt32, bytes: Int, version: Int?) {
+        let now = Self.now
         queue.async { [self] in
+            // Confirmed before it was sent: that says nothing about the line, and nothing would ever remove it.
+            if unconfirmed.contains(number) { fit.sent(number, bytes: bytes, isRepeat: version == nil, at: now) }
+            guard let version else { return }
+            repeats.most = fit.mostRepeats
             repeats.earn(repeatsForEach)
-            queue.asyncAfter(deadline: .now() + Self.stillAfter) { [weak self] in self?.sharpen(version) }
+            queue.asyncAfter(deadline: .now() + LineFit.stillAfter) { [weak self] in self?.sharpen(version) }
         }
     }
 
@@ -122,9 +128,9 @@ public final class VideoSender: @unchecked Sendable {
         needsKeyframe = false
         encoder.aim(at: bits)
         do {
-            try encoder.encode(image, keyframe: keyframe) { [weak self, channel] output in
+            try encoder.encode(image, keyframe: keyframe, evenly: fit.isTight) { [weak self, channel] output in
                 guard let output else { self?.dropped(number, keyframe: keyframe, isRepeat: version == nil); return }
-                if let version { self?.made(version) }
+                self?.left(number, bytes: output.data.count, version: version)
                 if output.isKeyframe { try? channel.send(.videoConfig, json: output.config) }
                 try? channel.send(.videoFrame, VideoFrame(sequence: number, isKeyframe: output.isKeyframe, data: output.data).payload)
             }
@@ -159,22 +165,27 @@ public final class VideoSender: @unchecked Sendable {
 /// pictures leave something out too, and a cursor on a sharp page can take as much as a whole line of text. Ten make a page sharp that
 /// jumped once.
 ///
-/// They come out of a store that fills up slowly, because a cursor may blink for hours. What is owed waits for it. Times are in seconds.
+/// They come out of a store that fills up slowly, because a cursor may blink for hours. What is owed waits for it. On a tight line each
+/// adds much less, so there are more of them: `LineFit` says how many the store holds. Times are in seconds.
 struct Repeats {
-    static let forEach = 10, most = 90, eachSecond = 5.0
+    static let eachSecond = 5.0
+    var most = 90
+    var forEach: Int { most / 9 }
     private(set) var owed = 0
-    private var store = Double(most), filled = 0.0
+    private var used = 0.0, filled = 0.0
 
-    mutating func earn(_ count: Int = forEach) { owed = min(Self.most, owed + count) }
+    /// `count` is only for tests.
+    mutating func earn(_ count: Int? = nil) { owed = min(most, owed + (count ?? forEach)) }
 
     /// How long until the store has one. `nil`: nothing is owed.
-    func wait(at now: Double) -> Double? { owed > 0 ? max(0, (1 - filledStore(at: now)) / Self.eachSecond) : nil }
+    func wait(at now: Double) -> Double? { owed > 0 ? max(0, (stillUsed(at: now) + 1 - Double(most)) / Self.eachSecond) : nil }
 
     mutating func take(at now: Double) {
-        store = filledStore(at: now) - 1
+        used = stillUsed(at: now) + 1
         filled = now
         owed -= 1
     }
 
-    private func filledStore(at now: Double) -> Double { min(Double(Self.most), store + (now - filled) * Self.eachSecond) }
+    /// Never more than the store holds, also when the line got better and it became smaller.
+    private func stillUsed(at now: Double) -> Double { max(0, min(Double(most), used) - (now - filled) * Self.eachSecond) }
 }

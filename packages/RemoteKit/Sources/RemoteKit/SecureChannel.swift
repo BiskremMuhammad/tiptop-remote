@@ -16,6 +16,9 @@ public final class SecureChannel: @unchecked Sendable {
     /// Six digits that match on both screens only if nobody sits in the middle.
     public let code: String
 
+    /// How long the viewer's answer took in the handshake, in seconds: the line while it was still empty. Only the host measures it.
+    let roundTrip: Double?
+
     private let stream: ByteStream
     private let sendKey: SymmetricKey
     private let receiveKey: SymmetricKey
@@ -34,12 +37,13 @@ public final class SecureChannel: @unchecked Sendable {
     /// Unknown messages in a row, from someone who hasn't proved who they are.
     static let mostSkipped = 64
 
-    private init(stream: ByteStream, transcript: Data, secret: SharedSecret, isHost: Bool) {
+    private init(stream: ByteStream, transcript: Data, secret: SharedSecret, isHost: Bool, roundTrip: Double? = nil) {
         func derive(_ label: String, _ count: Int = 32) -> SymmetricKey {
             secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: transcript, sharedInfo: Data(label.utf8), outputByteCount: count)
         }
         let toHost = derive("tiptop viewer-to-host v1"), toViewer = derive("tiptop host-to-viewer v1")
         self.stream = stream
+        self.roundTrip = roundTrip
         self.transcript = transcript
         sendKey = isHost ? toViewer : toHost
         receiveKey = isHost ? toHost : toViewer
@@ -90,11 +94,13 @@ public final class SecureChannel: @unchecked Sendable {
         let hello = try await stream.receive(exactly: 37)
         let commitment = try body(of: hello)
         let answer = header + ephemeral.reveal
+        let asked = DispatchTime.now().uptimeNanoseconds
         stream.send(answer)
         let reveal = try await stream.receive(exactly: 64)
+        let roundTrip = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1e9
         guard Self.commitment(to: reveal) == commitment else { throw ChannelError.commitmentMismatch }
         let secret = try ephemeral.key.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: reveal.prefix(32)))
-        return SecureChannel(stream: stream, transcript: transcript(hello, answer, reveal), secret: secret, isHost: true)
+        return SecureChannel(stream: stream, transcript: transcript(hello, answer, reveal), secret: secret, isHost: true, roundTrip: roundTrip)
     }
 
     // MARK: Messages

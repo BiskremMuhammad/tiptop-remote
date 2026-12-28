@@ -35,6 +35,8 @@ public class VideoEncoder: @unchecked Sendable {
     let source: (width: Int, height: Int)
     private let width: Int, height: Int
     private var bitsPerSecond: Int
+    /// The time of the last picture as the encoder knows it, and how it differs from the clock.
+    private var lastTime = CMTime.zero, saved = CMTime.zero
 
     public init(width: Int, height: Int, codec: VideoCodec = .hevc, framesPerSecond: Int = 60, bitsPerSecond: Int = mostBits) throws {
         self.codec = codec
@@ -72,10 +74,20 @@ public class VideoEncoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: bitsPerSecond as CFNumber)
     }
 
+    /// The encoder saves up its bits while no picture comes, and then makes a huge one. With `evenly` it never sees more than a
+    /// sixtieth of a second go by. The viewer doesn't get these times.
+    private func time(evenly: Bool) -> CMTime {
+        let clock = CMClockGetTime(CMClockGetHostTimeClock()), most = CMTime(value: 1, timescale: 60)
+        let gap = clock - saved - lastTime
+        if evenly, lastTime != .zero, gap > most { saved = saved + gap - most }
+        lastTime = clock - saved
+        return lastTime
+    }
+
     /// `completion` gets nil when the encoder dropped the frame. It may run on any thread.
-    public func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+    public func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool = false, completion: @escaping @Sendable (Output?) -> Void) throws {
         let options = keyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        try check(VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+        try check(VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: time(evenly: evenly),
                                                   duration: .invalid, frameProperties: options, infoFlagsOut: nil) { [codec, width, height] status, _, sample in
             completion(status == noErr ? sample.flatMap { Self.output($0, codec: codec, width: width, height: height) } : nil)
         })

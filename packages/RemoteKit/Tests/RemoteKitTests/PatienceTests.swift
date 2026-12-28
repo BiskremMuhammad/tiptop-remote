@@ -292,7 +292,7 @@ import Testing
     /// The encoder there gives up on the first one, and the screen is still. The old picture must not stay for ever.
     @Test func aWholePictureThatNeverComesIsAskedForAgain() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360), whole = WholePicture()
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20), trying: .milliseconds(100))
+        let sender = VideoSender(encoder: encoder, channel: host, fit: LineFit(mostPictures: 3), pause: .milliseconds(20), trying: .milliseconds(100))
         sender.repeatsForEach = 0
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         #expect(try await viewer.receive().type == .videoConfig)
@@ -352,9 +352,9 @@ import Testing
         struct Busy: Error {}
         let calls = Counter()
         var drops = 0, fails = false
-        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
             calls.increment()
-            guard calls.value <= drops else { return try super.encode(image, keyframe: keyframe, completion: completion) }
+            guard calls.value <= drops else { return try super.encode(image, keyframe: keyframe, evenly: evenly, completion: completion) }
             if fails { throw Busy() }
             completion(nil)
         }
@@ -363,7 +363,7 @@ import Testing
     @Test(arguments: [(1, false), (5, false), (5, true)]) func theFirstPictureOfAStillScreenComesAgain(drops: Int, fails: Bool) async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         (encoder.drops, encoder.fails) = (drops, fails)
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(20))
+        let sender = VideoSender(encoder: encoder, channel: host, fit: LineFit(mostPictures: 3), pause: .milliseconds(20))
         sender.repeatsForEach = 0
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         #expect(try await within("a picture") { try await viewer.receive() }.type == .videoConfig)
@@ -377,7 +377,7 @@ import Testing
     @Test func itDoesNotTryForLong() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         encoder.drops = .max
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(100), trying: .milliseconds(350))
+        let sender = VideoSender(encoder: encoder, channel: host, fit: LineFit(mostPictures: 3), pause: .milliseconds(100), trying: .milliseconds(350))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         await until { encoder.calls.value > 1 }
         // Time for all twenty. A slow machine only makes it fewer than five.
@@ -411,7 +411,7 @@ import Testing
     @Test func itDoesNotTryForEver() async throws {
         let (viewer, host) = try await channels(), encoder = try Forgetful(width: 640, height: 360)
         encoder.drops = .max
-        let sender = VideoSender(encoder: encoder, channel: host, window: 3, pause: .milliseconds(2), trying: .seconds(40))
+        let sender = VideoSender(encoder: encoder, channel: host, fit: LineFit(mostPictures: 3), pause: .milliseconds(2), trying: .seconds(40))
         sender.submit(VideoTests().picture(640, 360, shade: 90))
         await until { encoder.calls.value > VideoSender.mostTries }
         try await Task.sleep(for: .milliseconds(500))

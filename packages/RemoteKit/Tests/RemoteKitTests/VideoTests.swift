@@ -48,9 +48,9 @@ import VideoToolbox
     private final class SlowEncoder: VideoEncoder, @unchecked Sendable {
         private let pause: Double
         init(_ milliseconds: Int) throws { pause = Double(milliseconds) / 1000; try super.init(width: 3024, height: 1964) }
-        override func encode(_ image: CVImageBuffer, keyframe: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
+        override func encode(_ image: CVImageBuffer, keyframe: Bool, evenly: Bool, completion: @escaping @Sendable (Output?) -> Void) throws {
             Thread.sleep(forTimeInterval: pause)
-            try super.encode(image, keyframe: keyframe, completion: completion)
+            try super.encode(image, keyframe: keyframe, evenly: evenly, completion: completion)
         }
     }
 
@@ -163,7 +163,7 @@ import VideoToolbox
         async let h = SecureChannel.accept(over: far)
         let (viewer, host) = try await (v, h)
         viewer.allowLargeFrames(); host.allowLargeFrames()
-        let sender = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host, window: 3)
+        let sender = VideoSender(encoder: try VideoEncoder(width: 640, height: 360), channel: host)
         for shade in 40..<100 { sender.submit(picture(640, 360, shade: UInt8(shade))); try await Task.sleep(for: .milliseconds(4)) }
         func next() async throws -> UInt32 {
             while true { let m = try await viewer.receive(); if m.type == .videoFrame { return try #require(VideoFrame(payload: m.payload)).sequence } }
