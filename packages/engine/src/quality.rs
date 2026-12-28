@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::video::MOST_BITS;
+use crate::video::{MOST_BITS, RELAY_BITS};
 
 /// The QP: smaller is finer, and at 51 it is coarsest. Small text looks the same as on the screen at the finest one.
 const FINEST: i32 = 18;
@@ -57,7 +57,9 @@ impl Quality {
     /// For the next picture. `is_new`: not the same screen once more.
     pub fn next(&mut self, is_new: bool, bits_per_second: u32, now: Instant) -> u32 {
         let shortest = Duration::from_secs(1) / PICTURES_A_SECOND;
-        let time = self.asked.map_or(shortest, |asked| {
+        // On a narrow line pictures come late, and must not get bigger for that: they would come later still.
+        let is_narrow = is_new && bits_per_second < RELAY_BITS;
+        let time = (self.asked.filter(|_| !is_narrow)).map_or(shortest, |asked| {
             now.saturating_duration_since(asked).max(shortest)
         });
         // Time that went by unused isn't saved up.
@@ -96,8 +98,10 @@ impl Quality {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use super::*;
-    use crate::video::RELAY_BITS;
+    use crate::line::NARROW_BITS;
 
     /// A page of text that is another one each time: as big as the QP makes it.
     fn page(qp: u32) -> usize {
@@ -195,5 +199,26 @@ mod tests {
         }
         assert_eq!(sizes[0], page(FINEST_NEW as u32));
         assert!(sizes[2..].iter().all(|size| *size < 110_000), "{sizes:?}");
+    }
+
+    /// Three pictures on the way at most, 40 ms there and back, 21 ms to make each. In pretend time.
+    #[test]
+    fn on_a_line_below_the_narrow_step_pictures_do_not_grow() {
+        for bits in [3e6, 2e6] {
+            let (mut quality, start) = (Quality::new(), Instant::now());
+            let (mut now, mut free, mut count) = (0.0f64, 0.0f64, 0);
+            let mut coming = VecDeque::from([0.0; 3]);
+            while now < 30.0 {
+                now = coming.pop_front().map_or(now, |at| now.max(at));
+                let qp = quality.next(true, NARROW_BITS, start + Duration::from_secs_f64(now));
+                let bytes = page(qp) / 4;
+                quality.made(bytes);
+                now += 0.021;
+                free = free.max(now) + bytes as f64 * 8.0 / bits;
+                coming.push_back(free + 0.04);
+                count += 1;
+            }
+            assert!(count > 30 * 15, "{count} on {bits}");
+        }
     }
 }
