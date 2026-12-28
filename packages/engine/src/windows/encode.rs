@@ -288,8 +288,8 @@ fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
 }
 
 /// The usual rate and the highest one are the same: small pictures may be as small as they like.
-/// The highest one must never be below the usual one, not even for a moment, so it ends with the first that is refused. `before`: what it
-/// was until now.
+/// The highest one must never be below the usual one, not even for a moment. If one is refused, both stay at `before`, what it was until
+/// now.
 fn limit(
     bits_per_second: u32,
     before: Option<u32>,
@@ -302,7 +302,13 @@ fn limit(
     if before.is_some_and(|before| bits_per_second < before) {
         order.reverse();
     }
-    (order.into_iter()).try_for_each(|option| set(option, bits_per_second))
+    let [first, second] = order;
+    set(first, bits_per_second)?;
+    set(second, bits_per_second).inspect_err(|_| {
+        if let Some(before) = before {
+            let _ = set(first, before);
+        }
+    })
 }
 
 fn set(options: &ICodecAPI, option: &GUID, value: u32) -> Result<()> {
@@ -947,31 +953,30 @@ fn units(stream: &[u8]) -> Vec<&[u8]> {
 mod tests {
     use super::*;
 
-    /// Whatever a card refuses, the highest rate never gets below the usual one.
+    /// Whatever a card refuses, and whenever, both rates stay the same and the highest is never below the usual one.
     #[test]
-    fn a_refused_limit_leaves_a_valid_one() {
-        for refused in [
-            None,
-            Some(CODECAPI_AVEncCommonMaxBitRate),
-            Some(CODECAPI_AVEncCommonMeanBitRate),
-        ] {
-            let (mut most, mut usual, mut taken) = (40, 40, 40);
-            for wanted in [16, 4, 16, 4, 40] {
-                let limited = limit(wanted, Some(taken), |option, value| {
-                    if refused == Some(*option) {
-                        return Err(MF_E_TOPO_CODEC_NOT_FOUND.into());
+    fn a_refused_limit_leaves_the_one_before() {
+        let both = [
+            CODECAPI_AVEncCommonMaxBitRate,
+            CODECAPI_AVEncCommonMeanBitRate,
+        ];
+        for refused in both {
+            // A card may refuse all values, or only some.
+            for values in [&[4, 16, 40][..], &[4], &[16], &[40], &[]] {
+                let (mut rates, mut taken) = ([40, 40], 40);
+                for wanted in [16, 4, 16, 4, 40, 4] {
+                    let limited = limit(wanted, Some(taken), |option, value| {
+                        if *option == refused && values.contains(&value) {
+                            return Err(MF_E_TOPO_CODEC_NOT_FOUND.into());
+                        }
+                        rates[usize::from(*option == both[1])] = value;
+                        assert!(rates[0] >= rates[1], "{rates:?}");
+                        Ok(())
+                    });
+                    if limited.is_ok() {
+                        taken = wanted;
                     }
-                    if *option == CODECAPI_AVEncCommonMaxBitRate {
-                        most = value;
-                    } else {
-                        usual = value;
-                    }
-                    assert!(most >= usual, "{most} {usual}");
-                    Ok(())
-                });
-                assert_eq!(limited.is_ok(), refused.is_none());
-                if limited.is_ok() {
-                    taken = wanted;
+                    assert_eq!(rates, [taken; 2]);
                 }
             }
         }
