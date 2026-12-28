@@ -89,6 +89,15 @@ pub(super) fn failed_because(why: &str) -> PlatformError {
     PlatformError::Failed { why: why.into() }
 }
 
+/// A full disk is the one cause a person can mend, so it has words of its own. The app looks for them.
+pub(super) fn file_failed(what: &str, error: &std::io::Error) -> PlatformError {
+    match error.raw_os_error() {
+        // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+        Some(39 | 112) => failed_because(&format!("{what}: the disk is full")),
+        _ => failed_because(&format!("{what}: {error}")),
+    }
+}
+
 // MARK: Windows' key store
 
 pub(super) struct Provider(NCRYPT_PROV_HANDLE);
@@ -642,7 +651,8 @@ impl SealedFiles {
     }
 
     pub(super) fn open_in(provider: PCWSTR, folder: &Path, name: &str) -> Result<Self> {
-        fs::create_dir_all(folder).map_err(|error| failed_because(&error.to_string()))?;
+        fs::create_dir_all(folder)
+            .map_err(|error| file_failed("Tiptop can't make its folder", &error))?;
         let (store, name, file) = (
             Provider::open(provider)?,
             HSTRING::from(name),
@@ -770,7 +780,7 @@ pub(super) fn write(file: &Path, bytes: &[u8]) -> Result<()> {
         drop(open);
         fs::rename(&next, file)
     };
-    write().map_err(|error| failed_because(&format!("Tiptop can't save its files: {error}")))
+    write().map_err(|error| file_failed("Tiptop can't save its files", &error))
 }
 
 /// GitHub's machines have no TPM and no Windows Hello, so these use Windows' software keys. The calls are the same ones.
@@ -825,6 +835,19 @@ pub(super) mod tests {
         files.remove("hosts".into()).unwrap();
         assert_eq!(files.load("hosts".into()).unwrap(), None);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_is_named() {
+        // The last one is ERROR_ACCESS_DENIED.
+        for (code, is_full) in [(39, true), (112, true), (5, false)] {
+            let error = file_failed("Saving", &std::io::Error::from_raw_os_error(code));
+            assert_eq!(
+                error.to_string().contains("disk is full"),
+                is_full,
+                "{code}"
+            );
+        }
     }
 
     #[test]

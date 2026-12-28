@@ -36,7 +36,8 @@ use windows::{
 };
 
 use super::keys::{
-    CHIP, Key, Provider, Result, SEALED_KEY, STORAGE_KEY, SealedFiles, failed_because, write,
+    CHIP, Key, Provider, Result, SEALED_KEY, STORAGE_KEY, SealedFiles, failed_because, file_failed,
+    write,
 };
 use crate::{Error, PlatformError};
 
@@ -57,6 +58,12 @@ const LARGEST: u64 = 16 << 20;
 /// are moved first, if there are any. Call it before anything else that reads or makes files or keys. When it fails, nothing may start.
 #[uniffi::export]
 pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
+    // The app's words look for this beginning.
+    let not_ready = |error| failed_because(&format!("Tiptop's folder isn't ready: {error}"));
+    Ok(find_own_folder(plain).map_err(not_ready)?)
+}
+
+fn find_own_folder(plain: String) -> Result<String> {
     let Some(family) = package()? else {
         return Ok(plain);
     };
@@ -78,7 +85,7 @@ pub fn own_folder(plain: String) -> std::result::Result<String, Error> {
     }
     .run()?;
     let folder = folder.into_os_string().into_string();
-    Ok(folder.map_err(|_| failed_because("Windows named a folder that can't be read"))?)
+    folder.map_err(|_| failed_because("Windows named a folder that can't be read"))
 }
 
 struct Move<'a> {
@@ -243,7 +250,7 @@ impl Move<'_> {
 }
 
 fn unread(error: std::io::Error) -> PlatformError {
-    failed_because(&format!("Tiptop can't move its files: {error}"))
+    file_failed("Tiptop can't move its files", &error)
 }
 
 fn sealed(folder: &Path, name: &str) -> PathBuf {

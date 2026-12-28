@@ -211,7 +211,7 @@ impl HostPlatform for Pc {
     /// Only for a device that was let in, so nobody else can light the screen.
     async fn show(&self, mut session: HostSession) {
         // The request keeps the screen on until the session ends. It doesn't turn one on that is off.
-        let _awake = Awake::new(true);
+        let _awake = Awake::new(true, "a device is viewing this PC");
         wake_screen();
         let (sender, is_over) = (session.sender(), session.is_over());
         let started = tokio::task::spawn_blocking(move || start_screen(sender, is_over)).await;
@@ -282,11 +282,9 @@ unsafe impl Send for Awake {}
 unsafe impl Sync for Awake {}
 
 impl Awake {
-    /// `screen`: also keeps the screen on, for while someone is viewing it.
-    pub fn new(screen: bool) -> Option<Self> {
-        let mut why: Vec<u16> = "Tiptop: your devices can open this PC\0"
-            .encode_utf16()
-            .collect();
+    /// `screen`: also keeps the screen on, for while someone looks at it. `why`: for whoever asks Windows what keeps this PC awake.
+    pub fn new(screen: bool, why: &str) -> Option<Self> {
+        let mut why: Vec<u16> = format!("Tiptop: {why}\0").encode_utf16().collect();
         let context = REASON_CONTEXT {
             Version: POWER_REQUEST_CONTEXT_VERSION,
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

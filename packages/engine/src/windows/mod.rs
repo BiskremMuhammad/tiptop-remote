@@ -196,7 +196,7 @@ impl KeepAwake {
     #[allow(clippy::new_without_default)]
     #[uniffi::constructor]
     pub fn new() -> Self {
-        Self(host::Awake::new(false))
+        Self(host::Awake::new(false, "your devices can open this PC"))
     }
 }
 
@@ -539,7 +539,7 @@ impl RemoteScreen {
             session: session.clone(),
             glass: glass.clone(),
             hook: Mutex::new(Some(hook)),
-            awake: Mutex::new(host::Awake::new(true)),
+            awake: Mutex::new(host::Awake::new(true, "this PC shows another computer")),
             is_over: Arc::default(),
         };
         let is_over = own.is_over.clone();
