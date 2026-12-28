@@ -36,7 +36,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Attack | What stops it |
 |---|---|
 | Add their own device | A device of yours must approve it. They can make the question appear on your screen, so **never approve one you didn't start** |
-| Ring your devices over and over | At most 5 times a day, and not for a week after you said no twice. **Not stopped:** they can use up the 5, and then your own new device rings nothing that day. Its request is in the app all the same |
+| Ring your devices over and over | At most 10 times in any 10 minutes. **Not stopped:** somebody with only your sign-in can go on like that day after day, and a no doesn't stop it. While they use up the 10, your own new device may ring nothing. Its request is in the app all the same. Ringing gets them no further: a yes still needs your biometric and the same six digits on both screens. **What you can do:** say no, and change the password of your Google or Apple account, so that no more of their devices can sign in. One that already waits can go on asking without it. Against that you can turn off Tiptop's notifications, and requests still show in the app. Deleting your Tiptop account and starting again ends it |
 | Use up the limits so that you can't remove a device | Limits count per device, never per account |
 | Delete the account | Needs the biometric on a device on the list |
 | Use an Apple id that was made with your Gmail address | It leads to your account, and there it can do no more than the rows above say. They needed your mailbox once for it, and learn that you have an account |

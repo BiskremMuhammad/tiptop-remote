@@ -616,21 +616,19 @@ pub async fn ask(
             params![id.0, caller.account.0, caller.device.0, commit, now() + JOIN_LIFETIME],
         )?;
         let rings = match &inside.bell {
-            Some(bell) => store::may_ring(db, caller.account, caller.device, bell.reaches)?,
+            Some(bell) => store::may_ring(db, caller.account, bell.reaches)?,
             None => false,
         };
-        Ok((caller, rings))
+        Ok((caller.account, rings))
     });
-    let (
-        Caller {
-            account, device, ..
-        },
-        rings,
-    ) = asked.await?;
+    let (account, rings) = asked.await?;
     app.hub.hint(account, Hint::Joins, None);
     // The answer is the same whether it rings or not.
     if let (Some(bell), true) = (&app.bell, rings) {
-        bell.ring(Ring { account, device });
+        bell.ring(Ring {
+            account,
+            request: id,
+        });
     }
     Ok(Json(Asked { id }))
 }
@@ -803,18 +801,9 @@ pub async fn decline(
     token: Token,
     Path(id): Path<String>,
 ) -> Result<Json<Nothing>> {
-    let inside = app.clone();
     let declined = app.signed_in(token, move |db, caller| {
         let (id, join) = open_join(db, caller, &id)?;
         db.execute("UPDATE joins SET declined = 1 WHERE id = ?1", [id.0])?;
-        // The new device may also stop asking by itself, and somebody may say no to one that is on the list by now. Neither is an
-        // answer about a stranger. Without a key nothing rings, so nothing is kept for it either.
-        if inside.bell.is_some()
-            && caller.standing == Standing::Active
-            && store::standing(db, caller.account, join.device)? == Standing::Pending
-        {
-            store::note_no(db, caller.account, join.device)?;
-        }
         Ok((caller.account, join.device))
     });
     let (account, device) = declined.await?;
