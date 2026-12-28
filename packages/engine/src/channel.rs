@@ -4,7 +4,10 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -167,6 +170,7 @@ impl Channel {
             outbox: Mutex::default(),
             wake: Notify::new(),
             closed: watch::Sender::new(false),
+            is_relayed: AtomicBool::new(false),
         });
         let (give_back, reader_back) = oneshot::channel();
         tokio::spawn(write_frames(
@@ -226,6 +230,7 @@ struct Shared {
     outbox: Mutex<Outbox>,
     wake: Notify,
     closed: watch::Sender<bool>,
+    is_relayed: AtomicBool,
 }
 
 /// Frames not yet encrypted: four empty bytes for the length, the type, the payload.
@@ -280,6 +285,15 @@ impl Sender {
     /// Takes effect at once for this side. What was already sent still gets a moment to arrive.
     pub fn close(&self) {
         self.0.close();
+    }
+
+    /// This connection goes through the server's relay. Say so before [`VideoSender::start`](crate::VideoSender::start).
+    pub fn set_relayed(&self) {
+        self.0.is_relayed.store(true, Relaxed);
+    }
+
+    pub fn is_relayed(&self) -> bool {
+        self.0.is_relayed.load(Relaxed)
     }
 
     pub fn is_closed(&self) -> bool {

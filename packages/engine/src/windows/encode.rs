@@ -23,11 +23,9 @@ use super::{
 use crate::{
     changeover::{self, Changeover, Maker},
     message::VideoConfig,
-    video::{Again, EncodedPicture, Encoder, H264, HEVC},
+    video::{Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS},
 };
 
-/// The same as the Mac.
-const BITS_PER_SECOND: u32 = 40_000_000;
 /// Keyframes are big and cause a hitch; the viewer asks when it needs one.
 const PICTURES_PER_KEYFRAME: u32 = 100_000;
 /// An encoder that takes longer gave up on the picture.
@@ -112,6 +110,14 @@ impl Encoder for ScreenEncoder {
         self.own.when_better(again);
     }
 
+    fn aim(&mut self, bits_per_second: u32) {
+        self.own.aim(bits_per_second);
+    }
+
+    fn adapts(&self) -> bool {
+        self.own.adapts()
+    }
+
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         let made = self.own.encode(picture, picture.size, keyframe);
         match &made {
@@ -175,6 +181,21 @@ impl Maker for Pc {
 
 impl changeover::Running for Running {
     type Picture = Screenshot;
+
+    /// Costs no whole picture: the encoder keeps running.
+    fn aim(&mut self, bits_per_second: u32) {
+        if self.varies
+            && bits_per_second != self.bits_per_second
+            && let Ok(options) = self.transform.cast::<ICodecAPI>()
+        {
+            limit(&options, bits_per_second);
+            self.bits_per_second = bits_per_second;
+        }
+    }
+
+    fn adapts(&self) -> bool {
+        self.varies
+    }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         self.make(&picture.texture, keyframe).ok()?
@@ -243,6 +264,25 @@ fn name(codec: &str, hardware: bool) -> String {
     )
 }
 
+/// Some say yes and stay with another one.
+fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
+    let option = &CODECAPI_AVEncCommonRateControlMode;
+    unsafe {
+        options.SetValue(option, &VARIANT::from(mode)).is_ok()
+            && (options.GetValue(option)).is_ok_and(|now| u32::try_from(&now) == Ok(mode))
+    }
+}
+
+/// The usual rate and the highest one are the same: small pictures may be as small as they like.
+fn limit(options: &ICodecAPI, bits_per_second: u32) {
+    for option in [
+        &CODECAPI_AVEncCommonMaxBitRate,
+        &CODECAPI_AVEncCommonMeanBitRate,
+    ] {
+        let _ = unsafe { options.SetValue(option, &VARIANT::from(bits_per_second)) };
+    }
+}
+
 struct Running {
     gpu: Arc<Gpu>,
     transform: Transform,
@@ -264,6 +304,9 @@ struct Running {
     hardware: bool,
     /// It has made a picture.
     has_begun: bool,
+    /// Its pictures are small when little changes, and the limit can change.
+    varies: bool,
+    bits_per_second: u32,
 }
 
 // These objects may be used from any thread, and only one has it at a time: first the one that starts it, then the one that encodes.
@@ -372,17 +415,23 @@ impl Running {
             };
 
             // Not every encoder knows all of these, and it works without them.
+            let mut varies = false;
             if let Ok(options) = transform.cast::<ICodecAPI>() {
+                // With a constant rate a card fills every picture up to its share, however little changed.
+                varies = [
+                    eAVEncCommonRateControlMode_PeakConstrainedVBR,
+                    eAVEncCommonRateControlMode_CBR,
+                ]
+                .into_iter()
+                .find(|mode| takes_mode(&options, mode.0 as u32))
+                    == Some(eAVEncCommonRateControlMode_PeakConstrainedVBR);
+                step(&format!(
+                    "{name}: {} rate",
+                    if varies { "variable" } else { "constant" }
+                ));
+                limit(&options, MOST_BITS);
                 for (option, value) in [
                     (&CODECAPI_AVLowLatencyMode, VARIANT::from(true)),
-                    (
-                        &CODECAPI_AVEncCommonRateControlMode,
-                        VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
-                    ),
-                    (
-                        &CODECAPI_AVEncCommonMeanBitRate,
-                        VARIANT::from(BITS_PER_SECOND),
-                    ),
                     (&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32)),
                     (
                         &CODECAPI_AVEncMPVGOPSize,
@@ -395,7 +444,7 @@ impl Running {
 
             let output = MFCreateMediaType()?;
             describe(&output, &format, size)?;
-            output.SetUINT32(&MF_MT_AVG_BITRATE, BITS_PER_SECOND)?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, MOST_BITS)?;
             let profile = if codec == "h264" {
                 eAVEncH264VProfile_High.0
             } else {
@@ -436,6 +485,8 @@ impl Running {
                 patience: PATIENCE,
                 hardware,
                 has_begun: false,
+                varies,
+                bits_per_second: MOST_BITS,
             })
         }
     }
@@ -692,16 +743,21 @@ impl Pieces {
             data: Vec::with_capacity(stream.len()),
         };
         for unit in units(stream) {
-            let (is_set, is_key, is_marker) = if codec == "h264" {
+            // Filler has nothing to show either. Some encoders add it to reach their rate.
+            let (is_set, is_key, is_idle) = if codec == "h264" {
                 let kind = unit[0] & 0x1F;
-                (matches!(kind, 7 | 8), kind == 5, kind == 9)
+                (matches!(kind, 7 | 8), kind == 5, matches!(kind, 9 | 12))
             } else {
                 let kind = unit[0] >> 1 & 0x3F;
-                (matches!(kind, 32..=34), matches!(kind, 16..=21), kind == 35)
+                (
+                    matches!(kind, 32..=34),
+                    matches!(kind, 16..=21),
+                    matches!(kind, 35 | 38),
+                )
             };
             if is_set {
                 found.sets.push(unit.to_vec());
-            } else if !is_marker {
+            } else if !is_idle {
                 found.is_keyframe |= is_key;
                 found
                     .data
@@ -760,6 +816,11 @@ mod tests {
             [0, 0, 0, 6, 0x65, 4, 0, 0, 3, 5, 0, 0, 0, 2, 0x65, 6]
         );
         assert!(!Pieces::of("h264", &[0, 0, 1, 0x41, 9]).is_keyframe);
+        // Filler, in both.
+        let filled = [0, 0, 1, 0x41, 9, 0, 0, 1, 0x0C, 0xFF, 0xFF, 0x80];
+        assert_eq!(Pieces::of("h264", &filled).data, [0, 0, 0, 2, 0x41, 9]);
+        let filled = [0, 0, 1, 0x02, 1, 9, 0, 0, 1, 0x4C, 1, 0xFF, 0xFF, 0x80];
+        assert_eq!(Pieces::of("hevc", &filled).data, [0, 0, 0, 3, 2, 1, 9]);
         assert!(units(&[0, 0, 1]).is_empty() && units(b"").is_empty());
     }
 

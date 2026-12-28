@@ -1241,3 +1241,123 @@ async fn a_keyframe_replaces_the_pictures_still_waiting() {
     let picture = soon(viewer.next_picture()).await.unwrap();
     assert!(picture.sequence == 3 && picture.config.is_some());
 }
+
+/// Makes a picture as big as the number it gets, or as its share allows. The rest comes with the repeats.
+struct Fitting {
+    adapts: bool,
+    bits: u32,
+    last: u32,
+    left: usize,
+    made: Arc<Mutex<Vec<(u32, u32)>>>,
+}
+
+impl Encoder for Fitting {
+    type Picture = u32;
+    fn use_codec(&mut self, _: &str) -> bool {
+        true
+    }
+    fn aim(&mut self, bits_per_second: u32) {
+        self.bits = bits_per_second;
+    }
+    fn adapts(&self) -> bool {
+        self.adapts
+    }
+    fn encode(&mut self, picture: &u32, keyframe: bool) -> Option<EncodedPicture> {
+        if *picture != self.last {
+            (self.last, self.left) = (*picture, *picture as usize);
+        }
+        let share = self.left.min(self.bits as usize / 8 / 60);
+        self.left -= share;
+        self.made.lock().unwrap().push((*picture, self.bits));
+        let nal = vec![7; share + 1];
+        Some(EncodedPicture {
+            is_keyframe: keyframe,
+            config: config(),
+            data: [&(nal.len() as u32).to_be_bytes()[..], &nal].concat(),
+        })
+    }
+}
+
+/// Text has to be sharp once nothing moves, also where moving pictures get less.
+#[tokio::test]
+async fn a_still_picture_comes_again_only_where_it_left_something_out() {
+    for (is_relayed, adapts) in [(true, true), (false, true), (true, false)] {
+        let (viewer, host) = opened(1 << 20).await;
+        let host = HostSession::new(host);
+        let made = Arc::<Mutex<Vec<_>>>::default();
+        let encoder = Fitting {
+            adapts,
+            bits: 0,
+            last: 0,
+            left: 0,
+            made: Arc::clone(&made),
+        };
+        if is_relayed {
+            host.sender().set_relayed();
+        }
+        let video = Arc::new(VideoSender::start(encoder, host.sender()).unwrap());
+        let running = video.clone();
+        tokio::spawn(async move { host.run(&running, &mut Inputs::default()).await });
+        let session = ViewerSession::start(viewer, Events::new().0);
+        let taking = async { while session.next_picture().await.is_some() {} };
+        let watching = async {
+            let made = || made.lock().unwrap().clone();
+            let most = if is_relayed { RELAY_BITS } else { MOST_BITS };
+            video.submit(200_000);
+            until(|| made() == [(200_000, most)]).await;
+            if !(is_relayed && adapts) {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert_eq!(made().len(), 1);
+                return;
+            }
+            // 33 KB of it at first, the rest at once when nothing moves.
+            until(|| made().len() > 5).await;
+            assert!(made()[1..].iter().all(|one| *one == (200_000, MOST_BITS)));
+            // Something new comes first, and only once: it was small.
+            video.submit(300);
+            until(|| made().contains(&(300, RELAY_BITS))).await;
+            // What was left of the repeats ends, and a blinking cursor doesn't begin them again.
+            tokio::time::sleep(Duration::from_millis(3200)).await;
+            let rested = made().len();
+            assert!(rested <= 2 + 90, "{rested}");
+            for blink in 0..4 {
+                video.submit(301 + blink);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            assert_eq!(made().len(), rested + 4);
+        };
+        tokio::select! {
+            () = taking => panic!("the session ended"),
+            () = watching => {}
+        }
+        assert_eq!(session.problem(), None);
+    }
+}
+
+/// While the viewer takes nothing, a place stays free for the next new picture.
+#[tokio::test]
+async fn repeats_never_take_the_last_place() {
+    let (viewer, host) = opened(1 << 20).await;
+    let host = HostSession::new(host);
+    host.sender().set_relayed();
+    let made = Arc::<Mutex<Vec<_>>>::default();
+    let encoder = Fitting {
+        adapts: true,
+        bits: 0,
+        last: 0,
+        left: 0,
+        made: Arc::clone(&made),
+    };
+    let video = Arc::new(VideoSender::start(encoder, host.sender()).unwrap());
+    let running = video.clone();
+    tokio::spawn(async move { host.run(&running, &mut Inputs::default()).await });
+    let _session = ViewerSession::start(viewer, Events::new().0);
+    let made = || made.lock().unwrap().clone();
+    video.submit(200_000);
+    until(|| made().len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(made().len(), 2);
+    video.submit(5);
+    until(|| made().len() == 3).await;
+    assert_eq!(made()[2], (5, RELAY_BITS));
+}

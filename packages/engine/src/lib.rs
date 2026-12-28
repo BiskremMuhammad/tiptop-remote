@@ -57,13 +57,15 @@ pub use files::{
     Outgoing, remove_leftovers,
 };
 pub use host::{HostAuthenticator, HostPrompts, PairingAnswer};
-pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState};
+pub use hosting::{HostPlatform, HostSetup, Hosting, HostingState, RELAY};
 pub use keys::{SignReason, SigningKey, is_valid, proof, public_key_from_spki, signature_from_der};
 pub use peers::{HostSystem, Peer, PeerStore, Storage};
 pub use pin::{PinRecord, PinStore, Verdict, pin_is_allowed};
 pub use reach::{Met, Stream, reach};
 pub use session::{HostInput, HostSession, SessionEvents, ViewerSession};
-pub use video::{Again, EncodedPicture, Encoder, H264, HEVC, Picture, Stage, VideoSender};
+pub use video::{
+    Again, EncodedPicture, Encoder, H264, HEVC, MOST_BITS, Picture, RELAY_BITS, Stage, VideoSender,
+};
 pub use viewer::{Picked, PinAnswer, PinQuestion, ViewerAuthenticator, ViewerPrompts};
 pub use wallpaper::{
     Arrived, Busy, KeptWallpaper, Pixels, PlainJpeg, WallpaperFile, WallpaperNews, WallpaperRounds,
