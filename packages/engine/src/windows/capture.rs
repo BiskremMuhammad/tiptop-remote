@@ -145,6 +145,8 @@ fn watch(
     submit: &impl Fn(Screenshot),
 ) -> Result<()> {
     let (mut started, mut empty, start) = (false, None, Instant::now());
+    #[cfg(feature = "demo")]
+    let mut looks = super::measure::Looks::begin();
     while !ended.load(Relaxed) {
         if start.elapsed() >= EMPTY
             && let Some(picture) = empty.take()
@@ -160,7 +162,11 @@ fn watch(
                 if error.code() == DXGI_ERROR_WAIT_TIMEOUT
                     && (started || start.elapsed() < silent) =>
             {
+                #[cfg(feature = "demo")]
+                let slept = Instant::now();
                 thread::sleep(LOOKS);
+                #[cfg(feature = "demo")]
+                looks.slept(slept.elapsed());
                 continue;
             }
             // Then it begins anew.

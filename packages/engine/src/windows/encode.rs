@@ -134,11 +134,21 @@ impl Maker for Pc {
     type Running = Running;
 
     fn quick(&self, size: (u32, u32)) -> Option<Running> {
+        #[cfg(feature = "demo")]
+        if super::measure::uses_card_alone() {
+            let mut running = Running::new(&self.0, HEVC, size, true).ok()?;
+            running.patience = FIRST_PATIENCE;
+            return Some(running);
+        }
         Running::new(&self.0, H264, size, false).ok()
     }
 
     fn card(&self, codec: &'static str, size: (u32, u32)) -> Option<Running> {
         self.0.manager.as_ref()?;
+        #[cfg(feature = "demo")]
+        if super::measure::uses_card_alone() {
+            return None;
+        }
         #[cfg(feature = "demo")]
         if super::measure::uses_own_device() {
             let own = unsafe {

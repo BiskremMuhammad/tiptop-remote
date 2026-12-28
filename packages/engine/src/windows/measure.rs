@@ -30,7 +30,7 @@ use windows::{
             },
             StationsAndDesktops::*,
             SystemServices::GUID_CONSOLE_DISPLAY_STATE,
-            Threading::GetCurrentThreadId,
+            Threading::{GetCurrentThread, GetCurrentThreadId, GetThreadTimes},
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
@@ -78,6 +78,8 @@ static BOOK: OnceLock<(SystemTime, Mutex<File>)> = OnceLock::new();
 /// What Windows says about the screen: 0 off, 1 on, 2 dimmed.
 static SCREEN: AtomicU32 = AtomicU32::new(u32::MAX);
 static OWN_DEVICE: AtomicBool = AtomicBool::new(false);
+/// Everything waits for the card's encoder, as before `changeover.rs`.
+static CARD_ALONE: AtomicBool = AtomicBool::new(false);
 /// Since when the card's encoder makes the pictures, or could.
 static READY: Mutex<Option<Instant>> = Mutex::new(None);
 static COPIED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -94,6 +96,60 @@ fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The card's encoder gets a Direct3D device of its own. It never takes over then.
 pub fn uses_own_device() -> bool {
     OWN_DEVICE.load(Relaxed)
+}
+
+pub fn uses_card_alone() -> bool {
+    CARD_ALONE.load(Relaxed)
+}
+
+/// What looking for new pictures costs.
+pub struct Looks {
+    began: Instant,
+    worked: Duration,
+    count: u32,
+    slept: Duration,
+    longest: Duration,
+}
+
+impl Looks {
+    pub fn begin() -> Self {
+        Self {
+            began: Instant::now(),
+            worked: worked(),
+            count: 0,
+            slept: Duration::ZERO,
+            longest: Duration::ZERO,
+        }
+    }
+
+    pub fn slept(&mut self, time: Duration) {
+        self.count += 1;
+        self.slept += time;
+        self.longest = self.longest.max(time);
+        let all = self.began.elapsed();
+        if all > Duration::from_secs(5) {
+            let worked = worked().saturating_sub(self.worked);
+            note(&format!(
+                "LOOKS: {} sleeps, {:.2} ms each, longest {:.1} ms; the thread worked {:.0} ms in {:.0} ms, {:.2} % of one core",
+                self.count,
+                ms(self.slept) / f64::from(self.count),
+                ms(self.longest),
+                ms(worked),
+                ms(all),
+                100.0 * worked.as_secs_f64() / all.as_secs_f64()
+            ));
+            *self = Self::begin();
+        }
+    }
+}
+
+/// How long this thread has kept a processor busy.
+fn worked() -> Duration {
+    let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+    let own = unsafe { GetCurrentThread() };
+    let _ = unsafe { GetThreadTimes(own, &mut made, &mut ended, &mut kernel, &mut user) };
+    let time = |it: FILETIME| u64::from(it.dwHighDateTime) << 32 | u64::from(it.dwLowDateTime);
+    Duration::from_nanos((time(kernel) + time(user)) * 100)
 }
 
 pub fn card_is_ready() {
@@ -184,6 +240,10 @@ pub fn screen_timing(file: &Path, arguments: &[String]) -> std::io::Result<()> {
             OWN_DEVICE.store(true, Relaxed);
             open(look(seconds(2)));
         }
+        "card alone" => {
+            CARD_ALONE.store(true, Relaxed);
+            open(look(seconds(5)));
+        }
         "again" => {
             open(Look {
                 at_most: Some(seconds(1)),
@@ -216,12 +276,11 @@ fn lead(file: &Path) -> std::io::Result<()> {
     for way in [
         "first",
         "own device",
+        "h264 only",
+        "card alone",
         "again",
         "dark",
-        "h264 only",
-        "own device",
         "moving",
-        "own device",
     ] {
         if left(LAST).is_zero() {
             note(&format!("=== {way}: left out, no time"));
