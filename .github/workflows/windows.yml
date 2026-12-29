@@ -73,8 +73,22 @@ jobs:
           name: pictures
           path: pictures
           retention-days: 7
+      - name: The same in a package, under a name of its own
+        run: apps\windows\look-package.ps1 -App dist\demo -Pictures pictures-package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-package
+          path: pictures-package
+          if-no-files-found: ignore
+          retention-days: 7
       - name: The app
         run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      # Only whether it can be made. It has no server, and it is neither installed nor kept.
+      - name: The package for the Store
+        run: |
+          git fetch --quiet --unshallow --filter=tree:0
+          apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\store.msix"
       - name: Nothing is missing on a new PC, which has no C++ runtime
         run: |
           $latin = [Text.Encoding]::Latin1

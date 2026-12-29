@@ -40,6 +40,7 @@ A separate count for each store. They never need to match across platforms.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
 - **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.
+- **Windows:** the Store takes no version that begins with `0` and keeps the fourth part for itself. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `0.26.1229`. The app itself always says `0.26.1229`.
 
 ## Tags
 

@@ -189,6 +189,7 @@ static partial class Demo
                     // As if somebody had clicked a notification.
                     case "clicked": model.Notices!.Clicked(); break;
                     case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
+                    case "starts": Must(LoginItem.Packaged?.ToString() == value, $"starting with Windows: {value} ({LoginItem.Packaged?.ToString() ?? "no answer"})"); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
                     case "cancelled": await Cancelled(window, model); break;
@@ -409,8 +410,19 @@ static partial class Demo
     public static unsafe void Click()
     {
         const string apps = @"HKEY_CURRENT_USER\Software\Classes\AppUserModelId\";
-        var app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
-        var name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        object? app;
+        Guid name;
+        if (Native.IsPackaged)
+        {
+            var package = Windows.ApplicationModel.Package.Current;
+            var manifest = File.ReadAllText(Path.Combine(package.InstalledPath, "AppxManifest.xml"));
+            (app, name) = (package.Id.FamilyName + "!App", Guid.Parse(System.Text.RegularExpressions.Regex.Match(manifest, "ToastActivatorCLSID=\"([^\"]+)\"").Groups[1].Value));
+        }
+        else
+        {
+            app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
+            name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        }
         // INotificationActivationCallback, in a program that runs already or is started.
         Marshal.ThrowExceptionForHR(CoCreateInstance(name, 0, 4, new Guid("53E31837-6600-4A81-9395-75CFFE746F94"), out var made));
         fixed (char* id = (string)app!, words = "") Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, char*, char*, void*, uint, int>)(*(void***)made)[3])(made, id, words, null, 0));
