@@ -46,6 +46,8 @@ struct EditableName: View {
     }
     /// In the middle, and not in a row. By the designer's size: large text is large in rows too.
     private var isBig: Bool { isTitle ?? (size > 18) }
+    /// In a list of Settings.
+    private var inList: Bool { !isBig && !inRow }
 
     var body: some View {
         Group {
@@ -56,6 +58,8 @@ struct EditableName: View {
                     .onExitCommand { editing = false }
                     #endif
                     .padding(.horizontal, 10).padding(.vertical, isBig ? 2 : 4).frame(maxWidth: inRow ? .infinity : isBig ? 360 : 240, minHeight: inRow ? 38 : nil).background(Theme.fill, in: .rect(cornerRadius: inRow ? 11 : isBig ? 12 : 8))
+                    // Only the field around the letters is new. They stay where they are, and so does all around them.
+                    .padding(.leading, inList ? -10 : 0).padding(.vertical, inList ? -4 : 0)
                     .overlay { if inRow { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.accent, lineWidth: 1.5) } }
                     .onAppear { typed = name; focused = true }
                     // Clicking somewhere else keeps what was typed.
@@ -63,7 +67,7 @@ struct EditableName: View {
                     .typingGoesOn($focused)
             } else if isOn {
                 Button { editing = true } label: {
-                    Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(Theme.lines(1)).minimumScaleFactor(Theme.isLarge ? 1 : 0.6).multilineTextAlignment(isBig && Theme.isLarge ? .center : .leading)
+                    Text(name.isEmpty ? placeholder : name).foregroundStyle(name.isEmpty ? Theme.soft : Theme.text).lineLimit(Theme.lines(1)).minimumScaleFactor(Theme.isLarge || inList ? 1 : 0.6).multilineTextAlignment(isBig && Theme.isLarge ? .center : .leading)
                         .overlay(alignment: .trailing) {
                             Image(systemName: "pencil").font(.system(size: Theme.text(isBig ? 15 : 11, atMost: isBig ? 21 : 15))).foregroundStyle(Theme.soft).offset(x: isBig ? 24 : 18).opacity(shows ? 1 : 0).accessibilityHidden(true)
                         }

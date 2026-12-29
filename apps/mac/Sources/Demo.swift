@@ -6,6 +6,7 @@ import RemoteKit
 /// TIPTOP_DEMO=1 (`make demo`) fills the app with pretend computers, so every screen can be seen and tested on one Mac. Debug builds only.
 /// TIPTOP_DEMO=pin acts as if the Touch ID prompt was dismissed. The PIN is 246810. With =forgotten the computers don't know this Mac any more,
 /// and with =gone the only one can't be found. =leaves is =forgotten, and then the computer is gone from the list. =silent: they never answer.
+/// TIPTOP_PAIRED=Name,Another_name: these may open this Mac without an account. Nothing listens.
 /// TIPTOP_FIRST shows the pages of the first start, see `FirstStartMemory`, with TIPTOP_ACCOUNT=signin or =devices and TIPTOP_COMPUTERS=0.
 @MainActor
 struct Demo {
@@ -34,7 +35,11 @@ struct Demo {
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
         if Self.mode != "forgotten", Self.mode != "leaves" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
-        host = HostService(key: mine, ownViewerKey: me, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)),
+        let own = try PeerStore(file: folder.appending(path: "own.json")), hosting = HostingSwitch(in: PlainLists(folder))
+        let paired = ProcessInfo.processInfo.environment["TIPTOP_PAIRED"]?.split(separator: ",").map { $0.replacingOccurrences(of: "_", with: " ") } ?? []
+        for name in paired { _ = try own.trust(key: SoftKey().publicKey, name: name) }
+        if !paired.isEmpty { try hosting.turnOn() }
+        host = HostService(key: mine, ownViewerKey: me, name: "This Mac", devices: own, pin: pin, hosting: hosting,
                            wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: secret))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }
@@ -43,6 +48,8 @@ struct Demo {
         DemoComputers.asksHere = { [weak host] in host?.pretendRequest() }
 
         if let scene = FirstStartMemory.scene, ["permissions", "last", "ready"].contains(scene) { host.pretend(canCapture: scene != "permissions", canControl: scene == "ready") }
+
+        if !paired.isEmpty { host.pretend(canCapture: true, canControl: true) }
 
         let found = Self.mode == "gone" ? try DemoComputers.gone(hosts: hosts) : try DemoComputers.start(viewers: trusted, pin: theirPIN, hosts: hosts)
         viewer = ViewerService(key: SoftKey(me.key, refuses: usesPIN), deviceKey: mine, name: "This Mac", hosts: hosts, pin: pin, wallpapers: DemoComputers.store(folder, secret, hosts))

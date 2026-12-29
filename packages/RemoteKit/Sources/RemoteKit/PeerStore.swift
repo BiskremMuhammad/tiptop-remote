@@ -80,9 +80,14 @@ public final class PeerStore: @unchecked Sendable {
         return signer.fromAccount == true || signer.key == byHand && !peers.contains { $0.fromAccount == true }
     }
 
+    /// `name` is what the device calls itself. One that was paired by hand already keeps the name it has here: its owner may have chosen it.
     public func trust(key: Data, name: String, deviceKey: Data? = nil, look: String? = nil, system: HostSystem? = nil) throws -> Peer {
-        let peer = Peer(key: key, name: name, added: .now, deviceKey: deviceKey, look: look, system: system)
-        try update { $0.removeAll { $0.key == key }; $0.append(peer) }
+        var peer = Peer(key: key, name: name, added: .now, deviceKey: deviceKey, look: look, system: system)
+        try update { peers in
+            if let old = peers.first(where: { $0.key == key }), old.fromAccount != true { peer.name = old.name }
+            peers.removeAll { $0.key == key }
+            peers.append(peer)
+        }
         return peer
     }
 
