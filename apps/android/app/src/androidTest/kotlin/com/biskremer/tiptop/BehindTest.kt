@@ -122,26 +122,34 @@ class BehindTest {
         assertEquals("Behind the request", emptySet<String>(), read().keys intersect computer)
     }
 
-    /** On the way every key of a connected keyboard takes: first past the on-screen keyboard, then to the app. */
-    @Test fun aConnectedKeyboardIsHeardBeforeTheOneOnScreen() {
+    /** On the way every key of a connected keyboard takes: past the on-screen keyboard if it is a shortcut, else after it. */
+    @Test fun aShortcutIsHeardBeforeTheOnScreenKeyboard() {
         open("a")
         until("Not opened") { model.viewer.session != null && screen != null }
         val keys = model.viewer.session!!.keys
         val view = screen!!
         test.runOnMainSync { view.beforeKeyboard = view::key }
-        fun first(action: Int, code: Int): Boolean { var taken = false; test.runOnMainSync { taken = view.rootView.dispatchKeyEventPreIme(KeyEvent(action, code)) }; return taken }
+        var state = 0
+        val states = mapOf(KeyEvent.KEYCODE_ALT_LEFT to (KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON), KeyEvent.KEYCODE_SHIFT_LEFT to (KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON))
+        /** Whether it came first. Android gives the rest to the app after the on-screen keyboard. */
+        fun first(action: Int, code: Int): Boolean {
+            state = states[code]?.let { if (action == KeyEvent.ACTION_DOWN) state or it else state and it.inv() } ?: state
+            val event = KeyEvent(0, SystemClock.uptimeMillis(), action, code, 0, state)
+            var taken = false
+            test.runOnMainSync { taken = view.rootView.dispatchKeyEventPreIme(event); if (!taken) view.key(event) }
+            return taken
+        }
         val (alt, shift, five) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_5)
         for ((down, up) in listOf(listOf(alt, shift, five) to listOf(five, shift, alt), listOf(shift, alt, five) to listOf(five, alt, shift))) {
-            for (code in down) assertTrue("The on-screen keyboard got key $code", first(KeyEvent.ACTION_DOWN, code))
+            for (code in down) assertEquals("Key $code", code != down[0] || code == alt, first(KeyEvent.ACTION_DOWN, code))
             assertEquals(5, keys.modifiers)
-            for (code in up) assertTrue("The on-screen keyboard got key $code", first(KeyEvent.ACTION_UP, code))
+            for (code in up) assertEquals("Key $code", code != down[0] || code == alt, first(KeyEvent.ACTION_UP, code))
             assertEquals("Something stayed down", 0, keys.modifiers)
         }
-        // The way back also puts the on-screen keyboard away.
-        assertFalse(first(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        for (code in listOf(KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BACK)) assertFalse("Key $code didn't go to the on-screen keyboard", first(KeyEvent.ACTION_DOWN, code) || first(KeyEvent.ACTION_UP, code))
         // Behind a request nothing is for the computer.
         requestArrives()
-        assertFalse(first(KeyEvent.ACTION_DOWN, shift))
+        assertFalse(first(KeyEvent.ACTION_DOWN, alt))
         assertEquals(0, keys.modifiers)
     }
 
