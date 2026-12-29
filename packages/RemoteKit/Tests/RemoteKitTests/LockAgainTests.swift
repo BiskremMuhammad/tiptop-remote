@@ -5,11 +5,11 @@ import Testing
 
 /// With a pretend screen. Nothing here can lock a real one.
 @MainActor @Suite struct LockAgainTests {
-    final class Screen { var isLocked = true, works = true, locks = 0, news: [LockAgain.News] = [] }
+    final class Screen { var isLocked = true, isAway = false, works = true, locks = 0, news: [LockAgain.News] = [] }
     let screen = Screen(), again: LockAgain, one = UUID(), two = UUID()
 
     init() {
-        again = LockAgain(isLocked: { [screen] in screen.isLocked }, lock: { [screen] in screen.locks += 1; if screen.works { screen.isLocked = true } },
+        again = LockAgain(screen: { [screen] in screen.isAway ? .away : screen.isLocked ? .locked : .open }, lock: { [screen] in screen.locks += 1; if screen.works { screen.isLocked = true } },
                           say: { [screen] in screen.news.append($0) }, sleep: { _ in try await Task.sleep(for: .milliseconds(1)) })
     }
     private func until(_ what: () -> Bool) async throws {
@@ -31,12 +31,67 @@ import Testing
         #expect(!again.isOwed)
     }
 
+    /// It locks itself while they have it open, or somebody locks it, and it is opened again: from away or by hand, nobody can tell.
+    @Test func lockedInTheMiddleCountsToo() async throws {
+        screen.isLocked = false
+        again.began(one)
+        try await aWhile()
+        #expect(!again.isOwed)
+        screen.isLocked = true
+        try await until { again.isOwed }
+        #expect(screen.locks == 0, "Not while somebody is in")
+        screen.isLocked = false
+        again.ended(one)
+        try await until { !again.isOwed }
+        #expect(screen.isLocked && screen.locks == 1)
+    }
+
+    /// Locked since the last look, with a password on its way.
+    @Test func lockedAtTheVeryEndCountsToo() async throws {
+        screen.isLocked = false
+        again.began(one)
+        screen.isLocked = true
+        again.ended(one)
+        #expect(again.isOwed)
+        screen.isLocked = false
+        try await until { !again.isOwed }
+        #expect(screen.isLocked && screen.locks == 1)
+    }
+
+    @Test func switchingUsersIsNotLocking() async throws {
+        screen.isLocked = false
+        again.began(one)
+        screen.isAway = true
+        try await aWhile()
+        again.began(two)
+        again.ended(one)
+        screen.isAway = false
+        try await aWhile()
+        again.ended(two)
+        try await aWhile()
+        #expect(!again.isOwed && screen.locks == 0 && screen.news.isEmpty)
+    }
+
+    /// Found with another user in front counts as locked. And no key is pressed while they are.
+    @Test func anotherUserInFrontGetsNoKeys() async throws {
+        screen.isLocked = false
+        screen.isAway = true
+        again.began(one)
+        #expect(again.isOwed)
+        again.ended(one)
+        try await until { !again.isOwed }
+        #expect(screen.locks == 0)
+        again.began(two)
+        screen.isAway = false
+        again.ended(two)
+        try await until { !again.isOwed }
+        #expect(screen.locks == 1 && screen.isLocked)
+    }
+
     @Test func leavesAnOpenScreenAlone() async throws {
         screen.isLocked = false
         again.began(one)
-        // Locked by hand meanwhile, and opened again.
-        screen.isLocked = true
-        screen.isLocked = false
+        try await aWhile()
         again.ended(one)
         await again.quit()
         try await aWhile()
@@ -44,12 +99,11 @@ import Testing
     }
 
     /// The second comes before the first is gone, as when a line broke.
-    @Test(arguments: [true, false]) func theFirstDecidesAndTheLastLocks(wasLocked: Bool) async throws {
+    @Test(arguments: [true, false]) func theFirstIsRememberedAndTheLastLocks(wasLocked: Bool) async throws {
         screen.isLocked = wasLocked
         again.began(one)
-        screen.isLocked = !wasLocked
-        again.began(two)
         screen.isLocked = false
+        again.began(two)
         again.ended(one)
         try await aWhile()
         #expect(screen.locks == 0)

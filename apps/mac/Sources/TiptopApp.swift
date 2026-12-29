@@ -81,7 +81,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Not `.terminateLater`: whoever quits from a task would then wait for a task that can't run.
         if !isLocking {
             isLocking = true
-            Task { await host.quit(); sender.terminate(nil) }
+            Task {
+                await host.quit()
+                sender.terminate(nil)
+                // Only gets here when something else said no meanwhile, such as an update that waits.
+                host.staysOn()
+                isLocking = false
+            }
         }
         return .terminateCancel
     }

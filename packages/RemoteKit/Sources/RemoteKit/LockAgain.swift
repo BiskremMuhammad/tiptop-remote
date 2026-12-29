@@ -1,23 +1,29 @@
 #if os(macOS)
 import Foundation
+import Observation
 
-/// Locked before, locked after: a screen that was locked when somebody opened this computer is locked again as soon as nobody has it open any more.
+/// Locked once, locked after: a screen that was locked when somebody opened this computer, or at any moment while they had it open, is locked as soon
+/// as nobody has it open any more. It doesn't matter who unlocked it, from away or sitting there.
 ///
-/// A new session counts as the same stay while an older one is still open, or while the lock isn't back yet: the first one decides.
+/// A new session counts as the same stay while an older one is still open, or while the lock isn't back yet.
 /// It says when to lock and never how, so that tests can pretend.
-@MainActor
+@MainActor @Observable
 public final class LockAgain {
+    /// `away`: another user of this computer is in front, or nobody. Coming back needs the password, so nothing has to be locked then. It counts as
+    /// locked for somebody who finds it so, but switching users in the middle of a stay isn't locking.
+    public enum Screen: Sendable { case open, locked, away }
     public enum News: Equatable, Sendable { case locks(attempt: Int), isLocked, givesUp }
 
-    private let isLocked: () -> Bool, lock: () -> Void, say: (News) -> Void
+    private let screen: () -> Screen, lock: () -> Void, say: (News) -> Void
     private let sleep: @Sendable (Duration) async throws -> Void
-    private var open: Set<UUID> = []
+    @ObservationIgnored private var open: Set<UUID> = []
     private var wasLocked = false
-    private var task: Task<Void, Never>?
+    /// Looks for a lock while somebody is in, and locks after that.
+    @ObservationIgnored private var task: Task<Void, Never>?
 
-    public init(isLocked: @escaping () -> Bool, lock: @escaping () -> Void, say: @escaping (News) -> Void = { _ in },
+    public init(screen: @escaping () -> Screen, lock: @escaping () -> Void, say: @escaping (News) -> Void = { _ in },
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
-        self.isLocked = isLocked; self.lock = lock; self.say = say; self.sleep = sleep
+        self.screen = screen; self.lock = lock; self.say = say; self.sleep = sleep
     }
 
     /// The screen still has to be locked, now or when the last session ends.
@@ -27,8 +33,9 @@ public final class LockAgain {
     public func began(_ id: UUID) {
         task?.cancel()
         task = nil
-        if open.isEmpty, !wasLocked { wasLocked = isLocked() }
+        if !wasLocked { wasLocked = open.isEmpty ? screen() != .open : screen() == .locked }
         open.insert(id)
+        if !wasLocked { watch() }
     }
 
     /// However it ended. Call it when nothing can be typed any more. A second time does nothing.
@@ -39,16 +46,26 @@ public final class LockAgain {
 
     /// The app is quitting: nobody has this computer open any more, whatever still runs. Returns when it is locked, or after `most`.
     public func quit(within most: Duration = .seconds(5)) async {
-        open = []
-        begin()
+        if !open.isEmpty || wasLocked { open = []; begin() }
         var waited = Duration.zero
         while wasLocked, waited < most, (try? await sleep(LockingAgain.look)) != nil { waited += LockingAgain.look }
         if wasLocked { stop(.givesUp) }
     }
 
+    private func watch() {
+        task = Task { [weak self, sleep] in
+            while (try? await sleep(LockingAgain.glance)) != nil, !Task.isCancelled, let self, !wasLocked {
+                if screen() == .locked { wasLocked = true }
+            }
+        }
+    }
+
     private func begin() {
-        guard wasLocked else { return }
         task?.cancel()
+        task = nil
+        // Locked since the last glance.
+        if !wasLocked { wasLocked = screen() == .locked }
+        guard wasLocked else { return }
         task = Task { [weak self, sleep] in
             var locking = LockingAgain()
             while !Task.isCancelled, self?.look(&locking) == true {
@@ -59,7 +76,7 @@ public final class LockAgain {
 
     /// Returns whether to look again.
     private func look(_ locking: inout LockingAgain) -> Bool {
-        switch locking.next(isLocked: isLocked()) {
+        switch locking.next(isLocked: screen() != .open) {
         case .wait: return true
         case .lock:
             say(.locks(attempt: locking.tries))
@@ -82,6 +99,8 @@ public final class LockAgain {
 struct LockingAgain {
     enum Next: Equatable { case wait, lock, done, giveUp }
 
+    /// How often to look for a lock while somebody has the computer open.
+    static let glance = Duration.seconds(1)
     /// Call `next` this often.
     static let look = Duration.milliseconds(250)
     /// A screen that is still locked at the end is watched this long: a password typed just before may open it only now.

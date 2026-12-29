@@ -46,7 +46,7 @@ final class HostService {
     @ObservationIgnored private var viewerKey: Data?
     @ObservationIgnored private let lockAgain = ScreenLock.again()
     @ObservationIgnored private var isQuitting = false
-    /// Quitting now would leave a screen open that was locked before.
+    /// Quitting now would leave a screen open that was locked.
     var mustLock: Bool { lockAgain.isOwed }
     @ObservationIgnored private var strangers = Strangers()
     /// Devices that fetch this Mac's wallpaper without opening it. Until `show` was called once they wait, and then fail.
@@ -258,12 +258,14 @@ final class HostService {
 
     func disconnectViewer() { session?.end() }
 
-    /// Returns when the screen is locked again, if it was locked before somebody opened this Mac. Nobody gets in any more.
+    /// Returns when the screen is locked again, if it was locked before or while somebody had this Mac open. Nobody gets in any more.
     func quit() async {
         isQuitting = true
         disconnectViewer()
         await lockAgain.quit()
     }
+    /// It didn't end after all.
+    func staysOn() { isQuitting = false }
 
     /// This Mac left the account.
     func signedOut() { wallpaper.forget() }

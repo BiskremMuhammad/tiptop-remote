@@ -6,14 +6,14 @@ import RemoteKit
 /// it already has for the keyboard.
 @MainActor
 enum ScreenLock {
-    /// Also while another user is in front, or nobody: then keys would reach them, not us.
-    static var isLocked: Bool {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
-        return session["CGSSessionScreenIsLocked"] as? Bool == true || session[kCGSessionOnConsoleKey] as? Bool != true
+    /// While another user is in front, keys would reach them, not us.
+    static var now: LockAgain.Screen {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any], session[kCGSessionOnConsoleKey] as? Bool == true else { return .away }
+        return session["CGSSessionScreenIsLocked"] as? Bool == true ? .locked : .open
     }
 
     static func again() -> LockAgain {
-        LockAgain(isLocked: { isLocked }, lock: lock) { news in
+        LockAgain(screen: { now }, lock: lock) { news in
             switch news {
             case .locks(1): log.info("Locks the screen again")
             case .locks(let attempt): log.error("The screen isn't locked yet, try \(attempt, privacy: .public)")
