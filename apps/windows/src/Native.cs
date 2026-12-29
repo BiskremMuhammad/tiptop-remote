@@ -12,14 +12,6 @@ static partial class Native
 
     [LibraryImport("powrprof.dll")] public static partial int PowerDeterminePlatformRoleEx(uint version);
     [LibraryImport("user32.dll")] public static partial uint GetDoubleClickTime();
-    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
-    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetLastInputInfo(ref LastInput last);
-    /// How long nobody used the mouse or the keyboard here, or from another device. Zero when Windows doesn't say.
-    public static TimeSpan Untouched()
-    {
-        var last = new LastInput { Size = 8 };
-        return GetLastInputInfo(ref last) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - last.Time)) : TimeSpan.Zero;
-    }
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint window);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetForegroundWindow(nint window);

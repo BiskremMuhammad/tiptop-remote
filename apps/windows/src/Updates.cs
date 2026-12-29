@@ -34,7 +34,7 @@ sealed class Updates
         timer.Tick += (_, _) =>
         {
             // The quick questions first.
-            if (model().IsBusy || Native.Untouched() < Away || !IsWaiting || WasTried) return;
+            if (model().IsBusy || Native.Idle() < Away || !IsWaiting || WasTried) return;
             timer.Stop();
             if (ComeBack(Native.IsWindowVisible(window.Handle))) quit(); else timer.Start();
         };
