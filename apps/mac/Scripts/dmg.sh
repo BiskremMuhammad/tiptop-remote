@@ -9,8 +9,12 @@
 #   dmg.sh check <.dmg> <zip>                       looks at a finished one: signature, Apple's answer, and the app inside
 set -euo pipefail
 name="Tiptop Remote" team=28ZZZUC7C5 here=$(cd "$(dirname "$0")" && pwd)
-# From the designer, in points. The picture is as large as the inside of the window, and the title bar comes on top.
+# From the designer, in points. The title bar comes on top of the height. The picture starts at the top left of the window
+# and is larger, so that a window somebody pulls bigger has no white edge.
 width=640 height=400 bar=28 icon=128 app_at=170,190 applications_at=470,190
+# The picture is the only hidden file that Finder shows to people who look at hidden files. It must be inside the window, or the
+# window scrolls. Its icon is empty, and it is behind the app with its name on the middle of the app's icon.
+picture=.background.tiff picture_at=${app_at%,*},$((${app_at#*,} - icon / 2 - 10))
 stop() { echo "$1" >&2; exit 1; }
 
 # Not in the home folder: the link to the picture also notes where the image was, and that goes out with it.
@@ -66,6 +70,7 @@ same_app() {
     cmp -s "$work/released" "$work/inside" || { diff "$work/released" "$work/inside" | head; stop "The app on the image isn't the released one."; }
     codesign --verify --deep --strict -R="anchor apple generic and identifier \"com.biskremer.tiptop\" and certificate leaf[subject.OU] = \"$team\"" "$mounted/$name.app"
     xcrun stapler validate -q "$mounted/$name.app"
+    [ "$(ls -A "$mounted" | sort | paste -sd / -)" = "$(printf '%s\n' .DS_Store "$picture" Applications "$name.app" | sort | paste -sd / -)" ] || stop "Something else is on the image: $(ls -A "$mounted" | paste -sd ' ' -)"
     [ "$(readlink "$mounted/Applications")" = /Applications ] || stop "The shortcut to Applications is wrong."
     echo "The app inside is the released one: $(wc -l <"$work/inside" | tr -d ' ') files and folders, all the same."
 }
@@ -75,22 +80,26 @@ make)
     [ $# = 4 ] || stop "dmg.sh make <zip> <picture folder> <new .dmg>"
     zip=$2 pictures=$3 out=$4
     [ ! -e "$out" ] || stop "$out is already there."
-    for scale in 1 2; do
-        file=$pictures/background.png; [ $scale = 1 ] || file=$pictures/background@2x.png
-        size=$(sips -g pixelWidth -g pixelHeight "$file" | awk '/pixel/ {print $2}' | paste -sd x -)
-        [ "$size" = "$((width * scale))x$((height * scale))" ] || stop "$file is $size, not $((width * scale))x$((height * scale))."
-    done
+    wide() { sips -g "pixel$2" "$1" | awk '/pixel/ {print $2}'; }
+    one=$pictures/background.png two=$pictures/background@2x.png
+    w=$(wide "$one" Width) h=$(wide "$one" Height)
+    [ "$w" -ge $width ] && [ "$h" -ge $height ] || stop "The picture is ${w}x$h, smaller than the window (${width}x$height)."
+    [ "$(wide "$two" Width)x$(wide "$two" Height)" = "$((w * 2))x$((h * 2))" ] || stop "background@2x.png isn't twice as large as background.png."
     unpack "$zip"
     size=$(($(du -sm "$work/zip" | cut -f1) + 40))
     hdiutil create -quiet -size "${size}m" -fs HFS+ -volname "$name" -layout GPTSPUD "$work/open.dmg"
     mount "$work/open.dmg" "-readwrite"
     ditto "$work/zip/$name.app" "$mounted/$name.app"
     ln -s /Applications "$mounted/Applications"
-    mkdir "$mounted/.background"
     # One file for both kinds of screen.
-    tiffutil -cathidpicheck "$pictures/background.png" "$pictures/background@2x.png" -out "$mounted/.background/background.tiff" 2>/dev/null
-    /usr/bin/python3 -I "$here/dmg-window.py" write "$mounted" "$mounted/.background/background.tiff" \
-        $width $((height + bar)) $icon "$name.app=$app_at" "Applications=$applications_at"
+    tiffutil -cathidpicheck "$pictures/background.png" "$pictures/background@2x.png" -out "$mounted/$picture" 2>/dev/null
+    swift - "$mounted/$picture" <<'S'
+import AppKit
+let empty = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { _ in true }
+exit(NSWorkspace.shared.setIcon(empty, forFile: CommandLine.arguments[1]) ? 0 : 1)
+S
+    /usr/bin/python3 -I "$here/dmg-window.py" write "$mounted" "$mounted/$picture" \
+        $width $((height + bar)) $icon "$name.app=$app_at" "Applications=$applications_at" "$picture=$picture_at"
     rm -rf "$mounted/.fseventsd" "$mounted/.Trashes"
     sync; unmount
     hdiutil convert -quiet "$work/open.dmg" -format ULFO -o "$work/done.dmg"
