@@ -16,13 +16,14 @@ final class SessionControls {
     /// What a keyboard can reach in the controls, in the order they stand there.
     enum Stop: Hashable { case zoomOut, fit, zoomIn, alt, tile(Int), leave }
     /// The one with the ring. Ours and not the system's, which reaches buttons only where somebody switched that on.
-    private(set) var focus: Stop?
-    /// What a press on each does. The controls say so while they are there.
+    private var ring = FocusRing<Stop>()
+    var focus: Stop? { ring.now }
+    /// What a press on each does. The controls say so while they are open. It holds the session, so closing them empties it.
     @ObservationIgnored var stops: [(stop: Stop, press: () -> Void)] = []
 
     private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil) {
         guard open != isOpen || kind != tips else { return }
-        (isOpen, tips, focus) = (open, kind, stop)
+        (isOpen, tips, ring) = (open, kind, FocusRing(stop))
         if !open { stops = [] }
         changed?()
     }
@@ -30,11 +31,7 @@ final class SessionControls {
     /// So that Return is the way out. The ring says it.
     func openByKeyboard() { set(true, nil, .leave) }
     /// Tab, and with shift back.
-    func moveFocus(back: Bool) {
-        guard !stops.isEmpty else { return }
-        let now = stops.firstIndex { $0.stop == focus }
-        focus = stops[now.map { ($0 + (back ? stops.count - 1 : 1)) % stops.count } ?? (back ? stops.count - 1 : 0)].stop
-    }
+    func moveFocus(back: Bool) { ring.move(back: back, through: stops.map(\.stop)) }
     /// Return or the space bar. Nothing without a ring.
     func pressFocus() { stops.first { $0.stop == focus }?.press() }
     func close() { set(false, tips) }
@@ -198,7 +195,7 @@ private struct Controls: View {
                 }
                 .padding(.horizontal, 16).font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
             }
-            // Not with Return: somebody who didn't see the controls open may still be typing for the other computer.
+            // Return presses it only while it has the ring. Else somebody who still types for the other computer would leave.
             Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).ring(controls.focus == .leave).padding(.horizontal, 16)
         }
         .padding(.top, 8).padding(.bottom, 16)

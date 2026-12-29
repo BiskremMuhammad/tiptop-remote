@@ -57,7 +57,7 @@ final class RemoteScreenView: NSView {
     /// Whether the other computer or the controls took it. Else it is for this window.
     func take(_ event: NSEvent, _ clipboard: ClipboardSync) -> Bool {
         let key = event.keyCode, kind: KeyGate.Event = switch event.type {
-        case .flagsChanged: key == MacKeyCodes.capsLock ? .capsLock : .modifier(key)
+        case .flagsChanged: key == MacKeyCodes.capsLock ? .capsLock : .modifier(key, down: MacKeyCodes.isDown(modifier: key, flags: event.modifierFlags.rawValue))
         case .keyDown: .down(key, isRepeat: event.isARepeat)
         default: .up(key)
         }
