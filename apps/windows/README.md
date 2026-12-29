@@ -8,7 +8,9 @@ Opens your other computers with Windows Hello, and can be opened by them. Window
 
 Accounts need `$env:TiptopServer`, the account server's address, set before the build. Google sign-in also needs `$env:TiptopGoogleClient` and `$env:TiptopGoogleSecret`, from a Google OAuth client of the type "Desktop app". `$env:TiptopAppleSignIn = 'YES'` adds Apple, for a server with `TIPTOP_APPLE_SERVICES_ID`. Both open in the person's own browser. `dotnet run --project apps\windows\tests` tries that with a pretend Google and a pretend browser.
 
-An installer package (MSIX) would need a certificate that the person has to trust first, or the Microsoft Store. That is why this is a plain folder. Windows warns about programs without a known signature, so before a release the files need a code signing certificate.
+People get it from the Microsoft Store, which signs it and updates it. `apps\windows\package.ps1` puts the folder into a package for it (`AppxManifest.xml`, `Logos/`). **Don't install that one by hand:** the first start in it takes over the lists of a plain copy (`moving.rs`). GitHub installs one with pretend computers and a name of its own, and `look-package.ps1` looks at what a package does differently: the start with Windows, notifications, the firewall and a new version.
+
+A new version waits while Tiptop runs. Tiptop restarts itself for it when nobody is connected, nothing is in the middle and nobody touched this PC for ten minutes (`Updates.cs`). `AppModel.IsBusy` says what counts: whatever is new and mustn't be interrupted goes in there.
 
 ## What is where
 
@@ -30,7 +32,7 @@ The first key is made when somebody first signs in or opens a computer, not when
 
 Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
 
-When another device asks to be added and nobody has the window in front of them, Windows shows "Are you trying to sign in on a new device?" (`Notices.cs` decides, `SystemNotices.cs` asks Windows). It is Windows' own notification, made on this PC: nothing goes through a server of Microsoft's, and it comes only while Tiptop runs. It says no more than that, and a click only opens the window. For it, Windows keeps the app's name, icon and place under `HKEY_CURRENT_USER\Software\Classes`. Started as an administrator, the app gets no notifications.
+When another device asks to be added and nobody has the window in front of them, Windows shows "Are you trying to sign in on a new device?" (`Notices.cs` decides, `SystemNotices.cs` asks Windows). It is Windows' own notification, made on this PC: nothing goes through a server of Microsoft's, and it comes only while Tiptop runs. It says no more than that, and a click only opens the window. For it, Windows keeps a plain copy's name, icon and place under `HKEY_CURRENT_USER\Software\Classes`; a package has them in `AppxManifest.xml`. Started as an administrator, the app gets no notifications.
 
 Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
@@ -44,7 +46,7 @@ Turning on "Let my devices open this PC", adding a device and setting the PIN as
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.
 - One screen is shared: the main one, and only when it isn't rotated.
 - Files can be dropped on the picture or copied, not picked from a list. Received ones carry Windows' mark for downloads, so it asks before it starts a program among them.
-- Windows Firewall asks once, the first time this PC is made openable.
+- In a plain copy Windows Firewall asks once, the first time this PC is made openable. The package brings its own rule, for private networks.
 - The wallpaper it shares is the copy Windows keeps, looked at every 30 seconds. It never opens the original, which may be on another computer. Windows offers its Start sign to programs in no documented way, so none is sent. Whether the taskbar is light or dark is sent, as chosen under Settings, Personalisation, Colours.
 - The devices' pictures have black screens. On them goes the wallpaper that each computer really has, with the bar of its system (`bar-*.webp`), for a Windows PC the light or the dark one, as it says. A Mac without a wallpaper gets our copper one (`wall-mac.webp`). Any other screen stays dark. The engine asks the other computers by itself, but only while the window is in front and this PC isn't locked (`Front.cs`). Asking uses the PC's own key, never the one behind Windows Hello, and opens nothing. Nobody has seen this between two real computers yet.
 - Signing in with Apple isn't there yet: outside Apple's own systems it needs a page on our server.

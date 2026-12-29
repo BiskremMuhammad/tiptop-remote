@@ -174,7 +174,7 @@ Somebody signs in one way for the first time, and an account that was made the o
 - Only between two providers: a second Apple id, or a second Google account, is never joined.
 - The address is noted when a device gets on the list, once, and never replaced. It is noted at one account only. Accounts that exist already are never joined.
 - Two such devices can wait at once, or a sign-in gets an account of its own while its device waits. Then the device is added as always, but its sign-in isn't joined.
-- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. The server also does without it while it takes new accounts. `THREATS.md` says why.
+- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. `THREATS.md` says what is left over.
 
 ### Notifications
 
@@ -183,7 +183,7 @@ When a waiting device asks to be added (`POST /joins`), the server rings the dev
 - **What is sent is the same for everybody.** To Apple: `{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"sound":"default"}}`. To Google, for the text `something_needs_you` and the channel `requests`: `{"collapse_key":"request","notification":{"body_loc_key":"something_needs_you","channel_id":"requests","sound":"default","tag":"request"},"priority":"HIGH","ttl":"…s"}` as `android`, with the seconds that the request has left. The words are in the app. No name, device, account, request or number. A new one takes the place of the last one, and it ends when the request does.
 - **The app reads nothing from it.** A tap opens the app, through its lock as always, and the app asks `GET /joins`. A server that lies can write any words there, so nothing may depend on them, and the app never asks for the PIN or the recovery code because of one. On Android the app can and must show its own words in place of those that came.
 - The app sends its address at every start, after its owner allowed notifications, and takes it back with `DELETE` when they were turned off. An address belongs to the device that sent it last. The server deletes it when the device leaves the list or the account, and when Apple or Google says that it is gone. Google's word counts only once it has taken a notification since the server started: with the key of a wrong project every address could seem gone.
-- **How often:** every new request rings, also from the same device and right after a no. The only limit is 10 rings per account in any 10 minutes, whichever devices ask. A request rings once: while it waits it never rings again by itself. Over the limit all else is the same, the request is there, and the new device isn't told.
+- **How often:** every new request rings, also from the same device and right after a no. The only limit is 10 rings per account in any 10 minutes, whichever devices ask. A request rings once: while it waits it never rings again by itself. While Apple or Google is slow, at most two requests of an account wait to ring, the newest ones. Over the limit all else is the same, the request is there, and the new device isn't told.
 
 ### Not your account? Start your own
 

@@ -43,7 +43,7 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 | Delete the account | Needs the biometric on a device on the list |
 | Use an Apple id that was made with your Gmail address | It leads to your account, and there it can do no more than the rows above say. They needed your mailbox once for it, and learn that you have an account |
 | Move a sign-in that was joined to your account to an account of their own | **Not stopped.** It opens nothing and shows nothing of yours. Your list stays, and so does the sign-in that made the account. But it lasts: also when you have your Apple or Google account back, that way leads to their account, and only they can delete it. If you then lose all your devices, you need the other sign-in and the recovery code. Settings can show that the sign-in is gone |
-| Make an account first, with an Apple id on your Gmail address, so that your first sign-in with Google leads to theirs | They needed your mailbox once for it. Your device joins only when you say that the codes match, so **never say so for a device that isn't yours**: theirs could then open your computer. If your sign-in is kept there all the same, it can leave and start an account of its own while the server takes new ones, and nobody there has to agree. Only the sign-in that made an account can't leave it. **Not in the apps yet.** Until it is, and was reviewed, the server doesn't look at addresses at all where new accounts are open, and they are only turned on while the owner of the server knows everybody who has an account on it |
+| Make an account first, with an Apple id on your Gmail address, so that your first sign-in with Google leads to theirs | They needed your mailbox once for it. Your device joins only when you say that the codes match, so **never say so for a device that isn't yours**: theirs could then open your computer. If your sign-in is kept there all the same, it can leave and start an account of its own while the server takes new ones, and nobody there has to agree. Only the sign-in that made an account can't leave it. **Not stopped:** that your first device waits there, that they are notified, and that they see its name. We chose this so that Apple and Google open one account without another question. If you have no other device with Tiptop, there are no codes to compare: press "Start your own" |
 
 ### The server, or whoever breaks into it
 | Attack | What stops it |
@@ -65,7 +65,7 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 ### Someone who steals our key for notifications
 | Attack | What stops it |
 |---|---|
-| Notify people for nothing | **Not stopped** until the key is deleted at Apple or Google. With Google's key that may be every Android phone with Tiptop at once. On 28 December 2026 we tried one such message, to a condition instead of a phone: Google refused it (`400 INVALID_ARGUMENT`), and nothing was sent. Other ways were not tried. It opens nothing |
+| Notify people for nothing | **Not stopped** until the key is deleted at Apple or Google. With Google's key that may be every Android phone with Tiptop at once. On 28 December 2026 we tried one such message, to a condition instead of a phone: Google refused it (`400 INVALID_ARGUMENT`), and nothing was sent. Other ways were not tried. An Android phone makes a sound for at most 10 of them in any 10 minutes; the rest come silently. It opens nothing |
 | Write false words in Tiptop's name | On Android the app shows only its own words, whatever comes. **Not stopped** on Mac, iPhone and iPad for somebody who also knows the device's address. Tiptop never asks for your PIN or recovery code because of a notification |
 
 ### Someone holding a device of yours
@@ -145,5 +145,5 @@ What this doesn't cover is a device of yours that somebody has taken over. If yo
 - [ ] Real Google and Apple sign-in is tested, including a token meant for another app
 - [ ] The relay has a limit on traffic, and its server runs behind TLS
 - [ ] A decision: what happens to an account when every device and the recovery code are lost. Today it stays locked for good
-- [ ] Somebody whose sign-in was kept at another person's account can start their own. The server can do it, the apps don't offer it yet. Until then the server only looks at addresses while it takes no new accounts
+- [x] Somebody whose sign-in was kept at another person's account can start their own, in all apps
 - [ ] Helping someone gets its own design, with a clear warning about support scams

@@ -92,7 +92,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Row that leads somewhere.** All of it can be pressed. An arrow out at its end means the browser, a chevron a page in the app; both turn round from right to left. What stands at the end is in `small`, `soft`, before the arrow. A screen reader adds "Opens in your browser".
 
-**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. Only while an update can be pressed there, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting".
+**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. From the moment a newer version is found until it is in, also while it loads or waits by itself, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting".
 
 **Help.** The app's icon, 72, its name in `heading`, "Your desktops at your fingertips" in `small`, `soft`. Then a group with the version, and one with Contact support, Privacy, Licences (where there are any) and Developer, "biskremer", always lowercase. Nothing is added to the links: no version, no device, no account. Not on the first pages, never in an open session.
 

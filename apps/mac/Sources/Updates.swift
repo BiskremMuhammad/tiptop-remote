@@ -19,7 +19,7 @@ final class Updates: NSObject {
     private(set) var state = State.quiet
     /// Somebody pressed the button while somebody was connected. It happens afterwards.
     private(set) var isWaiting = false
-    /// Load new versions, and put them in while nobody is here. It looks for them once a day either way.
+    /// Load new versions, and put them in while nobody is here. It looks for them every hour either way.
     var isAutomatic = true {
         didSet {
             guard isAutomatic != oldValue else { return }
@@ -29,7 +29,7 @@ final class Updates: NSObject {
     }
     /// The way to Help, from a menu.
     var wantsHelp = false
-    /// Something is there to press, and nobody is connected. So the dot shows.
+    /// A newer version is there and isn't in yet, whether it waits for a press or for a quiet moment, and nobody is connected. So the dot shows.
     var isOffered: Bool {
         switch state {
         case .found, .ready: !isBusy()
@@ -42,6 +42,10 @@ final class Updates: NSObject {
     /// Nobody is at this Mac, so nobody sees the app go and come back.
     @ObservationIgnored private let isAway: () -> Bool
     @ObservationIgnored private let wait: TimeInterval
+    /// How long until the next look. Never the same for everybody, and Sparkle's own hour in project.yml is only there in case this one fails.
+    @ObservationIgnored private let every: ClosedRange<TimeInterval>
+    /// By itself it never looks again sooner than this.
+    @ObservationIgnored private let pause: TimeInterval
     @ObservationIgnored private let check: UpdateCheck
     @ObservationIgnored private var updater: SPUUpdater?
     /// Answers Sparkle: load the one that was found.
@@ -65,18 +69,29 @@ final class Updates: NSObject {
     @ObservationIgnored private var wasPutOff = false
     /// Something from an earlier update is still there and can't be removed. Until it is gone, no new one is loaded.
     @ObservationIgnored private var isBlocked = false
+    /// Our signed list says that this one must not wait: it goes in as soon as nobody is connected, also with the switch off.
+    @ObservationIgnored private var isCritical = false
+    /// Somebody was connected a moment ago, and may only have lost the connection. A critical one lets one more round pass.
+    @ObservationIgnored private var wasBusy = true
+    /// One that was loaded and didn't go in, or that somebody cancelled. By itself it isn't loaded again on the same day.
+    @ObservationIgnored private var leftOut: (build: String, until: Date)?
+    @ObservationIgnored private var loading: String?
+    @ObservationIgnored private var lastLook = Date.distantPast
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var next: Timer?
     @ObservationIgnored private var version = ""
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var soon: Task<Void, Never>?
-    @ObservationIgnored private var aDay: Timer?
+    @ObservationIgnored private var anHour: Timer?
 
     /// Nil in a copy that wasn't made for people: it has no update key, and nothing may replace it.
-    init?(wait: TimeInterval = 30, check: UpdateCheck = .ours, isBusy: @escaping () -> Bool, isAway: @escaping () -> Bool = Updates.nobodyIsHere) {
+    init?(wait: TimeInterval = 30, every: ClosedRange<TimeInterval> = 45 * 60...60 * 60, pause: TimeInterval = 10 * 60, check: UpdateCheck = .ours,
+          isBusy: @escaping () -> Bool, isAway: @escaping () -> Bool = Updates.nobodyIsHere) {
         guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
-        (self.wait, self.check, self.isBusy, self.isAway) = (wait, check, isBusy, isAway)
+        (self.wait, self.every, self.pause, self.check, self.isBusy, self.isAway) = (wait, every, pause, check, isBusy, isAway)
         super.init()
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         // Our website and GitHub see the internet address, because there is no other way, and nothing else: not which version this is, nor the
@@ -87,14 +102,26 @@ final class Updates: NSObject {
         self.updater = updater
         // Now, because nothing that was loaded is still needed.
         clear()
+        lastLook = updater.lastUpdateCheckDate ?? .distantPast
         do { try updater.start() } catch { NSLog("Updates can't start: %@", error.localizedDescription); return nil }
         Self.current = self
+        planNext()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookByItself() }
+        }
+        // A little later, because the network has to wake up too.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Timer.scheduledTimer(withTimeInterval: self.wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookByItself() } }
+            }
+        }
     }
 
     #if DEBUG
     /// For looking at a state: nothing is fetched, and no button does anything.
     init(showing state: State, isWaiting: Bool = false, isBusy: @escaping () -> Bool = { false }) {
-        (self.wait, self.check, self.isBusy, self.isAway) = (0, .ours, isBusy, { false })
+        (self.wait, self.every, self.pause, self.check, self.isBusy, self.isAway) = (0, 0...0, 0, .ours, isBusy, { false })
         super.init()
         (self.state, self.isWaiting) = (state, isWaiting)
     }
@@ -139,15 +166,45 @@ final class Updates: NSObject {
         }
     }
 
+    private func planNext() {
+        next?.invalidate()
+        next = Timer.scheduledTimer(withTimeInterval: .random(in: every), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.planNext()
+                self?.lookByItself()
+            }
+        }
+    }
+
+    /// The last look is long enough ago. A date in the future comes from a clock that was wrong.
+    private var isRested: Bool { !(0..<pause).contains(Date().timeIntervalSince(lastLook)) }
+
+    /// Every hour, when the app starts, when this Mac wakes, and when the app comes to the front.
+    private func lookByItself() {
+        guard let updater, isRested, install == nil else { return }
+        if let begin {
+            // As long as one waits for a press, Sparkle doesn't look again, and there may be a newer one. The row and the dot stay.
+            self.begin = nil
+            missedLook = true
+            begin(.dismiss)
+            return waitForTheMoment()
+        }
+        guard !updater.sessionInProgress else { return }
+        updater.checkForUpdatesInBackground()
+    }
+
     private func waitForTheMoment() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tryNow() } }
     }
 
     private func tryNow() {
-        guard !isBusy() else { isWaiting = wasAsked; return waitForTheMoment() }
+        guard !isBusy() else { (isWaiting, wasBusy) = (wasAsked, true); return waitForTheMoment() }
         // Somebody who pressed the button is waiting for it.
-        if install != nil, !wasAsked, !(isAutomatic && isAway()) { return }
+        if install != nil, !wasAsked, !(isAutomatic && isAway()) {
+            guard isCritical else { return }
+            if wasBusy { return wasBusy = false }
+        }
         timer?.invalidate()
         (timer, isWaiting) = (nil, false)
         if let install {
@@ -166,7 +223,7 @@ final class Updates: NSObject {
             }
         } else if missedLook {
             // It may still be tidying up after the last time.
-            guard updater?.sessionInProgress == false else { return waitForTheMoment() }
+            guard updater?.sessionInProgress == false, isRested else { return waitForTheMoment() }
             missedLook = false
             updater?.checkForUpdatesInBackground()
         }
@@ -175,10 +232,10 @@ final class Updates: NSObject {
     private func show(_ state: State) {
         soon?.cancel()
         soon = nil
-        aDay?.invalidate()
+        anHour?.invalidate()
         if self.state != state { self.state = state }
         guard state == .upToDate else { return }
-        aDay = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.show(.quiet) } }
+        anHour = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.show(.quiet) } }
     }
 
     /// It may be looking or loading by itself right now, and then this shows how that ends. Or it is still tidying up after the last time.
@@ -218,7 +275,7 @@ final class Updates: NSObject {
     private func gaveUp() {
         // Otherwise the next one would go in at once, as if somebody had pressed for that one.
         if isInstalling { wasAsked = false }
-        (begin, stopLoading, install, isInstalling) = (nil, nil, nil, false)
+        (begin, stopLoading, install, isInstalling, wasBusy) = (nil, nil, nil, false, true)
     }
 
     private func nothingNew(_ error: any Error) {
@@ -236,15 +293,43 @@ extension Updates: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         if isBlocked { clear() }
         if isBlocked { throw CocoaError(.fileWriteNoPermission) }
-        guard updateCheck != .updates, isBusy() else { return }
+        guard updateCheck != .updates, isBusy() else {
+            (lastLook, missedLook, loading, hasStarted) = (Date(), false, nil, true)
+            return planNext()
+        }
         missedLook = true
         waitForTheMoment()
         throw CocoaError(.userCancelled)
     }
 
+    /// Sparkle looks by itself at the start only when its hour is over. If it isn't, this one does.
+    func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
+        guard !hasStarted else { return }
+        hasStarted = true
+        Task { self.lookByItself() }
+    }
+
+    /// One that didn't go in would be loaded again every hour. It waits for a press instead, or for the next day.
+    func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
+        guard updateCheck != .updates, isAutomatic || item.isCriticalUpdate, let leftOut, leftOut.build == item.versionString, leftOut.until > Date() else { return }
+        if !isAnswering { show(.found(item.displayVersionString)) }
+        throw CocoaError(.userCancelled)
+    }
+
+    /// Also when it loads by itself, of which Sparkle says nothing until it is ready. If that fails, it is still there to press.
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        (version, isCritical) = (item.displayVersionString, item.isCriticalUpdate)
+        if !isAnswering { show(.found(version)) }
+    }
+
+    func updater(_ updater: SPUUpdater, userDidCancelDownload item: SUAppcastItem) { leaveOut(item.versionString) }
+
+    private func leaveOut(_ build: String) { leftOut = (build, Date(timeIntervalSinceNow: 24 * 60 * 60)) }
+
     /// So that afterwards nothing but the new file is there.
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
         try? FileManager.default.removeItem(at: UpdateCheck.downloads)
+        loading = item.versionString
     }
 
     /// The last moment for our own check. As soon as Sparkle's helper has the file, it puts it in when the app ends, whatever the reason.
@@ -272,7 +357,7 @@ extension Updates: SPUUpdaterDelegate {
 
     /// One was loaded by itself and checked. When the app is quit first, Sparkle puts it in then.
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
-        (install, wasAsked) = (immediateInstallHandler, false)
+        (install, wasAsked, takesNext) = (immediateInstallHandler, false, false)
         show(.ready(item.displayVersionString))
         waitForTheMoment()
         return true
@@ -280,16 +365,20 @@ extension Updates: SPUUpdaterDelegate {
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) { nothingNew(error) }
 
-    /// Also at the end of each look that found nothing. A failure that nobody waited for shows nothing: it looks again the next day.
+    /// Also at the end of each look that found nothing. A failure that nobody waited for says nothing: what was found is still there to press.
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
-        defer { (wasRefused, wasPutOff) = (false, false) }
+        defer { (wasRefused, wasPutOff, loading) = (false, false, nil) }
         gaveUp()
+        // A lost connection may be back in an hour.
+        if let loading, !wasPutOff, problem(error) != .offline { leaveOut(loading) }
         if case .ready(let version) = state { show(.found(version)) }
         if wasTold { return wasTold = false }
         if wasPutOff {
             missedLook = true
             return waitForTheMoment()
         }
+        // It was us who stopped that look. A press during it gets one of its own.
+        if (error as? CocoaError)?.code == .userCancelled { return }
         guard isAnswering, (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
         show(problem(error))
     }
@@ -313,19 +402,11 @@ extension Updates: SPUUserDriver {
         }
         show(.found(version))
         // One that is loaded but wasn't put in needs an administrator. The system asks for that, so only after a press.
-        if takesNext || isAutomatic && state.stage == .notDownloaded {
+        if takesNext || (isAutomatic || isCritical) && state.stage == .notDownloaded {
             takesNext = false
             return reply(.install)
         }
         begin = reply
-        // As long as this waits, Sparkle doesn't look again. After a day there may be a newer one.
-        aDay = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let begin = self.begin else { return }
-                self.begin = nil
-                begin(.dismiss)
-            }
-        }
     }
 
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
