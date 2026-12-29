@@ -119,7 +119,7 @@ private fun ZoomRow(zoom: Float, step: (Boolean?) -> Unit) {
     val percent = percent(zoom)
     val place = Viewport.STEPS.indices.minBy { abs(Viewport.STEPS[it] - zoom) }.toFloat()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clearAndSetSemantics {
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clearAndSetSemantics {
             contentDescription = "Zoom"
             stateDescription = if (percent == 100) "Fit" else "$percent percent"
             progressBarRangeInfo = ProgressBarRangeInfo(place, 0f..Viewport.STEPS.lastIndex.toFloat(), Viewport.STEPS.size - 2)

@@ -107,7 +107,7 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         // Below the bar, whose buttons do their own work.
         if (covered) Box(Modifier.fillMaxSize().closes(::uncover))
         Column(Modifier.fillMaxSize().then(buttons)) {
-            if (!onSide) Bar(session, isTyping, ::control) { type(!isTyping) }
+            if (!onSide) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() }) {
                 androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips("Touch", TOUCH, onSide, ::uncover) }
                 // Beside its round button, else below the icon in the bar.
@@ -131,7 +131,7 @@ private val NOWHERE = Area(0f, 0f, 0f, 0f)
 private fun LayoutCoordinates.area() = positionInRoot().let { Area(it.x, it.y, size.width.toFloat(), size.height.toFloat()) }
 
 @Composable
-private fun Bar(session: RemoteSession, isTyping: Boolean, control: () -> Unit, type: () -> Unit) = Box(
+private fun Bar(session: RemoteSession, isTyping: Boolean, isOpen: Boolean, control: () -> Unit, type: () -> Unit) = Box(
     Modifier.fillMaxWidth().background(Theme.colors.base).windowInsetsPadding(WindowInsets.displayCutout).height(BAR.dp).padding(horizontal = 6.dp), Alignment.Center,
 ) {
     // Below the name. With large letters there isn't room for both.
@@ -145,8 +145,9 @@ private fun Bar(session: RemoteSession, isTyping: Boolean, control: () -> Unit, 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         QuietButton("Leave") { session.leave() }
         Box(Modifier.weight(1f))
-        Box(Modifier.size(48.dp).tap(label = controlsName(session.files), action = control), Alignment.Center) {
-            Icon(Icon.Controls, 22.dp, Theme.colors.soft)
+        val shape = RoundedCornerShape(14.dp)
+        Box(Modifier.size(48.dp).tap(shape, label = controlsName(session.files), action = control).background(if (isOpen) Theme.colors.fill else Color.Transparent, shape), Alignment.Center) {
+            Icon(Icon.Controls, 22.dp, if (isOpen) Theme.colors.text else Theme.colors.soft)
             if (session.files.isNew) Dot(Modifier.align(Alignment.TopEnd).padding(8.dp))
         }
         Box(Modifier.size(48.dp).tap(label = if (isTyping) "Hide keyboard" else "Keyboard", action = type), Alignment.Center) { Icon(if (isTyping) Icon.KeyboardDown else Icon.Keyboard, 23.dp, Theme.colors.soft) }

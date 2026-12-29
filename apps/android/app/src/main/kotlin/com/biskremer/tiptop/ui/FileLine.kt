@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.isolated
 import com.biskremer.tiptop.screen.SharedFiles
@@ -49,7 +50,12 @@ fun FileLine(files: SharedFiles, modifier: Modifier, save: (SharedFiles.Copied) 
             }
         }
         note != null -> Pill(modifier) { Said(note, isProblem = true) }
-        copied != null && files.isSaid -> Pill(modifier.said().tap(CircleShape) { save(copied) }) { Said("Save ${name(copied)}", isProblem = true) }
+        copied != null && files.isSaid -> Pill(modifier.said().tap(CircleShape) { save(copied) }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icon.Get, 20.dp, Theme.colors.accent)
+                Text("Save ${name(copied)}", Modifier.weight(1f, fill = false), size = Theme.small, weight = FontWeight.SemiBold, color = Theme.colors.accent, lines = 2)
+            }
+        }
         files.isAwaited -> Pill(modifier.said(), hasButton = true) {
             Said("Now hold a file, then tap Copy", Modifier.weight(1f, fill = false))
             Box(Modifier.size(48.dp).tap(CircleShape, label = "Close") { files.isAwaited = false }, Alignment.Center) { Icon(Icon.Close, 16.dp, Theme.colors.soft) }
