@@ -168,6 +168,7 @@ fn crowd<'a>(addresses: impl Iterator<Item = &'a str>) -> Vec<usize> {
 
 struct Viewer {
     id: u64,
+    key: Vec<u8>,
     name: String,
     sender: Sender,
 }
@@ -262,14 +263,20 @@ impl Hosting {
         let state = self.0.lock();
         let has_relay = state.open.as_ref().is_some_and(Open::has_relay);
         let problem = state.open.as_ref().and_then(|open| open.problem.as_ref());
+        let devices = self.0.setup.devices.all();
+        // Its owner may have changed the name since it came.
+        let viewer = state.viewer.as_ref().map(|viewer| {
+            let known = devices.iter().find(|peer| peer.key == viewer.key);
+            known.map_or(&viewer.name, |peer| &peer.name).clone()
+        });
         HostingState {
             is_on: state.port().is_some() || has_relay,
             problem: problem.map(|why| match has_relay {
                 true => format!("Only over the internet right now: {why}"),
                 false => format!("Couldn't start: {why}"),
             }),
-            viewer: state.viewer.as_ref().map(|viewer| viewer.name.clone()),
-            devices: self.0.setup.devices.all(),
+            viewer,
+            devices,
             is_pairing: state.is_pairing(),
             request: (state.asked.as_ref()).map(|asked| (asked.device.clone(), asked.code.clone())),
         }
@@ -379,6 +386,11 @@ impl Hosting {
             }
         }
         self.0.changed();
+    }
+
+    /// Only one that was paired by hand, and only here: it doesn't hear of it, and stays trusted by its key. An empty name changes nothing.
+    pub fn rename(&self, device: &[u8], name: &str) -> Result<(), Error> {
+        self.0.setup.devices.rename(device, name)
     }
 
     /// If it is viewing this computer right now, that ends too.
@@ -599,6 +611,7 @@ impl Inner {
             let id = state.next();
             let viewer = Viewer {
                 id,
+                key: session.viewer.key.clone(),
                 name: session.viewer.name.clone(),
                 sender: session.sender(),
             };

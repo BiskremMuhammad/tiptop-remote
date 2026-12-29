@@ -148,6 +148,7 @@ impl PeerStore {
         own.any(|peer| peer.from_account || (!is_listed && by_hand == Some(signer)))
     }
 
+    /// `name` is what the device calls itself. One that was paired by hand already keeps the name it has here: its owner may have chosen it.
     pub fn trust(
         &self,
         key: &[u8],
@@ -158,7 +159,7 @@ impl PeerStore {
         let added = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_millis() as i64);
-        let peer = Peer {
+        let mut peer = Peer {
             key: key.to_vec(),
             name,
             added,
@@ -168,6 +169,10 @@ impl PeerStore {
             from_account: false,
         };
         self.update(|peers| {
+            let old = peers.iter().find(|known| known.key == key);
+            if let Some(old) = old.filter(|old| !old.from_account) {
+                peer.name.clone_from(&old.name);
+            }
             peers.retain(|known| known.key != key);
             peers.push(peer.clone());
         })?;

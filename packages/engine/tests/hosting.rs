@@ -194,6 +194,24 @@ async fn only_devices_the_owner_allowed_see_this_screen() {
     until("it is shown", || relayed() == [false, true]).await;
     assert!(is_over(&first).await);
 
+    // The owner gives it another name while it is there. It isn't disturbed.
+    let key = laptop.key.public_key().unwrap();
+    let session = office.is_open(&laptop).await.unwrap();
+    let seen = office.platform.changes.load(Ordering::SeqCst);
+    office.hosting.rename(&key, "Upstairs").unwrap();
+    let state = office.hosting.state();
+    let names: Vec<_> = state.devices.iter().map(|peer| &peer.name).collect();
+    assert_eq!(
+        (state.viewer.as_deref(), names[..].len()),
+        (Some("Upstairs"), 1)
+    );
+    assert_eq!(names[0], "Upstairs");
+    until("the app hears", || {
+        office.platform.changes.load(Ordering::SeqCst) > seen
+    })
+    .await;
+    assert!(session.next_picture().await.is_some());
+
     // The newest wins, also over itself.
     let first = office.is_open(&laptop).await.unwrap();
     let second = office.pair(&phone).await;
