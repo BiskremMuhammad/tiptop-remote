@@ -94,6 +94,13 @@ sealed class AppModel
 
     public void SkipQuestion() { Settings.WasAsked = true; Settings.Save(); }
 
+    /// Somebody uses a computer through this app, or is in the middle of something. An update restarts the app, so whatever mustn't be interrupted goes in here.
+    public bool IsBusy =>
+        Host.State is { Viewer: not null } or { IsPairing: true } or { Request: not null } || Host.IsAsking
+        || Viewer.Session != null || Viewer.Opening != null || Viewer.CodeCheck != null || !Settings.IsSaved
+        || Account is { } account && (account.State.Request != null || account.State.RecoveryCode != null || account.IsPreparing || account.IsInBrowser
+            || account.State.Phase is not (AccountPhase.Active or AccountPhase.SignedOut));
+
     public void Start()
     {
         Host.StartIfEnabled();
@@ -147,7 +154,14 @@ sealed class AppModel
     }
 
     public const string SetUpHello = "First set up Windows Hello in Windows Settings.";
-    public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
+    public const string HelloFailed = "Windows Hello didn’t work. Try again.";
+    public static async Task<bool> HasHello()
+    {
+#if DEMO
+        if (Demo.IsOn) return !Demo.Has("--no-hello");
+#endif
+        return await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
+    }
 
     /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.
     public async Task<string?> OwnerIsHere(string reason)
@@ -162,6 +176,6 @@ sealed class AppModel
             var answer = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(Window, reason);
             return answer == UserConsentVerificationResult.Verified ? null : refused;
         }
-        catch (Exception) { return "Windows Hello didn’t work. Try again."; }
+        catch (Exception) { return HelloFailed; }
     }
 }

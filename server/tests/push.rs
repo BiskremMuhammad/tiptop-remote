@@ -699,15 +699,15 @@ async fn an_account_rings_ten_times_in_any_ten_minutes() {
     // A new device each time.
     for _ in 0..5 {
         asks(&server, &mac, "sam").await;
+        apple.next().await;
     }
-    assert_eq!(apple.all(&server).await.len(), 5);
     later(&server, 6 * MINUTE);
     // A restart doesn't begin anew.
     let server = apple.again(server).await;
     for _ in 0..5 {
         asks(&server, &mac, "sam").await;
+        apple.next().await;
     }
-    assert_eq!(apple.all(&server).await.len(), 5);
     let server = apple.again(server).await;
     let (new, _) = asks(&server, &mac, "sam").await;
     ask_again(&server, &mac, &new).await;
@@ -739,8 +739,8 @@ async fn two_at_the_same_moment_are_not_both_the_tenth() {
     }
     for _ in 0..9 {
         asks(&server, &mac, "sam").await;
+        apple.next().await;
     }
-    assert_eq!(apple.all(&server).await.len(), 9);
     let nonces: [Nonce; 4] = [random(), random(), random(), random()];
     tokio::join!(
         waiting[0].ask_to_join(&server, &nonces[0]),
@@ -977,6 +977,32 @@ async fn a_slow_apple_holds_up_nobody() {
     // The first ones get theirs, in order, and those that didn't fit never.
     for address in &wanted[..QUEUE] {
         assert_eq!(apple.next().await.address, *address);
+    }
+    assert!(apple.is_quiet(&server).await);
+}
+
+#[tokio::test]
+async fn one_account_takes_two_places_at_most_while_apple_is_slow() {
+    let mut apple = Apple::start().await;
+    let server = apple.server().await;
+    let slow = owner(&server, "slow", &[1; 32]).await;
+    apple.will(&[1; 32], &[Does::Held(200, String::new())]);
+    asks(&server, &slow, "slow").await;
+    assert_eq!(apple.next().await.address, hex(&[1; 32]));
+
+    let sam = owner(&server, "sam", &[2; 32]).await;
+    let kim = owner(&server, "kim", &[3; 32]).await;
+    for _ in 0..3 {
+        asks(&server, &sam, "sam").await;
+    }
+    asks(&server, &kim, "kim").await;
+    for _ in 0..3 {
+        asks(&server, &sam, "sam").await;
+    }
+    apple.go.send_replace(true);
+    // Only the two newest of Sam's are left, so Kim's is before them.
+    for address in [[3; 32], [2; 32], [2; 32]] {
+        assert_eq!(apple.next().await.address, hex(&address));
     }
     assert!(apple.is_quiet(&server).await);
 }

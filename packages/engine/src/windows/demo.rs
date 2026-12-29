@@ -38,7 +38,10 @@ impl Demo {
     pub fn start(uses_pin: bool, told: Told) -> Result<(Arc<Tiptop>, Self), Error> {
         let (me, mine) = (SoftKey::new(!uses_pin)?, SoftKey::new(true)?);
         let storage = Arc::new(Memory::default());
-        PinStore::open(storage.clone())?.set("246810")?;
+        let pin = Arc::new(PinStore::open(storage.clone())?);
+        let mine_too = mine.clone();
+        let change = runtime()?.block_on(async move { pin.change(&*mine_too).await })?;
+        change.finish("246810")?;
         let same_pin = Arc::new(Memory::default());
         if let Some(record) = storage.load("pin".into())? {
             same_pin.save("pin".into(), record)?;
@@ -67,6 +70,7 @@ impl Demo {
                 known.note_system(&public, Some(system));
             }
             let authenticator = Arc::new(HostAuthenticator {
+                viewer_key: key.clone(),
                 key,
                 name: name.into(),
                 look: Some(look.into()),
@@ -324,9 +328,13 @@ impl SigningKey for SoftKey {
             .to_vec())
     }
 
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+        self.public_key().map(Some)
+    }
+
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
-        // Long enough to see the Windows Hello step.
-        if reason != SignReason::Unattended {
+        // Long enough to see the Windows Hello step. The first PIN is set before there is anything to see.
+        if !matches!(reason, SignReason::Unattended | SignReason::SetPin) {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
         if !self.says_yes {

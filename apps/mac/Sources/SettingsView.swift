@@ -52,7 +52,7 @@ struct SettingsView: View {
 private extension SettingsView {
     var security: some View {
         Panel {
-            PINRow(pin: model.pin)
+            PINRow(pin: model.pin, viewer: model.viewer)
             if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
             if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
             Line()

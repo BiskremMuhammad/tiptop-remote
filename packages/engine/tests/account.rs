@@ -491,6 +491,7 @@ async fn add(new: &Machine, old: &Machine) {
 
 fn host(machine: &Machine) -> HostAuthenticator {
     HostAuthenticator {
+        viewer_key: machine.viewer_key.clone(),
         key: machine.device_key.clone(),
         name: machine.name.clone(),
         look: None,
@@ -509,6 +510,7 @@ fn viewer(machine: &Machine, key: Arc<SoftwareKey>) -> ViewerAuthenticator {
         device_key: machine.device_key.clone(),
         name: machine.name.clone(),
         hosts: machine.hosts.clone(),
+        devices: machine.trusted.clone(),
         pin: no_pin(),
         prompts: Person::new(Some(false), []),
         timeout: Duration::from_secs(60),
@@ -591,6 +593,57 @@ async fn devices_find_each_other_and_open_through_the_relay() {
         assert!(far.receiver.receive().await.is_err());
     }
     assert!(phone.news.0.load(Ordering::SeqCst) > 0);
+}
+
+/// The lists of all three come from the real account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_set_on_one_device_reaches_all_that_have_its_signer_on_the_list() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    let pc = Machine::new(&server, "Office", DevicePlatform::Windows);
+    for new in [&phone, &pc] {
+        add(new, &mac).await;
+    }
+    until("the phone knows both computers", || {
+        phone.hosts.all().len() == 2 && phone.trusted.all().len() == 2
+    })
+    .await;
+    let open = async |by: &Machine, brings: &Arc<PinStore>, to: &Machine, has: &Arc<PinStore>| {
+        let host = HostAuthenticator {
+            pin: has.clone(),
+            ..host(to)
+        };
+        let viewer = ViewerAuthenticator {
+            pin: brings.clone(),
+            ..viewer(by, by.viewer_key.clone())
+        };
+        let (near, far) = tokio::io::duplex(1 << 16);
+        let picked = Picked::Known(to.device_key.public());
+        let (host, viewer) =
+            tokio::join!(host.authenticate(far), viewer.authenticate(near, &picked));
+        assert_eq!((host.err(), viewer.err()), (None, None));
+    };
+    let (on_mac, on_phone, on_pc) = (no_pin(), no_pin(), no_pin());
+    let change = on_mac.change(&*mac.viewer_key).await.unwrap();
+    change.finish("246810").unwrap();
+    open(&phone, &on_phone, &mac, &on_mac).await;
+    assert_eq!(on_phone.record(), on_mac.record());
+    open(&phone, &on_phone, &pc, &on_pc).await;
+    assert_eq!(on_pc.record(), on_mac.record());
+
+    // The device where it was set is taken off the list.
+    phone.account.remove(mac.id()).await;
+    until("the PC hears of it", || pc.trusted.all().len() == 1).await;
+    let new = no_pin();
+    open(&phone, &on_phone, &pc, &new).await;
+    assert!(on_phone.is_set() && !new.is_set());
+    let change = on_phone.change(&*phone.viewer_key).await.unwrap();
+    change.finish("135790").unwrap();
+    for old in [&on_pc, &new] {
+        open(&phone, &on_phone, &pc, old).await;
+        assert_eq!(old.record(), on_phone.record());
+    }
 }
 
 /// The person may take a while to say that the codes match, and by then the server has nothing new to tell.
@@ -690,6 +743,7 @@ async fn the_nearest_way_with_the_stored_key_is_taken() {
     };
     let near = as_host(host(&mac)).await;
     let another = as_host(HostAuthenticator {
+        viewer_key: SoftwareKey::new(),
         key: SoftwareKey::new(),
         ..host(&mac)
     })

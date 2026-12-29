@@ -74,6 +74,7 @@ impl Computer {
         let own = SoftwareKey::new();
         let key = own.public();
         let hosting = Hosting::new(HostSetup {
+            viewer_key: SoftwareKey::new(),
             key: own,
             name: "Office".into(),
             look: Some("tower-classic".into()),
@@ -126,6 +127,7 @@ fn device(name: &str) -> ViewerAuthenticator {
         device_key: SoftwareKey::new(),
         name: name.into(),
         hosts: no_devices(),
+        devices: no_devices(),
         pin: no_pin(),
         prompts: Person::new(Some(true), []),
         timeout: Duration::from_secs(30),

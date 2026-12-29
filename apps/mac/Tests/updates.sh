@@ -64,7 +64,7 @@ feed() {
     cat >site/mac.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Try</title><sparkle:bundleIdentifier>${5:-$id}</sparkle:bundleIdentifier>
-<item><title>0.0.$1</title><sparkle:version>$1</sparkle:version><sparkle:shortVersionString>0.0.$1</sparkle:shortVersionString>
+<item><title>0.0.$1</title><sparkle:version>$1</sparkle:version><sparkle:shortVersionString>0.0.$1</sparkle:shortVersionString>${must:-}
 <enclosure url="$site/$2" length="$(($(stat -f %z "site/$2") + ${6:-0}))" type="application/octet-stream" sparkle:edSignature="$(signature "$3" "site/$2")"/></item></channel></rss>
 XML
     "$sparkle/bin/sign_update" --ed-key-file "$4" site/mac.xml >/dev/null
@@ -112,6 +112,13 @@ git init -q tags && git -C tags -c user.name=Try -c user.email=try@example.com c
 "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app release "$site/mac.xml" "$site/vVERSION-BUILD" "$sparkle" tags <ours.key
 if mkdir other && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app other "$site/mac.xml" "$site" "$sparkle" tags <theirs.key 2>other.log && grep -q "another key" other.log && [ ! -e other/mac.xml ]; then
     say ok "another key can't sign a release"; else say no "another key can't sign a release"; fi
+mkdir must && "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app must "$site/mac.xml" "$site" "$sparkle" tags 6 <ours.key >/dev/null || true
+if grep -q '<sparkle:criticalUpdate sparkle:version="6"' must/mac.xml; then say ok "a release can say that it must not wait"; else say no "a release can say that it must not wait"; fi
+sed 's/>6</>5</' must/mac.xml >site/mac.xml; mkdir forgot kept
+if ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app forgot "$site/mac.xml" "$site" "$sparkle" tags <ours.key 2>forgot.log && grep -q "must not wait" forgot.log &&
+    "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app kept "$site/mac.xml" "$site" "$sparkle" tags 0 <ours.key >/dev/null && ! grep -q critical kept/mac.xml; then
+    say ok "and the next one can't forget that"; else say no "and the next one can't forget that"; fi
+rm site/mac.xml
 git -C tags tag mac/v0.0.6+6
 if mkdir again && ! "$here/../Scripts/feed.sh" site/Try-6.zip build-6/Try.app again "$site/mac.xml" "$site" "$sparkle" tags <ours.key 2>again.log && grep -q "than the last release (6)" again.log && [ ! -e again/mac.xml ]; then
     say ok "a number that was used before, with no list online"; else say no "a number that was used before, with no list online"; fi
@@ -142,16 +149,16 @@ if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and 
 stop
 
 # Somebody opens this Mac while a new version loads. The check would make the app stand still.
+found='found("0.0.6")'
 later="checked when nobody is connected"
 touch slow; start away
 until_true fetched .zip || true; touch run/busy; rm slow
-if until_true grep -q "$later" run/log && sleep 3 && says quiet && [ "$(installed)" = 5 ]; then say ok "it isn't checked while somebody is connected"; else say no "it isn't checked while somebody is connected"; fi
+if until_true grep -q "$later" run/log && sleep 3 && says "$found" && [ "$(installed)" = 5 ]; then say ok "it isn't checked while somebody is connected"; else say no "it isn't checked while somebody is connected"; fi
 rm run/busy
 if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and it goes in afterwards, by itself"; else say no "and it goes in afterwards, by itself"; fi
 stop
 
 # With the switch off, by hand.
-found='found("0.0.6")'
 start manual away
 if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "with the switch off it says that there is one, and loads nothing"; else say no "with the switch off it says that there is one, and loads nothing"; fi
 touch run/busy run/press
@@ -194,7 +201,7 @@ rm half; touch run/press
 if until_true says 'ready("0.0.6") dot'; then say ok "and it works when tried again"; else say no "and it works when tried again"; fi
 stop_ready
 touch half; start away
-if until_true fetched .zip && sleep 4 && says quiet && [ "$(installed)" = 5 ]; then say ok "by itself it says nothing about that, and the old one stays"; else say no "by itself it says nothing about that, and the old one stays"; fi
+if until_true fetched .zip && sleep 4 && says "$found dot" && [ "$(installed)" = 5 ]; then say ok "by itself it only says that there is one, and the old one stays"; else say no "by itself it only says that there is one, and the old one stays"; fi
 rm half; stop
 
 touch broken; start manual
@@ -207,6 +214,55 @@ until_true fetched mac.xml || true; sleep 1; touch run/press
 if until_true grep -qE "STATE (failed|unsafe)" run/log && [ "$(installed)" = 5 ]; then say ok "half a list is refused"; else say no "half a list is refused"; fi
 cp good.xml site/mac.xml; stop
 
+# Looking by itself, and one that must not wait.
+looks() { [ "$(grep -c 'GET /mac.xml' server.log)" -ge "$1" ]; }
+at_most() { [ "$(grep -c 'GET /mac.xml' server.log)" -le "$1" ]; }
+[ "$(plutil -extract SUScheduledCheckInterval raw build-5/Try.app/Contents/Info.plist)" = 3600 ] && say ok "Sparkle's own look comes every hour" || say no "Sparkle's own look comes every hour"
+feed 5 Try-6.zip ours.key ours.key; start manual often
+if until_true looks 3 && says upToDate; then say ok "it looks again and again"; else say no "it looks again and again"; fi
+feed 6 Try-6.zip ours.key ours.key
+if until_true says "$found dot"; then say ok "and finds what came since, with the dot"; else say no "and finds what came since, with the dot"; fi
+feed 7 Try-6.zip ours.key ours.key
+if until_true says 'found("0.0.7") dot'; then say ok "and what came while that waited for a press"; else say no "and what came while that waited for a press"; fi
+stop
+
+feed 5 Try-6.zip ours.key ours.key; start manual real
+until_true says upToDate || true; touch run/front; sleep 2; touch run/wake; sleep 4
+if looks 1 && at_most 1; then say ok "to the front and awake within ten minutes: no second look"; else say no "to the front and awake within ten minutes: no second look"; fi
+stop; launch; sleep 6
+if at_most 1; then say ok "nor when it is started again"; else say no "nor when it is started again"; fi
+stop; defaults write $id SULastCheckTime -date "$(date -u -v-20M '+%Y-%m-%d %H:%M:%S +0000')"; launch
+if until_true looks 2; then say ok "started after twenty minutes, it looks"; else say no "started after twenty minutes, it looks"; fi
+stop
+start manual short
+until_true says upToDate || true; sleep 7; touch run/front
+if until_true looks 2 && sleep 7 && touch run/wake && until_true looks 3; then say ok "it looks when it comes to the front and when the Mac wakes"; else say no "it looks when it comes to the front and when the Mac wakes"; fi
+stop
+
+feed 6 Try-6.zip ours.key ours.key
+touch slow; start
+if until_true fetched .zip && until_true says "$found dot"; then say ok "the dot is there while one loads by itself"; else say no "the dot is there while one loads by itself"; fi
+rm slow
+if until_true says 'ready("0.0.6") dot' && touch run/busy && until_true says 'ready("0.0.6")' && rm run/busy && until_true says 'ready("0.0.6") dot' && [ "$(installed)" = 5 ]; then
+    say ok "and while it waits, but not while somebody is connected"; else say no "and while it waits, but not while somebody is connected"; fi
+stop_ready
+
+feed 6 Try-6.zip ours.key ours.key; start manual often
+until_true says "$found dot" || true
+must='<sparkle:criticalUpdate/>'; feed 6 Try-6.zip ours.key ours.key
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "one that must not wait goes in with the switch off, while somebody is at the Mac"; else say no "one that must not wait goes in with the switch off, while somebody is at the Mac"; fi
+stop
+for switch in manual ""; do
+    start $switch late
+    if until_true test -e run/held && sleep 4 && [ "$(installed)" = 5 ] && kill -0 "$app"; then say ok "it cuts nobody off (${switch:-automatic})"; else say no "it cuts nobody off (${switch:-automatic})"; fi
+    rm -f run/busy
+    if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and goes in afterwards (${switch:-automatic})"; else say no "and goes in afterwards (${switch:-automatic})"; fi
+    stop
+done
+must='<sparkle:criticalUpdate sparkle:version="5"/>'; feed 6 Try-6.zip ours.key ours.key; start manual
+if until_true says "$found dot" && sleep 3 && ! fetched .zip; then say ok "a copy that isn't older than the number may wait"; else say no "a copy that isn't older than the number may wait"; fi
+stop; must=
+
 cp site/Try-6.zip good.zip
 feed 6 Try-6.zip ours.key ours.key
 python3 - site/Try-6.zip <<'PY'
@@ -217,6 +273,9 @@ refuses "a changed file" "refused: the update key didn't sign it"
 start manual
 until_true says "$found dot" || true; touch run/press
 if until_true says unsafe && [ "$(installed)" = 5 ]; then say ok "and by hand it says that it wasn't safe"; else say no "and by hand it says that it wasn't safe"; fi
+stop
+start away often
+if until_true looks 4 && says "$found dot" && [ "$(grep -c 'GET /Try-6.zip' server.log)" = 1 ]; then say ok "by itself it loads a refused one only once, and it is still there to press"; else say no "by itself it loads a refused one only once, and it is still there to press"; fi
 stop
 cp good.zip site/Try-6.zip
 feed 6 Try-6.zip theirs.key ours.key; refuses "a file signed with another key" "refused: the update key didn't sign it"

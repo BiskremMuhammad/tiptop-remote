@@ -16,6 +16,16 @@ enum Proof {
     static func pair(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pair v1".utf8) + channel.transcript + host }
     static func pinRequest(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pin request v1".utf8) + channel.transcript + host }
     static func pin(_ channel: SecureChannel, host: Data) -> Data { Data("tiptop pin v1".utf8) + channel.transcript + host }
+    /// The biometric's yes to one new PIN, by the viewer key.
+    static func pinChange(signer: Data, changeKey: Data, started: Date) -> Data { Data("tiptop pin change v1".utf8) + signer + changeKey + bytes(started) }
+    /// The new PIN's record, by the key for that change. Every part has a fixed length: see `PINRecord.isGenuine`.
+    static func pinRecord(_ record: PINRecord) -> Data {
+        Data("tiptop pin record v1".utf8) + record.signer + record.changeKey + bytes(record.started) + record.salt
+            + bytes(UInt64(bitPattern: Int64(record.rounds))) + record.publicKey + bytes(record.changed)
+    }
+    /// Seconds since 2001, as in JSON.
+    private static func bytes(_ date: Date) -> Data { bytes(date.timeIntervalSinceReferenceDate.bitPattern) }
+    private static func bytes(_ number: UInt64) -> Data { withUnsafeBytes(of: number.bigEndian) { Data($0) } }
     static func wallpaper(_ transcript: Data, host: Data) -> Data { Data("tiptop wallpaper v1".utf8) + transcript + host }
 }
 
@@ -30,6 +40,8 @@ public struct HostAuthenticator: Sendable {
     public struct PairingPrompt: Sendable { public let deviceName: String; public let code: String }
 
     let key: any SigningKey
+    /// The one with which this computer opens others. Only its public half is used, to know a PIN that was set here.
+    let viewerKey: (any SigningKey)?
     let name: String
     let look: String?
     /// So that others can draw it with the right bar.
@@ -47,11 +59,11 @@ public struct HostAuthenticator: Sendable {
     /// Called when a device on the list has asked for the PIN, and its owner is typing now.
     let isTypingPIN: @Sendable (_ device: Data) async -> Void
 
-    public init(key: any SigningKey, name: String, look: String? = nil, system: HostSystem? = HostSystem.here, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120), patience: Duration = .seconds(15),
+    public init(key: any SigningKey, viewerKey: (any SigningKey)? = nil, name: String, look: String? = nil, system: HostSystem? = HostSystem.here, devices: PeerStore, pin: PINStore, timeout: Duration = .seconds(120), patience: Duration = .seconds(15),
                 visits: WallpaperVisits? = nil, visitMayGoOn: @escaping @Sendable () async -> Bool = { true },
                 isTypingPIN: @escaping @Sendable (Data) async -> Void = { _ in },
                 approve: @escaping @Sendable (PairingPrompt) async -> Bool?) {
-        self.key = key; self.name = name; self.look = look; self.system = system; self.devices = devices; self.pin = pin; self.timeout = timeout; self.patience = patience; self.approve = approve
+        self.key = key; self.viewerKey = viewerKey; self.name = name; self.look = look; self.system = system; self.devices = devices; self.pin = pin; self.timeout = timeout; self.patience = patience; self.approve = approve
         self.visits = visits; self.visitMayGoOn = visitMayGoOn; self.isTypingPIN = isTypingPIN
     }
 
@@ -117,7 +129,7 @@ public struct HostAuthenticator: Sendable {
     /// Only after a biometric signature: turns the PIN back on and settles which PIN is newest.
     private func accept(_ channel: SecureChannel, _ peer: Peer, theirs: PINRecord?) throws -> (SecureChannel, Peer) {
         try pin.forgive()
-        try pin.adopt(theirs)
+        try pin.adopt(theirs) { devices.vouchesForPIN($0, byHand: peer.key) || $0 == viewerKey?.publicKey }
         channel.allowLargeFrames()
         try channel.send(.accepted, json: Accepted(pin: pin.record))
         return (channel, peer)
@@ -206,6 +218,7 @@ public struct ViewerAuthenticator: Sendable {
     let deviceKey: any SigningKey
     let name: String
     let hosts: PeerStore
+    let accountKeys: AccountKeys
     let pin: PINStore
     let prompt: BiometricPrompt
     /// Asked only after the biometric prompt went away without a yes. Must return promptly if its task is cancelled.
@@ -222,10 +235,10 @@ public struct ViewerAuthenticator: Sendable {
     let wallpapers: WallpaperStore?
 
     /// `key` must need a person for every signature. `deviceKey` signs without asking and only proves which device this is.
-    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore?,
+    public init(key: any SigningKey, deviceKey: any SigningKey, name: String, hosts: PeerStore, accountKeys: AccountKeys = .init(), pin: PINStore, prompt: BiometricPrompt = .init(), wallpapers: WallpaperStore?,
                 timeout: Duration = .seconds(120), patience: Duration = .seconds(15), asks: @escaping @Sendable (Bool) async -> Void = { _ in }, askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer,
                 confirmCode: @escaping @Sendable (String, String) async -> Bool) {
-        self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.pin = pin; self.prompt = prompt
+        self.key = key; self.deviceKey = deviceKey; self.name = name; self.hosts = hosts; self.accountKeys = accountKeys; self.pin = pin; self.prompt = prompt
         self.askPIN = askPIN; self.asks = asks; self.timeout = timeout; self.patience = patience; self.confirmCode = confirmCode; self.wallpapers = wallpapers
     }
 
@@ -283,7 +296,7 @@ public struct ViewerAuthenticator: Sendable {
                     }
                     return theirs
                 }
-                try pin.adopt(theirs)
+                try adoptPIN(theirs)
                 channel.allowLargeFrames()
                 let peer = try hosts.trust(key: host.key, name: hostName, look: host.look.map { String($0.prefix(24)) }, system: host.system)
                 wallpapers?.opened(peer.id, offersWallpaper: host.wallpaper == true)
@@ -291,6 +304,9 @@ public struct ViewerAuthenticator: Sendable {
             }
         }
     }
+
+    /// What a computer that was paired by hand signed never counts here.
+    private func adoptPIN(_ theirs: PINRecord?) throws { try pin.adopt(theirs) { accountKeys.contains($0) || $0 == key.publicKey } }
 
     private func checkTrust(_ host: Peer) throws { if hosts.peer(withKey: host.key) == nil { throw AuthError.hostChanged } }
 
@@ -320,7 +336,7 @@ public struct ViewerAuthenticator: Sendable {
                     try channel.send(.unlock, json: Unlock(key: key.publicKey, signature: signature, deviceKey: deviceKey.publicKey, pin: pin.record))
                     let theirs = try checkAccepted(await answer(channel, stream))
                     try checkTrust(host)
-                    return try pin.adopt(theirs)
+                    return try adoptPIN(theirs)
                 } catch IdentityError.cancelled { try Task.checkCancellation() }
             }
             // No PIN to fall back on: dismissing the prompt simply means no.

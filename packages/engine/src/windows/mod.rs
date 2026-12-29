@@ -249,6 +249,10 @@ impl SigningKey for AskingKey {
         self.key.public_key()
     }
 
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+        self.key.existing_public_key()
+    }
+
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
         /// Says that it is gone, also when nobody waits for the signature any more.
         struct Asking(Option<Arc<dyn HelloEvents>>);

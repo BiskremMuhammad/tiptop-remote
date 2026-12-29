@@ -29,6 +29,10 @@ pub enum SignReason {
     DeleteAccount,
     /// "Take Google off your account"
     TakeOffSignIn { provider: String },
+    /// "Set your PIN"
+    SetPin,
+    /// "Change your PIN"
+    ChangePin,
     /// Only asked of a device key. Nobody is shown anything.
     Unattended,
 }
@@ -45,6 +49,9 @@ pub trait SigningKey: Send + Sync {
     /// X9.63 uncompressed, 65 bytes. See `public_key_from_spki`.
     fn public_key(&self) -> Result<Vec<u8>, PlatformError>;
 
+    /// The same, but only if there is a key already. Never makes one and never asks anybody.
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError>;
+
     /// ECDSA over SHA-256 of `message`, raw `r|s`, 64 bytes. See `signature_from_der`.
     /// `Cancelled` when the person dismissed the prompt.
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError>;
@@ -52,7 +59,7 @@ pub trait SigningKey: Send + Sync {
 
 /// What each signature means. Distinct labels stop a signature made for one purpose passing as another.
 pub mod proof {
-    use crate::channel::Channel;
+    use crate::{channel::Channel, pin::PinRecord};
 
     pub fn host(channel: &Channel) -> Vec<u8> {
         message(b"tiptop host v1", channel, &[])
@@ -72,6 +79,27 @@ pub mod proof {
     /// For a visit, by the device key. Useless for anything else.
     pub fn wallpaper(channel: &Channel, host: &[u8]) -> Vec<u8> {
         message(b"tiptop wallpaper v1", channel, host)
+    }
+
+    /// The biometric's yes to one new PIN, by the viewer key.
+    pub fn pin_change(signer: &[u8], change_key: &[u8], started: f64) -> Vec<u8> {
+        let started = started.to_be_bytes();
+        [b"tiptop pin change v1", signer, change_key, &started].concat()
+    }
+    /// The new PIN's record, by the key for that change. Every part has a fixed length: see [`PinRecord::is_genuine`].
+    pub fn pin_record(record: &PinRecord) -> Vec<u8> {
+        let go_ahead = &record.go_ahead;
+        [
+            b"tiptop pin record v1".as_slice(),
+            &go_ahead.signer,
+            &go_ahead.change_key,
+            &go_ahead.started.to_be_bytes(),
+            &record.salt,
+            &record.rounds.to_be_bytes(),
+            &record.public_key,
+            &record.changed.to_be_bytes(),
+        ]
+        .concat()
     }
 
     fn message(label: &[u8], channel: &Channel, host: &[u8]) -> Vec<u8> {

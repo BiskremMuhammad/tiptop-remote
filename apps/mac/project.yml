@@ -62,8 +62,9 @@ targets:
         SUAllowsKeyRotationBeforeExtraction: false
         SUSignedFeedFailureExpirationInterval: 0
         SUAllowsPackageUpdates: false
-        # Once a day, without asking first. `Updates.swift` says when one may go in.
+        # Every hour, without asking first. `Updates.swift` looks a little earlier than that, and says when one may go in.
         SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 3600
         SUAutomaticallyUpdate: true
         SUEnableSystemProfiling: false
         SUShowReleaseNotes: false

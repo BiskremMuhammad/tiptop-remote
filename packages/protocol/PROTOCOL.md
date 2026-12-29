@@ -63,24 +63,50 @@ Names from the other side lose control and format characters and are cut to 48 c
 
 ### The PIN
 
-The fallback when the biometric prompt is dismissed or can't be used. Six digits, the same on all of the owner's devices. Typed every time, never saved or pre-filled.
+The fallback when the biometric prompt is dismissed or can't be used. Six digits, the same on all of the owner's devices. Typed every time, never saved or pre-filled. Nobody can open a computer by PIN until it has one: set there by its owner, or taken over from another of their devices as described under "Where a PIN comes from". Once set, it can be changed but not taken away. Only a Mac whose lists had to be set up again starts without one.
 
 - PIN key = a P-256 private key, whose 32 bytes are PBKDF2-HMAC-SHA256(PIN, `salt`, `rounds`). New PINs use a random salt and 600,000 rounds.
-- `pin` in the messages above is `salt`, `rounds`, `publicKey`, `changed`. `changed` is a number: seconds since 2001-01-01 00:00 UTC, with a fraction. Read and write it without losing a digit, because the newest wins. A record is ignored unless `salt` is 16 bytes and `rounds` is 1,000 to 5,000,000. It can check a PIN but not replace one. Six digits can still be guessed from it with enough computing, so it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it. The newest `changed` wins; more than 5 minutes in the future is refused, and a new PIN is always dated after the one it replaces.
+- `pin` in the messages above, the PIN record, is `salt`, `rounds`, `publicKey`, `changed` and what proves who set it: `signer`, `started`, `changeKey`, `changeSignature`, `signature`. The times are numbers: seconds since 2001-01-01 00:00 UTC, with a fraction. Read and write them without losing a digit, because they are signed and the newest wins.
+- The record can check a PIN but not replace one. All million PINs can be tried against it: we estimate hours on an ordinary computer, and perhaps minutes with a strong graphics card. So it travels only inside the encrypted channel, only between paired devices, and only next to a biometric signature. Opening by PIN never carries it.
+- **What is signed.** `signer` is the viewer key of the device where the PIN is set, and `changeKey` a new P-256 key for this one change. `|` joins bytes. Every part has a fixed length, checked before use: keys 65 bytes (X9.63), `salt` 16, `rounds` 8 (big-endian), times 8 (the bits of the double, big-endian), signatures 64.
+
+  | Signature | By | Over |
+  |---|---|---|
+  | `changeSignature` | `signer` | `"tiptop pin change v1"` `\|` `signer` `\|` `changeKey` `\|` `started` |
+  | `signature` | `changeKey` | `"tiptop pin record v1"` `\|` `signer` `\|` `changeKey` `\|` `started` `\|` `salt` `\|` `rounds` `\|` `publicKey` `\|` `changed` |
+
+  The account's id is not in there. A PIN may be set before there is an account, and has to go on working after joining one. Nobody gains anything from that, because opening by PIN always needs a device that is on the list now.
+- **Setting it.** First the biometric signs the change, under the words "Set your PIN" or "Change your PIN". Then the PIN is typed twice, and `changeKey` signs the record. So there is one question, and it comes before the typing. `started` is now, and `changed` is when the PIN is saved, but each at least 1 second after the `changed` of the record it replaces. `changed` must be from `started` to 5 minutes later. If it isn't, nothing is saved and the person starts again. The private half of `changeKey` is only in memory. It is wiped after saving, on cancel, and after 5 minutes by a clock that can't be set. The old PIN can't change the PIN.
+- **When a record counts.** All fields are there in the right form, `rounds` is 1,000 to 5,000,000, both times are finite and above 0, `changed` is within the 5 minutes, and both signatures are good. Anything else counts as no PIN, from another device and from the disk, there also with no wrong tries. It never ends a connection. Records from before the signatures are among them.
+- **Where a PIN comes from.** It is set on the device, or a record from another device is taken over, always next to a biometric signature: by the host after `unlock` or `pairConfirm`, by the viewer after `accepted`. It must be newer than the device's own, and at most 5 minutes in the future. And its `signer` must be one of these, looked up in that moment:
+  1. a device on the account's verified list, by its viewer key,
+  2. this device itself. Its key is only looked up for this, never made,
+  3. only on the host, and only while its list has no device from the account: the device paired by hand that is connected.
+
+  Anything else is ignored without an error. Who brings the record doesn't matter, only who signed it. A computer's host key never vouches for a PIN.
+
+  Between devices that are only paired by hand, a PIN goes from the device that opens to the computer, never back, so with several such devices only the one that set its PIN last can open that computer by PIN.
+- **When the signer is removed** from the account, a record that is already on a device goes on working there until a newer one comes. No other device takes it over any more.
 - When pairing, the viewer refuses `accepted` until its user has confirmed the code.
 - When pairing, the host's answer counts only for the code its user compared, not for whoever asks by the time it is given.
 - The viewer sends a proof only if the challenge matches its own `salt` and `rounds`. Otherwise it stops and tells its user to open once with the biometric, which also matches the PINs.
-- The PIN is never enough alone. `pinRequest` must be signed by the device key learned when that device paired or last used the biometric.
-- The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives.
+- The PIN is never enough alone. `pinRequest` must be signed by the device key that the account's list names, or that was learned when that device paired or last used the biometric. But the device key signs without asking the owner. On a device that was taken over, the PIN is all that is missing.
+- The host counts a try **on disk before checking it**. After 5 wrong tries the PIN is off there until a biometric unlock or a newer PIN arrives. This limits tries at that computer, not tries against a stored record.
 - Stored encrypted with a key bound to the device's own hardware.
 - **The lock of the phone apps** checks the PIN on the phone alone: a signature by the PIN key over `"tiptop app lock v1"` and 32 fresh random bytes, checked against the phone's own record. Nothing is sent. The phone counts the tries itself, also on disk first, and the biometric or the phone's passcode clears them. This opens only the app. Opening a computer asks again, and there the computer counts.
 
-**Why not a PAKE:** the viewer proves who the host is, and that it holds this same PIN's record, before sending a proof. So a proof only reaches a computer that could already check guesses. A PAKE would hide the PIN from strangers, and strangers never get that far. An outside reviewer should confirm this before release.
+**Why not a PAKE:** the viewer proves who the host is, and that it holds this same PIN's record, before sending a proof. So a proof only reaches a computer that could already check guesses. A PAKE would hide the PIN from strangers, and strangers never get that far. No outside reviewer has confirmed this. A PAKE wouldn't help against a stolen record either.
 
-**Known limit:** other software running as the same user on a trusted computer can read what this app stores, use the device key, and guess the six digits from the record. That is slow, but possible, and it must be closed before release. Phones keep apps apart by themselves. On computers:
+**Known limit, kept on purpose:** whoever controls a trusted device can use its device key, work the PIN out from its record, and then open the owner's other computers that hold that PIN, without the biometric, for as long as they list that device. Opening by biometric isn't affected.
+
+Nobody can bring in a PIN without a biometric on a device on the list, on a computer or on a phone, also where no PIN is set. But when the owner uses the biometric on a device that was taken over, its software can have the chip sign a PIN change instead of what the screen says, also one dated later. That PIN can then go to all of the owner's devices.
+
+`vectors/pin-v1.json` has records that count, with the bytes that are signed, records that count as none, and numbers that must come through JSON unchanged. Every platform is tested against it.
+
+What keeps other software away from the device key and the record: phones keep apps apart by themselves. On computers:
 
 - **Mac:** the keys are in the data-protection keychain, under the app's own access group. Files that look like keys are never believed. A signed test program with keys of its own did this correctly in the real keychain (`make test-keychain`); the app itself has not yet been seen doing it with real keys, so the limit stands until then. Versions from before 24 December 2026 kept the keys in files, and the versions until 0.26.1227 moved them. A copy of those files, for example in a backup, keeps working on that Mac.
-- **Windows:** not closed.
+- **Windows:** not closed. Any program of the same user can do it.
 
 **The lists on a Mac.** The devices, the computers, the account, the PIN and whether the Mac can be opened at all stay files, but one keychain item holds a fingerprint of each: SHA-256 over `tiptop list v1|`, the file's name, `|` and its contents. A file that doesn't fit is refused, whether it was changed, made up, swapped, older or is missing. Then the app doesn't start: nobody can open the Mac, and only its owner, with their biometric or password, can set the refused lists up again. They start empty, and when the account was one of them, the devices it brought go too. The first start ever writes down that there are no lists, so files that other software put there beforehand are ignored.
 

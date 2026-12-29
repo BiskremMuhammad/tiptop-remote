@@ -3,7 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{b64, peers::HostSystem, pin::PinRecord};
+use crate::{
+    b64,
+    peers::HostSystem,
+    pin::{self, PinRecord},
+};
 
 macro_rules! message_types {
     ($($name:ident = $value:literal),+ $(,)?) => {
@@ -75,7 +79,11 @@ pub struct PairConfirm {
     pub signature: Vec<u8>,
     #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
     pub device_key: Option<Vec<u8>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "pin::read",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pin: Option<PinRecord>,
 }
 
@@ -88,13 +96,21 @@ pub struct Unlock {
     pub signature: Vec<u8>,
     #[serde(with = "b64::option", default, skip_serializing_if = "Option::is_none")]
     pub device_key: Option<Vec<u8>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "pin::read",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pin: Option<PinRecord>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Accepted {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "pin::read",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pin: Option<PinRecord>,
 }
 

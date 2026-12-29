@@ -69,7 +69,7 @@ import Testing
         #expect(try await channel.receive().type == .wallpaperData)
         // As good as it gets: signed by the right key, for this connection.
         let payload: Data = switch type {
-        case .unlock: try await JSONEncoder().encode(Unlock(key: viewerKey.publicKey, signature: viewerKey.sign(Proof.unlock(channel, host: hostKey.publicKey), reason: ""), deviceKey: SoftwareKey().publicKey, pin: PINRecord(pin: "111111", rounds: 1000)))
+        case .unlock: try await JSONEncoder().encode(Unlock(key: viewerKey.publicKey, signature: viewerKey.sign(Proof.unlock(channel, host: hostKey.publicKey), reason: ""), deviceKey: SoftwareKey().publicKey, pin: PINRecord.pretend("111111")))
         case .pinRequest: try await JSONEncoder().encode(PINRequest(key: viewerKey.publicKey, signature: deviceKey.sign(Proof.pinRequest(channel, host: hostKey.publicKey), reason: "")))
         case .pinProof: try JSONEncoder().encode(PINProof(proof: #require(pin.record).proof("246810", for: Proof.pin(channel, host: hostKey.publicKey))))
         case .pairRequest: try JSONEncoder().encode(PairRequest(name: "New", key: SoftwareKey().publicKey))

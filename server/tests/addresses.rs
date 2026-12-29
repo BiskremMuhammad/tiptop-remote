@@ -855,6 +855,50 @@ async fn without_new_accounts_a_match_waits_and_a_refusal_changes_nothing() {
     assert_eq!(world.noted_and_joined(), (1, 0));
 }
 
+#[tokio::test]
+async fn opening_and_closing_changes_nothing_for_a_match() {
+    for (first, second) in [(GOOGLE, APPLE), (APPLE, GOOGLE)] {
+        let mut world = World::start().await;
+        let (mut mac, _) = world.account(first, SAM).await;
+        let sam = json!({ "email": SAM, "email_verified": true });
+        let refused = (403, json!({ "error": "noNewAccounts" }));
+        let mut phone = new();
+        for (is_open, stranger) in [(true, "1"), (false, "2"), (true, "3")] {
+            world = world.again(|config| config.new_accounts = is_open).await;
+            phone = new();
+            let (status, answer) = world.try_with(&mut phone, second, sam.clone()).await;
+            assert_eq!((status, &answer["state"]), (OK, &json!("pending")));
+            assert!(is_same(&mac, &phone));
+            assert_eq!(answer["canStartOwn"] == json!(true), is_open, "{answer}");
+            assert_eq!(world.noted_and_joined(), (1, 0), "nothing before the yes");
+
+            let mut other = new();
+            let answer = world
+                .try_with(&mut other, (second.0, stranger), json!({}))
+                .await;
+            if is_open {
+                assert_eq!((answer.0, &answer.1["state"]), (OK, &json!("new")));
+            } else {
+                assert_eq!(answer, refused);
+            }
+        }
+        world.say_yes(&mut mac, &phone).await;
+        // What was joined stays joined, also without the address. Only the one that made the account can't leave.
+        for is_open in [false, true] {
+            world = world.again(|config| config.new_accounts = is_open).await;
+            assert_eq!(world.noted_and_joined(), (1, 1));
+            assert_eq!(phone.get(&world.server, "devices").await.0, OK);
+            for (who, may_leave) in [(first, false), (second, is_open)] {
+                let mut later = new();
+                let (_, answer) = world.try_with(&mut later, who, json!({})).await;
+                assert_eq!(answer["state"], json!("pending"));
+                assert!(is_same(&mac, &later));
+                assert_eq!(answer["canStartOwn"] == json!(true), may_leave, "{answer}");
+            }
+        }
+    }
+}
+
 // MARK: Addresses that don't count, and the key
 
 #[tokio::test]

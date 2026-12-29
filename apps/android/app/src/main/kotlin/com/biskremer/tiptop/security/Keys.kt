@@ -56,6 +56,7 @@ class DeviceKey : SigningKey {
 
     private val public = Chip.publicKey(NAME)
     override fun publicKey() = public
+    override fun existingPublicKey() = public
     override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = withContext(Dispatchers.IO) {
         try { Chip.finish(Chip.signature(NAME), message) } catch (error: Exception) { throw error as? PlatformException ?: OpeningProblem.OwnKey.thrown(error.message) }
     }
@@ -73,10 +74,10 @@ class DeviceKey : SigningKey {
  */
 class ViewerKey(private val asker: Asker, private val watcher: Watcher) : SigningKey {
     interface Watcher {
-        /** The prompt is about to appear, or it is gone again. `reason`: what for, null for something in this app itself. */
-        fun asks(isAsking: Boolean, reason: SignReason?)
+        /** The prompt is about to appear, or it is gone again. `reason`: what for. */
+        fun asks(isAsking: Boolean, reason: SignReason)
         /** It went away without a yes, and the person should know why. */
-        fun refused(why: OpeningProblem, reason: SignReason?)
+        fun refused(why: OpeningProblem, reason: SignReason)
         /** The screen lock was removed, which destroyed the key. Computers know this device by it, so they need the new one: see [lostWords]. */
         fun lost()
         /** What the prompt's own button says. Only before Android 11. */
@@ -87,6 +88,7 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
 
     private val public = Chip.publicKey(NAME)
     override fun publicKey() = public
+    override fun existingPublicKey() = public
 
     override suspend fun sign(message: ByteArray, reason: SignReason): ByteArray = sign(
         message,
@@ -101,13 +103,15 @@ class ViewerKey(private val asker: Asker, private val watcher: Watcher) : Signin
             SignReason.Recover -> "Make this your only device"
             SignReason.DeleteAccount -> "Delete your account"
             is SignReason.TakeOffSignIn -> "Take ${reason.provider.replaceFirstChar(Char::uppercase)} off your account"
+            SignReason.SetPin -> "Set your PIN"
+            SignReason.ChangePin -> "Change your PIN"
             SignReason.Unattended -> "Tiptop Remote"
         },
         reason,
     )
 
     /** `title` says what the person is agreeing to. */
-    suspend fun sign(message: ByteArray, title: String, reason: SignReason? = null): ByteArray {
+    private suspend fun sign(message: ByteArray, title: String, reason: SignReason): ByteArray {
         asker.untilUnlocked()
         val signature = try { Chip.signature(NAME) } catch (_: KeyPermanentlyInvalidatedException) {
             watcher.lost()

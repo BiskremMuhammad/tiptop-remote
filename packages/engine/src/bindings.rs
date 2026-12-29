@@ -63,9 +63,9 @@ use crate::FileContent;
 use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
     HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, Met, OPEN_TIMEOUT,
-    Outgoing, Peer, PeerStore, Picked, Picture, PinStore, PlatformError, RELAY, RelayStream,
-    SessionEvents, SigningKey, Storage, Verdict, ViewerAuthenticator, ViewerPrompts, ViewerSession,
-    WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
+    Outgoing, Peer, PeerStore, Picked, Picture, PinChange, PinStore, PlatformError, RELAY,
+    RelayStream, SessionEvents, SigningKey, Storage, Verdict, ViewerAuthenticator, ViewerPrompts,
+    ViewerSession, WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
     reach, remove_leftovers, tcp,
 };
@@ -242,6 +242,7 @@ impl Tiptop {
         let _runtime = runtime()?.enter();
         let hosting = Hosting::new(HostSetup {
             key: self.device_key.clone(),
+            viewer_key: self.key.clone(),
             name: self.name.clone(),
             look,
             devices: self.devices.clone(),
@@ -400,18 +401,12 @@ impl Tiptop {
         self.pin.is_set()
     }
 
-    /// Sets the owner's one PIN. It reaches each computer the next time that one is opened with the biometric.
-    /// Ask for the biometric before calling this.
-    pub async fn set_pin(&self, pin: String) -> Result<(), Error> {
-        let store = self.pin.clone();
-        run(async move {
-            tokio::task::spawn_blocking(move || store.set(&pin))
-                .await
-                .map_err(|error| Error::Platform {
-                    why: error.to_string(),
-                })?
-        })
-        .await
+    /// Asks for the biometric, for the owner's one PIN: `SetPin`, or `ChangePin` if there is one. That is the only question. Then the person
+    /// types the new PIN, and `save` has to come within 5 minutes. `Cancelled` when the person said no.
+    /// On Windows the key must be there first, so `prepare` comes before.
+    pub async fn change_pin(&self) -> Result<Arc<PinChange>, Error> {
+        let (store, key) = (self.pin.clone(), self.key.clone());
+        run(async move { store.change(&*key).await.map(Arc::new) }).await
     }
 
     /// Too many wrong ones, so the PIN is off until the biometric.
@@ -476,6 +471,23 @@ impl Tiptop {
     }
 }
 
+#[uniffi::export]
+impl PinChange {
+    /// The new PIN reaches each device the next time one of the two opens the other with the biometric. `TimedOut` when it is too late, or this
+    /// was already used or cancelled: nothing is saved then, and the person starts again with `change_pin`. After any other error too,
+    /// except for a PIN that `pin_is_allowed` refuses.
+    pub async fn save(self: Arc<Self>, pin: String) -> Result<(), Error> {
+        run(async move {
+            tokio::task::spawn_blocking(move || self.finish(&pin))
+                .await
+                .map_err(|error| Error::Platform {
+                    why: error.to_string(),
+                })?
+        })
+        .await
+    }
+}
+
 impl Tiptop {
     async fn start(
         &self,
@@ -489,6 +501,7 @@ impl Tiptop {
             device_key: self.device_key.clone(),
             name: self.name.clone(),
             hosts: self.hosts.clone(),
+            devices: self.devices.clone(),
             pin: self.pin.clone(),
             prompts,
             timeout: OPEN_TIMEOUT,

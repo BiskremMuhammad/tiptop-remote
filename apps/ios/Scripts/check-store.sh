@@ -25,7 +25,7 @@ right() { plutil -extract "$1" raw -o - "$open/rights" 2>/dev/null || true; }
 [ "$(right application-identifier)" = 28ZZZUC7C5.com.biskremer.tiptop ] || stop "It isn't signed for our team."
 [ "$(right 'com\.apple\.developer\.applesignin.0')" = Default ] || stop "It was signed without the right to Sign in with Apple."
 case "$(says TiptopPush) $(right aps-environment)" in
-    "YES production"|"NO ") ;;
+    "YES production") ;;
     *) stop "What it says about notifications (TIPTOP_PUSH) and what it was signed for don't fit the store.";;
 esac
 

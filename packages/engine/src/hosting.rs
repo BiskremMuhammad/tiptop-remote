@@ -57,6 +57,8 @@ pub trait HostPlatform: Send + Sync {
 pub struct HostSetup {
     /// The key that signs without a person.
     pub key: Arc<dyn SigningKey>,
+    /// See [`HostAuthenticator::viewer_key`].
+    pub viewer_key: Arc<dyn SigningKey>,
     pub name: String,
     /// Such as `laptop-pro`, so that others can draw this computer.
     pub look: Option<String>,
@@ -554,6 +556,7 @@ impl Inner {
             let setup = &own.setup;
             let authenticator = HostAuthenticator {
                 key: setup.key.clone(),
+                viewer_key: setup.viewer_key.clone(),
                 name: setup.name.clone(),
                 look: setup.look.clone(),
                 system: HostSystem::here(),

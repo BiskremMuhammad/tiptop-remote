@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32;
+using Windows.ApplicationModel;
 
 namespace Tiptop;
 
@@ -118,16 +120,34 @@ sealed class Settings
 }
 
 /// A PC that restarted can only be opened if Tiptop is running. It starts with its window closed, when its owner signs in to Windows.
+/// In a package Windows doesn't look at the registry: the package has an entry of its own (`AppxManifest.xml`).
 static class LoginItem
 {
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApps", Name = "Tiptop Remote";
     public const string Quietly = "--in-background";
     static string Command => $"\"{Environment.ProcessPath}\" {Quietly}";
 
+    /// Null in a plain copy, or when Windows doesn't say. What was turned off in Windows itself can only be turned on again there.
+    public static StartupTaskState? Packaged => Native.IsPackaged ? Ask(own => Task.FromResult(own.State)) : null;
+
+    /// Not on the window's own thread, which would wait for itself.
+    static StartupTaskState? Ask(Func<StartupTask, Task<StartupTaskState>> what)
+    {
+        try { return Task.Run(async () => await what(await StartupTask.GetAsync("Start"))).GetAwaiter().GetResult(); }
+        catch (Exception) { return null; }
+    }
+
+    public static void OpenWindowsSettings()
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception) { }
+    }
+
     public static bool IsOn
     {
         get
         {
+            if (Native.IsPackaged) return Packaged is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
             using var run = Registry.CurrentUser.OpenSubKey(Key);
             using var approved = Registry.CurrentUser.OpenSubKey(Approved);
             // Task Manager and Windows' own settings turn it off here: an odd first byte.
@@ -137,6 +157,16 @@ static class LoginItem
 
     public static void Set(bool on)
     {
+        if (Native.IsPackaged)
+        {
+            Ask(async own =>
+            {
+                if (on) return await own.RequestEnableAsync();
+                own.Disable();
+                return own.State;
+            });
+            return;
+        }
         using var run = Registry.CurrentUser.CreateSubKey(Key);
         using var approved = Registry.CurrentUser.CreateSubKey(Approved);
         approved.DeleteValue(Name, false);

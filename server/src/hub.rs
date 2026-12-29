@@ -164,6 +164,15 @@ impl Hub {
         Some((connection, Closed(closed)))
     }
 
+    /// Every device on a list that is connected now.
+    pub fn connected(&self) -> Vec<Id> {
+        let rooms = self.rooms();
+        let live = rooms.values().flat_map(|room| &room.live);
+        live.filter(|(_, live)| live.active)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     pub fn disconnect(&self, account: Id, device: Id, connection: &Arc<Outbox>) {
         self.change(account, |room| {
             if room.is_current(device, connection) {

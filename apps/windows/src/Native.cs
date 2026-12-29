@@ -5,6 +5,11 @@ namespace Tiptop;
 /// What only plain Windows functions offer.
 static partial class Native
 {
+    [LibraryImport("kernel32.dll")] private static partial int GetCurrentPackageFullName(ref uint size, nint name);
+    /// Whether this runs from a package, such as the Store's. 15700: from a plain folder.
+    public static readonly bool IsPackaged = IsInPackage();
+    static bool IsInPackage() { uint size = 0; return GetCurrentPackageFullName(ref size, 0) != 15700; }
+
     [LibraryImport("powrprof.dll")] public static partial int PowerDeterminePlatformRoleEx(uint version);
     [LibraryImport("user32.dll")] public static partial uint GetDoubleClickTime();
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
