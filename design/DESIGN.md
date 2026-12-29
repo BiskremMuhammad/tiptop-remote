@@ -56,7 +56,7 @@ Nothing is smaller than `small`. The digits on number keys are 26. The website u
 |---|---|---|---|---|
 | `ground` | under the device | 68 | 34 | The computer on the stage; smaller in a row |
 | `lift` | 20 | 90 | 45 | Cards and sheets |
-| `float` | 8 | 36 | 18 | Messages |
+| `float` | 8 | 36 | 18 | Messages, the round button, tips |
 
 Always wide and faded. If a shadow has a visible edge, it is wrong. Everything else has none.
 
@@ -92,7 +92,7 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Row that leads somewhere.** All of it can be pressed. An arrow out at its end means the browser, a chevron a page in the app; both turn round from right to left. What stands at the end is in `small`, `soft`, before the arrow. A screen reader adds "Opens in your browser".
 
-**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. From the moment a newer version is found until it is in, also while it loads or waits by itself, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting".
+**Dot.** On the Help icon, at its top end: 8, `accent`, with a ring of 2 in `base`. From the moment a newer version is found until it is in, also while it loads or waits by itself, and never while a computer is open in either direction. It fades in with `quick` and doesn't move. A screen reader says "Help, update waiting". The same dot is on the Controls icon while copied files wait to be saved, there with a ring in `raised` on the round button: "Controls, files to save".
 
 **Help.** The app's icon, 72, its name in `heading`, "Your desktops at your fingertips" in `small`, `soft`. Then a group with the version, and one with Contact support, Privacy, Licences (where there are any) and Developer, "biskremer", always lowercase. Nothing is added to the links: no version, no device, no account. Not on the first pages, never in an open session.
 
@@ -101,6 +101,14 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 **Row of the home list.** No ground and no lines. The device, its name, its state, "…". Pressed or under the mouse: `fill`, corner 20.
 
 **Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10. If the words don't fit side by side, the choices stand one below the other, as wide as the row. Words are never made smaller or cut.
+
+**Controls.** One panel for everything while a computer is open, behind one icon: two sliders. Width 300 with a mouse, 320 to touch, 580 in one row of tiles on a phone sideways. `panel`, corner 26, `lift`, 16 inside, 8 below its icon, at least 12 from the edge of the screen. From top to bottom: the name where no bar shows it, choices and rows, tiles, "Leave" as the main button. Only what is above "Leave" scrolls. The picture behind it is not dimmed. A press outside, Esc or Back closes it, and never reaches the other computer.
+
+**Tile.** `fill`, corner 14, 8 apart, two side by side. Icon, then its name in `small`, medium, `text`; if needed a second line in `small`, `soft`. When something waits there, icon and words are `accent`. At 35 % while it can't be pressed.
+
+**Round button.** Only over the picture of another computer. `raised`, solid, never faded, the sign in `text`, a `line` around it, `float`. 32 with a mouse, 36 to touch, with the usual room to press. It can be dragged along the top edge and stays there.
+
+**Tips.** What the fingers or the mouse do, over the picture, see-through but not transparent: `base` at 76 % over a blur of 3, or 80 % where the picture can't be blurred. Title, lines and main button on a card in the middle: `panel` at 80 % (90 % without blur), corner 26, `float`, 24 inside. With less transparency or more contrast switched on: 94 %, and the card solid. Any press closes them. "Tips" in Controls shows them again.
 
 **Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
 
@@ -160,6 +168,7 @@ The top row is the same everywhere, from start to end: Change look, list or caro
 | Text, corners, space | `Theme.title`, `Theme.corner.card` | `Theme.title`, `Theme.corner.card` | `Theme.Title`, `Theme.Corner.Card` |
 | Movement | `Theme.settle` | `Theme.settle()` | `Motion.Settle` |
 | Buttons | `MainButton`, `LinkButton`, `QuietButton` | the same | `Ui.Primary`, `Ui.Link`, `Ui.Quiet` |
+| Controls, tile, round button, tips | `Controls`, `Tile`, `RoundButton`, `Tips` | the same | `Ui.Controls`, `Ui.Tile`, `Ui.Round`, `Ui.Tips` |
 | Card, group, row, choice | `Card`, `Panel`, `Row`, `Choice` | `Card`, `Panel`, `SettingRow`, `Choice` | `Ui.Card`, `Ui.Panel`, `Ui.Row`, `Ui.Choice` |
 
 Corners are called `inner` 10, `field` 14, `group` 20, `card` 26. Space is `s4` to `s48`. A bare number for a text size, corner or shadow in a screen is a mistake. The measures of the stage, the list and the pictures of the devices belong to those views.
