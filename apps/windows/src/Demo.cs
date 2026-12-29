@@ -198,6 +198,9 @@ static partial class Demo
                         Must(Bar() == "windows-dark", "and one with a dark bar the dark one");
                         break;
                     case "keys": await Keys(window); break;
+                    case "controls": await Controls(window, model); break;
+                    // Under a name that the picture then shows.
+                    case "report": EngineTools.DemoCopy([.. Enumerable.Range(1, int.Parse(value)).Select(i => Sample(i == 1 ? "Report.pdf" : $"Picture {i}.png", 3))]); await Task.Delay(700); break;
                     case "front": await InFront(window, model); break;
                     case "notify": await Notify(window, model, value); break;
                     // As if somebody had clicked a notification.
@@ -390,6 +393,82 @@ static partial class Demo
         Must(heard.Contains("key E0 down held 2, button 0 down x1 held 2, button 0 up x1 held 2, key E0 up held 0"), "a click there carries the key that is held here");
         Must(heard.EndsWith("scroll 0 -3 held 0"), "the wheel turns the same way there");
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
+    }
+
+    /// The only shortcut, and what closes Controls again. Real keys and a real mouse, and what the other computer heard of them: nothing that
+    /// belongs to Tiptop, everything else, and nothing stays pressed there.
+    static async Task Controls(MainWindow window, AppModel model)
+    {
+        const byte control = 0x11, alt = 0x12, shift = 0x10, letterT = 0x54, letterA = 0x41, escape = 0x1B;
+        async Task Strike(params (byte Key, byte Code, bool Down)[] keys)
+        {
+            foreach (var (key, code, down) in keys)
+            {
+                MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+                keybd_event(key, code, down ? 0u : 2u, 0);
+                await Task.Delay(40);
+            }
+            await Task.Delay(700);
+        }
+        Task Shortcut() => Strike((control, 0x1D, true), (alt, 0x38, true), (shift, 0x2A, true), (letterT, 0x14, true), (letterT, 0x14, false), (shift, 0x2A, false), (alt, 0x38, false), (control, 0x1D, false));
+        Task Letter() => Strike((letterA, 0x1E, true), (letterA, 0x1E, false));
+        bool IsOpen() => Find<SessionControls>(window).Any();
+        string Heard() { var heard = string.Join(", ", EngineTools.DemoHeard()); Log("heard: " + heard); return heard; }
+        async Task Click(double x, double y)
+        {
+            var scale = window.Content.XamlRoot.RasterizationScale;
+            var corner = new Corner();
+            ClientToScreen(window.Handle, ref corner);
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            var (left, top) = ((int)((corner.X + x * scale) * 65535 / (Native.GetSystemMetrics(0) - 1)), (int)((corner.Y + y * scale) * 65535 / (Native.GetSystemMetrics(1) - 1)));
+            foreach (var what in (uint[])[0x8001, 0x8003, 0x8005]) { mouse_event(what, left, top, 0, 0); await Task.Delay(150); }
+            await Task.Delay(700);
+        }
+
+        window.ComeForward();
+        await Task.Delay(700);
+        Heard();
+        await Shortcut();
+        var heard = Heard();
+        Must(IsOpen() && !heard.Contains("key 17") && !heard.Contains(" up ") && heard.StartsWith("key E0 down") && heard.EndsWith("release all"), "Ctrl+Alt+Shift+T opens Controls, everything is released there, and the T never arrives");
+        await Letter();
+        Must(IsOpen() && Heard() == "", "while Controls is open, no key goes there");
+        await Strike((escape, 0x01, true), (escape, 0x01, false));
+        Must(!IsOpen() && Heard() == "", "Esc closes it and doesn't go there");
+        await Letter();
+        Must(Heard() == "key 04 down held 0, key 04 up held 0", "the next key does, without anything held");
+        await Strike((control, 0x1D, true), (letterT, 0x14, true), (letterT, 0x14, false), (control, 0x1D, false));
+        Must(!IsOpen() && Heard().Contains("key 17 down held 2"), "Ctrl+T is the other computer's");
+
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Heard();
+        await Click(200, 400);
+        Must(!IsOpen() && Heard() == "", "a click beside it closes it and doesn't go there");
+        await Click(200, 400);
+        Must(Heard() == "button 0 down x1 held 0, button 0 up x1 held 0", "the next click does");
+
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Press(window, "Alt works as Command");
+        await Strike((escape, 0x01, true), (escape, 0x01, false));
+        Heard();
+        await Strike((alt, 0x38, true), (alt, 0x38, false));
+        Must(Heard() == "key E3 down held 8, key E3 up held 0", "Alt works as Command at once");
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Press(window, "Alt works as Command");
+        // A question takes its place, and the keys stay here.
+        window.Confirm("One question", "", "Yes", () => { });
+        await Task.Delay(700);
+        Heard();
+        await Letter();
+        Must(!IsOpen() && Heard() == "", "a question closes Controls, and no key goes there");
+        Press(window, "Cancel");
+        await Task.Delay(700);
+        Heard();
+        await Strike((alt, 0x38, true), (alt, 0x38, false));
+        Must(Heard() == "key E2 down held 4, key E2 up held 0" && model.Viewer.Session != null, "answered, they do again, and Alt is Alt");
     }
 
     /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.

@@ -127,6 +127,7 @@ sealed partial class Home : Grid
     }
 
     /// Closes the open computer, or gives up on opening one.
+    public void CloseControls() => (live.Children.FirstOrDefault() as SessionView)?.CloseControls();
     public void Leave() { Viewer.Session?.Leave(); if (Viewer.Opening != null) Viewer.Cancel(); }
 
     /// Nothing else comes to the front while one is being opened or is open.

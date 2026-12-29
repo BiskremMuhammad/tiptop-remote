@@ -25,5 +25,5 @@ static class NameWords
     }
 
     /// Between marks that keep a name written from right to left from turning the words around it.
-    static string Marked(string name) => $"\u2068{name}\u2069";
+    public static string Marked(string name) => $"\u2068{name}\u2069";
 }

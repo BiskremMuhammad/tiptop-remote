@@ -5,7 +5,9 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Pickers;
 using WinRT;
 
 namespace Tiptop;
@@ -21,7 +23,11 @@ sealed partial class SessionView : Grid
     readonly Grid bar = new() { Height = BarHeight, VerticalAlignment = VerticalAlignment.Top, Background = Theme.Base };
     /// Nothing while all is well.
     readonly TextBlock status = Ui.Line("", 13, Theme.Soft);
-    readonly Button full;
+    readonly Button full, tune;
+    /// On the icon of Controls: files wait there. In the design it is 8 wide, with a ring of 2 around it.
+    readonly Ellipse dot = new() { Width = 12, Height = 12, Fill = Theme.Accent, Stroke = Theme.Base, StrokeThickness = 2, Margin = new Thickness(0, 3, 5, 0), Opacity = 0, IsHitTestVisible = false };
+    bool hasDot;
+    SessionControls? controls;
     readonly ColumnDefinition captions = new();
     /// About files: in the bar, or over the picture while there is no bar.
     readonly Border files = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -29,15 +35,23 @@ sealed partial class SessionView : Grid
     ProgressRing? moving;
     /// Counts clicks: which button, when, where, and how many so far.
     (byte Button, ulong Time, Windows.Foundation.Point At, uint Count) last;
+    /// The buttons that are down there. Only those are released there: not the one that closed something in front of the picture.
+    readonly HashSet<byte> pressed = [];
 
     public SessionView(RemoteSession session, MainWindow window, nint handle)
     {
         (this.session, this.window, this.handle) = (session, window, handle);
         Background = Theme.Black;
         full = Ui.Quiet("Full screen", window.ToggleFullScreen);
+        tune = Ui.Quiet("", OpenControls).Named("Controls");
+        (tune.Content, tune.Width, tune.Padding) = (new FontIcon { Glyph = "\uE9E9", FontSize = 18 }, 38, new Thickness(0));
+        ToolTipService.SetToolTip(tune, "Controls");
+        // Like something pressed, as long as its panel is open.
+        tune.PointerExited += (_, _) => ShowIcon();
+        dot.With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
         var name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         var drag = new Border { Background = Theme.Clear };
-        var right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), full, Ui.Quiet("Leave", session.Leave)).With(down: VerticalAlignment.Center);
+        var right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, Ui.Quiet("Leave", session.Leave)).With(down: VerticalAlignment.Center);
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -71,6 +85,7 @@ sealed partial class SessionView : Grid
         panel.SizeChanged += (_, _) => Fit();
         session.Changed += ShowStatus;
         session.Files.Changed += ShowFiles;
+        session.ControlsAsked += OpenControls;
         Listen();
         TakeFiles();
     }
@@ -85,7 +100,67 @@ sealed partial class SessionView : Grid
         Ui.Say(status, words);
     }
 
+    // MARK: Controls
+
+    void OpenControls()
+    {
+        // Before the picture is there, nobody sees what it belongs to. A question goes first.
+        if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
+        session.HasControls = true;
+        pressed.Clear();
+        controls = new(session, window, CloseControls, Choose);
+        controls.Place(captions.Width.Value);
+        ShowBar(true);
+        Children.Add(controls);
+        Motion.To(controls, "Opacity", 1, Motion.Soon, start: 0);
+        ShowIcon();
+    }
+
+    public void CloseControls()
+    {
+        if (controls == null) return;
+        controls.IsOpen = false;
+        Children.Remove(controls);
+        controls = null;
+        ShowIcon();
+        // Back to where it came from, for a screen reader. Without the ring: the keys are the other computer's again.
+        if (Ui.InFront == null) tune.Focus(FocusState.Pointer);
+        ShowBar(!window.IsFull);
+        session.HasControls = false;
+    }
+
+    void ShowIcon() => (tune.Foreground, tune.Background) = controls != null ? (Theme.Text, Theme.Fill) : (Theme.Soft, Theme.Clear);
+
+    void ShowDot()
+    {
+        if (hasDot == session.Files.HasNews) return;
+        hasDot = session.Files.HasNews;
+        tune.Named(hasDot ? "Controls, files to save" : "Controls");
+        Motion.To(dot, "Opacity", hasDot ? 1 : 0, Motion.Soon);
+    }
+
     // MARK: Files
+
+    async void Choose()
+    {
+        CloseControls();
+        try
+        {
+            var picker = new FileOpenPicker { ViewMode = PickerViewMode.List, SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
+            Send(await picker.PickMultipleFilesAsync());
+        }
+        catch (Exception) { session.Files.Say("That can’t be sent."); }
+    }
+
+    void Send(IEnumerable<Windows.Storage.IStorageItem> items)
+    {
+        var paths = items.Select(item => item.Path).ToArray();
+        // Such as an attachment that is dragged right out of a mail.
+        if (paths.Any(string.IsNullOrEmpty)) session.Files.Say("Save it on this PC first, then drag it here.");
+        else session.Files.Send(paths);
+    }
 
     void TakeFiles()
     {
@@ -99,13 +174,7 @@ sealed partial class SessionView : Grid
         Drop += async (_, e) =>
         {
             var wait = e.GetDeferral();
-            try
-            {
-                var paths = (await e.DataView.GetStorageItemsAsync()).Select(item => item.Path).ToArray();
-                // Such as an attachment that is dragged right out of a mail.
-                if (paths.Any(string.IsNullOrEmpty)) session.Files.Say("Save it on this PC first, then drag it here.");
-                else session.Files.Send(paths);
-            }
+            try { Send(await e.DataView.GetStorageItemsAsync()); }
             catch (Exception) { session.Files.Say("That can’t be sent."); }
             finally { wait.Complete(); }
         };
@@ -114,7 +183,9 @@ sealed partial class SessionView : Grid
     /// Only made again when it says something else, so that a click on Stop doesn't miss.
     void ShowFiles()
     {
-        if (!Equals(shownFiles, session.Files.What))
+        ShowDot();
+        var isNew = !Equals(shownFiles, session.Files.What);
+        if (isNew)
         {
             shownFiles = session.Files.What;
             files.Child = session.Files.Line();
@@ -135,11 +206,12 @@ sealed partial class SessionView : Grid
         files.CornerRadius = new CornerRadius(isInBar ? 0 : 18);
         files.Background = isInBar ? null : Theme.Panel;
         (files.HorizontalAlignment, files.VerticalAlignment) = isInBar ? (HorizontalAlignment.Left, VerticalAlignment.Center) : (HorizontalAlignment.Center, VerticalAlignment.Top);
+        if (isNew && session.Files.Spoken is { } words) Ui.Say(files, words);
     }
 
     void WindowChanged(AppWindow sender, AppWindowChangedEventArgs change) { if (change.DidPresenterChange) Place(); }
     /// Nothing may stay pressed there when this PC's keyboard goes elsewhere.
-    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) session.ReleaseAll(); }
+    void Activated(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState == WindowActivationState.Deactivated) { pressed.Clear(); session.ReleaseAll(); } }
 
     void Place()
     {
@@ -147,7 +219,8 @@ sealed partial class SessionView : Grid
         panel.Margin = new Thickness(0, isFull ? 0 : BarHeight, 0, 0);
         full.Content = isFull ? "Exit full screen" : "Full screen";
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
-        ShowBar(!isFull);
+        controls?.Place(captions.Width.Value);
+        ShowBar(!isFull || controls != null);
     }
 
     void ShowBar(bool show) { bar.Visibility = show ? Visibility.Visible : Visibility.Collapsed; ShowFiles(); }
@@ -177,7 +250,7 @@ sealed partial class SessionView : Grid
         };
         panel.PointerPressed += (_, e) => { panel.CapturePointer(e.Pointer); Press(e.GetCurrentPoint(panel)); e.Handled = true; };
         panel.PointerReleased += (_, e) => { Press(e.GetCurrentPoint(panel)); panel.ReleasePointerCapture(e.Pointer); e.Handled = true; };
-        panel.PointerCanceled += (_, _) => session.ReleaseAll();
+        panel.PointerCanceled += (_, _) => { pressed.Clear(); session.ReleaseAll(); };
         panel.PointerWheelChanged += (_, e) =>
         {
             var wheel = e.GetCurrentPoint(panel).Properties;
@@ -206,6 +279,8 @@ sealed partial class SessionView : Grid
             _ => (-1, false),
         };
         if (button < 0) return false;
+        if (down) pressed.Add((byte)button);
+        else if (!pressed.Remove((byte)button)) return true;
         if (down)
         {
             var (time, at) = (point.Timestamp, point.Position);
