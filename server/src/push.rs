@@ -2,6 +2,7 @@
 //!
 //! What is sent is the same for everybody and says nothing about anybody. No address, key or signature may get into a log or an error.
 mod google;
+mod queue;
 
 use crate::{
     config::{PushService, PushServices},
@@ -15,6 +16,7 @@ use axum::{
 use hyper::client::conn::http2::{Builder, SendRequest};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use jsonwebtoken::{Algorithm, Header};
+use queue::Queue;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -28,7 +30,6 @@ use std::{
 use tiptop_account::Id;
 use tokio::{
     net::TcpStream,
-    sync::mpsc,
     task::{JoinHandle, JoinSet},
     time::{Instant, timeout},
 };
@@ -46,8 +47,6 @@ const TOPIC: &str = "com.biskremer.tiptop";
 const MESSAGE: &str = r#"{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"sound":"default"}}"#;
 /// A new one takes the place of the last one, so they never pile up.
 const ONE_AT_A_TIME: &str = "request";
-/// Requests whose devices still have to be rung. More are dropped: they are in the app all the same.
-const QUEUE: usize = 64;
 /// A connection that rested longer may be dead without anybody noticing. Apple doesn't want to be asked before an hour, so the next
 /// one is new.
 const REST: Duration = Duration::from_secs(5 * 60);
@@ -65,7 +64,7 @@ pub struct Ring {
 /// Takes what is to be sent, and never waits for Apple or Google.
 pub struct Bell {
     /// One for each of the two, so that a slow one doesn't hold up the other.
-    queues: Vec<mpsc::Sender<Ring>>,
+    queues: Vec<Arc<Queue>>,
     dropped: AtomicU64,
     pub reaches: Reaches,
 }
@@ -103,15 +102,15 @@ impl Bell {
         };
         let (mut queues, mut tasks) = (vec![], vec![]);
         if reaches.production || reaches.sandbox {
-            let (queue, rings) = mpsc::channel(QUEUE);
-            queues.push(queue);
-            let to_apple = send_to_apple(store.clone(), production, sandbox, rings);
+            let queue = Arc::new(Queue::default());
+            queues.push(queue.clone());
+            let to_apple = send_to_apple(store.clone(), production, sandbox, queue);
             tasks.push(tokio::spawn(to_apple));
         }
         if let Some(google) = google {
-            let (queue, rings) = mpsc::channel(QUEUE);
-            queues.push(queue);
-            tasks.push(tokio::spawn(google::send(store.clone(), google, rings)));
+            let queue = Arc::new(Queue::default());
+            queues.push(queue.clone());
+            tasks.push(tokio::spawn(google::send(store.clone(), google, queue)));
         }
         let bell = Bell {
             queues,
@@ -123,7 +122,7 @@ impl Bell {
 
     pub fn ring(&self, ring: Ring) {
         for queue in &self.queues {
-            if queue.try_send(ring).is_err() {
+            if !queue.add(ring) {
                 let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
                 tracing::warn!(dropped, "too many notifications wait, so one is dropped");
             }
@@ -153,7 +152,7 @@ async fn send_to_apple(
     store: Store,
     production: Option<PushService>,
     sandbox: Option<PushService>,
-    mut rings: mpsc::Receiver<Ring>,
+    queue: Arc<Queue>,
 ) {
     let reaches = Reaches {
         production: production.is_some(),
@@ -161,7 +160,8 @@ async fn send_to_apple(
         google: false,
     };
     let (mut production, mut sandbox) = (production.map(Apple::new), sandbox.map(Apple::new));
-    while let Some(ring) = rings.recv().await {
+    loop {
+        let ring = queue.next().await;
         let Some((expires, reach)) = read(&store, ring, reaches).await else {
             continue;
         };
