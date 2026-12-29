@@ -265,9 +265,9 @@ fun Switch(label: String, on: Boolean, change: (Boolean) -> Unit) {
     ) { Box(Modifier.offset { IntOffset(place.roundToPx(), 0) }.size(23.dp).background(Color.White, CircleShape)) }
 }
 
-/** A few words side by side; one is chosen. When they don't fit, they stand one below the other, as wide as the row. */
+/** A few words side by side; one is chosen. When they don't fit, they stand one below the other, as wide as the row. `isWide`: they share all the room there is. */
 @Composable
-fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, choose: (T) -> Unit) = Layout(
+fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, isWide: Boolean = false, choose: (T) -> Unit) = Layout(
     content = {
         for ((value, name) in options) {
             val on = value == chosen
@@ -276,12 +276,13 @@ fun <T> Choice(options: List<Pair<T, String>>, chosen: T, modifier: Modifier = M
                 Modifier.heightIn(min = 48.dp).semantics { selected = on; role = Role.RadioButton }.tap(shape) { choose(value) }.padding(vertical = 4.dp)
                     .background(if (on) Theme.colors.raised else Color.Transparent, shape).heightIn(min = 40.dp).padding(horizontal = if (options.size > 3) 12.dp else 18.dp),
                 Alignment.Center,
-            ) { Text(name, size = Theme.small, color = if (on) Theme.colors.text else Theme.colors.soft, align = TextAlign.Center) }
+            ) { Text(name, size = if (isWide) Theme.body else Theme.small, weight = if (isWide) FontWeight.Medium else FontWeight.Normal, color = if (on) Theme.colors.text else Theme.colors.soft, align = TextAlign.Center) }
         }
     },
     modifier.background(Theme.colors.fill, RoundedCornerShape(14.dp)).padding(horizontal = 4.dp),
 ) { words, room ->
-    val widths = words.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+    val own = words.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+    val widths = if (isWide && own.max() <= room.maxWidth / words.size) words.map { room.maxWidth / words.size } else own
     if (widths.sum() <= room.maxWidth) {
         val placed = words.zip(widths) { word, width -> word.measure(Constraints(minWidth = width, maxWidth = width)) }
         layout(widths.sum(), placed.maxOf { it.height }) { var x = 0; for (one in placed) { one.placeRelative(x, 0); x += one.width } }

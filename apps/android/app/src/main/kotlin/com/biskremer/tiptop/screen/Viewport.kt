@@ -63,6 +63,18 @@ class Viewport {
         return frame.let { Point(part(point.x, it.left, it.width), part(point.y, it.top, it.height)) }
     }
 
+    /** A place on the other screen, from 0 to 1, on this one. */
+    fun place(fraction: Point) = frame.let { Point(it.left + fraction.x * it.width, it.top + fraction.y * it.height) }
+
+    /** What of the picture one can see. */
+    val seen: Box get() {
+        val all = frame
+        val (left, top) = max(all.left, free.left) to max(all.top, free.top)
+        return Box(left, top, min(all.right, free.right) - left, min(all.bottom, free.bottom) - top)
+    }
+    /** The place in sight that is closest to this one. */
+    fun nearest(point: Point) = seen.let { if (it.isEmpty) point else Point(point.x.coerceIn(it.left, it.right), point.y.coerceIn(it.top, it.bottom)) }
+
     private fun moveTo(x: Float, y: Float) {
         left = x; top = y
         frame.let { left = it.left; top = it.top }

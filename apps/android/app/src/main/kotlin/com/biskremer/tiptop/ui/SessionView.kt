@@ -60,6 +60,7 @@ import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.RemoteSession
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.screen.Usages
+import kotlinx.coroutines.delay
 
 /** How high the bar above the picture is, in dp. */
 const val BAR = 52
@@ -80,9 +81,13 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     fun uncover() { controls = false; tips = false; if (isReachable) view?.isInFront = true }
     fun type(on: Boolean) { uncover(); isTyping = on; view?.setTyping(on) }
     fun control() { if (controls) return uncover(); tips = false; isTyping = false; controls = true }
-    // Once, over the first picture, and never in pictures of the demo.
-    LaunchedEffect(session.hasPicture, isReachable) {
-        if (session.hasPicture && isReachable && !settings.sawTouchTips && !RemoteScreenView.showsInPictures) { settings.sawTouchTips = true; isTyping = false; controls = false; tips = true }
+    val isMouse = settings.fingerIsMouse
+    fun explain() { if (isMouse) settings.sawMouseTips = true else settings.sawTouchTips = true; isTyping = false; controls = false; tips = true }
+    // Once for each way to use the fingers, over the first picture or when it was chosen and the controls are closed. Never in pictures of the demo.
+    LaunchedEffect(session.hasPicture, isReachable, isMouse, controls) {
+        // The controls close for other reasons too: to leave, or to choose files.
+        if (isMouse) delay(300)
+        if (session.hasPicture && isReachable && !controls && !tips && !session.isOver && !(if (isMouse) settings.sawMouseTips else settings.sawTouchTips) && !RemoteScreenView.showsInPictures) explain()
     }
     BackHandler(isReachable && covered, ::uncover)
 
@@ -96,23 +101,23 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // A phone on its side has no height to spare, but black at both ends of the picture.
         val onSide = maxHeight < 500.dp && maxWidth > maxHeight
-        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered }
+        AndroidView({ context -> RemoteScreenView(context, session, ClipboardSync(context, session, settings)).also { it.isInFront = isReachable && !covered; view = it } }, Modifier.fillMaxSize()) { it.isInFront = isReachable && !covered; it.isMouse = isMouse }
         // Android's three buttons, for those who have them. The thin line may lie over the picture.
         val buttons = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         Column(Modifier.fillMaxSize().then(buttons).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { free = it.area() })
             if (isTyping || isUp) KeyRow(session, if (onSide) ({ type(false) }) else null)
         }
-        FileLine(session.files, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
+        FileLine(session.files, isMouse, buttons.windowInsetsPadding(WindowInsets.displayCutout).align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = if (onSide) 10.dp else (BAR + 10).dp), save)
         // Below the bar, whose buttons do their own work.
         if (covered) Box(Modifier.fillMaxSize().closes(::uncover))
         Column(Modifier.fillMaxSize().then(buttons)) {
             if (!onSide) Bar(session, isTyping, controls, ::control) { type(!isTyping) }
             Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { full = it.area() }) {
-                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips("Touch", TOUCH, onSide, ::uncover) }
+                androidx.compose.animation.AnimatedVisibility(tips && isReachable, enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) { Tips(if (isMouse) "Mouse" else "Touch", if (isMouse) MOUSE else TOUCH, onSide, ::uncover) }
                 // Beside its round button, else below the icon in the bar.
                 androidx.compose.animation.AnimatedVisibility(controls, Modifier.align(if (onSide) Alignment.CenterEnd else Alignment.TopEnd).padding(end = if (onSide) 54.dp else 4.dp), enter = fadeIn(tween(250)), exit = fadeOut(tween(250))) {
-                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, send, save, { type(true) }, { controls = false; tips = true }, ::uncover)
+                    Controls(session, settings, view?.zoom ?: 1f, { view?.step(it) }, onSide, send, save, { type(true) }, ::explain, ::uncover)
                 }
             }
         }

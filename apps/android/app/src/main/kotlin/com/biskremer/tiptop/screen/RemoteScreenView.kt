@@ -2,6 +2,9 @@ package com.biskremer.tiptop.screen
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.SystemClock
@@ -30,6 +33,7 @@ import kotlin.math.roundToInt
 /**
  * Draws the other computer's picture and turns fingers, a mouse and keys into messages.
  * Tap: click. Hold: right click. One finger: drag. Two fingers: scroll. Pinch: zoom, and move the picture around.
+ * Or, when the person chose the mouse, `MousePad`: one finger moves a pointer that is drawn here, because the picture never has one.
  */
 @SuppressLint("ViewConstructor")
 class RemoteScreenView(context: Context, private val session: RemoteSession, private val clipboard: ClipboardSync) : ViewGroup(context), SurfaceHolder.Callback {
@@ -84,7 +88,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         place()
     }
 
-    private fun place() = viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
+    private fun place() {
+        viewport.frame.let { video.layout(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) }
+        movePointer(tip)
+    }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = place()
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
@@ -95,6 +102,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holding)
+        leavePad()
         stopGliding()
         clipboard.stop()
         session.closing = null
@@ -166,6 +174,9 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         // A finger that was still down when something came in front.
         if (!isInFront) return true
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event)
+        // A pen works as ever.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) isOnPad = isMouse && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+        if (isOnPad) { pad(event); return true }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stopGliding()
@@ -202,7 +213,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             }
             Gesture.Dragging -> point(event.at())
             is Gesture.Pair -> if (event.pointerCount >= 2) {
-                last = event.middle(); lastApart = event.apart(); lastTime = event.eventTime; speedX = 0f; speedY = 0f
+                last = event.middle(); lastApart = event.apart(); rest(event.eventTime)
                 if (abs(lastApart - now.apart) > 14 * unit) gesture = Gesture.Pinching
                 else if (distance(now.at, last) > 8 * unit) {
                     // What is under the fingers scrolls.
@@ -212,20 +223,15 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             }
             Gesture.Scrolling -> if (event.pointerCount >= 2) {
                 val to = event.middle()
-                val passed = max(4, event.eventTime - lastTime) / 1000f
                 scroll(to.x - last.x, to.y - last.y)
-                speedX = 0.6f * speedX + 0.4f * (to.x - last.x) / passed
-                speedY = 0.6f * speedY + 0.4f * (to.y - last.y) / passed
-                last = to; lastTime = event.eventTime
+                hurry(to.x - last.x, to.y - last.y, event.eventTime)
+                last = to
             }
             Gesture.Pinching -> if (event.pointerCount >= 2) {
                 val to = event.middle()
                 val apart = event.apart()
-                viewport.moveBy(to.x - last.x, to.y - last.y)
-                if (lastApart > 1) zoomBy(apart / lastApart, to)
-                focus = viewport.fraction(viewport.free.middle)
+                pinch(if (lastApart > 1) apart / lastApart else 1f, to, to.x - last.x, to.y - last.y)
                 last = to; lastApart = apart
-                place()
             }
             else -> {}
         }
@@ -245,7 +251,147 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         }
     }
 
+    private fun pinch(factor: Float, around: Point, dx: Float, dy: Float) {
+        viewport.moveBy(dx, dy)
+        zoomBy(factor, around)
+        focus = viewport.fraction(viewport.free.middle)
+        place()
+    }
+
+    /** How fast two fingers scroll, for when they let go. */
+    private fun hurry(dx: Float, dy: Float, time: Long) {
+        val passed = max(4, time - lastTime) / 1000f
+        speedX = 0.6f * speedX + 0.4f * dx / passed
+        speedY = 0.6f * speedY + 0.4f * dy / passed
+        lastTime = time
+    }
+    private fun rest(time: Long) { lastTime = time; speedX = 0f; speedY = 0f }
+
+    // MARK: Fingers that move a pointer
+
+    /** Chosen in the controls. The pointer begins in the middle of what is seen. */
+    var isMouse = false
+        set(value) {
+            if (field == value) return
+            field = value
+            isPointerShown = true
+            movePointer(viewport.seen.middle)
+        }
+    private val pad = MousePad()
+    /** These fingers, the oldest first. */
+    private var isOnPad = false
+    private val fingers = mutableListOf<Int>()
+    /** On the other screen, from 0 to 1. */
+    private var pointer = Point(0.5f, 0.5f)
+    private val tip get() = viewport.place(pointer)
+    /** A connected mouse has a pointer of its own. Ours goes along unseen until a finger comes back. */
+    private var isPointerShown = true
+
+    /** Never out of sight. */
+    private fun movePointer(to: Point) {
+        if (!isMouse || viewport.seen.isEmpty) return
+        pointer = viewport.fraction(viewport.nearest(to))
+        invalidate()
+    }
+
+    private val padHolding = Runnable { act(pad.held(), SystemClock.uptimeMillis()) }
+    private fun leavePad() { removeCallbacks(padHolding); stopPushing(); pad.forget() }
+
+    private fun pad(event: MotionEvent) {
+        fun places() = fingers.map(event::findPointerIndex).filter { it >= 0 }.map { Point(event.getX(it) / unit, event.getY(it) / unit) }
+        val time = event.eventTime
+        val finger = event.getPointerId(event.actionIndex)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) { stopGliding(); fingers.clear() }
+                fingers += finger
+                isPointerShown = true
+                act(pad.began(places(), time), time)
+                removeCallbacks(padHolding)
+                if (pad.mayHold) postDelayed(padHolding, MousePad.HOLD)
+            }
+            MotionEvent.ACTION_MOVE -> act(pad.moved(places(), time), time)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(padHolding)
+                val isCancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0)
+                val isOne = event.actionMasked == MotionEvent.ACTION_POINTER_UP
+                val isFirst = !isOne || finger == fingers.firstOrNull()
+                if (isOne) fingers -= finger else fingers.clear()
+                act(pad.ended(isFirst, fingers.size, time, isCancelled), time)
+            }
+        }
+        if (!pad.isPointing) stopPushing()
+    }
+
+    private fun act(acts: List<MousePad.Act>, time: Long) {
+        for (act in acts) when (act) {
+            is MousePad.Act.Move -> {
+                movePointer(tip.let { Point(it.x + act.x * unit, it.y + act.y * unit) })
+                focus = pointer
+                point(tip)
+                startPushing()
+            }
+            is MousePad.Act.Click -> click(0, tip, act.count)
+            MousePad.Act.RightClick -> click(1, tip, 1)
+            MousePad.Act.Hold -> {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                point(tip)
+                press(0, true, tip, 1)
+            }
+            MousePad.Act.LetGo -> press(0, false, tip, 1)
+            MousePad.Act.StartScroll -> { rest(time); point(tip) }
+            is MousePad.Act.Scroll -> { scroll(act.x * unit, act.y * unit); hurry(act.x * unit, act.y * unit, time) }
+            // Fingers that rested before lifting meant to stop.
+            MousePad.Act.EndScroll -> if (time - lastTime < 50) glide()
+            is MousePad.Act.Pinch -> pinch(act.factor, Point(act.around.x * unit, act.around.y * unit), act.x * unit, act.y * unit)
+        }
+    }
+
+    /** Near an edge the pointer pushes a picture larger than its room that way, for as long as the finger is down. */
+    private var pushing: Choreographer.FrameCallback? = null
+    private fun push(): Point {
+        val room = viewport.free
+        if (!isInFront || !pad.isPointing) return Point(0f, 0f)
+        return Point(MousePad.push((tip.x - room.left) / unit, room.width / unit) * unit, MousePad.push((tip.y - room.top) / unit, room.height / unit) * unit)
+    }
+    private fun startPushing() {
+        if (pushing != null || push() == Point(0f, 0f)) return
+        var before = SystemClock.uptimeMillis()
+        pushing = object : Choreographer.FrameCallback {
+            override fun doFrame(nanos: Long) {
+                if (pushing !== this) return
+                val now = SystemClock.uptimeMillis()
+                val passed = (now - before).coerceIn(0, 50) / 1000f
+                before = now
+                val (speed, here, old) = Triple(push(), tip, viewport.frame)
+                viewport.moveBy(-speed.x * passed, -speed.y * passed)
+                // At its end, or the pointer is away from the edge.
+                if (passed > 0 && viewport.frame == old) return stopPushing()
+                // The pointer stays where it is here. Something else is under it now, and what is dragged comes along.
+                pointer = viewport.fraction(here)
+                focus = pointer
+                place()
+                point(tip)
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }.also(Choreographer.getInstance()::postFrameCallback)
+    }
+    private fun stopPushing() { pushing?.let(Choreographer.getInstance()::removeFrameCallback); pushing = null }
+
+    /** The usual arrow, over the picture and never larger with zoom. */
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (!isMouse || !isPointerShown || session.size == null || viewport.seen.isEmpty) return
+        canvas.save()
+        tip.let { canvas.translate(it.x, it.y) }
+        canvas.scale(unit, unit)
+        drawArrow(canvas)
+        canvas.restore()
+    }
+
     // MARK: A connected mouse or trackpad
+
+    private fun mouseMoved(to: Point) { isPointerShown = false; movePointer(to); point(to) }
 
     /** Its button went down on the picture, not on something that lies over it. Android tells every view below the mouse about the button itself. */
     private var isPressedHere = false
@@ -266,7 +412,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
                 return true
             }
         }
-        if (event.actionMasked == MotionEvent.ACTION_MOVE) point(event.at())
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) mouseMoved(event.at())
         return true
     }
 
@@ -279,7 +425,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         if (!isInFront) return false
         session.touch()
         when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> point(event.at())
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> mouseMoved(event.at())
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> button(event.actionButton, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS, event.at(), event.eventTime)
             MotionEvent.ACTION_SCROLL -> computer.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * -LINES, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * LINES, false, keys.modifiers)
         }
@@ -345,7 +491,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         set(value) {
             if (field == value) return
             field = value
-            if (!value) { removeCallbacks(holding); stopGliding(); forgetHeld(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
+            if (!value) { removeCallbacks(holding); leavePad(); stopGliding(); forgetHeld(); gesture = Gesture.Finished; isPressedHere = false; keys.releaseAll(); hideKeyboard() }
             isFocusable = value
             isFocusableInTouchMode = value
             importantForAccessibility = if (value) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -403,6 +549,12 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     }
 
     companion object {
+        private val ARROW = Path().apply { moveTo(0f, 0f); for ((x, y) in listOf(0f to 15.5f, 3.7f to 12.2f, 6.2f to 17.9f, 8.9f to 16.7f, 6.4f to 11.2f, 11.4f to 10.9f)) lineTo(x, y); close() }
+        private val ARROW_INSIDE = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF241D19.toInt() }
+        /** Half of it lies under the arrow. */
+        private val ARROW_EDGE = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 3f; strokeJoin = Paint.Join.ROUND }
+        fun drawArrow(canvas: Canvas) { canvas.drawPath(ARROW, ARROW_EDGE); canvas.drawPath(ARROW, ARROW_INSIDE) }
+
         /** Only the demo turns this on, to take pictures of it. */
         var showsInPictures = false
         /** One notch of a wheel. */

@@ -39,6 +39,15 @@ class ViewportTest {
         assertEquals(1f, zoom)
     }
 
+    @Test fun `a place there and back, and never out of sight`() = viewport().run {
+        zoomBy(4f, room.middle)
+        val there = Point(0.5f, 0.6f)
+        fraction(place(there)).let { assertEquals(there.x, it.x, 0.0001f); assertEquals(there.y, it.y, 0.0001f) }
+        assertEquals(Point(1000f, 100f), nearest(Point(5000f, -5000f)))
+        zoomBy(0.1f, room.middle)
+        assertEquals("Not in the black above the picture", Point(500f, 787.5f), nearest(Point(500f, 100f)))
+    }
+
     @Test fun `there are steps from all of it to the largest`() = viewport().run {
         val seen = mutableListOf<Float>()
         repeat(7) { step(larger = true).let { seen += it; zoomBy(it / zoom, room.middle) } }
