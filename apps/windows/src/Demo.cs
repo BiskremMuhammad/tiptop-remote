@@ -161,6 +161,7 @@ static partial class Demo
                     case "pressonce":
                         window.ComeForward();
                         await Task.Delay(700);
+                        window.UsesKeyboard = true;
                         Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Key(window, Windows.System.VirtualKey.Enter);
                         Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage && model.Viewer.Opening == null, "the keyboard stays on the page, on none of its buttons, and nothing behind it was pressed");
@@ -212,6 +213,8 @@ static partial class Demo
                         Must($"{number.Major}.0.0.0" == value && !Updates.IsWaiting, $"it came back as version {number.Major}");
                         Must(!Native.IsWindowVisible(window.Handle), "and its window stayed closed");
                         window.ComeForward();
+                        await Task.Delay(700);
+                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is not Control { FocusState: FocusState.Keyboard }, "no ring before somebody uses the keyboard");
                         break;
                     case "never": throw new InvalidOperationException("It should have restarted before this");
                     case "starts": Must(LoginItem.Packaged?.ToString() == value, $"starting with Windows: {value} ({LoginItem.Packaged?.ToString() ?? "no answer"})"); break;
@@ -235,7 +238,33 @@ static partial class Demo
                     case "helps": Helps(window); break;
                     case "narrow": await Narrow(window, value); break;
                     // As with the Tab key, so that the ring shows.
-                    case "focus": Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard); await Task.Delay(300); break;
+                    case "focus":
+                        window.UsesKeyboard = true;
+                        Find<Button>(window).First(button => button.IsTabStop && NameOf(button) == value).Focus(FocusState.Keyboard);
+                        await Task.Delay(300);
+                        break;
+                    // Whether an update may restart the app now.
+                    case "busy": Must(model.IsBusy == (value == "yes"), value == "yes" ? "no update restarts the app now" : "an update may restart the app"); break;
+                    // Only what is inside the window, in this size, as the Store wants it.
+                    case "store":
+                        // Square corners, and no line around it.
+                        var (square, none) = (1, unchecked((int)0xFFFFFFFE));
+                        DwmSetWindowAttribute(window.Handle, 33, ref square, 4);
+                        DwmSetWindowAttribute(window.Handle, 34, ref none, 4);
+                        window.AppWindow.Move(new(60, 40));
+                        // One more in height, for Windows' own line at the top. It also adds the bar, which is ours here.
+                        window.AppWindow.ResizeClient(new(1440, 901));
+                        window.AppWindow.ResizeClient(new(1440, 901 - (window.AppWindow.ClientSize.Height - 901)));
+                        window.ComeForward();
+                        // The names were typed with real keys.
+                        window.UsesKeyboard = false;
+                        (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Control)?.Focus(FocusState.Pointer);
+                        await Task.Delay(1500);
+                        Must(window.AppWindow.ClientSize is { Width: 1440, Height: 901 }, "the window has the size for the Store");
+                        var corner = new Corner();
+                        ClientToScreen(window.Handle, ref corner);
+                        await Save(value, new(1440, 900), Copy(corner.X, corner.Y + 1, 1440, 900));
+                        break;
                     case "escape":
                         window.ComeForward();
                         await Task.Delay(700);
@@ -685,7 +714,7 @@ static partial class Demo
     /// What the page Help leads to, and nothing is added to it.
     static void Helps(MainWindow window)
     {
-        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy)])
+        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy), ("Developer", Web.Developer)])
         {
             Web.Asked = null;
             Press(window, name);
@@ -700,7 +729,7 @@ static partial class Demo
         version.SelectAll();
         Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
         version.Select(version.ContentStart, version.ContentStart);
-        Must(!Find<ButtonBase>(window).Any(button => NameOf(button) == "Developer") && Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there and leads nowhere");
+        Must(Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there");
     }
 
     /// Narrower and narrower, until the first button leaves the bar.
@@ -916,6 +945,7 @@ static partial class Demo
         window.ComeForward();
         await Task.Delay(700);
         // The keyboard is on a button that would open a computer.
+        window.UsesKeyboard = true;
         Find<Button>(window).First(button => NameOf(button) == "Open").Focus(FocusState.Keyboard);
         window.Confirm("Remove Studio PC?", "To open it again, pair with it again.", "Remove", () => isDone = true);
         await Task.Delay(700);
@@ -1215,6 +1245,10 @@ static partial class Demo
         await png.FlushAsync();
         Log($"shot {name} {size.Width}x{size.Height}");
     }
+
+    struct Corner { public int X, Y; }
+    [LibraryImport("dwmapi.dll")] private static partial int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
+    [LibraryImport("user32.dll")] private static partial int ClientToScreen(nint window, ref Corner corner);
 
     static byte[] Copy(int x, int y, int width, int height)
     {

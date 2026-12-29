@@ -94,8 +94,10 @@ sealed class AppModel
 
     public void SkipQuestion() { Settings.WasAsked = true; Settings.Save(); }
 
+    /// Settings answers: Windows Hello asks for a new PIN, or it is being typed or saved.
+    public Func<bool> IsSettingPin = () => false;
     /// Somebody uses a computer through this app, or is in the middle of something. An update restarts the app, so whatever mustn't be interrupted goes in here.
-    public bool IsBusy =>
+    public bool IsBusy => IsSettingPin() ||
         Host.State is { Viewer: not null } or { IsPairing: true } or { Request: not null } || Host.IsAsking
         || Viewer.Session != null || Viewer.Opening != null || Viewer.CodeCheck != null || !Settings.IsSaved
         || Account is { } account && (account.State.Request != null || account.State.RecoveryCode != null || account.IsPreparing || account.IsInBrowser

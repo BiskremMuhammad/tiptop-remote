@@ -431,7 +431,7 @@ static class Ui
             (text.TextAlignment, text.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
             words.Children.Add(text);
         }
-        else words.Margin = new Thickness(0, 12, 0, 12);
+        words.Margin = new Thickness(0, 12, 0, 12);
         return Sides(words, control, 24, note == "" ? 56 : 64);
     }
 

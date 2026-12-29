@@ -106,6 +106,10 @@ foreach ($look in 'light', 'dark') {
     # Esc goes back one page at a time, and Done too.
     See "help-$look" @('--look', $look) "press:Help wait:900 shot:help-$look helps focus:Privacy shot:help-focus-$look press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look escape says:Contact_support shot:help-back-$look press:Licences wait:700 press:Done wait:700 says:Contact_support escape silent:Contact_support press:Settings wait:700 press:Experience wait:700 silent:Licences press:Done wait:700 narrow:bar-narrow-$look"
 }
+# The keyboard's ring around a computer, one step to the right and in another shape.
+foreach ($look in 'light', 'dark') { See "ring-$look" @('--look', $look) "focus:Studio_Mac shot:ring-$look press:Studio_Mac wait:900 focus:MacBook_Air shot:ring-laptop-$look" }
+# For the page in the Store: Office PC, Studio and Travel, with Studio in the middle.
+See 'store' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 write:Travel wait:700 press:Studio_Mac wait:900 press:Rename_Studio_Mac wait:700 write:Studio wait:700 press:Travel wait:900 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 press:Rename_Tower_PC wait:700 write:Office_PC wait:700 press:Studio wait:1500 store:store-home'
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 # The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
 See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
@@ -163,7 +167,7 @@ foreach ($look in 'light', 'dark') {
     See "pin-new-$look" @('--look', $look) "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers shot:pin-new-$look type:135790 says:Type_it_again shot:pin-again-$look type:135791 says:Those_didn’t_match._Try_again. shot:pin-differs-$look type:135790 says:Type_it_again type:135790 says:Saved._Each_computer_gets_it_the_next_time_you_open_it_with_Windows_Hello. silent:Type_it_again shot:pin-saved-$look"
 }
 $old = "says:One_PIN_for_all_your_devices,_if_Windows_Hello_can’t_be_used silent:New_PIN,_6_numbers silent:Type_it_again"
-See 'pin-left' @('--look', 'light') "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers press:Cancel $old press:Change says:New_PIN,_6_numbers type:135790 says:Type_it_again press:Experience wait:700 press:Security $old press:Change wait:300 press:Experience wait:3000 press:Security $old press:Change says:New_PIN,_6_numbers press:Done wait:700 press:Settings wait:700 press:Security $old"
+See 'pin-left' @('--look', 'light') "press:Settings wait:900 press:Security wait:700 busy:no press:Change says:New_PIN,_6_numbers busy:yes press:Cancel $old busy:no press:Change says:New_PIN,_6_numbers type:135790 says:Type_it_again busy:yes press:Experience wait:700 busy:no press:Security $old press:Change wait:300 press:Experience wait:3000 press:Security $old press:Change says:New_PIN,_6_numbers press:Done wait:700 press:Settings wait:700 press:Security $old"
 See 'pin-late' @('--look', 'light', '--time-to-type', '6') "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers type:135790 says:Type_it_again wait:5000 $old shot:pin-late"
 See 'pin-refused' @('--look', 'light', '--pin') "press:Settings wait:900 press:Security wait:700 press:Change wait:3000 $old"
 See 'pin-no-hello' @('--look', 'light', '--no-hello') 'press:Settings wait:900 press:Security wait:700 press:Change says:First_set_up_Windows_Hello_in_Windows_Settings. silent:New_PIN,_6_numbers shot:pin-no-hello'

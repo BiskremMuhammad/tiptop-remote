@@ -34,7 +34,7 @@ sealed partial class HelpView : UserControl
 
         var page = Ui.Column(24, Ui.Column(0, icon, name, Ui.Text("Your desktops at your fingertips", Theme.Small, Theme.Soft)), Ui.Panel("", version),
             Ui.Panel("", Link("Contact support", true, () => Open(Web.Support), "WhatsApp"), Link("Privacy", true, () => Open(Web.Privacy)), Link("Licences", false, licences),
-                Ui.Row("Developer", "", Ui.Line("biskremer", Theme.Small, Theme.Soft))), problem);
+                Link("Developer", true, () => Open(Web.Developer), "biskremer")), problem);
         (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
         var scroll = new ScrollViewer { Content = page, Margin = new Thickness(0, 48, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

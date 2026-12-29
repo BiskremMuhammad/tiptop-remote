@@ -68,6 +68,9 @@ sealed partial class MainWindow : Window
         // Also what a button or a text field keeps for itself.
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Front.Touched()), true);
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => Front.Touched()), true);
+        // When the window comes up, Windows puts the keyboard on something and may draw the ring there. It belongs to whoever uses the keyboard.
+        root.PreviewKeyDown += (_, _) => UsesKeyboard = true;
+        root.GotFocus += (_, e) => { if (!UsesKeyboard && e.OriginalSource is Control { FocusState: FocusState.Keyboard } marked) marked.Focus(FocusState.Pointer); };
 
         root.Background = Theme.Base;
         root.Children.Add(new Rectangle { Fill = Theme.Glow });
@@ -132,6 +135,8 @@ sealed partial class MainWindow : Window
         home?.Update();
     }
 
+    /// A key was pressed in this window since the app started.
+    public bool UsesKeyboard;
     public bool IsSigningIn => isSigningIn;
     public void SignIn() { isSigningIn = true; Layout(); }
 

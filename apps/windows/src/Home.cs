@@ -554,6 +554,7 @@ sealed partial class Prop : Button
     /// When something else is on its screen, the picture with that comes in on top.
     readonly Image next = new() { Stretch = Stretch.Uniform, Opacity = 0 };
     readonly Ellipse shadow = new() { Fill = Theme.Shadow };
+    readonly Border ring = new() { BorderBrush = Theme.Accent, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly CompositeTransform place;
     WriteableBitmap[] frames = [];
     DeviceLook? look;
@@ -566,16 +567,19 @@ sealed partial class Prop : Button
     double floor = Floor.Shadow(null);
     /// How much lower everything is drawn, in the same measure.
     double shift;
-    (double, double, double, double)? moved;
+    (double X, double Y, double Scale, double Opacity)? moved;
+    Bounds outline = Bounds.Usual;
 
     public Prop(Action pressed)
     {
         // No press effect: the picture itself moves.
         Style = null;
         Template = Ui.PlainTemplate;
-        (Background, Padding, FocusVisualPrimaryBrush, FocusVisualSecondaryBrush) = (Theme.Clear, new Thickness(0), Theme.Accent, Theme.Clear);
+        // Windows' own ring has square corners when it is further in than the button's edge.
+        (Background, Padding, UseSystemFocusVisuals) = (Theme.Clear, new Thickness(0), false);
+        RegisterPropertyChangedCallback(FocusStateProperty, (_, _) => ring.Visibility = FocusState == FocusState.Keyboard ? Visibility.Visible : Visibility.Collapsed);
         (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-        Content = new Canvas { Children = { shadow, image, next } };
+        Content = new Canvas { Children = { shadow, image, next, ring } };
         place = Motion.Transform(this);
         Click += (_, _) => pressed();
     }
@@ -589,6 +593,18 @@ sealed partial class Prop : Button
         Ground();
         Canvas.SetLeft(this, center.X - box.Width / 2);
         Canvas.SetTop(this, center.Y - box.Height / 2);
+        Ring();
+    }
+
+    /// The keyboard's ring goes around the computer, not around its whole picture. It gets smaller together with the picture, so here it is larger.
+    void Ring()
+    {
+        if (double.IsNaN(Height) || moved is not { } at) return;
+        var space = 3 / at.Scale;
+        (ring.Width, ring.Height) = (Width * outline.Width + 2 * space, Height * outline.Height + 2 * space);
+        (ring.BorderThickness, ring.CornerRadius) = (new Thickness(2 / at.Scale), new CornerRadius(Theme.Corner.Inner / at.Scale));
+        Canvas.SetLeft(ring, Width * outline.X - space);
+        Canvas.SetTop(ring, Height * (outline.Y + shift) - space);
     }
 
     /// Both belong to the picture that shows, so they move along with the turn.
@@ -618,6 +634,7 @@ sealed partial class Prop : Button
         if (moved == to && start == null) return;
         still |= moved == null && start == null;
         moved = to;
+        Ring();
         var way = curve ?? Motion.Settle;
         Motion.To(place, "TranslateX", to.X, way, still, start?.X);
         Motion.To(place, "TranslateY", to.Y, way, still, start?.Y);
@@ -649,6 +666,9 @@ sealed partial class Prop : Button
         if (fades) next.Source = picture;
         Motion.To(next, "Opacity", fades ? 1 : 0, Motion.Light, !fades, start: 0);
         resting = picture;
+        if (await DeviceArt.Thumbnail(now, shows) is not { } small || now != look) return;
+        outline = DeviceArt.Outline(now, small);
+        Ring();
     }
 
     public async Task Face(DeviceLook now)
