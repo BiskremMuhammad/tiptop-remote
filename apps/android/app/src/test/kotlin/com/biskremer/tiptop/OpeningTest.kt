@@ -68,7 +68,7 @@ class OpeningTest {
         override suspend fun forgivePin() {}
         override suspend fun changePin() = error("nobody asks for it here")
         override fun forget(host: Opener.Host) {}
-        override fun rename(host: Opener.Host, name: String) {}
+        override fun rename(host: Opener.Host, name: String) { hosts = hosts.map { if (it.id == host.id) host(it.id, name) else it } }
         override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer { this.prompts = prompts; return answer(host.id) { host } }
         override suspend fun pair(nearby: Nearby, prompts: ViewerPrompts, listener: Computer.Listener) : Computer {
             this.prompts = prompts
@@ -328,6 +328,15 @@ class OpeningTest {
         asking.yes = CompletableDeferred(); asking.asked.clear()
     }
     private val files = object : AbstractList<Picked>() { override val size = 1; override fun get(index: Int) = error("Nobody may read it yet") }
+
+    @Test fun `one that was paired by hand is renamed only here, whatever it calls itself`() = test { viewer, _, a, _ ->
+        val asked = mutableListOf<String>()
+        viewer.account = pretend(Account::class.java) { name, _ -> asked += name; if (name == "getDevices") emptyList<Account.Device>() else null }
+        viewer.rename(a, "Desk"); settle()
+        viewer.found(listOf(Nearby("a", "Its own name", "", 1, "laptop-slim")))
+        assertEquals("Desk", viewer.devices.single { it.id == "a" }.name)
+        assertEquals("The account doesn't hear of it", listOf("getDevices"), asked.distinct())
+    }
 
     @Test fun `picked files open the same computer again, by its new name`() = test { viewer, asking, a, _ ->
         pickFor(a, viewer, asking)
