@@ -16,8 +16,8 @@ name="Tiptop Remote" team=28ZZZUC7C5 here=$(cd "$(dirname "$0")" && pwd)
 # and is larger, so that a window somebody pulls bigger has no white edge.
 bar=32
 # The picture is the only hidden file that Finder shows to people who look at hidden files. It must be inside the window, or the
-# window scrolls. Its icon is empty, and it is behind the app with its name on the middle of the app's icon.
-picture=.background.tiff
+# window scrolls. Its icon is empty, and it is behind the app with its short name on the middle of the app's icon.
+picture=.bg.tiff
 stop() { echo "$1" >&2; exit 1; }
 
 # Not in the home folder: the link to the picture also notes where the image was, and that goes out with it.
