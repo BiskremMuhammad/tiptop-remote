@@ -108,7 +108,10 @@ struct SessionView: View {
         Button(action: action) { disc(icon) }.buttonStyle(.plain).accessibilityLabel(label)
     }
     private func disc(_ icon: String) -> some View {
-        Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.85)).frame(width: 40, height: 40).background(.white.opacity(0.14), in: .circle).frame(width: 44, height: 44).contentShape(.circle)
+        // On the light cover of the tips white would be lost. A press at a corner is still for the button, not for the other computer.
+        let isOnTips = controls.tips != nil && !isCovered
+        return Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(isOnTips ? Theme.text : .white.opacity(0.85)).frame(width: 40, height: 40)
+            .background(isOnTips ? Theme.panel.opacity(0.8) : .white.opacity(0.14), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
     }
 }
 

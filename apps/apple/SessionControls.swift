@@ -162,7 +162,8 @@ private struct Controls: View {
                 }
                 .font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
             }
-            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
+            // Not with Return: somebody who didn't see the controls open may still be typing for the other computer.
+            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton())
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         .background { RoundedRectangle(cornerRadius: Theme.corner.card).fill(Theme.panel).shadow(color: Theme.shadow, radius: 45, y: 20) }
@@ -236,7 +237,7 @@ struct Tile: View {
                 }
                 .font(.system(size: Theme.small)).lineLimit(Theme.isHuge ? 2 : 1).multilineTextAlignment(.center)
             }
-            .foregroundStyle(hasNews ? Theme.accent : Theme.text).padding(8).frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: .infinity)
+            .foregroundStyle(hasNews ? Theme.accent : Theme.text).padding(.vertical, 8).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: .infinity)
             .background(Theme.fill, in: .rect(cornerRadius: Theme.corner.field)).contentShape(.rect)
         }
         .buttonStyle(.plain).disabled(isOff).opacity(isOff ? 0.35 : 1).accessibilityLabel(spoken ?? (note.isEmpty ? name : "\(name), \(note)"))

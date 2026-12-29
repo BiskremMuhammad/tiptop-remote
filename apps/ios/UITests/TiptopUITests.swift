@@ -11,11 +11,13 @@ final class TiptopUITests: XCTestCase {
 
     /// TEST_RUNNER_TIPTOP_SIZE=AccessibilityXXXL runs any of these tests with the system's largest text.
     private var size = ProcessInfo.processInfo.environment["TIPTOP_SIZE"]
+    /// TEST_RUNNER_TIPTOP_LOOK=dark, without changing the simulator.
+    private var look = ProcessInfo.processInfo.environment["TIPTOP_LOOK"]
 
     private func start(_ environment: [String: String]) {
         // The app remembers the list from one test to the next.
         app.launchEnvironment = ["TIPTOP_LIST": "0"].merging(environment) { $1 }
-        if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size] }
+        app.launchArguments = (size.map { ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + $0] } ?? []) + (look.map { ["-appearance", $0] } ?? [])
         app.launch()
     }
     private func press(_ button: String) {
@@ -742,7 +744,8 @@ final class TiptopUITests: XCTestCase {
             XCTAssert(begin.isHittable)
             at(0.5, 0.97).tap()
             XCTAssert(begin.waitForNonExistence(timeout: 5), "A press anywhere starts")
-            press("Controls")
+            // Right in the middle, as a finger does.
+            app.buttons["Controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             for name in ["Send files, to MacBook Air", "Get files, from MacBook Air", "Keyboard", "Tips"] { XCTAssert(app.buttons[name].waitForExistence(timeout: 5), name) }
             sleep(1)
             picture("controls-\(side)")
