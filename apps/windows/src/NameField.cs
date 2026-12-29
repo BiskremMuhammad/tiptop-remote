@@ -52,9 +52,9 @@ sealed partial class NameField : Grid
             own.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1.5);
             own.Resources["TextControlBorderBrushFocused"] = Theme.Accent;
         }
-        // A little higher than the name, and nothing around it moves.
+        // A little higher than the name, and nothing around it moves. In a list the letters stay where they are, too.
         var extra = (own.Height - size * 1.33) / 2;
-        own.Margin = new Thickness(0, -extra, 0, -extra);
+        own.Margin = new Thickness(IsBig || isInRow ? 0 : -own.Padding.Left, -extra, 0, -extra);
         // Its menus would take the focus, which ends the typing.
         (own.ContextFlyout, own.SelectionFlyout) = (null, null);
         own.Loaded += (_, _) => { own.Focus(FocusState.Programmatic); own.SelectAll(); };

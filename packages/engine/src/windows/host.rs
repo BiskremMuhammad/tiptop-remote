@@ -153,6 +153,12 @@ impl Host {
         }
     }
 
+    /// Only one that was paired by hand, and only here: it doesn't hear of it, and stays trusted by its key. An empty name changes nothing.
+    /// One on the account: `AccountService::rename_device`.
+    pub fn rename(&self, device: Vec<u8>, name: String) -> Result<(), Error> {
+        self.0.rename(&device, &name)
+    }
+
     /// If it is viewing this PC right now, that ends too.
     pub fn remove(&self, device: Vec<u8>) -> Result<(), Error> {
         self.0.remove(&device)

@@ -28,6 +28,8 @@ sealed partial class SettingsView : UserControl
     readonly DispatcherTimer timeToType = new() { Interval = TimeSpan.FromMinutes(5) };
     /// The row whose last change couldn't be saved, and how often that happened: each time its control has to go back.
     (string Row, int Times) unsaved = ("", 0);
+    /// How often a device got another name. What is there now replaces what was typed, also when that couldn't be saved.
+    int renames;
     enum Tab { Account, ThisPc, Security, Experience }
 
     public SettingsView(AppModel model, MainWindow window)
@@ -80,7 +82,7 @@ sealed partial class SettingsView : UserControl
                 break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, LoginItem.Packaged, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => $"{device.Id()} {device.Name}")), renames, LoginItem.IsOn, LoginItem.Packaged, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
@@ -256,7 +258,7 @@ sealed partial class SettingsView : UserControl
             Ui.Row(wallpaper, host.SharingNote ?? "With my own devices", share));
         var hasAccount = model.Account?.IsActive == true;
         if (hasAccount && devices.Length == 0) return rows;
-        var paired = devices.Select(device => Ui.Row(device.Name, "", Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();
+        var paired = devices.Select(device => Ui.Row(new NameField(device.Name, $"Rename {device.Name}", 15, typed => { renames++; host.Rename(device, typed); }, Fill), Ui.Link("Remove", () => window.Confirm($"Remove {device.Name}?", "It can’t open this PC any more.", "Remove", () => host.Remove(device))))).ToList();
         if (!hasAccount) paired.Add(host.State.IsPairing ? Ui.Row("Now click Pair on your other device", "", Ui.Link("Cancel", host.ClosePairing))
             : Ui.Row(devices.Length == 0 ? "No devices added yet" : "Another device", "", Ui.Link("Add a device", host.OpenPairing)));
         return Ui.Column(22, rows, Ui.Panel("Paired without an account", [.. paired]));

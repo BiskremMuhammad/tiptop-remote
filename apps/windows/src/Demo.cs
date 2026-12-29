@@ -29,6 +29,8 @@ static partial class Demo
         return before;
     }
     public static bool IsOn => Has("--demo");
+    /// Two devices were paired with this PC by hand. The second has a long name.
+    public static bool HasPaired => Environment.GetCommandLineArgs().Contains("--paired");
     /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.
     public static bool IsHeld => Option("--account") == "held";
     /// As if this PC had a new key since it was added to the account: it may be opened, and none of the account's devices can.

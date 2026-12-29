@@ -655,3 +655,66 @@ async fn questions_use_the_name_on_the_list() {
     assert_eq!(*meeting.viewer_key.named.lock().unwrap(), ["Upstairs"]);
     assert_eq!(*person.named.lock().unwrap(), ["Upstairs"]);
 }
+
+/// It is only for this list. The key stays the one that counts, and nothing the device says changes the name.
+#[tokio::test]
+async fn the_owners_name_for_a_paired_device_stays() {
+    struct Asked(Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl HostPrompts for Asked {
+        async fn approve(&self, device: String, _: String) -> Result<PairingAnswer, PlatformError> {
+            self.0.lock().unwrap().push(device);
+            Ok(PairingAnswer::Allow)
+        }
+    }
+    let mut meeting = Meeting::strangers();
+    let asked = Arc::new(Asked(Mutex::default()));
+    meeting.host.prompts = asked.clone();
+    assert!(meeting.pair().await.0.is_ok());
+    let devices = meeting.host.devices.clone();
+    let key = meeting.viewer_key.public();
+    let before = devices.peer(&key).unwrap();
+    let name = "Mum’s phone";
+    devices.rename(&key, "  Mum\u{202E}’s phone ").unwrap();
+    devices.rename(&key, " ").unwrap();
+    let stranger = SoftwareKey::new().public();
+    devices.rename(&stranger, "Nobody").unwrap();
+    let after = Peer {
+        name: name.into(),
+        ..before
+    };
+    assert_eq!(devices.all(), [after]);
+
+    // It opens this computer, then forgets it and pairs again. The question shows what it calls itself.
+    assert_eq!(meeting.open().await.0.unwrap().name, name);
+    meeting
+        .viewer
+        .hosts
+        .remove(&meeting.host_key.public())
+        .unwrap();
+    assert_eq!(meeting.pair().await.0.unwrap().name, name);
+    assert_eq!(*asked.0.lock().unwrap(), ["Pro", "Pro"]);
+    assert_eq!(devices.all().len(), 1);
+
+    // Another device with the same name is another one, and gets nothing from this.
+    let pro = || devices.trust(&stranger, "Pro".into(), None, None).unwrap();
+    assert_eq!((pro().name.as_str(), devices.all().len()), ("Pro", 2));
+
+    // The other list too: a computer that is paired again keeps its name there.
+    let host_key = meeting.host_key.public();
+    let hosts = &meeting.viewer.hosts;
+    hosts.rename(&host_key, "Upstairs").unwrap();
+    let again = hosts.trust(&host_key, "Air".into(), None, None).unwrap();
+    assert_eq!(again.name, "Upstairs");
+
+    // Once it was removed, it is a new one.
+    devices.remove(&key).unwrap();
+    assert_eq!(meeting.host.devices.peer(&key), None);
+    let new = devices.trust(&key, "Pro".into(), None, None).unwrap();
+    assert_eq!(new.name, "Pro");
+    // What the account calls it isn't the owner's name for a pairing by hand.
+    let listed = listed(&[(&meeting.viewer_key, &meeting.viewer_key)]);
+    listed.rename(&key, "Mine").unwrap();
+    let by_hand = listed.trust(&key, "Pro".into(), None, None).unwrap();
+    assert_eq!(by_hand.name, "Pro");
+}

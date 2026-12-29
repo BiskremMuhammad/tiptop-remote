@@ -49,7 +49,7 @@ Keys are P-256, X9.63 uncompressed (65 bytes). Signatures are ECDSA over SHA-256
 | 9 pinProof | viewer | `proof` = signature by the PIN key over `"tiptop pin v1"` `\|` transcript `\|` host key |
 | 10 pinWrong | host | `left`, tries left, never 0: the last wrong try gets `denied`. The viewer may send another `pinProof`, or `unlock` |
 
-Names from the other side lose control and format characters and are cut to 48 characters before anyone sees them.
+Names from the other side lose control and format characters and are cut to 48 characters before anyone sees them. The owner can give a device that was paired by hand another name in their own list. It keeps the name it has there when it pairs again, but not after it was removed. A name never decides who is trusted.
 
 `system` is exactly `mac`, `windows` or `linux`, and any other value counts as missing; once the signature and the key are checked, the viewer notes what the host says, or that it says nothing, at every opening and every visit, but for a device of the account the `platform` in the account's list wins. It only decides how the computer is drawn, never anything about trust or rights, and without it the drawn screen stays dark and has no bar.
 
