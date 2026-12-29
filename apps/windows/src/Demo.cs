@@ -506,6 +506,7 @@ static partial class Demo
         Press(window, "Controls");
         await Task.Delay(700);
         Must(Focused() == null, "opened with the mouse, no button has the keyboard");
+        Heard();
         await Strike((enter, 0x1C, true), (enter, 0x1C, false));
         Must(IsOpen() && model.Viewer.Session != null && Heard() == "", "and Enter does nothing");
         await Strike((escape, 0x01, true), (escape, 0x01, false));
