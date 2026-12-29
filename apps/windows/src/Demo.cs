@@ -714,7 +714,7 @@ static partial class Demo
     /// What the page Help leads to, and nothing is added to it.
     static void Helps(MainWindow window)
     {
-        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy)])
+        foreach (var (name, page) in ((string, string)[])[("Contact support", Web.Support), ("Privacy", Web.Privacy), ("Developer", Web.Developer)])
         {
             Web.Asked = null;
             Press(window, name);
@@ -729,7 +729,7 @@ static partial class Demo
         version.SelectAll();
         Must(version.SelectedText == version.Text && version.Text.Split('.').Length == 3, $"“{version.Text}” can be selected");
         version.Select(version.ContentStart, version.ContentStart);
-        Must(!Find<ButtonBase>(window).Any(button => NameOf(button) == "Developer") && Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there and leads nowhere");
+        Must(Says(window, "biskremer") && Says(window, "WhatsApp"), "the developer's name is there");
     }
 
     /// Narrower and narrower, until the first button leaves the bar.
