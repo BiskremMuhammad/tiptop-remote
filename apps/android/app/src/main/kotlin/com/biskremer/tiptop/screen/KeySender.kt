@@ -3,7 +3,7 @@ package com.biskremer.tiptop.screen
 import androidx.compose.runtime.mutableStateListOf
 
 /** Turns keys into messages: those of a connected keyboard, the row on screen, and what the on-screen keyboard types. */
-class KeySender(private val computer: Computer, private val altIsCommand: () -> Boolean) {
+class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean) {
     /** Ctrl, alt or command tapped on screen. They stay down for the next key or click. */
     val held = mutableStateListOf<Int>()
 
