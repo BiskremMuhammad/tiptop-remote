@@ -30,7 +30,7 @@ jobs:
     needs: number
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions: { actions: read }
+    permissions: { actions: read, contents: read }
     steps:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -40,11 +40,15 @@ jobs:
             shift
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" -q '.workflow_runs[0].id // empty') || run=
             [ -n "$run" ] || { echo "$file"; return; }
-            jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | [.name, .conclusion // "running"] | @tsv') || jobs=
+            jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | [.name, .conclusion // "running", (.steps | length)] | @tsv') || jobs=
             for name; do
-              case "$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' <<<"$jobs")" in
+              case "$(awk -F '\t' -v name="$name" '$1 == name { print $2 ($2 == "cancelled" && $3 == 0 ? " before it started" : "") }' <<<"$jobs")" in
                 success) ;;
                 ""|running) missing="$missing $name";;
+                "cancelled before it started")
+                  if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)" != "$GITHUB_SHA" ]; then echo "A newer merge stopped the tests: $name. Start this again on that one." >&2
+                  else echo "GitHub had no free machine for \"$name\", so nothing was tested and nothing is wrong. Open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run and press \"Re-run jobs\", \"Re-run failed jobs\". Then start this again." >&2; fi
+                  return 1;;
                 *) echo "The tests didn't pass or were stopped: $name. So there is no release of this commit." >&2; return 1;;
               esac
             done
