@@ -1,6 +1,6 @@
 //! The program itself, with settings from the environment as on our machine.
 mod common;
-use common::{base64, new_database};
+use common::{base64, free_address, new_database};
 use std::{
     ops::Deref,
     path::{Path, PathBuf},
@@ -39,9 +39,7 @@ fn program() -> Command {
 
 /// Runs it until it answers, and returns what it logged.
 fn run(database: &Path, settings: &[(&str, &str)]) -> String {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = free.local_addr().unwrap();
-    drop(free);
+    let address = free_address();
     let mut server = program()
         .env("TIPTOP_LISTEN", address.to_string())
         .env("TIPTOP_DATABASE", database)
