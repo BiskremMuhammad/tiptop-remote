@@ -1,7 +1,8 @@
 ﻿# Goes through every screen of the demo as a person would, and saves what is on the real screen.
 #   apps\windows\look.ps1 -App <Tiptop Remote.exe built with -Demo> -Pictures <folder>
 #   -Packaged   only what a package does in its own way. -Next: a package with a higher version. look-package.ps1 uses both.
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Pictures, [switch]$Packaged, [string]$Next)
+#   -Part 2/4   only every fourth scene, from the second one on, so that four machines share them. look-together.py puts them together.
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Pictures, [switch]$Packaged, [string]$Next, [ValidatePattern('^[1-9]/[1-9]$')][string]$Part = '1/1')
 $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path $App).Path
 $Pictures = (New-Item -ItemType Directory -Force $Pictures).FullName
@@ -10,7 +11,12 @@ $log = "$Pictures\log.txt"
 if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ } }
 
 $failed = @()
+$scenes = @()
+$mine, $parts = [int[]]($Part -split '/')
+# Counts every scene, also those of the other parts.
+function IsMine($name) { $script:scenes += $name; ($scenes.Count - $mine) % $parts -eq 0 }
 function See($name, $options, $steps) {
+    if (-not (IsMine $name)) { return }
     Add-Content $log "== $name"
     $start = @('--demo', '--shots', "`"$Pictures`"", '--steps', "`"$steps`"") + $options
     $run = Start-Process $App $start -PassThru
@@ -21,6 +27,7 @@ function See($name, $options, $steps) {
 # The same as an ordinary person. GitHub's machines start everything as an administrator, and such an app gets no notifications from Windows.
 function SeeAsPerson($name, $options, $steps) {
     if (-not $env:GITHUB_ACTIONS) { See $name $options $steps; return }
+    if (-not (IsMine $name)) { return }
     Add-Content $log "== $name"
     $code = [AsPerson]::Run("`"$App`" --demo --shots `"$Pictures`" --steps `"$steps`" $options", 90000)
     if ($code -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $code" }
@@ -68,6 +75,7 @@ public static class AsPerson
 }
 
 function Finish {
+    Set-Content "$Pictures\scenes.txt" $scenes -Encoding utf8NoBOM
     Get-Content $log -Encoding utf8
     if ($failed) { throw "These didn't work: $($failed -join ', ')" }
 }

@@ -13,12 +13,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether a pull request changes anything that Windows reads. Everywhere else, and when in doubt, all of it runs.
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { windows: "${{ steps.look.outputs.windows }}" }
+    steps:
+      # A pull request is checked out as it would be merged. The commit before that is main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 2, persist-credentials: false }
+      - id: look
+        run: |
+          windows=yes
+          # From apps/mac it reads project.yml and the pictures of the devices. A file that was moved counts at both places.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
+            others=$(grep -vE '^apps/(android|ios|apple)/|^apps/mac/(Sources|Tests)/|^packages/RemoteKit/|\.md$' <<<"$files") || [ $? = 1 ] || others=unknown
+            [ -n "$others" ] || windows=no
+          fi
+          echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+
   engine:
+    needs: look
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.windows != 'no') }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -30,13 +52,95 @@ jobs:
         run: Install-WindowsFeature Server-Media-Foundation | Out-String
       - run: cargo test --locked -p tiptop-engine -p tiptop-account --features tiptop-engine/demo --target x86_64-pc-windows-msvc -- --nocapture
       - run: cargo clippy --locked -p tiptop-engine --lib --features demo --target x86_64-pc-windows-msvc -- -D warnings
+      # Only main saves: the copies of single pull requests pushed main's out.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  app:
+  demo:
+    needs: look
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.windows != 'no') }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nuget/packages
+            target
+          key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/windows/*.csproj') }}
+          restore-keys: windows-app-
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          # Exactly this one: it decides which .NET goes into the app, and the page of licences names that.
+          global-json-file: global.json
+      - name: Signing in with a pretend Google and a pretend browser
+        timeout-minutes: 8
+        run: dotnet run --project apps\windows\tests
+      - name: The app with pretend computers
+        timeout-minutes: 20
+        run: |
+          $watch = Start-ThreadJob { $least = 1e9; while ($true) { $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB; if ($free -lt $least) { $least = $free; '{0:n1} GB' -f $free }; Start-Sleep 5 } }
+          apps\windows\build.ps1 -Demo -Out dist\demo
+          "Least free memory: $($watch | Receive-Job | Select-Object -Last 1). Free on the disk: $([int]((Get-PSDrive ($PWD.Drive.Name)).Free / 1GB)) GB"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: engine-for-csharp
+          path: apps/windows/obj/engine/*.cs
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo
+          path: dist/demo
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+  # Every screen, shared by four machines. look.ps1 deals the scenes out, and `app` checks that none is lost.
+  pictures:
+    needs: demo
+    if: ${{ !cancelled() && needs.demo.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: demo, path: dist/demo }
+      - name: Media Foundation, which every normal Windows has
+        timeout-minutes: 10
+        run: Install-WindowsFeature Server-Media-Foundation | Out-String
+      - name: Open every screen and take pictures
+        timeout-minutes: 15
+        run: apps\windows\look.ps1 -App "dist\demo\Tiptop Remote.exe" -Pictures pictures -Part ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.part }}
+          path: pictures
+          retention-days: 7
+
+  package:
+    needs: demo
+    if: ${{ !cancelled() && needs.demo.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -53,19 +157,16 @@ jobs:
         with:
           # Exactly this one: it decides which .NET goes into the app, and the page of licences names that.
           global-json-file: global.json
-      - name: Signing in with a pretend Google and a pretend browser
-        run: dotnet run --project apps\windows\tests
-      - name: The app with pretend computers
-        run: apps\windows\build.ps1 -Demo -Out dist\demo
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: engine-for-csharp
-          path: apps/windows/obj/engine/*.cs
-          retention-days: 3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: demo, path: dist/demo }
+      - name: The app
+        timeout-minutes: 20
+        run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
       - name: Wait for Media Foundation
+        timeout-minutes: 10
         run: (Get-Process -Id $env:MEDIA -ErrorAction SilentlyContinue)?.WaitForExit(); (Get-WindowsFeature Server-Media-Foundation).InstallState
-      - name: It in a package, under a name of its own
+      - name: The demo in a package, under a name of its own
+        timeout-minutes: 10
         run: apps\windows\look-package.ps1 -App dist\demo -Pictures pictures-package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -74,16 +175,6 @@ jobs:
           path: pictures-package
           if-no-files-found: ignore
           retention-days: 7
-      - name: Open every screen and take pictures
-        run: apps\windows\look.ps1 -App "dist\demo\Tiptop Remote.exe" -Pictures pictures
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: pictures
-          path: pictures
-          retention-days: 7
-      - name: The app
-        run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
       # Only whether it can be made. It has no server, and it is neither installed nor kept.
       - name: The package for the Store
         run: |
@@ -121,4 +212,46 @@ jobs:
           name: licences
           path: ${{ runner.temp }}/licences
           if-no-files-found: ignore
+          retention-days: 7
+      # Only main saves: the copies of single pull requests pushed main's out.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.nuget/packages
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The one that counts for a merge. It always runs, because GitHub takes a job that was skipped for a good one.
+  app:
+    needs: [look, engine, demo, pictures, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: parts
+        name: Every part ran and is good
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          WINDOWS: ${{ needs.look.outputs.windows }}
+        run: |
+          want=success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$WINDOWS" = no ]; then want=skipped; fi
+          echo "want=$want" >> "$GITHUB_OUTPUT"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e --arg want "$want" 'del(.look) | length == 4 and all(.[]; .result == $want)' <<<"$NEEDS"
+      - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "pictures-[1-4]", path: parts }
+      - name: No scene is lost, and none ran twice
+        if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        run: python3 apps/windows/look-together.py parts 4 pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.parts.outputs.want == 'success' }}
+        with:
+          name: pictures
+          path: pictures
           retention-days: 7
