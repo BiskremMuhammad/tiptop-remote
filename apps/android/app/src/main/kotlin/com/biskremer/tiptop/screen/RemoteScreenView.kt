@@ -24,6 +24,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.graphics.withTranslation
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -382,11 +383,8 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         if (!isMouse || !isPointerShown || session.size == null || viewport.seen.isEmpty) return
-        canvas.save()
-        tip.let { canvas.translate(it.x, it.y) }
-        canvas.scale(unit, unit)
-        drawArrow(canvas)
-        canvas.restore()
+        val at = tip
+        canvas.withTranslation(at.x, at.y) { scale(unit, unit); drawArrow(this) }
     }
 
     // MARK: A connected mouse or trackpad
