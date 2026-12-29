@@ -5,6 +5,19 @@ public enum MacKeyCodes {
 
     public static let capsLock: UInt16 = 0x39
 
+    /// Whether ⇧ ⌃ ⌥ or ⌘ went down or up, when the system says only that it changed. `flags` as the event has them, with the bits that tell left from right.
+    /// Never by counting: one that was held before Tiptop came to the front would be the wrong way round from then on, and stay down over there.
+    public static func isDown(modifier code: UInt16, flags: UInt) -> Bool {
+        guard let (own, other, either) = modifierBits[code] else { return flags & 0x80_0000 != 0 }   // fn
+        guard flags & either != 0 else { return false }
+        // Keys that another program presses may not say which side.
+        return flags & own != 0 || flags & other == 0
+    }
+    private static let modifierBits: [UInt16: (own: UInt, other: UInt, either: UInt)] = [
+        0x38: (0x2, 0x4, 0x2_0000), 0x3C: (0x4, 0x2, 0x2_0000), 0x3B: (0x1, 0x2000, 0x4_0000), 0x3E: (0x2000, 0x1, 0x4_0000),
+        0x3A: (0x20, 0x40, 0x8_0000), 0x3D: (0x40, 0x20, 0x8_0000), 0x37: (0x8, 0x10, 0x10_0000), 0x36: (0x10, 0x8, 0x10_0000),
+    ]
+
     private static let toKeyCode = Dictionary(uniqueKeysWithValues: toUsage.map { ($1, $0) })
     private static let toUsage: [UInt16: UInt16] = [
         0x00: 0x04, 0x01: 0x16, 0x02: 0x07, 0x03: 0x09, 0x04: 0x0B, 0x05: 0x0A, 0x06: 0x1D, 0x07: 0x1B,

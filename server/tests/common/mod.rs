@@ -59,6 +59,22 @@ pub struct Server {
     task: Option<JoinHandle<Result<(), String>>>,
 }
 
+/// An address for a server that is started a moment later. Not one that the system picks: it could give the same port to another test
+/// before the server has it. It never picks from here: Linux starts at 32768, macOS and Windows at 49152.
+#[allow(dead_code)]
+pub fn free_address() -> std::net::SocketAddr {
+    static TRIED: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    loop {
+        let next = TRIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert!(next < 1000, "no port is free");
+        let port = 20000 + (std::process::id() % 10) as u16 * 1000 + next;
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        if std::net::TcpListener::bind(address).is_ok() {
+            return address;
+        }
+    }
+}
+
 pub fn new_database() -> PathBuf {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let name = format!(
