@@ -212,7 +212,7 @@ phone:
 		'TIPTOP_SERVER=$(subst //,/$$()/,$(SERVER))' $(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT=$(GOOGLE_APPLE) TIPTOP_APPLE_SIGN_IN=YES,TIPTOP_TEST_SIGN_IN=YES) -quiet build
 	xcrun devicectl device install app --device "$(PHONE)" "$(CACHE)/ios-trial/Build/Products/Release-iphoneos/Tiptop Remote.app"
 
-# The iPhone and iPad app for TestFlight, only for people of the owner's own team at Apple: builds and signs it for the store, and looks at it. Sends nothing.
+# The iPhone and iPad app for App Store Connect: builds and signs it, and looks at it. The same package serves TestFlight and the App Store. Sends nothing.
 # Needs SERVER, and Xcode signed in to the team. The first time, Xcode makes a certificate and a profile for the store in the team's account at Apple.
 # The team is given here, because the local file with it isn't in git, and with another team Xcode would make those there.
 # Every commit has its own folder, so what was sent is still there.
@@ -231,13 +231,12 @@ testflight: test-store-check
 	plutil -insert method -string app-store-connect "$(STORE)/export.plist"
 	plutil -insert destination -string export "$(STORE)/export.plist"
 	plutil -insert teamID -string 28ZZZUC7C5 "$(STORE)/export.plist"
-	plutil -insert testFlightInternalTestingOnly -bool true "$(STORE)/export.plist"
 	xcodebuild -exportArchive -archivePath "$(STORE)/Tiptop.xcarchive" -exportOptionsPlist "$(STORE)/export.plist" -exportPath "$(STORE)/ready" -allowProvisioningUpdates
 	@apps/ios/Scripts/check-store.sh "$(STORE)"/ready/*.ipa "$(SERVER)" "$(IOS_VERSION)"
 	@echo "Nothing was sent. After the owner's yes: make testflight-upload"
 
 # Sends what "make testflight" made from this commit to Apple, after the owner's yes to this one. It can't be taken back, only stopped.
-# All in one line for the shell, so that "make -i" doesn't go on after a no. Apple gives it its build number. Nobody outside the team can get it, because it is marked as only for tests inside.
+# All in one line for the shell, so that "make -i" doesn't go on after a no. Apple gives it its build number. At first only people of the team can get it. Others get it only when somebody chooses that in App Store Connect.
 testflight-upload:
 	@test -d "$(STORE)/ready" || { echo "Run make testflight first, from this commit."; exit 1; }; \
 	test ! -e "$(STORE)/sent" || { echo "This one was sent already."; exit 1; }; \

@@ -33,9 +33,13 @@ refuses "(get-task-allow)" "" get-task-allow=true
 refuses "It isn't signed for our team." "" application-identifier=AAAAAAAAAA.com.biskremer.tiptop
 refuses "what it was signed for don't fit the store." "" aps-environment=development
 refuses "what it was signed for don't fit the store." TiptopPush=NO
+refuses "what it was signed for don't fit the store." TiptopPush=NO aps-environment=
 # Everything else is right here, so it gets as far as the profile, which a copy signed by nobody doesn't have.
 refuses "It has no provisioning profile."
+steps=$(cd "$(dirname "$check")/../../.." && env -u MAKEFLAGS -u MAKELEVEL make -n testflight SERVER=https://server.example GOOGLE_APPLE=google || true)
 # The check above comes too late for this: with another team in the local file, Xcode would already have made a certificate there.
-builds=$(cd "$(dirname "$check")/../../.." && env -u MAKEFLAGS -u MAKELEVEL make -n testflight SERVER=https://server.example GOOGLE_APPLE=google | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E 'xcodebuild .* archive$' || true)
+builds=$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' <<<"$steps" | grep -E 'xcodebuild .* archive$' || true)
 if [ -n "$builds" ] && ! grep -qv ' DEVELOPMENT_TEAM=28ZZZUC7C5 ' <<<"$builds"; then echo "ok     The build names our team itself."; else echo "FAILED The build names our team itself."; result=1; fi
+# One package for TestFlight and the store. Marked for the team only, it could never go to the store.
+if [[ $steps == *app-store-connect* && $steps != *testFlightInternalTestingOnly* ]]; then echo "ok     It can go to the store."; else echo "FAILED It can go to the store."; result=1; fi
 exit $result
