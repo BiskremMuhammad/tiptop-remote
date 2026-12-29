@@ -124,6 +124,15 @@ foreach ($look in 'light', 'dark') {
     See "pin-long-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:The_quiet_MacBook_Air_on_the_desk_in_the_library wait:700 press:Open wait:3000 shot:pin-long-$look type:123456 wait:3000 shot:pin-long-wrong-$look"
     See "pin-arabic-$look" @('--look', $look, '--pin') "press:Rename_MacBook_Air wait:700 write:حاسوب_غرفة_المكتب_الكبيرة wait:700 press:Open wait:3000 type:123456 wait:3000 shot:pin-arabic-wrong-$look"
 }
+# A new PIN: two that differ, then the same twice. Whoever cancels, leaves the page or takes too long starts again.
+foreach ($look in 'light', 'dark') {
+    See "pin-new-$look" @('--look', $look) "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers shot:pin-new-$look type:135790 says:Type_it_again shot:pin-again-$look type:135791 says:Those_didn’t_match._Try_again. shot:pin-differs-$look type:135790 says:Type_it_again type:135790 says:Saved._Each_computer_gets_it_the_next_time_you_open_it_with_Windows_Hello. silent:Type_it_again shot:pin-saved-$look"
+}
+$old = "says:One_PIN_for_all_your_devices,_if_Windows_Hello_can’t_be_used silent:New_PIN,_6_numbers silent:Type_it_again"
+See 'pin-left' @('--look', 'light') "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers press:Cancel $old press:Change says:New_PIN,_6_numbers type:135790 says:Type_it_again press:Experience wait:700 press:Security $old press:Change wait:300 press:Experience wait:3000 press:Security $old press:Change says:New_PIN,_6_numbers press:Done wait:700 press:Settings wait:700 press:Security $old"
+See 'pin-late' @('--look', 'light', '--time-to-type', '6') "press:Settings wait:900 press:Security wait:700 press:Change says:New_PIN,_6_numbers type:135790 says:Type_it_again wait:5000 $old shot:pin-late"
+See 'pin-refused' @('--look', 'light', '--pin') "press:Settings wait:900 press:Security wait:700 press:Change wait:3000 $old"
+See 'pin-no-hello' @('--look', 'light', '--no-hello') 'press:Settings wait:900 press:Security wait:700 press:Change says:First_set_up_Windows_Hello_in_Windows_Settings. silent:New_PIN,_6_numbers shot:pin-no-hello'
 See 'pressed' @('--look', 'light', '--pin') 'pressed'
 See 'pressed-removed' @('--look', 'light', '--pin') 'pressed:removed'
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
