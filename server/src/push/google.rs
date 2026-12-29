@@ -1,5 +1,5 @@
 //! Google's service, for Android. Our key signs for a token that is good for an hour, and that one goes with each message.
-use super::{Line, Lost, Reaches, Ring, ask, forget, read};
+use super::{Line, Lost, Queue, Reaches, ask, forget, read};
 use crate::{
     config::GooglePush,
     store::{Reach, Store, now},
@@ -14,8 +14,8 @@ use axum::{
 use jsonwebtoken::{Algorithm, Header, get_current_timestamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::{sync::mpsc, time::Instant};
+use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
 
 /// The names of the words and the channel in the app.
 const WORDS: &str = "something_needs_you";
@@ -52,13 +52,14 @@ const PROBLEMS: [&str; 16] = [
 const UNREGISTERED: &str = "UNREGISTERED";
 
 /// Sends what is in the queue, one request after the other, until the server stops.
-pub async fn send(store: Store, service: GooglePush, mut rings: mpsc::Receiver<Ring>) {
+pub async fn send(store: Store, service: GooglePush, queue: Arc<Queue>) {
     let reaches = Reaches {
         google: true,
         ..Reaches::default()
     };
     let mut google = Google::new(service);
-    while let Some(ring) = rings.recv().await {
+    loop {
+        let ring = queue.next().await;
         if let Some((expires, reach)) = read(&store, ring, reaches).await {
             forget(&store, google.push(reach, expires).await).await;
         }
