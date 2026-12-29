@@ -203,10 +203,7 @@ impl Config {
         config.loose_limits =
             test_provider && env::var("TIPTOP_LOOSE_LIMITS").is_ok_and(|value| value == "1");
         config.new_accounts = !env::var("TIPTOP_NO_NEW_ACCOUNTS").is_ok_and(|value| value == "1");
-        config.address_key = address_key(
-            &env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default(),
-            config.new_accounts,
-        );
+        config.address_key = address_key(&env::var("TIPTOP_ADDRESS_KEY").unwrap_or_default());
         config.push = push_services();
         if test_provider && cfg!(debug_assertions) {
             // Everybody there is made up, so this protects nobody. It is refused below next to Google, Apple or a proxy.
@@ -273,17 +270,7 @@ impl Config {
 }
 
 /// 32 bytes as base64. A wrong one must not keep everybody from signing in, so the server runs without it.
-///
-/// Also without it while anybody can start an account. A stranger who once had somebody's mailbox could make the first account
-/// with that address, and the sign-in of the person it belongs to would then be kept there, even after they say no.
-/// See "Someone who has your Google or Apple account" in `THREATS.md`.
-fn address_key(text: &str, new_accounts: bool) -> Option<AddressKey> {
-    if new_accounts && !text.trim().is_empty() {
-        tracing::warn!(
-            "TIPTOP_ADDRESS_KEY is ignored, because it only works together with TIPTOP_NO_NEW_ACCOUNTS=1"
-        );
-        return None;
-    }
+fn address_key(text: &str) -> Option<AddressKey> {
     let bytes = BASE64_STANDARD.decode(text.trim()).ok();
     let key = bytes
         .and_then(|bytes| bytes.try_into().ok())
@@ -420,12 +407,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_address_key_needs_32_bytes_and_no_new_accounts() {
+    fn the_address_key_needs_32_bytes() {
         let right = BASE64_STANDARD.encode([7; 32]);
-        let key = |text: &str, new_accounts| address_key(text, new_accounts).map(|key| key.0);
-        assert_eq!(key(&right, false), Some([7; 32]));
-        assert_eq!(key(&format!(" {right}\n"), false), Some([7; 32]));
-        assert_eq!(key(&right, true), None);
+        let key = |text: &str| address_key(text).map(|key| key.0);
+        assert_eq!(key(&right), Some([7; 32]));
+        assert_eq!(key(&format!(" {right}\n")), Some([7; 32]));
         for odd in [
             "",
             " ",
@@ -433,9 +419,7 @@ mod tests {
             &right[1..],
             &BASE64_STANDARD.encode([7; 31]),
         ] {
-            for new_accounts in [false, true] {
-                assert_eq!(key(odd, new_accounts), None, "{odd}");
-            }
+            assert_eq!(key(odd), None, "{odd}");
         }
     }
 

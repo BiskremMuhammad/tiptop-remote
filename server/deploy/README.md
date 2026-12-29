@@ -45,17 +45,14 @@ To turn it off, take the line with `TIPTOP_APPLE_SERVICES_ID` out of `server.env
 
 ## The key for addresses
 
-With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same account for the same Gmail address. The key is only on the machine and in the owner's password manager: never here, in a backup, in a log or in a message. It works only next to `TIPTOP_NO_NEW_ACCOUNTS=1`. Without that line the server ignores it and says so.
-
-**Only while the owner of this server knows everybody who has an account on it.** Before anybody else gets one, people must be able to start their own account when their sign-in was kept at another one (the last open point in `THREATS.md`), or the key goes out.
+With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same account for the same Gmail address. The key is only on the machine and in the owner's password manager: never here, in a backup, in a log or in a message. It stays there, whether new accounts are open or closed.
 
 **Set it,** once the version that knows it runs well without it:
 
-1. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line. Only that shows that the running server takes nobody new; the line in `server.env` may not be applied yet. And `grep -c '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env` says 0. If there is a key already, stop: another one would be refused.
-2. Only now count, because until then somebody could still start one. Nobody has an account who shouldn't: a stranger's account could keep the sign-in of the person whose address it has. `/opt/tiptop/tiptop-backup by-hand && sqlite3 -safe -readonly /opt/tiptop/backups/by-hand.db 'SELECT provider, id IN (SELECT account FROM entries), count(*) FROM accounts GROUP BY 1, 2'` counts the accounts for each provider, on a fresh copy: `google|1|1` is one by Google with a list, `apple|0|1` one by Apple without. A sign-in that has an account without a list always leads there and is never matched. Such an account goes by itself 30 days after its last device was here.
-3. `printf '\nTIPTOP_ADDRESS_KEY=%s\n' "$(openssl rand -base64 32)" >> /opt/tiptop/server.env`. This shows nothing. `stat -c '%U %a' /opt/tiptop/server.env` still says `root 600`.
-4. Show it once in your own terminal and put it into the password manager, all 44 characters after the first `=`, with the `=` at the end: `grep '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env`. Never in a terminal that is recorded, and close that window afterwards.
-5. Apply it, as in "Change a setting". `docker logs --tail 20 tiptop-server` says `Apple and Google open the same account for the same address`.
+1. `grep -c '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env` says 0. If there is a key already, stop: another one would be refused. Whoever has an account by each way by now keeps two.
+2. `printf '\nTIPTOP_ADDRESS_KEY=%s\n' "$(openssl rand -base64 32)" >> /opt/tiptop/server.env`. This shows nothing. `stat -c '%U %a' /opt/tiptop/server.env` still says `root 600`.
+3. Show it once in your own terminal and put it into the password manager, all 44 characters after the first `=`, with the `=` at the end: `grep '^TIPTOP_ADDRESS_KEY=' /opt/tiptop/server.env`. Never in a terminal that is recorded, and close that window afterwards.
+4. Apply it, as in "Change a setting". `docker logs --tail 20 tiptop-server` says `Apple and Google open the same account for the same address`.
 
 **Turn it off:** take the line out and apply. Nothing is matched any more, and the log says so. Sign-ins that were joined stay joined. The fingerprints stay in the database too, so that the same key goes on where it stopped. To clear them as well, do it like a change of the key, only without a new one.
 
@@ -63,7 +60,7 @@ With `TIPTOP_ADDRESS_KEY` in `server.env`, Apple and Google open the same accoun
 
 1. Put the new key in place of the old one in `server.env`, and into the password manager.
 2. In one line, so that nothing starts with the old key in between: `cd /opt/tiptop && docker exec tiptop-server /tiptop-server --forget-addresses && IMAGE=tiptop-server:current docker compose up -d --pull never`. This clears all fingerprints. Joined sign-ins stay, and an address is noted again when its account adds a device.
-3. The log says the same as in step 5 above. If it says that this isn't the key the database was used with, the server started with the old one in between. It has the new one by now, so: `docker exec tiptop-server /tiptop-server --forget-addresses && docker restart tiptop-server`.
+3. The log says the same as in step 4 above. If it says that this isn't the key the database was used with, the server started with the old one in between. It has the new one by now, so: `docker exec tiptop-server /tiptop-server --forget-addresses && docker restart tiptop-server`.
 
 **Copies from before a change** hold the fingerprints of the old key. Whoever has such a copy and the old key can still try addresses, until the copy is deleted: after two weeks at most. After putting one back, the log says that this isn't the key the database was used with, and nothing is matched. Then the same line helps: `docker exec tiptop-server /tiptop-server --forget-addresses && docker restart tiptop-server`. Sign-ins joined since any copy are gone with it, and wait for a yes again.
 
@@ -112,10 +109,8 @@ With a key from Google, Android phones ring too. The same rules hold for it. Wit
 
 **To let them in,** in this order, because meanwhile anybody can start an account. "Apply" is "Change a setting" above:
 
-1. Take `TIPTOP_NO_NEW_ACCOUNTS=1` out of `server.env`, and `TIPTOP_ADDRESS_KEY` in the same step. Look first that the password manager has the key. Apply. They sign in.
-2. Put `TIPTOP_NO_NEW_ACCOUNTS=1` back, without the key, and apply. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line.
-3. Only now count the accounts: step 2 of "Set it" above.
-4. Only if nobody has one who shouldn't: put the same key back, from the password manager, and apply. Otherwise the key stays out.
+1. Take `TIPTOP_NO_NEW_ACCOUNTS=1` out of `server.env`, and nothing else. Apply. They sign in.
+2. Put `TIPTOP_NO_NEW_ACCOUNTS=1` back and apply. `docker logs tiptop-server 2>&1 | grep 'no new accounts'` finds a line.
 
 ## When an update changed the database
 
