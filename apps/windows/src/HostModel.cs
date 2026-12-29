@@ -62,6 +62,7 @@ sealed class HostModel : Observable, HostEvents
         if (Demo.IsOn)
         {
             if (Demo.IsHeld) State = State with { Devices = [new([1, 2, 3], "iPhone", 0, null, null, null, true)] };
+            if (Demo.HasPaired) State = State with { Devices = [new([1], "iPhone", 0, null, null, null, false), new([2], "The quiet tablet on the shelf beside the window in the big hall", 0, null, null, null, false)] };
             return;
         }
 #endif
@@ -209,6 +210,19 @@ sealed class HostModel : Observable, HostEvents
     {
         try { host?.Remove(device.Key); }
         catch (EngineException) { Note = OpeningProblem.NotSaved.Words(); Notify(); }
+    }
+
+    /// Only one that was paired by hand, and only here: the device doesn't hear of it.
+    public void Rename(Peer device, string name)
+    {
+        var unsaved = OpeningProblem.NotSaved.Words();
+        if (Note == unsaved) Note = null;
+        try { host?.Rename(device.Key, name); }
+        catch (EngineException) { Note = unsaved; }
+#if DEMO
+        if (Demo.IsOn && name != "") State = State with { Devices = [.. State.Devices.Select(one => one == device ? one with { Name = name } : one)] };
+#endif
+        Refresh();
     }
 
     public bool HasPairs => (host?.State() ?? State).Devices.Any(device => !device.FromAccount);

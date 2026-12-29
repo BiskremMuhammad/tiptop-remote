@@ -444,6 +444,9 @@ static class Ui
         return Sides(Across(16, logo.With(down: VerticalAlignment.Center), words), control, 24, note == null ? 56 : 64);
     }
 
+    /// With a name that can be changed.
+    public static FrameworkElement Row(NameField name, FrameworkElement control) => Sides(name.With(new Thickness(0, 12, 0, 12), down: VerticalAlignment.Center), control, 24, 56);
+
     static Grid Sides(FrameworkElement left, FrameworkElement? right, double space, double height)
     {
         var row = new Grid { MinHeight = height, ColumnSpacing = space };

@@ -169,6 +169,10 @@ See 'pin-refused' @('--look', 'light', '--pin') "press:Settings wait:900 press:S
 See 'pin-no-hello' @('--look', 'light', '--no-hello') 'press:Settings wait:900 press:Security wait:700 press:Change says:First_set_up_Windows_Hello_in_Windows_Settings. silent:New_PIN,_6_numbers shot:pin-no-hello'
 See 'pressed' @('--look', 'light', '--pin') 'pressed'
 See 'pressed-removed' @('--look', 'light', '--pin') 'pressed:removed'
+# Devices paired by hand: a click on the name changes it, and nothing moves.
+foreach ($look in 'light', 'dark') {
+    See "paired-$look" @('--look', $look, '--paired') "press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 shot:paired-$look press:Rename_iPhone wait:700 shot:paired-typing-$look write:Kitchen_phone wait:700 says:Kitchen_phone silent:iPhone press:Rename_Kitchen_phone wait:700 write:_ wait:700 says:Kitchen_phone press:Remove wait:700 says:Remove_Kitchen_phone? shot:paired-remove-$look"
+}
 See 'hosting' @('--look', 'light') 'check press:Settings wait:700 press:Let_my_devices_open_this_PC wait:900 press:Add_a_device wait:700 shot:hosting press:Experience wait:700 press:Dark wait:700 shot:settings-switched press:Done wait:700 press:Switch_to_light_theme wait:700 shot:home-switched'
 See 'wallpapers' @('--look', 'light') 'press:Change_look wait:900 press:Real_wallpaper wait:700 shot:wallpaper-off press:Done wait:700 press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 shot:wallpapers-off press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look'
 See 'wallpapers-dark' @('--look', 'dark') 'press:Settings wait:900 press:Experience wait:700 press:Real_wallpapers wait:700 press:Done wait:900 press:Change_look wait:900 shot:wallpapers-off-look-dark'
