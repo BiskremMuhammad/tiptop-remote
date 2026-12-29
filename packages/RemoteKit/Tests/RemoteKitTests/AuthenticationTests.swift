@@ -40,6 +40,33 @@ import Testing
         #expect(devices.peer(withKey: viewerKey.publicKey) != nil && hosts.peer(withKey: hostKey.publicKey) != nil)
     }
 
+    /// The name the owner gave a device is only for this list. The key stays the one that counts, and nothing the device says changes the name.
+    @Test func theOwnersNameForAPairedDeviceStays() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).json"), devices = try PeerStore(file: file)
+        let host = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: hostPIN, timeout: .seconds(10)) { _ in true }
+        _ = try await meet(host, viewer()).host.get()
+        let before = try #require(devices.all.first), listed = SoftwareKey()
+        try devices.matchAccount([Peer(key: listed.publicKey, name: "Listed")])
+        try devices.rename(key: viewerKey.publicKey, to: "  Mum\u{202E}’s phone ")
+        try devices.rename(key: viewerKey.publicKey, to: " ")
+        try devices.rename(key: listed.publicKey, to: "Mine")
+        try devices.rename(key: SoftwareKey().publicKey, to: "Nobody")
+        var after = before
+        after.name = "Mum’s phone"
+        #expect(devices.all.count == 2 && devices.peer(withKey: viewerKey.publicKey) == after && devices.peer(withKey: listed.publicKey)?.name == "Listed")
+
+        // It opens this computer, then forgets it and pairs again. The question shows what it calls itself.
+        #expect(try await meet(host, viewer(), expected: hostKey.publicKey).host.get().name == "Mum’s phone")
+        try hosts.remove(key: hostKey.publicKey)
+        let asked = Codes()
+        let again = HostAuthenticator(key: hostKey, name: "Air", devices: devices, pin: hostPIN, timeout: .seconds(10)) { asked.add($0.deviceName); return true }
+        #expect(try await meet(again, viewer()).host.get().name == "Mum’s phone" && asked.all == ["Pro"])
+        #expect(try PeerStore(file: file).peer(withKey: viewerKey.publicKey)?.name == "Mum’s phone")
+        // Once it was removed, it is a new one.
+        try devices.remove(key: viewerKey.publicKey)
+        #expect(try devices.trust(key: viewerKey.publicKey, name: "Pro").name == "Pro")
+    }
+
     @Test func everyOpenAsksForAFreshSignature() async throws {
         try trustEachOther()
         for attempt in 1...3 {

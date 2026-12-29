@@ -268,6 +268,13 @@ final class HostService {
         disconnectViewer()
     }
 
+    /// Only for a device paired by hand, and only here: it doesn't hear of it, and stays trusted by its key.
+    func rename(_ device: Peer, to name: String) {
+        do { try store.rename(key: device.key, to: name) } catch ListError.notYet {} catch { control.failure = error.localizedDescription }
+        devices = store.all
+        if let viewerKey, let peer = store.peer(withKey: viewerKey) { viewerName = peer.name }
+    }
+
     var knowsAnybody: Bool { !store.all.isEmpty }
     /// This Mac gets new keys, and none of these devices would know it.
     func forgetAll() throws {
