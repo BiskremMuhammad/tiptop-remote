@@ -29,6 +29,8 @@ final class HostService {
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private let pin: PINStore
+    /// This Mac's own, when it opens others.
+    @ObservationIgnored private let ownViewerKey: any SigningKey
     /// Brings the window up so a pairing request is seen.
     @ObservationIgnored var needsWindow: (() -> Void)?
     /// Tells the account whether this Mac can be opened.
@@ -60,8 +62,8 @@ final class HostService {
     @ObservationIgnored private var answer: CheckedContinuation<Bool?, Never>?
     @ObservationIgnored private var answerID = UUID()
 
-    init(key: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, wallpaper: OwnWallpaperStore, port: NWEndpoint.Port = LocalService.port) {
-        self.key = key; self.name = name; store = devices; self.pin = pin; control = HostingControl(hosting); self.port = port
+    init(key: any SigningKey, ownViewerKey: any SigningKey, name: String, devices: PeerStore, pin: PINStore, hosting: HostingSwitch, wallpaper: OwnWallpaperStore, port: NWEndpoint.Port = LocalService.port) {
+        self.key = key; self.ownViewerKey = ownViewerKey; self.name = name; store = devices; self.pin = pin; control = HostingControl(hosting); self.port = port
         self.wallpaper = WallpaperSharing(visits, saved: wallpaper, window: .ofThisMac) { WallpaperSharing.ask() }
         self.devices = devices.all
         self.wallpaper.hinted = { [weak self] in self?.sharingHint = $0 }
@@ -198,7 +200,7 @@ final class HostService {
     func welcome(_ stream: any ByteStream, from address: String) async {
         guard control.letsIn(stream) else { return }
         strangers.add(stream, from: address)
-        let authenticator = HostAuthenticator(key: key, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin,
+        let authenticator = HostAuthenticator(key: key, viewerKey: ownViewerKey, name: name, look: DeviceLook.thisMac.hint, devices: store, pin: pin,
                                               visits: visits, visitMayGoOn: { await self.letVisitGoOn(stream) },
                                               isTypingPIN: { await self.isTypingPIN(stream, $0) }) { prompt in await self.askToPair(prompt) }
         do {

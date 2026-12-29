@@ -153,7 +153,10 @@ class ViewerService(
     private fun sayGone(id: String, name: String) { problem = Problem(noLongerPaired(name), id) }
     fun forgetProblem() { problem = null }
 
-    suspend fun setPin(pin: String) { opener.setPin(pin); refresh() }
+    suspend fun changePin(): Opener.PinChange {
+        val change = opener.changePin()
+        return object : Opener.PinChange by change { override suspend fun save(pin: String) { change.save(pin); refresh() } }
+    }
 
     // MARK: Opening
 
@@ -260,9 +263,9 @@ class ViewerService(
     // MARK: Questions
 
     /** The system begins to ask for the person, or has stopped. From any thread, as is the next one. Anything else that it asks for meanwhile, such as adding a device, changes nothing here. */
-    fun asks(isAsking: Boolean, reason: SignReason?) { scope.launch(main) { if (opening != null && reason.opens) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
-    fun refused(why: OpeningProblem, reason: SignReason?) { scope.launch(main) { if (reason.opens) refusal = why } }
-    private val SignReason?.opens get() = this is SignReason.Open || this is SignReason.Pair
+    fun asks(isAsking: Boolean, reason: SignReason) { scope.launch(main) { if (opening != null && reason.opens) stage = if (isAsking) Stage.Biometric else if (saidYes) Stage.TheirYes else Stage.Reaching } }
+    fun refused(why: OpeningProblem, reason: SignReason) { scope.launch(main) { if (reason.opens) refusal = why } }
+    private val SignReason.opens get() = this is SignReason.Open || this is SignReason.Pair
 
     fun answerPin(reply: PinAnswer) {
         val waiting = pinAnswer ?: return

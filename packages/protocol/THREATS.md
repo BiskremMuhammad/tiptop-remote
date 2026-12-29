@@ -4,6 +4,8 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 
 **The one promise:** nobody gets into your computer without your fingerprint, your face or your PIN, each time, on a device you already trust.
 
+What this doesn't cover is a device of yours that somebody has taken over. If you set a PIN, they can work it out, and then open those of your computers that have it, without you. And one use of your biometric there can be turned into something else, for example into a device or a PIN of theirs. See "A device on your list that was taken over".
+
 ## What is worth attacking
 
 1. Control of a computer: its screen, keyboard, mouse, clipboard and files
@@ -15,8 +17,8 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 
 | Door | Opens with |
 |---|---|
-| 1. Your own device | A device on the list **and** its owner's biometric for this one connection. Or the PIN, which also needs that device's own key |
-| 2. A new device on the account | Signing in **and** approval on a device already on the list, with the biometric, after comparing six digits on both screens. Or signing in **and** the recovery code |
+| 1. Your own device | A device on the list **and** its owner's biometric for this one connection. Or, if the computer has one, the PIN together with that device's own key. That key doesn't ask you |
+| 2. A new device on the account | Signing in **and** approval on a device already on the list, with the biometric, after comparing six digits on both screens. Or signing in **and** the recovery code. The comparing is done by the apps. The list itself proves only the signature |
 | 2b. A new device without an account | Pairing opened by hand on the computer, six digits compared on both screens, and the biometric on both sides |
 | 3. Helping someone | Not built. Off until it has its own design and review |
 | 4. A computer's wallpaper, and nothing else | A device on the list, without its owner. It can't lead to the other doors |
@@ -49,7 +51,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Add a device, or change the list | Every change is signed by a device on the list, and every app checks the whole chain itself |
 | Read or change what passes through the relay | It is the same encrypted connection as on your own network. The server only sees its size and times |
 | Swap the new device while it is being added | The six digits differ |
-| Hide that a device was removed | **Not stopped.** The app shows when the list was last checked. The removed device still needs your biometric to open anything |
+| Hide that a device was removed | **Not stopped.** The app shows when the list was last checked. To open a computer that hasn't heard of it, the removed device needs your biometric or, if that computer has one, your PIN, which whoever controls the device can work out |
 | Refuse to work | **Not stopped.** Devices on the same network still open each other |
 | Notify you for nothing, not at all, or with false words | **Not stopped.** It can write anything in Tiptop's name, also a warning with a web address. A notification can't approve, open or read anything, and Tiptop never asks for your PIN or recovery code because of one |
 | Join a sign-in that isn't yours to your account | It can, and gains nothing by it: a new device still needs a yes from one of yours, or the recovery code |
@@ -71,14 +73,16 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 |---|---|
 | Open a computer with a locked phone | The phone's lock |
 | Open a computer with an unlocked phone | The biometric or the PIN, every time |
-| Guess the PIN | Five tries, counted on disk before each check. Then it is off until the biometric is used |
+| Guess the PIN | By hand: five tries on each computer, counted on disk before each check. Then it is off there until the biometric is used, or a newer PIN arrives. This doesn't stop somebody who has taken over one of your devices: see below |
 | Know the phone's own passcode | **Not stopped.** The system accepts it in place of the biometric, as you decided. Remove a lost device from another one |
 | Turn on hosting, add a device or change the PIN on an unlocked computer | Each asks for the owner |
 
 ### A device on your list that was taken over
 | Attack | What stops it |
 |---|---|
-| Open your other computers without you | Its own secure chip asks for the owner each time |
+| Open your other computers without you | The device's secure chip asks for the owner each time. **Not stopped on computers that have a PIN.** Every device that has the PIN keeps a record to check it against. Whoever controls the device can try all million PINs there, and no computer counts those tries. We estimate hours on an ordinary computer, and perhaps minutes with a strong graphics card. With the device's own key they can then open each of your computers that is on, lets itself be opened and has this PIN, as often as they like, and nobody is asked. It ends when the device is removed, on each computer that has heard of it. **What you can do:** set no PIN, which helps against this guessing, for every kind of device. If a device was taken over, remove it first, then set a new PIN on another one, and open each of your other computers once with the biometric. Until then the old PIN still works there. Never open the removed device again: opening it with the biometric would hand it the new PIN's record |
+| Bring in a PIN of their own | A PIN counts only with a biometric signature by a device on your list, also where none is set, on computers and phones alike. **Not stopped** when you use the biometric on the device that was taken over: its software can have the chip sign a PIN change instead, also one dated later. Then its PIN can go to all your devices, and opening them asks nobody. That is worth as much as adding a device, but it is easier to miss: the list shows no new device. Only "Your PIN" in Settings says that one is set, or your own stops working |
+| Use your biometric for something else | **Not stopped.** When you use it on a device that was taken over, its software can have the chip sign something other than the screen says, for example an entry that adds a device of theirs. That one can then open your computers without asking you. It shows in the list on your devices |
 | Freeze the account with an entry that some apps read and others don't | One strict form, checked the same way everywhere |
 | Remove your other devices | Needs the biometric there. If it happens, the recovery code brings the account back |
 | Stay in after it was removed | Open sessions end at once, from either side |
@@ -119,7 +123,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 | Attack | What stops it |
 |---|---|
 | Use the key that opens your computers | It is in the secure chip, and the system asks for the owner |
-| Read the device key, and guess the PIN from the stored record | On a phone the system keeps apps apart. On the Mac the keys are in the system keychain, where macOS lets only this app in. Seen working with a signed test program, **not yet** with the app and real keys. **Not stopped yet** on Windows |
+| Read the device key, and guess the PIN from the stored record | On a phone the system keeps apps apart. On a Mac the keys are in the system keychain, where macOS lets only this app in. Seen working with a signed test program, **not yet** with the app and real keys. **Not stopped on Windows:** any program that runs as you can do it, without an administrator. **Not stopped anywhere** for software that controls the whole system. What follows is in "A device on your list that was taken over" |
 | Use a copy of the Mac's old key files, from before 24 December 2026, for example found in a backup | **Not stopped.** It only works on that same Mac, but there it works for good, also after the PIN is changed: moving the keys doesn't change them |
 | Put itself on the Mac's list of trusted devices, swap a computer on it, or make up an account | The keychain holds a fingerprint of each list. One that doesn't fit is refused, and nobody can open the Mac until its owner sets it up again. Seen working with a signed test program, **not yet** with the app and real lists. **Not stopped yet** on Windows |
 | Put an older list back, to bring back a removed device or get new tries at the PIN | The same: only the newest list fits. **Not stopped yet** on Windows |
@@ -137,6 +141,7 @@ What Tiptop Remote protects, from whom, and what it does not. Every row says wha
 - [ ] Keys move into the system keychain. Mac: built, works in a signed test program, and has to be seen working in the app with real keys. Windows: open
 - [ ] The lists of trusted devices and the account can't be changed by other software. Mac: built, works in a signed test program, and has to be seen working in the app with real lists. Windows: open
 - [x] A new Mac believes no files of older versions
+- [x] A decision: opening by PIN stays, though a device that was taken over can work the PIN out. It is off until a PIN is set
 - [ ] Real Google and Apple sign-in is tested, including a token meant for another app
 - [ ] The relay has a limit on traffic, and its server runs behind TLS
 - [ ] A decision: what happens to an account when every device and the recovery code are lost. Today it stays locked for good

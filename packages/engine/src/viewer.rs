@@ -68,6 +68,8 @@ pub struct ViewerAuthenticator {
     pub device_key: Arc<dyn SigningKey>,
     pub name: String,
     pub hosts: Arc<PeerStore>,
+    /// Who may open this device. Here only to know who may have signed a PIN.
+    pub devices: Arc<PeerStore>,
     pub pin: Arc<PinStore>,
     pub prompts: Arc<dyn ViewerPrompts>,
     /// For everything together. Normally [`crate::OPEN_TIMEOUT`].
@@ -131,6 +133,11 @@ impl ViewerAuthenticator {
         self.hosts.peer(host).map(|_| ()).ok_or(Error::HostChanged)
     }
 
+    /// Only after a biometric signature. The word of a computer that was only paired by hand never counts here.
+    fn adopt(&self, theirs: Option<PinRecord>) -> Result<(), Error> {
+        self.pin.adopt(theirs, &self.devices, &*self.key, None)
+    }
+
     async fn pair(
         &self,
         channel: &mut Channel,
@@ -172,7 +179,7 @@ impl ViewerAuthenticator {
                 }
             }
         };
-        self.pin.adopt(theirs)?;
+        self.adopt(theirs)?;
         let look = host
             .look
             .as_ref()
@@ -211,7 +218,7 @@ impl ViewerAuthenticator {
                         let (kind, payload) = soon(channel.receiver.receive()).await?;
                         let theirs = check_accepted(kind, &payload)?;
                         self.check_trust(host)?;
-                        return self.pin.adopt(theirs);
+                        return self.adopt(theirs);
                     }
                     Err(PlatformError::Cancelled) => {}
                     Err(error) => return Err(error.into()),

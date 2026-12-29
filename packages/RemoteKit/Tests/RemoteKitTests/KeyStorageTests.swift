@@ -140,9 +140,9 @@ final class PretendKeychain: Keychain {
     /// The files of a version from before the keychain, with keys that this Mac's chip really takes.
     func filesFromBefore(_ who: SoftwareKey, _ name: String) throws -> (keys: [String: Data], lists: [String: Data], pin: PINRecord) {
         let keys = [KeyName.host: try chip.newSigningKey(.deviceOnly), KeyName.viewer: try chip.newSigningKey(.userPresence), KeyName.storage: try chip.newSealingKey()]
-        let pin = try PINRecord(pin: "246810", rounds: 1000)
+        let pin = try PINRecord.pretend("246810")
         let secret = try chip.secret(of: keys[KeyName.storage]!)
-        try PINStore(file: file(ListName.pin), sealingKey: secret).adopt(pin)
+        try PINStore(file: file(ListName.pin), sealingKey: secret).pretend(pin)
         let one = try JSONEncoder().encode([Peer(key: who.publicKey, name: name)])
         let lists = [ListName.devices: one, ListName.hosts: one, ListName.account: Data("an account".utf8), ListName.hosting: HostingSwitch.newOn(), ListName.pin: try Data(contentsOf: file(ListName.pin))]
         for (name, data) in lists.merging(keys, uniquingKeysWith: { a, _ in a }) { try data.writePrivately(to: file(name)) }

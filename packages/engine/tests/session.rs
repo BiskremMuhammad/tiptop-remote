@@ -44,6 +44,7 @@ async fn opened_over(
         .unwrap();
     let picked = Picked::Known(host_key.public());
     let host = HostAuthenticator {
+        viewer_key: SoftwareKey::new(),
         key: host_key,
         name: "Air".into(),
         look: None,
@@ -59,6 +60,7 @@ async fn opened_over(
         device_key: SoftwareKey::new(),
         name: "Pro".into(),
         hosts: hosts.clone(),
+        devices: no_devices(),
         pin: no_pin(),
         prompts: Person::typing(&[]),
         timeout: OPEN_TIMEOUT,

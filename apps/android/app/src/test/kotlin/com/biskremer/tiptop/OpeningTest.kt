@@ -66,7 +66,7 @@ class OpeningTest {
         override val isPinLocked = false
         override suspend fun isThePin(typed: String) = Verdict.Locked
         override suspend fun forgivePin() {}
-        override suspend fun setPin(pin: String) {}
+        override suspend fun changePin() = error("nobody asks for it here")
         override fun forget(host: Opener.Host) {}
         override fun rename(host: Opener.Host, name: String) {}
         override suspend fun open(host: Opener.Host, nearby: Nearby?, prompts: ViewerPrompts, listener: Computer.Listener): Computer { this.prompts = prompts; return answer(host.id) { host } }
@@ -233,7 +233,7 @@ class OpeningTest {
     @Test fun `adding a device meanwhile leaves the PIN page alone, and a no to it is not about this computer`() = test { viewer, asking, a, _ ->
         viewer.open(a); settle()
         val typed = async { asking.prompts!!.askPin("a", PinQuestion.First) }; settle()
-        for (other in listOf(SignReason.AddDevice("b"), null)) {
+        for (other in listOf(SignReason.AddDevice("b"), SignReason.ChangePin)) {
             viewer.asks(true, other); settle(); assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)
             viewer.refused(OpeningProblem.TooManyTries, other)
             viewer.asks(false, other); settle(); assertEquals(ViewerService.Stage.Pin(PinQuestion.First), viewer.stage)

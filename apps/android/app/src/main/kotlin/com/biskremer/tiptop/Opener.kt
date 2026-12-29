@@ -17,8 +17,15 @@ interface Opener : PhonePin {
     class Host(val id: String, val name: String, val key: ByteArray, val look: String?, val isFromAccount: Boolean = false, val system: HostSystem? = null)
 
     val hosts: List<Host>
-    /** Only after the person showed a fingerprint, a face or this device's own PIN. */
-    suspend fun setPin(pin: String)
+    /** The person said yes to a new PIN and types it now. Good for one, and only for 5 minutes. */
+    interface PinChange {
+        /** `EngineException.TimedOut` when it was too late: nothing is saved then. */
+        suspend fun save(pin: String)
+        /** Call it at the end, whatever happened. */
+        fun end()
+    }
+    /** Asks for the fingerprint, the face or this device's own PIN, for the owner's one PIN. */
+    suspend fun changePin(): PinChange
     fun forget(host: Host)
     /** One that was paired by hand. */
     fun rename(host: Host, name: String)
@@ -33,7 +40,14 @@ class EngineOpener(private val tiptop: Tiptop, private val saved: (List<String>)
 
     override val hosts get() = tiptop.hosts().map { Opener.Host(it.id(), it.name, it.key, it.look, it.fromAccount, it.system) }
     override val hasPin get() = tiptop.hasPin()
-    override suspend fun setPin(pin: String) = tiptop.setPin(pin)
+    override suspend fun changePin(): Opener.PinChange {
+        val change = tiptop.changePin()
+        return object : Opener.PinChange {
+            override suspend fun save(pin: String) = change.save(pin)
+            // Cancelled first, so that one that is still being saved is not.
+            override fun end() = change.use { it.cancel() }
+        }
+    }
     override val isPinLocked get() = tiptop.isPinLocked()
     override suspend fun isThePin(typed: String) = tiptop.isThePin(typed)
     override suspend fun forgivePin() = withContext(Dispatchers.IO) { tiptop.forgivePin() }
