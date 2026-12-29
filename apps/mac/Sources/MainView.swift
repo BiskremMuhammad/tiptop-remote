@@ -393,8 +393,8 @@ private struct SessionView: View {
             }
             if !isFull || showsBar || controls.isOpen { bar.transition(.move(edge: .top)) }
             if !isCovered {
-                ControlsLayer(session: session, icon: icon, bar: 40, tiles: ControlTile.files(session, send: chooseFiles) + [
-                    ControlTile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { controls.close(); session.screen.window?.toggleFullScreen(nil) }])
+                ControlsLayer(session: session, icon: icon, bar: 40, tiles: Tile.files(session, send: chooseFiles) + [
+                    Tile(name: isFull ? "Exit full screen" : "Full screen", icon: isFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") { controls.close(); session.screen.window?.toggleFullScreen(nil) }])
             }
         }
         .animation(.easeOut(duration: 0.2), value: controls.isOpen)

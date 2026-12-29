@@ -51,9 +51,9 @@ struct SessionView: View {
                 }
                 if !isCovered {
                     ControlsLayer(session: session, icon: icon, bar: full.minY, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
-                                  tiles: ControlTile.files(session) { sends = true } + [
-                                    ControlTile(name: "Keyboard", icon: "keyboard") { controls.close(); setTyping(true) },
-                                    ControlTile(name: "Tips", icon: "lightbulb") { controls.show(.touch) }])
+                                  tiles: Tile.files(session) { sends = true } + [
+                                    Tile(name: "Keyboard", icon: "keyboard") { controls.close(); setTyping(true) },
+                                    Tile(name: "Tips", icon: "lightbulb") { controls.show(.touch) }])
                 }
             }
             .animation(Theme.quick, value: tips)

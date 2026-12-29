@@ -94,15 +94,15 @@ struct ControlsLayer: View {
     var isOnSide = false
     var setZoom: ((Double) -> Void)?
     var showsAlt = true
-    let tiles: [ControlTile]
+    let tiles: [Tile]
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         GeometryReader { space in
             if session.controls.isOpen {
                 let room = space.frame(in: .global)
-                Hanging(icon: icon.offsetBy(dx: -room.minX, dy: -room.minY), bar: bar - room.minY, width: isOnSide ? 580 : ControlsPanel.width, isBeside: isOnSide) {
-                    ControlsPanel(session: session, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
+                Hanging(icon: icon.offsetBy(dx: -room.minX, dy: -room.minY), bar: bar - room.minY, width: isOnSide ? 580 : Controls.width, isBeside: isOnSide) {
+                    Controls(session: session, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
                 }
                 // Where the icon stands is measured from the left.
                 .environment(\.layoutDirection, .leftToRight).transition(.opacity)
@@ -135,8 +135,8 @@ private struct Hanging: Layout {
 }
 
 /// Everything one can do with an open computer besides using it.
-private struct ControlsPanel: View {
-    let session: RemoteSession, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [ControlTile], columns: Int
+private struct Controls: View {
+    let session: RemoteSession, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int
     @AppStorage(KeySwap.setting) private var altIsCommand = false
     @AccessibilityFocusState private var isRead: Bool
 
@@ -202,7 +202,7 @@ private struct ZoomRow: View {
                 step("plus", ZoomSteps.closer(than: zoom))
             }
         }
-        .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: ControlsPanel.row, alignment: .leading)
+        .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: Controls.row, alignment: .leading)
         .accessibilityElement(children: .ignore).accessibilityLabel("Zoom").accessibilityValue(isFit ? "Fit" : "\(percent) percent")
         .accessibilityAdjustableAction { way in
             if let next = way == .increment ? ZoomSteps.closer(than: zoom) : ZoomSteps.further(than: zoom) { set(next) }
@@ -217,7 +217,7 @@ private struct ZoomRow: View {
 }
 
 /// One of the things at the bottom of the controls.
-struct ControlTile: View {
+struct Tile: View {
     let name: String, icon: String
     var note = "", spoken: String?, hasNews = false, isOff = false
     let action: () -> Void
@@ -243,15 +243,15 @@ struct ControlTile: View {
     }
 
     /// Both ways for files. `send` lets the person choose.
-    @MainActor static func files(_ session: RemoteSession, send: @escaping () -> Void) -> [ControlTile] {
+    @MainActor static func files(_ session: RemoteSession, send: @escaping () -> Void) -> [Tile] {
         let files = session.files, controls = session.controls
-        let get: ControlTile = if let copied = files.offers.now {
-            ControlTile(name: copied.count > 1 ? "Get \(copied.count) files" : "Get 1 file", icon: "square.and.arrow.down", note: copied.count > 1 ? "\(copied.name) …" : copied.name,
+        let get: Tile = if let copied = files.offers.now {
+            Tile(name: copied.count > 1 ? "Get \(copied.count) files" : "Get 1 file", icon: "square.and.arrow.down", note: copied.count > 1 ? "\(copied.name) …" : copied.name,
                         spoken: "Get \(copied.count) file\(copied.count > 1 ? "s" : ""), \(copied.name)" + (copied.count > 1 ? " and \(copied.count - 1) more" : ""), hasNews: true, isOff: files.isSaving) { controls.close(); files.get() }
         } else {
-            ControlTile(name: "Get files", icon: "square.and.arrow.down", note: "from \(files.computer)", isOff: files.isSaving) { controls.close(); files.get() }
+            Tile(name: "Get files", icon: "square.and.arrow.down", note: "from \(files.computer)", isOff: files.isSaving) { controls.close(); files.get() }
         }
-        return [ControlTile(name: "Send files", icon: "square.and.arrow.up", note: "to \(files.computer)", isOff: files.isSending) { controls.close(); send() }, get]
+        return [Tile(name: "Send files", icon: "square.and.arrow.up", note: "to \(files.computer)", isOff: files.isSending) { controls.close(); send() }, get]
     }
 }
 
@@ -298,7 +298,8 @@ struct Tips: View {
                 .contentShape(shape).onTapGesture(perform: close).padding(12)
         }
         .foregroundStyle(Theme.text)
-        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal).accessibilityAction(.escape, close)
+        // Not modal: Leave and the controls work through them.
+        .accessibilityElement(children: .contain).accessibilityAction(.escape, close)
         .onAppear { isRead = true }
     }
 
