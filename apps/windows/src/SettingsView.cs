@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Tiptop.Engine;
+using Windows.ApplicationModel;
 using Windows.System;
 
 namespace Tiptop;
@@ -65,7 +66,7 @@ sealed partial class SettingsView : UserControl
                 break;
             case Tab.ThisPc:
                 var devices = host.State.Devices.Where(device => !device.FromAccount).ToArray();
-                content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
+                content.Show((tab, host.IsChosen, host.IsOn, host.Trouble ?? host.Note, host.SharingNote, host.State.IsPairing, string.Join('\n', devices.Select(device => device.Id())), LoginItem.IsOn, LoginItem.Packaged, mine?.IsActive), () => ThisPcPage(host, devices), isStill: isStill);
                 break;
             case Tab.Security:
                 var hasPin = model.Core.HasPin();
@@ -186,7 +187,16 @@ sealed partial class SettingsView : UserControl
             // Also when it fails twice in a row, it has to go back.
             share!.IsChecked = model.Settings.ShareWallpaper;
         });
-        var rows = Ui.Panel("", main, Ui.Row(login, "", Ui.Switch(login, LoginItem.IsOn, LoginItem.Set)),
+        Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? starts = null;
+        // Windows may say no.
+        starts = Ui.Switch(login, LoginItem.IsOn, on => { LoginItem.Set(on); starts!.IsChecked = LoginItem.IsOn; });
+        var start = LoginItem.Packaged switch
+        {
+            StartupTaskState.DisabledByUser => Ui.Row(login, "Turned off in Windows Settings", Ui.Link("Turn on…", LoginItem.OpenWindowsSettings)),
+            StartupTaskState.DisabledByPolicy => Ui.Row(login, "Turned off by this PC’s administrator", null),
+            _ => Ui.Row(login, "", starts),
+        };
+        var rows = Ui.Panel("", main, start,
             Ui.Row(awake, "", Ui.Switch(awake, model.Settings.StaysAwake, on => { Save(() => model.Settings.StaysAwake = on); host.StayAwake(); })),
             Ui.Row(wallpaper, host.SharingNote ?? "With my own devices", share));
         var hasAccount = model.Account?.IsActive == true;

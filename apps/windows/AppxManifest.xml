@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Windows and the Store read about the package. package.ps1 fills in the version. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" xmlns:uap17="http://schemas.microsoft.com/appx/manifest/uap/windows10/17" xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10" xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2" xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap uap10 uap17 desktop desktop2 com rescap">
+  <!-- As reserved in the Store. The engine starts in no other package (`moving.rs`). -->
+  <Identity Name="biskremer.TiptopRemote" Publisher="CN=290D9175-97DF-4DD6-87D7-7C90422A869B" Version="0.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Tiptop Remote</DisplayName>
+    <PublisherDisplayName>biskremer</PublisherDisplayName>
+    <Logo>Logos\StoreLogo.png</Logo>
+    <!-- Windows never closes Tiptop for a new version, which could cut somebody off. `Updates.cs` finds the moment. -->
+    <uap17:UpdateWhileInUse>defer</uap17:UpdateWhileInUse>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <!-- A normal desktop app: it shows and controls the whole PC. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+  <Applications>
+    <Application Id="App" Executable="Tiptop Remote.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Tiptop Remote" Description="Your desktops at your fingertips" BackgroundColor="transparent" Square150x150Logo="Logos\Square150x150Logo.png" Square44x44Logo="Logos\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Off until the person lets their devices open this PC. `LoginItem` turns it on and off. -->
+        <desktop:Extension Category="windows.startupTask" Executable="Tiptop Remote.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--in-background">
+          <desktop:StartupTask TaskId="Start" Enabled="false" DisplayName="Tiptop Remote" />
+        </desktop:Extension>
+        <!-- A click on a notification comes back to the app through this. -->
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="e08b1d37-3fad-4dc6-b4cc-1344bc39fa7b" />
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="Tiptop Remote.exe" DisplayName="Tiptop Remote" Arguments="----AppNotificationActivated:">
+              <com:Class Id="e08b1d37-3fad-4dc6-b4cc-1344bc39fa7b" DisplayName="Tiptop Remote" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Extensions>
+    <!-- At home only. Everywhere else the devices meet over the server. -->
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="Tiptop Remote.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" LocalPortMin="47110" LocalPortMax="47110" Profile="private" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
+</Package>

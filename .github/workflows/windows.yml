@@ -33,7 +33,7 @@ jobs:
 
   app:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -65,6 +65,15 @@ jobs:
           retention-days: 3
       - name: Wait for Media Foundation
         run: (Get-Process -Id $env:MEDIA -ErrorAction SilentlyContinue)?.WaitForExit(); (Get-WindowsFeature Server-Media-Foundation).InstallState
+      - name: It in a package, under a name of its own
+        run: apps\windows\look-package.ps1 -App dist\demo -Pictures pictures-package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-package
+          path: pictures-package
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Open every screen and take pictures
         run: apps\windows\look.ps1 -App "dist\demo\Tiptop Remote.exe" -Pictures pictures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -75,6 +84,11 @@ jobs:
           retention-days: 7
       - name: The app
         run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      # Only whether it can be made. It has no server, and it is neither installed nor kept.
+      - name: The package for the Store
+        run: |
+          git fetch --quiet --unshallow --filter=tree:0
+          apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\store.msix"
       - name: Nothing is missing on a new PC, which has no C++ runtime
         run: |
           $latin = [Text.Encoding]::Latin1

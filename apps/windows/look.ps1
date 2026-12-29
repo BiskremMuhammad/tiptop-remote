@@ -1,6 +1,7 @@
 ﻿# Goes through every screen of the demo as a person would, and saves what is on the real screen.
 #   apps\windows\look.ps1 -App <Tiptop Remote.exe built with -Demo> -Pictures <folder>
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Pictures)
+#   -Packaged   only what a package does in its own way. -Next: a package with a higher version. look-package.ps1 uses both.
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Pictures, [switch]$Packaged, [string]$Next)
 $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path $App).Path
 $Pictures = (New-Item -ItemType Directory -Force $Pictures).FullName
@@ -64,6 +65,37 @@ public static class AsPerson
     }
 }
 '@
+}
+
+function Finish {
+    Get-Content $log -Encoding utf8
+    if ($failed) { throw "These didn't work: $($failed -join ', ')" }
+}
+
+if ($Packaged) {
+    $family = (Get-AppxPackage TiptopTry).PackageFamilyName
+    $start = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$family\Start"
+    $row = 'Open_Tiptop_when_I_sign_in_to_this_PC'
+    See 'packed-home' @('--look', 'light') 'shot:packed-home'
+    SeeAsPerson 'packed-start' @('--look', 'light') "starts:Disabled press:Settings wait:900 press:Let_my_devices_open_this_PC wait:900 press:$row wait:500 starts:Enabled shot:packed-start press:$row wait:500 starts:Disabled press:$row wait:500 starts:Enabled"
+    # 1: as after "Disabled" in the Task Manager.
+    Set-ItemProperty $start State 1
+    foreach ($look in 'light', 'dark') {
+        SeeAsPerson "packed-start-off-$look" @('--look', $look) "starts:DisabledByUser press:Settings wait:900 press:Let_my_devices_open_this_PC wait:900 says:Turned_off_in_Windows_Settings shot:packed-start-off-$look"
+    }
+    SeeAsPerson 'packed-notify' @('--look', 'light', '--account', 'devices') 'notify:packed-notify press:Settings wait:900 press:Security press:Change… windowspage'
+    # A new version while a computer is open: it waits. Then the app ends by itself and comes back as the new one, which does the steps after `--after`.
+    Add-Content $log '== packed-update'
+    $line = "`"$App`" --demo --shots `"$Pictures`" --look light --after `"updated:2.0.0.0 wait:1500 shot:packed-updated`" --steps `"press:Open open waiting close press:Leave wait:60000 never`""
+    $old = Start-ThreadJob { param($line) [AsPerson]::Run($line, 240000) } -ArgumentList $line
+    Start-Sleep 15
+    Add-AppxPackage $Next -AllowUnsigned -DeferRegistrationWhenPackagesAreInUse
+    $code = $old | Wait-Job | Receive-Job
+    $end = "$(Get-Content $log -Raw)".Length
+    for ($i = 0; $i -lt 60 -and "$(Get-Content $log -Raw)".Substring($end) -notmatch '(?m)^(done|FAILED)'; $i++) { Start-Sleep 1 }
+    if ($code -ne 0 -or "$(Get-Content $log -Raw)".Substring($end) -notmatch '(?m)^done') { $failed += 'packed-update'; Add-Content $log "FAILED: the old one ended with $code, or the new one didn't come" }
+    Finish
+    return
 }
 
 foreach ($look in 'light', 'dark') {
@@ -225,5 +257,4 @@ See 'ways-cancelled' @('--look', 'light', '--account', 'devices', '--own', 'canc
 See 'ways-offline' @('--look', 'light', '--account', 'offline') 'press:Settings wait:1200 silent:Ways_to_sign_in'
 See 'own-small' @('--look', 'light', '--account', 'waiting', '--own', 'well') 'small wait:900 press:Not_your_account?_Start_your_own wait:900 shot:own-small'
 
-Get-Content $log -Encoding utf8
-if ($failed) { throw "These didn't work: $($failed -join ', ')" }
+Finish

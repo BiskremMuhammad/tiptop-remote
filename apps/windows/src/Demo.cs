@@ -16,7 +16,18 @@ namespace Tiptop;
 /// `--account code`, `--own made` for how "Start your own" and "Take off" end, `--then closed` for how the first one ends with new keys, `--way apple`, `--first` for the pages of the first start, `--alone` without any other computer, and `--steps "press:Open open keys type:246810 shot:name"` with the pictures in `--shots`. Not in the released app.
 static partial class Demo
 {
-    static readonly string[] arguments = Environment.GetCommandLineArgs();
+    static readonly string[] arguments = Arguments();
+    /// Windows starts an updated app without options. So it leaves them for the next one, which then does the steps of `--after`.
+    public static void Keep(Windows.Storage.ApplicationDataContainer notes) => notes.Values["demo"] = string.Join('\n', arguments);
+    static string[] Arguments()
+    {
+        var own = Environment.GetCommandLineArgs();
+        if (own.Length > 1 || !Native.IsPackaged || Windows.Storage.ApplicationData.Current.LocalSettings.Values["demo"] is not string kept) return own;
+        Windows.Storage.ApplicationData.Current.LocalSettings.Values.Remove("demo");
+        var before = kept.Split('\n');
+        before[Array.IndexOf(before, "--steps") + 1] = before[Array.IndexOf(before, "--after") + 1];
+        return before;
+    }
     public static bool IsOn => Has("--demo");
     /// As if the key was gone after Windows Hello was set up again: this PC may be opened, one of the account's devices is saved, and the account is missing.
     public static bool IsHeld => Option("--account") == "held";
@@ -189,6 +200,21 @@ static partial class Demo
                     // As if somebody had clicked a notification.
                     case "clicked": model.Notices!.Clicked(); break;
                     case "windowspage": Must(SystemNotices.Asked == "ms-settings:notifications", "the button opens Windows' page about notifications"); break;
+                    case "waiting":
+                        for (var i = 0; !Updates.IsWaiting && i < 120; i++) await Task.Delay(1000);
+                        Must(Updates.IsWaiting && model.Viewer.Session != null, "a new version waits while a computer is open");
+                        await Task.Delay(15000);
+                        Must(model.Viewer.Session != null, "and goes on waiting");
+                        break;
+                    case "close": window.AppWindow.Hide(); break;
+                    case "updated":
+                        var number = Windows.ApplicationModel.Package.Current.Id.Version;
+                        Must($"{number.Major}.0.0.0" == value && !Updates.IsWaiting, $"it came back as version {number.Major}");
+                        Must(!Native.IsWindowVisible(window.Handle), "and its window stayed closed");
+                        window.ComeForward();
+                        break;
+                    case "never": throw new InvalidOperationException("It should have restarted before this");
+                    case "starts": Must(LoginItem.Packaged?.ToString() == value, $"starting with Windows: {value} ({LoginItem.Packaged?.ToString() ?? "no answer"})"); break;
                     case "pressed": await Pressed(window, model, isRemoved: value == "removed"); break;
                     case "names": await Names(window, model); break;
                     case "cancelled": await Cancelled(window, model); break;
@@ -409,8 +435,19 @@ static partial class Demo
     public static unsafe void Click()
     {
         const string apps = @"HKEY_CURRENT_USER\Software\Classes\AppUserModelId\";
-        var app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
-        var name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        object? app;
+        Guid name;
+        if (Native.IsPackaged)
+        {
+            var package = Windows.ApplicationModel.Package.Current;
+            var manifest = File.ReadAllText(Path.Combine(package.InstalledPath, "AppxManifest.xml"));
+            (app, name) = (package.Id.FamilyName + "!App", Guid.Parse(System.Text.RegularExpressions.Regex.Match(manifest, "ToastActivatorCLSID=\"([^\"]+)\"").Groups[1].Value));
+        }
+        else
+        {
+            app = Microsoft.Win32.Registry.GetValue(apps + Environment.ProcessPath!.Replace('\\', '.'), "NotificationGUID", null);
+            name = Guid.Parse((string)Microsoft.Win32.Registry.GetValue(apps + app, "CustomActivator", null)!);
+        }
         // INotificationActivationCallback, in a program that runs already or is started.
         Marshal.ThrowExceptionForHR(CoCreateInstance(name, 0, 4, new Guid("53E31837-6600-4A81-9395-75CFFE746F94"), out var made));
         fixed (char* id = (string)app!, words = "") Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, char*, char*, void*, uint, int>)(*(void***)made)[3])(made, id, words, null, 0));
