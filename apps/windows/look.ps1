@@ -107,11 +107,6 @@ if ($Packaged) {
     return
 }
 
-# For now only this one, to find out why it sometimes ends by itself.
-foreach ($again in 1..14) { See "files-$again" @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500' }
-Finish
-return
-
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"
     See "open-$look" @('--look', $look) "press:Open wait:1300 shot:hello-$look open shot:session-$look late:300 shot:session-slow-$look press:Leave wait:1800 shot:left-$look"
@@ -172,7 +167,8 @@ foreach ($look in 'light', 'dark') {
     See "controls-$look" @('--look', $look) "over press:Open open press:Controls wait:700 shot:controls-$look press:Get_files_from_MacBook_Air wait:700 silent:Get_files shot:controls-hint-$look report:3 shot:controls-offer-$look wait:8500 shot:controls-dot-$look press:Controls,_files_to_save wait:700 shot:controls-files-$look press:Get_3_files,_Report.pdf_and_2_more wait:2500 shot:controls-saved-$look press:Controls wait:700 shot:controls-again-$look press:Full_screen wait:1500 shot:controls-full-$look press:Exit_full_screen wait:1000 press:Leave wait:1500"
 }
 See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
-See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
+# At the end what was said about the file goes away, after they left.
+See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:8000'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
 # The longest name there can be, and one from right to left. Each on its own, because three wrong PINs are the last.
 foreach ($look in 'light', 'dark') {

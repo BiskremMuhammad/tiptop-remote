@@ -33,6 +33,8 @@ sealed partial class SessionView : Grid
     readonly StackPanel right;
     /// About files: in the bar, or over the picture while there is no bar.
     readonly Border files = new() { VerticalAlignment = VerticalAlignment.Center };
+    /// The bar or this. Kept here, because `Parent` is empty once the page is gone, while they are still in there.
+    Panel? filesPlace;
     object? shownFiles;
     ProgressRing? moving;
     /// Counts clicks: which button, when, where, and how many so far.
@@ -73,6 +75,9 @@ sealed partial class SessionView : Grid
             window.DragBy(drag);
             window.AppWindow.Changed += WindowChanged;
             window.Activated += Activated;
+            session.Changed += ShowStatus;
+            session.Files.Changed += ShowFiles;
+            session.ControlsAsked += OpenControls;
             panel.CompositionScaleChanged += (_, _) => Fit();
             Place();
             Fit();
@@ -83,12 +88,13 @@ sealed partial class SessionView : Grid
         {
             window.AppWindow.Changed -= WindowChanged;
             window.Activated -= Activated;
+            // What is said about files goes away by itself, also after they left.
+            session.Changed -= ShowStatus;
+            session.Files.Changed -= ShowFiles;
+            session.ControlsAsked -= OpenControls;
             window.DragBy(null);
         };
         panel.SizeChanged += (_, _) => Fit();
-        session.Changed += ShowStatus;
-        session.Files.Changed += ShowFiles;
-        session.ControlsAsked += OpenControls;
         Listen();
         TakeFiles();
     }
@@ -197,10 +203,10 @@ sealed partial class SessionView : Grid
         if (moving != null) moving.Value = session.Files.Percent;
         var isInBar = bar.Visibility == Visibility.Visible;
         var place = isInBar ? bar : (Panel)this;
-        if (files.Parent != place)
+        if (filesPlace != place)
         {
-            (files.Parent as Panel)?.Children.Remove(files);
-            place.Children.Add(files);
+            filesPlace?.Children.Remove(files);
+            (filesPlace = place).Children.Add(files);
         }
         files.Visibility = shownFiles == null ? Visibility.Collapsed : Visibility.Visible;
         files.MaxWidth = isInBar ? 320 : 480;
@@ -233,7 +239,7 @@ sealed partial class SessionView : Grid
         if (bar.ActualWidth < 1) return;
         const double air = 8;
         var rest = right.ActualWidth - (full.Visibility == Visibility.Visible ? full.ActualWidth + right.Spacing : 0) + captions.Width.Value;
-        var start = files.Parent == bar && files.Visibility == Visibility.Visible ? files.ActualWidth + files.Margin.Left : 0;
+        var start = filesPlace == bar && files.Visibility == Visibility.Visible ? files.ActualWidth + files.Margin.Left : 0;
         // The name stands in the middle, so both sides count as much as the wider one.
         double Room(double end) => Math.Max(bar.ActualWidth - 2 * (Math.Max(start, end) + air), 0);
         // Its words, and as much around them as `Ui.Quiet` has. A bold name is a little wider than a usual one.
