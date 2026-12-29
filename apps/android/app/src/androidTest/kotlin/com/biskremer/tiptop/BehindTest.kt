@@ -122,6 +122,29 @@ class BehindTest {
         assertEquals("Behind the request", emptySet<String>(), read().keys intersect computer)
     }
 
+    /** On the way every key of a connected keyboard takes: first past the on-screen keyboard, then to the app. */
+    @Test fun aConnectedKeyboardIsHeardBeforeTheOneOnScreen() {
+        open("a")
+        until("Not opened") { model.viewer.session != null && screen != null }
+        val keys = model.viewer.session!!.keys
+        val view = screen!!
+        test.runOnMainSync { view.beforeKeyboard = view::key }
+        fun first(action: Int, code: Int): Boolean { var taken = false; test.runOnMainSync { taken = view.rootView.dispatchKeyEventPreIme(KeyEvent(action, code)) }; return taken }
+        val (alt, shift, five) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_5)
+        for ((down, up) in listOf(listOf(alt, shift, five) to listOf(five, shift, alt), listOf(shift, alt, five) to listOf(five, alt, shift))) {
+            for (code in down) assertTrue("The on-screen keyboard got key $code", first(KeyEvent.ACTION_DOWN, code))
+            assertEquals(5, keys.modifiers)
+            for (code in up) assertTrue("The on-screen keyboard got key $code", first(KeyEvent.ACTION_UP, code))
+            assertEquals("Something stayed down", 0, keys.modifiers)
+        }
+        // The way back also puts the on-screen keyboard away.
+        assertFalse(first(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        // Behind a request nothing is for the computer.
+        requestArrives()
+        assertFalse(first(KeyEvent.ACTION_DOWN, shift))
+        assertEquals(0, keys.modifiers)
+    }
+
     @Test fun noKeyReachesTheComputerBehindARequest() {
         open("a")
         until("Not opened") { model.viewer.session != null && screen != null }

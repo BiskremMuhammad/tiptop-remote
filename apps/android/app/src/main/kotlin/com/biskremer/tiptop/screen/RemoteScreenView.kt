@@ -319,7 +319,7 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
             if (value) requestFocus()
         }
 
-    /** From the activity, before anything on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
+    /** From the activity, before anything else on this screen sees them: they belong to the other computer. False for the phone's own buttons. */
     fun key(event: KeyEvent): Boolean {
         if (!isInFront || event.keyCode in OURS || (event.isSystem && event.keyCode != KeyEvent.KEYCODE_MENU)) return false
         session.touch()
@@ -333,6 +333,10 @@ class RemoteScreenView(context: Context, private val session: RemoteSession, pri
         } else if (event.action == KeyEvent.ACTION_UP) keys.release(usage)
         return true
     }
+
+    /** Where a connected keyboard's keys go before the on-screen keyboard sees them. It has shortcuts of its own: with Alt+Shift, for one, it may change its language and show up. */
+    var beforeKeyboard: (KeyEvent) -> Boolean = { false }
+    override fun onKeyPreIme(code: Int, event: KeyEvent) = beforeKeyboard(event)
 
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
 

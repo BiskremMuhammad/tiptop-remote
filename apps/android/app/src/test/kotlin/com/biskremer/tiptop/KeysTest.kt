@@ -74,6 +74,22 @@ class KeysTest {
         sent("e3+8", "e3-0")
     }
 
+    /** A Mac's screenshot from a Windows keyboard. */
+    @Test fun `alt, shift and 5 are command, shift and 5, whichever goes down or up first`() {
+        altIsCommand = true
+        fun down(vararg keys: Int) = keys.forEach { this.keys.press(it, false, false) }
+        fun up(vararg keys: Int) = keys.forEach { this.keys.release(it) }
+        val five = 0x22
+        down(Usages.ALT, Usages.SHIFT, five); up(five, Usages.SHIFT, Usages.ALT)
+        sent("e3+8", "e1+9", "22+9", "22-9", "e1-8", "e3-0")
+        down(Usages.SHIFT, Usages.ALT, five); up(five, Usages.ALT, Usages.SHIFT)
+        sent("e1+1", "e3+9", "22+9", "22-9", "e3-1", "e1-0")
+        // The 5 last: letting go of Command lets go of it too.
+        down(Usages.ALT, Usages.SHIFT, five); up(Usages.ALT, Usages.SHIFT, five)
+        sent("e3+8", "e1+9", "22+9", "e3-1", "22-1", "e1-0")
+        assertEquals(0, keys.modifiers)
+    }
+
     @Test fun `caps lock counts`() { keys.press(0x04, false, capsLock = true); sent("4+16") }
 
     @Test fun `keys are known by their place`() {
