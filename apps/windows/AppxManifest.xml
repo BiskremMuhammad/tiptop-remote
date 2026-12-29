@@ -7,14 +7,14 @@
     <DisplayName>Tiptop Remote</DisplayName>
     <PublisherDisplayName>biskremer</PublisherDisplayName>
     <Logo>Logos\StoreLogo.png</Logo>
-    <!-- Windows never closes Tiptop for a new version, which could cut somebody off. `Updates.cs` finds the moment. -->
+    <!-- Windows never closes Tiptop for a new version, which could cut somebody off. `Updates.cs` finds the moment. Windows knows this since 24H2, so no older one gets the package. -->
     <uap17:UpdateWhileInUse>defer</uap17:UpdateWhileInUse>
   </Properties>
   <Resources>
     <Resource Language="en-us" />
   </Resources>
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26100.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Capabilities>
     <!-- A normal desktop app: it shows and controls the whole PC. -->
