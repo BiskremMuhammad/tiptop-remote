@@ -514,16 +514,15 @@ static partial class Demo
         await Strike((enter, 0x1C, true));
         await Shortcut();
         Must(IsOpen() && Focused() is { FocusState: FocusState.Keyboard } first && NameOf(first) == "Leave", "opened with the shortcut, “Leave” has the keyboard and its ring");
-        (byte, byte, bool)[] held = [.. Enumerable.Repeat((enter, (byte)0x1C, true), 60)];
-        await Strike([.. held[..10], (enter, 0x1C, false)]);
+        (byte, byte, bool)[] held = [.. Enumerable.Repeat((enter, (byte)0x1C, true), 20)];
+        await Strike([.. held, (enter, 0x1C, false)]);
         Must(IsOpen() && model.Viewer.Session != null, "an Enter that was down before doesn't leave");
         Heard();
-        // Much longer than it takes to leave: the button that opens is where “Leave” was.
-        await Strike(held);
+        // Windows presses a button when Enter comes up again, however long it was held.
+        await Strike([.. held, (enter, 0x1C, false)]);
+        await Task.Delay(1500);
         Must(model.Viewer.Session == null, "a new one does");
-        Must(model.Viewer.Opening == null && model.Viewer.Question == null, "and as long as it stays down, it opens nothing again");
-        await Strike((enter, 0x1C, false));
-        Must(model.Viewer.Opening == null && !Heard().Contains("key 28"), "nor when it is let go, and it never arrived there");
+        Must(model.Viewer.Opening == null && model.Viewer.Question == null && !Heard().Contains("key 28"), "it opens nothing again, and never arrived there");
     }
 
     /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.
