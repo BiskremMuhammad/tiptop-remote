@@ -349,17 +349,17 @@ final class RustPeer: @unchecked Sendable {
         var input: [String]?
     }
 
-    /// The newest one built, wherever cargo was told to put it.
     static let program = {
         guard let path = ProcessInfo.processInfo.environment["TIPTOP_ENGINE_PEER"] else { return example("peer") }
         return FileManager.default.isExecutableFile(atPath: path) ? URL(filePath: path) : nil
     }()
+    /// The newest one built from this copy of the repository, wherever cargo was told to put it. One from another copy would test other code.
     static func example(_ name: String) -> URL? {
-        let environment = ProcessInfo.processInfo.environment
+        let told = ProcessInfo.processInfo.environment["CARGO_TARGET_DIR"].map { [URL(filePath: $0)] }
         let caches = URL.homeDirectory.appending(path: "Library/Caches/Tiptop"), repository = URL(filePath: #filePath).appending(path: "../../../../..").standardized
-        let targets = [environment["CARGO_TARGET_DIR"].map { URL(filePath: $0) }, caches.appending(path: "cargo"), caches.appending(path: "cargo-engine"), repository.appending(path: "target")]
+        let targets = told ?? [caches.appending(path: "cargo-\(repository.lastPathComponent)"), repository.appending(path: "target")]
         func built(_ file: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date }
-        return targets.compactMap { $0 }.flatMap { target in ["debug", "release"].map { target.appending(path: "\($0)/examples/\(name)") } }
+        return targets.flatMap { target in ["debug", "release"].map { target.appending(path: "\($0)/examples/\(name)") } }
             .filter { built($0) != nil }.max { built($0)! < built($1)! }
     }
 

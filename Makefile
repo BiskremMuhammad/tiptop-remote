@@ -1,5 +1,7 @@
 # Build products stay out of this folder: Desktop may sync to iCloud, which breaks code signing.
 CACHE := $(HOME)/Library/Caches/Tiptop
+# One for each copy of this repository. In a shared one, cargo takes what another copy built for its own, and tests that.
+RUST := $(CACHE)/cargo-$(notdir $(CURDIR))
 APP := $(CACHE)/mac/Build/Products/Release/Tiptop Remote.app
 # Homebrew's rustup keeps cargo out of the usual PATH.
 export PATH := $(PATH):$(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin
@@ -56,19 +58,19 @@ LAN := $(shell ipconfig getifaddr en0 2>/dev/null || echo 127.0.0.1)
 SERVER ?= http://$(LAN):8080
 server:
 	mkdir -p $(CACHE)
-	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 CARGO_TARGET_DIR=$(CACHE)/cargo \
+	TIPTOP_HOST=$(LAN),127.0.0.1 TIPTOP_LISTEN=$(LAN):8080 CARGO_TARGET_DIR=$(RUST) \
 		$(if $(GOOGLE_APPLE),TIPTOP_GOOGLE_CLIENT_IDS=$(GOOGLE_APPLE)$(comma)$(GOOGLE_WEB)$(comma)$(GOOGLE_DESKTOP) TIPTOP_APPLE_CLIENT_IDS=com.biskremer.tiptop TIPTOP_DATABASE=$(CACHE)/google-server.db cargo run -p tiptop-server,TIPTOP_DATABASE=$(CACHE)/dev-server.db cargo run -p tiptop-server -- --test-provider)
 
 # The app's account code against a real server, and Swift against Rust, on this Mac only.
-# The tests take the newest Rust program they find in any of our build folders. Cargo leaves the date alone when nothing changed, so
-# touch makes sure that it is the one from this folder and not an old one from elsewhere.
+# The tests take the newest Rust program in that folder, debug or release. Cargo leaves the date alone when nothing changed, so touch
+# makes sure that it is the one from here.
 test-accounts: chip-guard
-	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q --locked -p tiptop-server --bins --example apple
-	CARGO_TARGET_DIR=$(CACHE)/cargo cargo build -q --locked -p tiptop-engine --example peer --example member
-	@cd $(CACHE)/cargo/debug/examples && touch apple peer member
+	CARGO_TARGET_DIR=$(RUST) cargo build -q --locked -p tiptop-server --bins --example apple
+	CARGO_TARGET_DIR=$(RUST) cargo build -q --locked -p tiptop-engine --example peer --example member
+	@cd $(RUST)/debug/examples && touch apple peer member
 	@set -o pipefail; rm -f $(CACHE)/test-server.db*; \
-	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(CACHE)/cargo/debug/tiptop-server --test-provider & server=$$!; \
-	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && env -u CARGO_TARGET_DIR -u TIPTOP_ENGINE_PEER TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter '$(subst $(space),|,$(RUST_SUITES))' 2>&1 | tee $(CACHE)/test-accounts.txt
+	TIPTOP_LOOSE_LIMITS=1 TIPTOP_HOST=127.0.0.1 TIPTOP_LISTEN=127.0.0.1:8748 TIPTOP_DATABASE=$(CACHE)/test-server.db $(RUST)/debug/tiptop-server --test-provider & server=$$!; \
+	trap "kill $$server" EXIT; sleep 1; cd packages/RemoteKit && env -u TIPTOP_ENGINE_PEER CARGO_TARGET_DIR=$(RUST) TIPTOP_TEST_DATABASE=$(CACHE)/test-server.db TIPTOP_TEST_SERVER=http://127.0.0.1:8748 swift test --scratch-path $(CACHE)/swiftpm --filter '$(subst $(space),|,$(RUST_SUITES))' 2>&1 | tee $(CACHE)/test-accounts.txt
 	@$(MAKE) suites-ran TESTED=$(CACHE)/test-accounts.txt
 
 # These need a Rust program or the server, and are skipped without it. That counts as passed, so this looks whether they really ran.
