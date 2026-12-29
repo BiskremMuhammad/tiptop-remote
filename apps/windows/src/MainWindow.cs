@@ -69,7 +69,12 @@ sealed partial class MainWindow : Window
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Front.Touched()), true);
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => Front.Touched()), true);
         // When the window comes up, Windows puts the keyboard on something and may draw the ring there. It belongs to whoever uses the keyboard.
-        root.PreviewKeyDown += (_, _) => UsesKeyboard = true;
+        root.PreviewKeyDown += (_, e) =>
+        {
+            UsesKeyboard = true;
+            // One press of Enter presses one button. Held a little longer, the one that leaves a computer would open it again.
+            if (e.Key == Windows.System.VirtualKey.Enter && e.KeyStatus.WasKeyDown) e.Handled = true;
+        };
         root.GotFocus += (_, e) => { if (!UsesKeyboard && e.OriginalSource is Control { FocusState: FocusState.Keyboard } marked) marked.Focus(FocusState.Pointer); };
 
         root.Background = Theme.Base;

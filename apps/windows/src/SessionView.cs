@@ -47,7 +47,7 @@ sealed partial class SessionView : Grid
         (this.session, this.window, this.handle) = (session, window, handle);
         Background = Theme.Black;
         full = Ui.Quiet("Full screen", window.ToggleFullScreen);
-        tune = Ui.Quiet("", OpenControls).Named("Controls");
+        tune = Ui.Quiet("", () => OpenControls(byKeyboard: false)).Named("Controls");
         (tune.Content, tune.Width, tune.Padding) = (new FontIcon { Glyph = "\uE9E9", FontSize = 18 }, 38, new Thickness(0));
         ToolTipService.SetToolTip(tune, "Controls");
         // Like something pressed, as long as its panel is open.
@@ -77,7 +77,7 @@ sealed partial class SessionView : Grid
             window.Activated += Activated;
             session.Changed += ShowStatus;
             session.Files.Changed += ShowFiles;
-            session.ControlsAsked += OpenControls;
+            session.ControlsAsked += ByShortcut;
             panel.CompositionScaleChanged += (_, _) => Fit();
             Place();
             Fit();
@@ -91,7 +91,7 @@ sealed partial class SessionView : Grid
             // What is said about files goes away by itself, also after they left.
             session.Changed -= ShowStatus;
             session.Files.Changed -= ShowFiles;
-            session.ControlsAsked -= OpenControls;
+            session.ControlsAsked -= ByShortcut;
             window.DragBy(null);
         };
         panel.SizeChanged += (_, _) => Fit();
@@ -111,13 +111,17 @@ sealed partial class SessionView : Grid
 
     // MARK: Controls
 
-    void OpenControls()
+    void ByShortcut() => OpenControls(byKeyboard: true);
+
+    void OpenControls(bool byKeyboard)
     {
         // Before the picture is there, nobody sees what it belongs to. A question goes first.
         if (controls != null || !IsHitTestVisible || Ui.InFront != null) return;
         session.HasControls = true;
         pressed.Clear();
-        controls = new(session, window, CloseControls, Choose);
+        // The window hasn't heard of the shortcut's keys, and shows no ring before somebody uses the keyboard.
+        if (byKeyboard) window.UsesKeyboard = true;
+        controls = new(session, window, byKeyboard, CloseControls, Choose);
         controls.Place(captions.Width.Value);
         ShowBar(true);
         Children.Add(controls);

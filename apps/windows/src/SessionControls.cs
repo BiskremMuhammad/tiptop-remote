@@ -21,8 +21,9 @@ sealed partial class SessionControls : Grid
     readonly Border panel;
     readonly Tile send, get, full;
 
-    /// `chooses`: they want to pick files. Both that and getting files close the panel first.
-    public SessionControls(RemoteSession session, MainWindow window, Action close, Action chooses)
+    /// `chooses`: they want to pick files. Both that and getting files close the panel first. `byKeyboard`: "Leave" has the keyboard and its ring
+    /// from the start, so Enter leaves.
+    public SessionControls(RemoteSession session, MainWindow window, bool byKeyboard, Action close, Action chooses)
     {
         (this.session, this.window) = (session, window);
         // Side by side, two long words would be cut in large text.
@@ -76,14 +77,15 @@ sealed partial class SessionControls : Grid
         Children.Add(beside);
         Children.Add(place);
 
-        // The keyboard stays in here, on no button yet: the next key may have been meant for something else.
+        // The keyboard stays in here. After the mouse it is on no button yet: the next key may have been meant for something else. A key that is
+        // still down from before does nothing in here either way, the hook sees to that.
         (TabFocusNavigation, IsTabStop, UseSystemFocusVisuals) = (KeyboardNavigationMode.Cycle, true, false);
         AutomationProperties.SetName(this, "Controls");
         AutomationProperties.SetLiveSetting(this, AutomationLiveSetting.Assertive);
         // Also when a button is turned off that had it.
         LosingFocus += (_, e) => { if (IsOpen && e.NewFocusedElement is { } next && !Ui.IsInside(next, this)) e.TrySetNewFocusedElement(this); };
         PreviewKeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) { e.Handled = true; close(); } };
-        Loaded += (_, _) => { session.Files.Changed += Refresh; Refresh(); Focus(FocusState.Programmatic); };
+        Loaded += (_, _) => { session.Files.Changed += Refresh; Refresh(); if (!byKeyboard || !leave.Focus(FocusState.Keyboard)) Focus(FocusState.Programmatic); };
         Unloaded += (_, _) => session.Files.Changed -= Refresh;
         SizeChanged += (_, _) => Fit();
         Refresh();

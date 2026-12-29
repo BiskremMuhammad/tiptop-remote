@@ -205,6 +205,9 @@ static partial class Demo
                         break;
                     case "keys": await Keys(window); break;
                     case "controls": await Controls(window, model); break;
+                    case "shortcut": window.ComeForward(); await Task.Delay(700); await Shortcut(window); break;
+                    case "moving": await Moving(window, model, isSending: value == "there"); break;
+                    case "say": model.Viewer.Session!.Files.Say("That can’t be sent."); await Task.Delay(300); break;
                     // Under a name that the picture then shows.
                     case "report": EngineTools.DemoCopy([.. Enumerable.Range(1, int.Parse(value)).Select(i => Sample(i == 1 ? "Report.pdf" : $"Picture {i}.png", 3))]); await Task.Delay(700); break;
                     case "front": await InFront(window, model); break;
@@ -305,6 +308,21 @@ static partial class Demo
     }
 
     /// As a screen reader would, so this also shows that every button has a name.
+    /// Presses real keys on this PC, while the demo's window is in front.
+    static async Task Strike(MainWindow window, params (byte Key, byte Code, bool Down)[] keys)
+    {
+        foreach (var (key, code, down) in keys)
+        {
+            MustBeInFront(Native.GetForegroundWindow() == window.Handle);
+            keybd_event(key, code, down ? 0u : 2u, 0);
+            await Task.Delay(40);
+        }
+        await Task.Delay(700);
+    }
+
+    /// Ctrl+Alt+Shift+T.
+    static Task Shortcut(MainWindow window) => Strike(window, (0x11, 0x1D, true), (0x12, 0x38, true), (0x10, 0x2A, true), (0x54, 0x14, true), (0x54, 0x14, false), (0x10, 0x2A, false), (0x12, 0x38, false), (0x11, 0x1D, false));
+
     static void Press(MainWindow window, string name)
     {
         var found = Find<ButtonBase>(window).Where(button => button.IsEnabled && NameOf(button) == name).ToArray();
@@ -401,22 +419,31 @@ static partial class Demo
         Must(Native.GetForegroundWindow() == window.Handle, "and Windows itself did nothing with them");
     }
 
+    /// Starts with something big, and comes back while it is under way.
+    static async Task Moving(MainWindow window, AppModel model, bool isSending)
+    {
+        var files = model.Viewer.Session!.Files;
+        var big = Sample("Long.mov", 0);
+        using (var file = File.OpenWrite(big)) file.SetLength(600_000_000);
+        if (isSending) files.Send([big]);
+        else
+        {
+            EngineTools.DemoCopy([big]);
+            await Until(model.Viewer, () => Find<ButtonBase>(window).Any(button => NameOf(button) == "Save “Long.mov”"), "It was never offered");
+            Press(window, "Save “Long.mov”");
+        }
+        await Until(model.Viewer, () => files.Percent > 0, "It never moved");
+        Must(files.IsBusy, isSending ? "a file is on its way there" : "a file is on its way here");
+    }
+
     /// The only shortcut, and what closes Controls again. Real keys and a real mouse, and what the other computer heard of them: nothing that
     /// belongs to Tiptop, everything else, and nothing stays pressed there.
     static async Task Controls(MainWindow window, AppModel model)
     {
-        const byte control = 0x11, alt = 0x12, shift = 0x10, letterT = 0x54, letterA = 0x41, escape = 0x1B;
-        async Task Strike(params (byte Key, byte Code, bool Down)[] keys)
-        {
-            foreach (var (key, code, down) in keys)
-            {
-                MustBeInFront(Native.GetForegroundWindow() == window.Handle);
-                keybd_event(key, code, down ? 0u : 2u, 0);
-                await Task.Delay(40);
-            }
-            await Task.Delay(700);
-        }
-        Task Shortcut() => Strike((control, 0x1D, true), (alt, 0x38, true), (shift, 0x2A, true), (letterT, 0x14, true), (letterT, 0x14, false), (shift, 0x2A, false), (alt, 0x38, false), (control, 0x1D, false));
+        const byte control = 0x11, alt = 0x12, letterT = 0x54, letterA = 0x41, escape = 0x1B, enter = 0x0D;
+        Task Strike(params (byte Key, byte Code, bool Down)[] keys) => Demo.Strike(window, keys);
+        Task Shortcut() => Demo.Shortcut(window);
+        Button? Focused() => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Button;
         Task Letter() => Strike((letterA, 0x1E, true), (letterA, 0x1E, false));
         bool IsOpen() => Find<SessionControls>(window).Any();
         string Heard() { var heard = string.Join(", ", EngineTools.DemoHeard()); Log("heard: " + heard); return heard; }
@@ -475,6 +502,27 @@ static partial class Demo
         Heard();
         await Strike((alt, 0x38, true), (alt, 0x38, false));
         Must(Heard() == "key E2 down held 4, key E2 up held 0" && model.Viewer.Session != null, "answered, they do again, and Alt is Alt");
+
+        Press(window, "Controls");
+        await Task.Delay(700);
+        Must(Focused() == null, "opened with the mouse, no button has the keyboard");
+        await Strike((enter, 0x1C, true), (enter, 0x1C, false));
+        Must(IsOpen() && model.Viewer.Session != null && Heard() == "", "and Enter does nothing");
+        await Strike((escape, 0x01, true), (escape, 0x01, false));
+
+        await Strike((enter, 0x1C, true));
+        await Shortcut();
+        Must(IsOpen() && Focused() is { FocusState: FocusState.Keyboard } first && NameOf(first) == "Leave", "opened with the shortcut, “Leave” has the keyboard and its ring");
+        (byte, byte, bool)[] held = [.. Enumerable.Repeat((enter, (byte)0x1C, true), 60)];
+        await Strike([.. held[..10], (enter, 0x1C, false)]);
+        Must(IsOpen() && model.Viewer.Session != null, "an Enter that was down before doesn't leave");
+        Heard();
+        // Much longer than it takes to leave: the button that opens is where “Leave” was.
+        await Strike(held);
+        Must(model.Viewer.Session == null, "a new one does");
+        Must(model.Viewer.Opening == null && model.Viewer.Question == null, "and as long as it stays down, it opens nothing again");
+        await Strike((enter, 0x1C, false));
+        Must(model.Viewer.Opening == null && !Heard().Contains("key 28"), "nor when it is let go, and it never arrived there");
     }
 
     /// A new device asks while the window is closed to the icon near the clock. Windows' own notification is on the real screen, and is really clicked.

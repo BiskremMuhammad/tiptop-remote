@@ -162,11 +162,14 @@ foreach ($look in 'light', 'dark') { See "left-out-$look" @('--look', $look, '--
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
 # Controls: its panel, what it says about files in each state, and in a small window and a full screen.
-See 'controls-keys' @('--look', 'light') 'press:Open open controls press:Leave wait:1500'
+See 'controls-keys' @('--look', 'light') 'press:Open open controls wait:1500'
 foreach ($look in 'light', 'dark') {
-    See "controls-$look" @('--look', $look) "over press:Open open press:Controls wait:700 shot:controls-$look press:Get_files_from_MacBook_Air wait:700 silent:Get_files shot:controls-hint-$look report:3 shot:controls-offer-$look wait:8500 shot:controls-dot-$look press:Controls,_files_to_save wait:700 shot:controls-files-$look press:Get_3_files,_Report.pdf_and_2_more wait:2500 shot:controls-saved-$look press:Controls wait:700 shot:controls-again-$look press:Full_screen wait:1500 shot:controls-full-$look press:Exit_full_screen wait:1000 press:Leave wait:1500"
+    See "controls-$look" @('--look', $look) "over press:Open open press:Controls wait:700 shot:controls-$look press:Get_files_from_MacBook_Air wait:700 silent:Get_files shot:controls-hint-$look report:3 shot:controls-offer-$look wait:8500 shot:controls-dot-$look press:Controls,_files_to_save wait:700 shot:controls-files-$look press:Get_3_files,_Report.pdf_and_2_more wait:2500 shot:controls-saved-$look press:Controls wait:700 shot:controls-again-$look press:Full_screen wait:1500 shot:controls-full-$look press:Exit_full_screen wait:1000 press:Leave wait:2500 press:Open open shortcut shot:controls-keyboard-$look press:Leave wait:1500"
 }
 See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
+# Whoever leaves while something about files is on the screen or under way: all of it goes away later, on a page that is gone.
+See 'leaving' @('--look', 'light') 'press:Open open moving:there press:Leave wait:9000 press:Open open moving:here press:Leave wait:9000'
+See 'leaving-words' @('--look', 'light') 'press:Open open say press:Leave wait:9000 press:Open open copy press:Controls,_files_to_save wait:300 press:Leave wait:9000'
 # At the end what was said about the file goes away, after they left.
 See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:8000'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
