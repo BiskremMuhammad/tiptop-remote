@@ -7,7 +7,29 @@ concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 
 # Actions are pinned to exact commits: a tag can be moved, a commit can't.
 jobs:
+  # GitHub has few Macs. A pull request goes without one only when every file it changes is Android's, Windows's or a text. Whatever else there is, or when
+  # this can't tell, the job runs, and on main always. To GitHub a skipped job is a passed one.
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { mac: "${{ steps.look.outputs.mac }}" }
+    steps:
+      # A pull request is checked out as it would be merged. The commit before that is main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 2, persist-credentials: false }
+      - id: look
+        run: |
+          mac=yes
+          # A file that was moved counts at both places.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^2 && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
+            others=$(grep -vE '^apps/(windows|android)/|\.md$' <<<"$files") || [ $? = 1 ] || others=unknown
+            [ -n "$others" ] || mac=no
+          fi
+          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
+
   apple:
+    needs: look
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.look.outputs.mac != 'no') }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
