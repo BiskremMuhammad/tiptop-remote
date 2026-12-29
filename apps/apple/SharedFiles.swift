@@ -126,6 +126,10 @@ struct FileStatus: View {
                 case .save(let copied):
                     Button { files.save(copied.id) } label: { Label(copied.saveWords, systemImage: "square.and.arrow.down").fontWeight(.semibold).lineLimit(Theme.lines(1)).truncationMode(.middle) }
                         .buttonStyle(LinkButton())
+                        #if os(macOS)
+                        // The words in the middle of the bar. The arrow hangs a little lower.
+                        .offset(y: -1)
+                        #endif
                 }
             }
         }

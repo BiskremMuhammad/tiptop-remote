@@ -93,7 +93,7 @@ struct ControlsSign: View {
         let isOpen = session.controls.isOpen
         Image(systemName: "slider.horizontal.3").font(.system(size: Self.size)).foregroundStyle(isOpen || over ? Theme.text : Theme.soft).padding(.horizontal, 8).frame(minWidth: Self.side, minHeight: Self.side)
             .background(isOpen || over ? Theme.fill : .clear, in: .rect(cornerRadius: Theme.corner.inner))
-            .overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.base).padding(4) }
+            .overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.base).padding(2) }
             .contentShape(.rect).onHover { over = $0 }
     }
 }
