@@ -23,7 +23,7 @@
 //! The owner's account, so that devices find each other without pairing:
 //!
 //! ```kotlin
-//! val account = tiptop.account("https://api.example.com", DevicePlatform.ANDROID, null, events) // events.changed(): read account.state()
+//! val account = tiptop.account("https://api.example.com", DevicePlatform.ANDROID, null, "0.26.1229", 1061u, events) // events.changed(): read account.state()
 //! account.start()                                     // pause() and resume() with the app
 //! account.signIn("google", tokens)                    // tokens.ask(nonce) gets an ID token from Google
 //! // state().phase is now Active on the first device. On any other it is Waiting: show its code next to the other device's, then
@@ -290,12 +290,14 @@ impl Tiptop {
 
     /// The owner's account. Make one, keep it, and call `start` when the app is ready. `server`: such as
     /// `https://api.example.com`; plain HTTP only works on this network. `look`: such as `laptop-pro`, to draw this device.
-    /// The owner's other computers then show up in `hosts` by themselves.
+    /// `version`: such as `0.26.1229`. `build`: the number of the build, or 0. The owner's other computers then show up in `hosts` by themselves.
     pub fn account(
         &self,
         server: String,
         platform: DevicePlatform,
         look: Option<String>,
+        version: String,
+        build: u64,
         events: Arc<dyn AccountEvents>,
     ) -> Result<Arc<AccountService>, Error> {
         let _runtime = runtime()?.enter();
@@ -310,6 +312,8 @@ impl Tiptop {
             name: self.name.clone(),
             platform,
             look,
+            version,
+            build,
             key: self.key.clone(),
             device_key: self.device_key.clone(),
             storage: self.storage.clone(),

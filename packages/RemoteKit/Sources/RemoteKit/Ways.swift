@@ -71,12 +71,14 @@ public struct Ways: Sendable {
         return try await Self.last(relay(), picked, hosts, patience)
     }
 
-    /// There is no other way after this one, so the person hears why. Of one on the list only that it didn't prove who it is, whatever went wrong.
+    /// There is no other way after this one, so the person hears why. Of one on the list only that it didn't prove who it is, whatever went wrong,
+    /// unless the server let nobody through to it.
     private static func last(_ stream: any ByteStream, _ picked: Picked, _ hosts: PeerStore?, _ patience: Duration) async throws -> ProvedHost {
         do { return try await ProvedHost.hear(stream, picked, hosts: hosts, limit: patience) } catch {
             try Task.checkCancellation()
             guard case .known = picked else { throw error }
             if case ChannelError.wrongVersion = error { throw error }
+            if case StreamError.unreachable = error { throw error }
             throw AuthError.hostNotGenuine
         }
     }

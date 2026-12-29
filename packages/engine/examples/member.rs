@@ -94,7 +94,14 @@ async fn main() {
     let tiptop = Arc::new(Tiptop::new(name.clone(), key, device_key, storage).unwrap());
     let news = Arc::new(News::default());
     let account = tiptop
-        .account(server.clone(), platform, None, news.clone())
+        .account(
+            server.clone(),
+            platform,
+            None,
+            "0.1".into(),
+            0,
+            news.clone(),
+        )
         .unwrap();
     let hosting = tiptop.hosting(None, Arc::new(Screen)).unwrap();
     let watch = (tiptop.clone(), account.clone());

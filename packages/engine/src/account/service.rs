@@ -279,6 +279,9 @@ pub struct AccountSetup {
     pub platform: DevicePlatform,
     /// Such as `laptop-pro`, to draw this device. At most 24 characters.
     pub look: Option<String>,
+    /// Such as `0.26.1229`, and the number of the build, or 0. The server hears both, nobody else.
+    pub version: String,
+    pub build: u64,
     /// Must need a person for every signature.
     pub key: Arc<dyn SigningKey>,
     /// Signs unattended. On a computer it is also the host key.
@@ -304,7 +307,8 @@ impl AccountService {
     /// Must run inside a tokio runtime, and keeps using it. Works offline: a saved account is active straight away.
     pub fn new(setup: AccountSetup) -> Result<Self, Error> {
         let broken = |why: &str| Error::Platform { why: why.into() };
-        let server = Server::new(&setup.server)
+        let app = server::app_name(setup.platform.into(), &setup.version, setup.build);
+        let server = Server::new(&setup.server, app)
             .map(Arc::new)
             .ok_or(broken("the account server's address isn't a safe one"))?;
         let public = |key: &Arc<dyn SigningKey>| -> Result<Key, Error> {

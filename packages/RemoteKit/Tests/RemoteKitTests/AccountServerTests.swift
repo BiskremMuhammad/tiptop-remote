@@ -888,6 +888,32 @@ struct AccountServerTests {
         try await until("it is back") { mac.account.isConnected }
     }
 
+    /// The live connection stays, and every look is refused.
+    @Test func refusedLooksWaitLongerAndAHintDoesNot() async throws {
+        let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        await mac.account.signIn(SignIn.test(name: person))
+        mac.account.recoveryCodeSaved()
+        try await until("it connects") { mac.account.isConnected }
+        try await Task.sleep(for: .milliseconds(500))
+        let list = try mac.list
+        network.answer("403 Forbidden")
+        mac.account.lookAgain()
+        // The next ones after 4 and 8 seconds. It was every 2.
+        try await Task.sleep(for: .seconds(13))
+        #expect((2...3).contains(network.answered), "\(network.answered)")
+        let before = network.answered
+        mac.account.lookAgain()
+        try await until("it looks at once", seconds: 2) { network.answered == before + 1 }
+        #expect(try mac.account.phase == .active && mac.account.problem == nil && mac.account.isConnected && mac.list == list)
+        // One that works sets it back.
+        network.answer(nil)
+        mac.account.lookAgain()
+        try await Task.sleep(for: .seconds(1))
+        network.answer("403 Forbidden")
+        mac.account.lookAgain()
+        try await until("it looks again soon", seconds: 9) { network.answered >= before + 3 }
+    }
+
     @Test func twoFirstDevicesAtTheSameMoment() async throws {
         let a = try Machine("One"), b = try Machine("Two")
         async let one: Void = a.account.signIn(SignIn.test(name: person))
@@ -1046,7 +1072,7 @@ struct AccountServerTests {
 /// Passes everything on to the server, but can lose its answers to changes of the list, or hold one back.
 private final class LossyNetwork: @unchecked Sendable {
     private let listener: NWListener, server: NWEndpoint, lock = NSLock(), queue = DispatchQueue(label: "lossy")
-    private var toLose = 0, hasLost = 0, status: String?, toHold: Data?, toStop: Data?, held: [@Sendable () -> Void] = []
+    private var toLose = 0, hasLost = 0, hasAnswered = 0, status: String?, toHold: Data?, toStop: Data?, held: [@Sendable () -> Void] = []
     var isHolding: Bool { lock.withLock { !held.isEmpty } }
     var lost: Int { lock.withLock { hasLost } }
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
@@ -1071,6 +1097,8 @@ private final class LossyNetwork: @unchecked Sendable {
     func stop(_ request: String) { lock.withLock { toStop = Data(request.utf8) } }
     /// Answers everything itself, as a broken proxy does.
     func answer(_ status: String?) { lock.withLock { self.status = status } }
+    /// How many it has answered itself.
+    var answered: Int { lock.withLock { hasAnswered } }
 
     private func join(_ app: NWConnection) {
         let far = NWConnection(to: server, using: .tcp)
@@ -1086,7 +1114,9 @@ private final class LossyNetwork: @unchecked Sendable {
                     app.forceCancel(); far.cancel()
                     return
                 }
-                if data != nil, !isAnswer, let status = lock.withLock({ status }) {
+                // A request begins with a letter. What goes over an open WebSocket doesn't, and passes.
+                if let first = data?.first, first < 0x80, !isAnswer, let status = lock.withLock({ status }) {
+                    lock.withLock { hasAnswered += 1 }
                     app.send(content: Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in far.cancel() })
                     return
                 }

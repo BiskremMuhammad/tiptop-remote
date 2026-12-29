@@ -190,10 +190,14 @@ public final class AccountService {
     @ObservationIgnored private var syncAgain = false
     /// The last look at the server didn't succeed.
     @ObservationIgnored private var isBehind = false
+    /// How many looks in a row the server has refused, and when it last did.
+    @ObservationIgnored private var refusedLooks = 0
+    @ObservationIgnored private var refusedAt: ContinuousClock.Instant?
 
     /// Nil when `server` isn't a safe address.
     public init?(server: URL, lists: any Lists, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform, look: String?) throws {
-        guard let api = AccountServer(url: server) else { return nil }
+        let info = Bundle.main.infoDictionary, app = AccountServer.appName(platform, version: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String)
+        guard let api = AccountServer(url: server, app: app) else { return nil }
         self.server = api; self.lists = lists; self.viewerKey = viewerKey; self.deviceKey = deviceKey
         id = Peer.id(of: deviceKey.publicKey)
         describe = { try JSONEncoder().encode(DeviceRecord(viewerKey: $0, deviceKey: $1, name: name, platform: platform, look: look)) }
@@ -775,7 +779,12 @@ public final class AccountService {
         let entries: [AccountEntry]
         do { entries = try answer.get() }
         // Not approved yet: the server shows the list only to devices that are on it.
-        catch let refusal as AccountServer.Refusal where refusal.status == 403 { if isLate { throw AccountError.expired }; return }
+        catch let refusal as AccountServer.Refusal where refusal.status == 403 {
+            if isLate { throw AccountError.expired }
+            // Any other no is one, and the next looks come more slowly.
+            guard refusal == Self.notListed else { throw refusal }
+            return
+        }
         let log = try AccountLog(account: account, entries: entries)
         guard log.devices.contains(where: { $0.id == id }) else { throw AccountError.untrustedList }
         guard log.continues(from: head, adding: record) else { throw AccountError.untrustedList }
@@ -1010,7 +1019,10 @@ public final class AccountService {
 
     /// Reaches a device that isn't on this network.
     public func relay(to device: String) async throws -> RelayStream {
-        if !server.tokenIsFresh { try await renew() }
+        if !server.tokenIsFresh {
+            // The same words as when it refuses the relay itself.
+            do { try await renew() } catch is AccountServer.Refusal { throw RelayStream.refusal } catch AccountError.server { throw RelayStream.refusal }
+        }
         return RelayStream(server.socket("relay?to=\(device)"))
     }
 
@@ -1085,7 +1097,9 @@ public final class AccountService {
             for tick in 1... {
                 try await Task.sleep(for: .seconds(2))
                 guard let self else { return }
-                if isBehind || joining != nil || request != nil || tick % 30 == 0 { await sync() }
+                // The one every minute comes whatever was refused, so that a removal is never heard of later.
+                let mayLook = refusedAt.map { $0.duration(to: .now) >= Self.pause(after: refusedLooks) } ?? true
+                if tick % 30 == 0 || mayLook && (isBehind || joining != nil || request != nil) { await sync() }
             }
         }
         defer { pulse.cancel(); backup.cancel() }
@@ -1105,6 +1119,11 @@ public final class AccountService {
         live.send(.string(String(decoding: text, as: UTF8.self))) { _ in }
     }
 
+    /// How long the next look waits by itself after this many refused ones in a row. A hint from the server never waits. The engine has the same numbers.
+    static func pause(after refusals: Int) -> Duration {
+        refusals < 1 ? .zero : min(.seconds(2 << min(refusals, 5)), .seconds(60))
+    }
+
     /// One at a time; asking while it runs makes it go round once more.
     private func sync() async {
         guard !isSyncing else { syncAgain = true; return }
@@ -1114,6 +1133,8 @@ public final class AccountService {
         repeat {
             syncAgain = false
             let era = era, began = Date.now
+            var isRefused = false
+            defer { if era == self.era { (refusedLooks, refusedAt) = isRefused ? (refusedLooks + 1, .now) : (0, nil) } }
             do {
                 switch phase {
                 case .waiting:
@@ -1138,11 +1159,15 @@ public final class AccountService {
                 default: break
                 }
                 isBehind = false
-            } catch let refusal as AccountServer.Refusal where refusal.status == 401 { _ = try? await renew()
-            } catch AccountError.offline, AccountError.busy {   // the next round will do
-            } catch is AccountServer.Refusal {
+            } catch let refusal as AccountServer.Refusal where refusal.status == 401 { isRefused = true; _ = try? await renew()
+            } catch AccountError.offline {   // the next round will do
+            } catch AccountError.busy { isRefused = true
+            } catch is AccountServer.Refusal { isRefused = true
             } catch is CancellationError {
-            } catch { if era == self.era { fail(error) } }
+            } catch {
+                if case AccountError.server = error { isRefused = true }
+                if era == self.era { fail(error) }
+            }
         } while syncAgain
     }
 

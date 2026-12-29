@@ -44,6 +44,10 @@ struct Network {
     says: Mutex<Option<&'static str>>,
     /// Something in between refuses new entries, and lets everything else through.
     refuses_entries: AtomicBool,
+    /// The same for every look at the list, in the server's own form.
+    refuses_looks: AtomicBool,
+    /// The first line of every request, and what it says about the app.
+    heard: Mutex<Vec<(String, Option<String>)>>,
     /// The same for a "no" to a request.
     refuses_declines: AtomicBool,
     /// This many replies to new entries get lost after the server acted on them.
@@ -182,6 +186,19 @@ async fn pass(mut app: TcpStream, server: SocketAddr, network: Arc<Network>) {
         tokio::select! {
             count = app.read(&mut from_app) => {
                 let Ok(count @ 1..) = count else { return };
+                if let Ok(head) = std::str::from_utf8(&from_app[..count])
+                    && let Some((line, rest)) = head.split_once(" HTTP/1.1\r\n")
+                {
+                    let mut says = rest.lines().filter_map(|line| line.split_once(": "));
+                    let named = says.find(|(name, _)| name.eq_ignore_ascii_case("tiptop-app"));
+                    let version = named.map(|(_, value)| value.to_owned());
+                    network.heard.lock().unwrap().push((line.into(), version));
+                    if line.starts_with("GET /v1/entries") && network.refuses_looks.load(Ordering::SeqCst) {
+                        let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 19\r\nconnection: close\r\n\r\n{\"error\":\"blocked\"}";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
+                }
                 let is_no = from_app[..count].starts_with(b"POST /v1/joins/")
                     && from_app[..count].windows(9).any(|part| part == b"/decline ");
                 if is_no && network.refuses_declines.load(Ordering::SeqCst) {
@@ -277,6 +294,8 @@ impl Machine {
             name: name.into(),
             platform,
             look: Some("laptop-pro".into()),
+            version: "0.26.1229".into(),
+            build: 1061,
             key: viewer_key.clone(),
             device_key: device_key.clone(),
             storage: storage.clone(),
@@ -1340,6 +1359,98 @@ async fn a_no_without_a_network_goes_on_trying() {
     only_the_new_one_is_off(&mac, &other, &new).await;
 }
 
+/// Such as from a server that is newer than this app.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_that_nobody_knows_changes_nothing() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Mac").await;
+    let pc = Machine::new(&server, "PC", DevicePlatform::Windows);
+    add(&pc, &mac).await;
+    until("the PC connects", || pc.state().is_connected).await;
+    let (list, trusted) = (pc.list(), pc.hosts.all());
+    assert!(!trusted.is_empty());
+    let is_as_before = |what: &str| {
+        let state = pc.state();
+        assert_eq!(
+            (state.phase, state.problem),
+            (AccountPhase::Active, None),
+            "{what}"
+        );
+        assert_eq!(pc.list(), list, "{what}");
+        assert_eq!(pc.hosts.all(), trusted, "{what}");
+    };
+    // The live connection stays, and only the looks are refused.
+    let looks = || {
+        let heard = server.network.heard.lock().unwrap();
+        (heard.iter())
+            .filter(|(line, _)| line.starts_with("GET /v1/entries"))
+            .count()
+    };
+    let sees_mac = |is_online| {
+        let devices = pc.state().devices;
+        (devices.iter()).any(|one| one.name == "Mac" && one.is_online == is_online)
+    };
+    mac.account.pause();
+    until("the PC sees it go", || sees_mac(false)).await;
+    server.network.refuses_looks.store(true, Ordering::SeqCst);
+    let before = looks();
+    pc.account.look_again();
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    let refused = looks() - before;
+    assert!((2..=3).contains(&refused), "it looked {refused} times");
+    assert!(pc.state().is_connected);
+    is_as_before("a refused look");
+    server.network.refuses_looks.store(false, Ordering::SeqCst);
+    // In the middle of the long wait, a hint is enough.
+    let hinted = Instant::now();
+    mac.account.resume();
+    until("the hint counts at once", || sees_mac(true)).await;
+    assert!(hinted.elapsed() < Duration::from_secs(2));
+    mac.account.pause();
+    until("the PC sees it go again", || sees_mac(false)).await;
+    // That look was a good one, so the waiting begins from the start.
+    server.network.refuses_looks.store(true, Ordering::SeqCst);
+    let before = looks();
+    pc.account.look_again();
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let refused = looks() - before;
+    assert_eq!(refused, 2, "the second look comes after 4 seconds");
+    server.network.refuses_looks.store(false, Ordering::SeqCst);
+    // Everything is refused: the new token, the live connection and the relay.
+    server.says(Some("403 Forbidden"));
+    until("it is offline", || !pc.state().is_connected).await;
+    assert!(pc.account.relay(&mac.id()).await.is_err());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    is_as_before("everything refused");
+    server.says(None);
+    until("it is back", || pc.state().is_connected).await;
+    is_as_before("back");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_sign_in_and_the_token_say_the_version() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Mac").await;
+    until("it has looked", || mac.state().last_looked.is_some()).await;
+    let heard = server.network.heard.lock().unwrap().clone();
+    for path in [
+        "POST /v1/signin",
+        "POST /v1/token",
+        "GET /v1/live",
+        "GET /v1/entries",
+    ] {
+        assert!(
+            heard.iter().any(|(line, _)| line.starts_with(path)),
+            "{path}"
+        );
+    }
+    for (line, version) in heard {
+        let is_told = ["POST /v1/signin", "POST /v1/token"].contains(&line.as_str());
+        let expected = is_told.then_some("mac 0.26.1229 1061");
+        assert_eq!(version.as_deref(), expected, "{line}");
+    }
+}
+
 /// The device there hasn't heard of the no, and says yes when this one already knows that it isn't on the list.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_that_lands_after_the_no_is_taken_back() {
@@ -1990,7 +2101,14 @@ async fn signing_out_right_after_a_start_deletes_the_wallpapers() {
     let tiptop = Tiptop::new("Laptop".into(), keys.0, keys.1, storage.clone()).unwrap();
     let _wallpapers = tiptop.wallpapers(Arc::new(Quiet)).unwrap();
     let news = Arc::new(News::default());
-    let account = tiptop.account(server.url.clone(), DevicePlatform::Windows, None, news);
+    let account = tiptop.account(
+        server.url.clone(),
+        DevicePlatform::Windows,
+        None,
+        "0.1".into(),
+        0,
+        news,
+    );
     let account = account.unwrap();
     let has_it = || storage.0.lock().unwrap().contains_key(&name);
     assert!(has_it() && account.state().phase == AccountPhase::Active);
@@ -2553,6 +2671,8 @@ async fn a_computer_on_the_account_opens_from_far_away() {
                 server.url.clone(),
                 platform,
                 None,
+                "0.1".into(),
+                0,
                 Arc::new(News::default()),
             )
             .unwrap();

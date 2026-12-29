@@ -17,6 +17,8 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
     private var waiting: (count: Int, continuation: CheckedContinuation<Data, Error>)?
     /// The other end left. What it sent before may still be read.
     private var isOver = false
+    /// The server didn't let us through to the other end, so nobody there has said anything.
+    private var isRefused = false
     /// This end closed it. Nothing is read any more.
     private var isClosed = false
 
@@ -79,7 +81,7 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             let now: Result<Data, Error>? = lock.withLock {
                 if !isClosed, unread >= count { return .success(take(count)) }
-                if isClosed || isOver { return .failure(StreamError.closed) }
+                if isClosed || isOver { return .failure(isRefused && !isClosed ? Self.refusal : StreamError.closed) }
                 waiting = (count, continuation)
                 return nil
             }
@@ -101,13 +103,19 @@ public final class RelayStream: ByteStream, @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in self?.finish() }
     }
 
+    /// For the person this is a computer that didn't answer.
+    static let refusal = StreamError.unreachable("The server refused.")
+
     private func finish() {
-        let left = lock.withLock { () -> CheckedContinuation<Data, Error>? in
+        // 101 is a yes. Without an answer the connection broke, which says nothing.
+        let isNo = (socket.response as? HTTPURLResponse).map { $0.statusCode != 101 } ?? false
+        let (left, error) = lock.withLock { () -> (CheckedContinuation<Data, Error>?, StreamError) in
             isOver = true
+            if isNo { isRefused = true }
             defer { waiting = nil }
-            return waiting?.continuation
+            return (waiting?.continuation, isRefused ? Self.refusal : .closed)
         }
         socket.cancel(with: .normalClosure, reason: nil)
-        left?.resume(throwing: StreamError.closed)
+        left?.resume(throwing: error)
     }
 }

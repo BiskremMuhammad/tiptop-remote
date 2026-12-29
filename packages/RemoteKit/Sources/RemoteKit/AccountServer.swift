@@ -19,6 +19,8 @@ final class AccountServer: @unchecked Sendable {
 
     let url: URL
     private let session: URLSession
+    /// What this app says about itself, see `appName`.
+    private let app: String?
     private let lock = NSLock()
     private var token: String?
     private var tokenDate = Date.distantPast
@@ -26,13 +28,22 @@ final class AccountServer: @unchecked Sendable {
     var tokenIsFresh: Bool { lock.withLock { token != nil && tokenDate.timeIntervalSinceNow > -45 * 60 } }
 
     /// Plain HTTP only reaches a server on this Mac or this network, for development.
-    init?(url: URL) {
+    init?(url: URL, app: String? = nil) {
         guard let host = url.host(), url.scheme == "https" || url.scheme == "http" && Self.isLocal(host) else { return nil }
         self.url = url
+        self.app = app
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration)
+    }
+
+    /// The version of this app, as ACCOUNT.md has it: `ios 0.26.1229 1`. Nil if that isn't a version. An app without a build number says 0.
+    static func appName(_ platform: DeviceRecord.Platform, version: String?, build: String?) -> String? {
+        let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+        guard let version, (1...20).contains(version.utf8.count), version.utf8.allSatisfy({ digits.contains($0) || $0 == UInt8(ascii: ".") }) else { return nil }
+        let number = build.flatMap { $0.utf8.allSatisfy(digits.contains) ? UInt64($0) : nil } ?? 0
+        return "\(platform.rawValue) \(version) \(number)"
     }
 
     static func isLocal(_ host: String) -> Bool {
@@ -170,6 +181,8 @@ final class AccountServer: @unchecked Sendable {
 
     private func send(_ method: String, _ path: String, _ body: (some Encodable)?) async throws -> Data {
         var request = request(method, path)
+        // Nowhere else: a token lasts an hour, so the server never needs it more often.
+        if let app, method == "POST", path == "signin" || path == "token" { request.setValue(app, forHTTPHeaderField: "Tiptop-App") }
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

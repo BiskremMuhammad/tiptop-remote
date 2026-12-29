@@ -268,6 +268,9 @@ struct State {
     last_looked: Option<i64>,
     /// The last look at the server didn't succeed.
     is_behind: bool,
+    /// How many looks in a row the server has refused, and when it last did.
+    refused_looks: u32,
+    refused_at: Option<Instant>,
     is_paused: bool,
     /// The person is signing out, so hearing that this device is off the account is no surprise.
     is_leaving: bool,
@@ -315,6 +318,8 @@ impl Default for State {
             last_checked: None,
             last_looked: None,
             is_behind: false,
+            refused_looks: 0,
+            refused_at: None,
             is_paused: false,
             is_leaving: false,
             connection: None,
