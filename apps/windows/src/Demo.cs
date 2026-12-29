@@ -250,12 +250,18 @@ static partial class Demo
                         DwmSetWindowAttribute(window.Handle, 33, ref square, 4);
                         DwmSetWindowAttribute(window.Handle, 34, ref none, 4);
                         window.AppWindow.Move(new(60, 40));
-                        window.AppWindow.ResizeClient(new(1440, 900));
+                        // One more in height, for Windows' own line at the top. It also adds the bar, which is ours here.
+                        window.AppWindow.ResizeClient(new(1440, 901));
+                        window.AppWindow.ResizeClient(new(1440, 901 - (window.AppWindow.ClientSize.Height - 901)));
                         window.ComeForward();
+                        // The names were typed with real keys.
+                        window.UsesKeyboard = false;
+                        (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) as Control)?.Focus(FocusState.Pointer);
                         await Task.Delay(1500);
+                        Must(window.AppWindow.ClientSize is { Width: 1440, Height: 901 }, "the window has the size for the Store");
                         var corner = new Corner();
                         ClientToScreen(window.Handle, ref corner);
-                        await Save(value, window.AppWindow.ClientSize, Copy(corner.X, corner.Y, window.AppWindow.ClientSize.Width, window.AppWindow.ClientSize.Height));
+                        await Save(value, new(1440, 900), Copy(corner.X, corner.Y + 1, 1440, 900));
                         break;
                     case "escape":
                         window.ComeForward();
