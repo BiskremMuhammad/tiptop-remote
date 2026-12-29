@@ -766,6 +766,42 @@ final class TiptopUITests: XCTestCase {
         }
     }
 
+    /// Pictures of the mouse on glass. What it sends is tested in RemoteKit.
+    func testMouseOnGlass() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        start(["TIPTOP_DEMO": "1", "TIPTOP_TIPS": "1"])
+        press("Open")
+        let begin = app.buttons["Tap anywhere to start"]
+        XCTAssert(begin.waitForExistence(timeout: 30))
+        begin.tap()
+        press("Controls")
+        press("Mouse")
+        XCTAssert(app.staticTexts["Your finger moves the pointer"].waitForExistence(timeout: 5))
+        sleep(1)
+        picture("mouse-controls-upright")
+        at(0.5, 0.97).tap()
+        XCTAssert(app.staticTexts["Tap with two"].waitForExistence(timeout: 5), "Its tips come the first time")
+        sleep(1)
+        picture("mouse-tips-upright")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        picture("mouse-tips-side")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        begin.tap()
+        press("Controls")
+        for _ in 0..<4 { app.buttons["plus"].firstMatch.exists ? app.buttons["plus"].firstMatch.tap() : app.otherElements["Zoom"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() }
+        at(0.5, 0.97).tap()
+        sleep(1)
+        picture("mouse-zoomed")
+        at(0.3, 0.6).press(forDuration: 0.05, thenDragTo: at(0.6, 0.6))
+        picture("mouse-moved")
+        press("Controls")
+        press("Touch")
+        XCTAssert(app.staticTexts["Tap where you want to click"].waitForExistence(timeout: 5))
+        app.terminate()
+    }
+
     /// On an upright phone it stands below the name, and the bar stays as high as it was.
     func testSlowConnection() {
         start(["TIPTOP_DEMO": "1", "TIPTOP_LATE": "400"])

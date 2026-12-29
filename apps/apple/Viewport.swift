@@ -44,6 +44,13 @@ struct Viewport {
 
     var isAtTop: Bool { frame.minY >= free.minY - 0.5 }
 
+    /// What of the picture one can see.
+    var seen: CGRect { free.isEmpty ? .zero : frame.intersection(free) }
+    /// The place in sight that is closest to this one.
+    func nearest(_ point: CGPoint) -> CGPoint { CGPoint(x: max(seen.minX, min(seen.maxX, point.x)), y: max(seen.minY, min(seen.maxY, point.y))) }
+    /// A place on the other screen, from 0 to 1, on this one.
+    func place(_ fraction: CGPoint) -> CGPoint { CGPoint(x: frame.minX + fraction.x * frame.width, y: frame.minY + fraction.y * frame.height) }
+
     /// A place on this screen as a place on the other one, from 0 to 1.
     func fraction(_ point: CGPoint) -> CGPoint {
         let frame = frame

@@ -5,6 +5,7 @@ import UIKit
 
 /// Draws the other computer's picture and turns fingers, a mouse and keys into messages.
 /// Tap: click. Hold: right click. One finger: drag. Two fingers: scroll. Pinch: zoom, and move the picture around.
+/// Or, when the person chose the mouse, `MousePad`: one finger moves a pointer that is drawn here, because the picture never has one.
 final class RemoteScreenView: UIView {
     let keys: KeySender
     private let channel: SecureChannel
@@ -24,6 +25,7 @@ final class RemoteScreenView: UIView {
         if was == .none, cover != .none {
             letGoOfAll()
             gesture = .closed
+            pad.forget()
         }
         if isAsked { typing.resignFirstResponder(); resignFirstResponder() } else { takeKeys() }
     }
@@ -41,6 +43,7 @@ final class RemoteScreenView: UIView {
         isMultipleTouchEnabled = true
         video.videoGravity = .resizeAspect
         layer.addSublayer(video)
+        layer.addSublayer(arrow)
         typing.keys = keys
         addSubview(typing)
         addMouse()
@@ -63,6 +66,7 @@ final class RemoteScreenView: UIView {
 
     private func letGoOfAll() {
         stopGliding()
+        stopPushing()
         holding?.invalidate()
         buttons.forget()
         keys.releaseAll()
@@ -93,6 +97,7 @@ final class RemoteScreenView: UIView {
         CATransaction.setDisableActions(!animated)
         video.frame = viewport.frame
         CATransaction.commit()
+        placeArrow()
         let zoom = Double(viewport.zoom)
         if controls.zoom != zoom { controls.zoom = zoom }
     }
@@ -140,15 +145,24 @@ final class RemoteScreenView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         IdleClose.touched()
         stopGliding()
+        if fingers.isEmpty { isOnPad = isMouse && touches.allSatisfy { $0.type == .direct } }
         guard cover == .none else {
             fingers += touches.filter { $0.type != .indirectPointer }
             gesture = .closed
+            pad.forget()
             if !isAsked { controls.closeAll() }
             return
         }
         for touch in touches {
             if touch.type == .indirectPointer { mouseDown(touch, event); continue }
             fingers.append(touch)
+            if isOnPad {
+                arrow.isHidden = false
+                act(pad.began(places, at: touch.timestamp))
+                holding?.invalidate()
+                if pad.mayHold { holding = Timer.scheduledTimer(withTimeInterval: MousePad.holdTime, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.heldOnPad() } } }
+                continue
+            }
             let point = touch.location(in: self)
             switch (fingers.count, gesture) {
             case (1, _):
@@ -166,8 +180,9 @@ final class RemoteScreenView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         IdleClose.touched()
-        for touch in touches where touch.type == .indirectPointer { point(at: touch.location(in: self)) }
+        for touch in touches where touch.type == .indirectPointer { mouseMoved(to: touch.location(in: self)) }
         guard let first = fingers.first, touches.contains(where: fingers.contains) else { return }
+        if isOnPad { return act(pad.moved(places, at: touches.map(\.timestamp).max() ?? first.timestamp)) }
         switch gesture {
         case .touching(let start, let clicks):
             let now = first.location(in: self)
@@ -186,17 +201,14 @@ final class RemoteScreenView: UIView {
                 gesture = .scrolling
             }
         case .scrolling where fingers.count >= 2:
-            let now = middle(), time = first.timestamp, passed = max(0.004, time - lastTime)
+            let now = middle()
             scroll(now.x - last.x, now.y - last.y)
-            speed = CGVector(dx: 0.6 * speed.dx + 0.4 * (now.x - last.x) / passed, dy: 0.6 * speed.dy + 0.4 * (now.y - last.y) / passed)
-            (last, lastTime) = (now, time)
+            hurry(now.x - last.x, now.y - last.y, at: first.timestamp)
+            last = now
         case .pinching where fingers.count >= 2:
             let now = middle(), nowApart = apart()
-            viewport.move(by: CGVector(dx: now.x - last.x, dy: now.y - last.y))
-            if lastApart > 1 { viewport.zoom(by: nowApart / lastApart, around: now) }
-            focus = viewport.fraction(CGPoint(x: viewport.free.midX, y: viewport.free.midY))
+            pinch(lastApart > 1 ? nowApart / lastApart : 1, around: now, CGVector(dx: now.x - last.x, dy: now.y - last.y))
             (last, lastApart) = (now, nowApart)
-            place()
         default: break
         }
     }
@@ -207,6 +219,14 @@ final class RemoteScreenView: UIView {
     private func lift(_ touches: Set<UITouch>, _ event: UIEvent?, cancelled: Bool) {
         for touch in touches where touch.type == .indirectPointer { mouseUp(touch) }
         guard let first = fingers.first, touches.contains(where: fingers.contains) else { return }
+        if isOnPad {
+            holding?.invalidate()
+            fingers.removeAll { touches.contains($0) }
+            act(pad.ended(first: touches.contains(first), left: fingers.count, at: touches.map(\.timestamp).max() ?? first.timestamp, isCancelled: cancelled))
+            if !pad.isPointing { stopPushing() }
+            if fingers.isEmpty { gesture = .none }
+            return
+        }
         switch gesture {
         case .touching(let point, let clicks):
             holding?.invalidate()
@@ -226,6 +246,19 @@ final class RemoteScreenView: UIView {
         if fingers.isEmpty { gesture = .none }
     }
 
+    private func pinch(_ factor: Double, around: CGPoint, _ way: CGVector) {
+        viewport.move(by: way)
+        viewport.zoom(by: factor, around: around)
+        focus = viewport.fraction(CGPoint(x: viewport.free.midX, y: viewport.free.midY))
+        place()
+    }
+    /// How fast two fingers scroll, for when they let go.
+    private func hurry(_ dx: CGFloat, _ dy: CGFloat, at time: TimeInterval) {
+        let passed = max(0.004, time - lastTime)
+        speed = CGVector(dx: 0.6 * speed.dx + 0.4 * dx / passed, dy: 0.6 * speed.dy + 0.4 * dy / passed)
+        lastTime = time
+    }
+
     /// Held still: a right click.
     private func held() {
         guard case .touching(let point, _) = gesture else { return }
@@ -234,9 +267,108 @@ final class RemoteScreenView: UIView {
         gesture = .finished
     }
 
+    // MARK: Fingers that move a pointer
+
+    /// Chosen in the controls. It begins in the middle of what is seen.
+    var isMouse = false {
+        didSet {
+            guard isMouse != oldValue else { return }
+            arrow.isHidden = !isMouse
+            if isMouse, !viewport.seen.isEmpty { pointer = viewport.fraction(CGPoint(x: viewport.seen.midX, y: viewport.seen.midY)); placeArrow() }
+        }
+    }
+    private var pad = MousePad()
+    /// These fingers. A pen works as ever.
+    private var isOnPad = false
+    /// On the other screen, from 0 to 1.
+    private var pointer = CGPoint(x: 0.5, y: 0.5)
+    private let arrow = Arrow()
+    private var pushing: CADisplayLink?
+    private var places: [MousePad.Point] { fingers.map { let at = $0.location(in: self); return .init(at.x, at.y) } }
+    private var tip: CGPoint { viewport.place(pointer) }
+
+    /// Never out of sight.
+    private func placeArrow() {
+        guard isMouse, !viewport.seen.isEmpty else { return }
+        pointer = viewport.fraction(viewport.nearest(tip))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        arrow.position = tip
+        CATransaction.commit()
+    }
+    private func act(_ acts: [MousePad.Act]) {
+        for act in acts {
+            switch act {
+            case .move(let x, let y):
+                pointer = viewport.fraction(viewport.nearest(CGPoint(x: tip.x + x, y: tip.y + y)))
+                focus = pointer
+                placeArrow()
+                point(at: tip)
+                startPushing()
+            case .click(let count): click(0, at: tip, clicks: count)
+            case .rightClick: click(1, at: tip, clicks: 1)
+            case .hold:
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                point(at: tip)
+                press(0, down: true, at: tip, clicks: 1)
+            case .letGo: press(0, down: false, at: tip, clicks: 1)
+            case .startScroll: (speed, lastTime) = (.zero, CACurrentMediaTime()); point(at: tip)
+            case .scroll(let x, let y): scroll(x, y); hurry(x, y, at: CACurrentMediaTime())
+            // Fingers that rested before lifting meant to stop.
+            case .endScroll: if CACurrentMediaTime() - lastTime < 0.05 { glide() }
+            case .pinch(let factor, let around, let x, let y): pinch(factor, around: CGPoint(x: around.x, y: around.y), CGVector(dx: x, dy: y))
+            }
+        }
+    }
+    private func heldOnPad() { act(pad.held()) }
+
+    /// Near an edge the pointer pushes a closer picture that way, for as long as the finger is down.
+    private func push() -> CGVector {
+        guard isMouse, pad.isPointing, cover == .none, !ZoomSteps.isFit(viewport.zoom) else { return .zero }
+        let room = viewport.free
+        return CGVector(dx: -EdgePush.speed(at: tip.x - room.minX, length: room.width), dy: -EdgePush.speed(at: tip.y - room.minY, length: room.height))
+    }
+    private func startPushing() {
+        guard pushing == nil, push() != .zero else { return }
+        pushing = CADisplayLink(target: Weak(self), selector: #selector(Weak.push))
+        pushing?.add(to: .main, forMode: .common)
+    }
+    private func stopPushing() { pushing?.invalidate(); pushing = nil }
+    fileprivate func pushOn(_ link: CADisplayLink) {
+        let speed = push(), before = viewport.frame.origin, seconds = min(0.05, max(0, link.targetTimestamp - link.timestamp)), here = tip
+        viewport.move(by: CGVector(dx: speed.dx * seconds, dy: speed.dy * seconds))
+        // At its end, or the pointer is away from the edge.
+        guard viewport.frame.origin != before else { return stopPushing() }
+        // The pointer stays where it is here. Something else is under it now, and what is dragged comes along.
+        pointer = viewport.fraction(here)
+        focus = pointer
+        place()
+        point(at: tip)
+    }
+
+    /// The usual arrow, never larger with zoom.
+    private final class Arrow: CALayer {
+        override init() {
+            super.init()
+            let path = TipSign.arrow.cgPath, edge = CAShapeLayer(), inside = CAShapeLayer()
+            (edge.path, edge.fillColor, edge.strokeColor, edge.lineWidth, edge.lineJoin) = (path, UIColor.white.cgColor, UIColor.white.cgColor, 3, .round)
+            (inside.path, inside.fillColor) = (path, UIColor(red: 0x24 / 255, green: 0x1D / 255, blue: 0x19 / 255, alpha: 1).cgColor)
+            for part in [edge, inside] { part.contentsScale = UITraitCollection.current.displayScale; addSublayer(part) }
+            isHidden = true
+        }
+        override init(layer: Any) { super.init(layer: layer) }
+        required init?(coder: NSCoder) { fatalError() }
+    }
+
     // MARK: A connected mouse or trackpad
 
     private var mouseButton = 0
+
+    /// It has a pointer of its own. Ours goes along unseen until a finger comes back.
+    private func mouseMoved(to place: CGPoint) {
+        if isMouse { arrow.isHidden = true; pointer = viewport.fraction(place); placeArrow() }
+        point(at: place)
+    }
 
     private func addMouse() {
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered)))
@@ -254,7 +386,7 @@ final class RemoteScreenView: UIView {
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         guard hover.state == .began || hover.state == .changed else { return }
         IdleClose.touched()
-        point(at: hover.location(in: self))
+        mouseMoved(to: hover.location(in: self))
     }
     @objc private func trackpadScrolled(_ pan: UIPanGestureRecognizer) {
         wheelTurned(pan)
@@ -326,6 +458,7 @@ final class RemoteScreenView: UIView {
         weak var view: RemoteScreenView?
         init(_ view: RemoteScreenView) { self.view = view }
         @objc func tick(_ link: CADisplayLink) { if let view { view.glideOn(link) } else { link.invalidate() } }
+        @objc func push(_ link: CADisplayLink) { if let view { view.pushOn(link) } else { link.invalidate() } }
     }
 
     // MARK: Keys
@@ -446,7 +579,7 @@ private final class TypingView: UIView, UIKeyInput, ClosesKeyboard {
 }
 
 struct RemoteScreen: UIViewRepresentable {
-    let session: RemoteSession, isCovered: Bool
+    let session: RemoteSession, isCovered: Bool, isMouse: Bool
     func makeUIView(context: Context) -> RemoteScreenView { session.screen }
-    func updateUIView(_ view: RemoteScreenView, context: Context) { view.isAsked = isCovered }
+    func updateUIView(_ view: RemoteScreenView, context: Context) { view.isAsked = isCovered; view.isMouse = isMouse }
 }

@@ -67,7 +67,7 @@ final class SharedFiles {
     #if os(macOS)
     var howTo: String { "Now copy the files on \(computer)" }
     #else
-    var howTo: String { "Now hold a file, then tap Copy" }
+    var howTo: String { SessionControls.isMouse ? "Now tap a file with two fingers, then Copy" : "Now hold a file, then tap Copy" }
     #endif
     /// Each way by itself.
     var isSending: Bool { preparing > 0 || moving.contains(where: \.isSending) }

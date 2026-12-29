@@ -15,6 +15,10 @@ final class SessionControls {
     /// The screen hears it at once, before the next key or press comes.
     @ObservationIgnored var changed: (() -> Void)?
 
+    /// On glass: whether a finger moves the pointer, or is one. For this device.
+    static let mouse = "fingerIsMouse"
+    static var isMouse: Bool { UserDefaults.standard.bool(forKey: mouse) }
+
     var cover: KeyGate.Cover { tips != nil ? .tips : isOpen ? .asks : .none }
 
     /// What a keyboard can reach in the controls, in the order they stand there.
@@ -44,12 +48,15 @@ final class SessionControls {
     func toggle() { isOpen ? close() : open() }
 
     func show(_ kind: Tips.Kind) { UserDefaults.standard.set(true, forKey: kind.setting); set(false, kind) }
+    #if DEBUG
+    private static var shownInDemo: Set<Tips.Kind> = []
+    #endif
     /// The first time on this device.
     func showOnce(_ kind: Tips.Kind) {
         #if DEBUG
         // Not in the pictures of the demo. TIPTOP_TIPS=1 shows them there too.
         let demo = ProcessInfo.processInfo.environment
-        if demo["TIPTOP_DEMO"] != nil { if demo["TIPTOP_TIPS"] != nil { show(kind) }; return }
+        if demo["TIPTOP_DEMO"] != nil { if demo["TIPTOP_TIPS"] != nil, Self.shownInDemo.insert(kind).inserted { show(kind) }; return }
         #endif
         guard cover == .none, !UserDefaults.standard.bool(forKey: kind.setting) else { return }
         show(kind)
@@ -187,6 +194,10 @@ private struct Controls: View {
         VStack(spacing: 0) {
             FadingScroll {
                 VStack(spacing: 0) {
+                    #if os(iOS)
+                    hands
+                    Line()
+                    #endif
                     if let setZoom { ZoomRow(zoom: controls.zoom, focus: controls.focus, set: setZoom); Line() }
                     if showsAlt { alt; Line() }
                     VStack(spacing: 8) {
@@ -223,6 +234,16 @@ private struct Controls: View {
         return all + [(.leave, session.leave)]
     }
 
+    #if os(iOS)
+    @AppStorage(SessionControls.mouse) private var isMouse = false
+    private var hands: some View {
+        VStack(spacing: 8) {
+            Choice([(false, "Touch"), (true, "Mouse")], $isMouse, isWide: true)
+            Text(isMouse ? "Your finger moves the pointer" : "Tap where you want to click").font(.system(size: Theme.small)).foregroundStyle(Theme.soft).multilineTextAlignment(.center)
+        }
+        .padding(.top, 8).padding(.bottom, 12)
+    }
+    #endif
     private var alt: some View {
         Beside(spacing: 8, alignment: .leading) {
             Text("Alt works as Command").frame(maxWidth: Theme.isHuge ? nil : .infinity, alignment: .leading)
@@ -310,13 +331,14 @@ struct Tile: View {
 /// What fingers do, on a card over the picture, which one still recognises. The first press starts, and says nothing to the other computer.
 struct Tips: View {
     enum Kind {
-        case touch, zoom
+        case touch, mouse, zoom
         /// Whether they were shown on this device.
-        var setting: String { switch self { case .touch: "tips.touch"; case .zoom: "tips.zoom" } }
-        fileprivate var title: String { switch self { case .touch: "Touch"; case .zoom: "Zoom" } }
+        var setting: String { switch self { case .touch: "tips.touch"; case .mouse: "tips.mouse"; case .zoom: "tips.zoom" } }
+        fileprivate var title: String { switch self { case .touch: "Touch"; case .mouse: "Mouse"; case .zoom: "Zoom" } }
         fileprivate var all: [(sign: TipSign, does: String, what: String)] {
             switch self {
             case .touch: [(.tap, "Tap", "Click"), (.hold, "Hold", "Right click"), (.slide, "Slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
+            case .mouse: [(.move, "Slide", "Move the pointer"), (.tap, "Tap", "Click"), (.tapTwo, "Tap with two", "Right click"), (.holdSlide, "Hold, then slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
             case .zoom: [(.pinch, "Pinch on the trackpad", "Zoom"), (.controlOption, "Hold and scroll", "Zoom"), (.edge, "Push against an edge", "Move the picture")]
             }
         }
@@ -385,7 +407,7 @@ struct Tips: View {
 
 /// Fingertips and arrows, on a ground of 72 x 52. They don't turn round from right to left, because fingers don't.
 struct TipSign: View {
-    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), key(String, CGFloat), frame(CGRect), pointer(CGPoint) }
+    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), dots(CGPoint, CGPoint), key(String, CGFloat), frame(CGRect), pointer(CGPoint, CGFloat) }
     private let parts: [Part]
     private init(_ parts: Part...) { self.parts = parts }
     private static func points(_ all: (CGFloat, CGFloat)...) -> [CGPoint] { all.map { CGPoint(x: $0.0, y: $0.1) } }
@@ -399,7 +421,10 @@ struct TipSign: View {
     static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
     static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
     static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38))
-    static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18)))
+    static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18), 1))
+    static let move = TipSign(.finger(18, 34), .dots(CGPoint(x: 28, y: 30), CGPoint(x: 38, y: 24)), .pointer(CGPoint(x: 45, y: 12), 1.25))
+    static let tapTwo = TipSign(.finger(27, 26), .finger(45, 26), .ring(27, 26, 12.5), .ring(45, 26, 12.5))
+    static let holdSlide = TipSign(.finger(20, 26), .ring(20, 26, 14), .line([points((40, 26), (56, 26)), points((50, 20), (56, 26), (50, 32))]))
 
     var body: some View {
         Canvas { canvas, _ in
@@ -415,8 +440,9 @@ struct TipSign: View {
                     canvas.stroke(Path(roundedRect: cap.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 7.25), with: .color(Theme.text), lineWidth: 1.5)
                     canvas.draw(Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text), at: CGPoint(x: cap.midX, y: cap.midY))
                 case .frame(let frame): canvas.stroke(Path(roundedRect: frame, cornerRadius: 6), with: .color(Theme.text), lineWidth: 1.7)
-                case .pointer(let at):
-                    let arrow = Self.arrow.offsetBy(dx: at.x, dy: at.y)
+                case .dots(let from, let to): canvas.stroke(Path { $0.addLines([from, to]) }, with: .color(Theme.text), style: .init(lineWidth: 1.7, lineCap: .round, dash: [1, 4]))
+                case .pointer(let at, let size):
+                    let arrow = Self.arrow.applying(.init(scaleX: size, y: size)).offsetBy(dx: at.x, dy: at.y)
                     canvas.stroke(arrow, with: .color(.white), style: .init(lineWidth: 3, lineJoin: .round))
                     canvas.fill(arrow, with: .color(Color(hex: 0x241D19)))
                 case .line(let lines): for line in lines { canvas.stroke(Path { $0.addLines(line) }, with: .color(Theme.text), style: .init(lineWidth: 1.7, lineCap: .round, lineJoin: .round)) }

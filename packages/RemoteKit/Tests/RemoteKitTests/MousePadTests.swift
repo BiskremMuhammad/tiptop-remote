@@ -1,0 +1,129 @@
+import Testing
+@testable import RemoteKit
+
+struct MousePadTests {
+    private typealias Point = MousePad.Point
+    private let here = MousePad.Point(100, 100)
+
+    /// One finger down, and up again after a while.
+    private func tap(_ pad: inout MousePad, at time: Double, for length: Double = 0.1) -> [MousePad.Act] {
+        pad.began([here], at: time) + pad.ended(first: true, left: 0, at: time + length)
+    }
+    /// Where the pointer is after all of that.
+    private func way(_ acts: [MousePad.Act]) -> Point {
+        acts.reduce(into: Point(0, 0)) { if case .move(let x, let y) = $1 { $0.x += x; $0.y += y } }
+    }
+
+    @Test func fasterFingersGoFurther() {
+        #expect(MousePad.gain(0) == 1.5 && MousePad.gain(300) == 1.5 && MousePad.gain(900) == 2.25 && MousePad.gain(1500) == 3 && MousePad.gain(9000) == 3)
+        #expect(MousePad.gain(.infinity) == 1.5 && MousePad.gain(.nan) == 1.5)
+        var pad = MousePad(), slow: [MousePad.Act] = pad.began([here], at: 0)
+        for step in 1...50 { slow += pad.moved([Point(100 + Double(step), 100)], at: Double(step) * 0.02) }
+        slow += pad.ended(first: true, left: 0, at: 2)
+        #expect(way(slow) == Point(75, 0), "50 points at 50 a second, and no click")
+        #expect(slow.count == 50)
+    }
+
+    @Test func tapsClick() {
+        var pad = MousePad()
+        #expect(tap(&pad, at: 0) == [.click(count: 1)])
+        #expect(tap(&pad, at: 0.3) == [.click(count: 2)])
+        #expect(tap(&pad, at: 0.6) == [.click(count: 3)])
+        #expect(tap(&pad, at: 1.2) == [.click(count: 1)], "Too late for a double click")
+        #expect(tap(&pad, at: 3, for: 0.6) == [], "Held, and nobody asked in time")
+        // A thumb rolls a little. The click is where the pointer was.
+        var acts = pad.began([here], at: 5) + pad.moved([Point(105, 103)], at: 5.05)
+        acts += pad.ended(first: true, left: 0, at: 5.1)
+        #expect(acts.last == .click(count: 1) && way(acts) == Point(0, 0))
+        // Slid in between: it is another place.
+        _ = pad.began([here], at: 5.2); _ = pad.moved([Point(140, 100)], at: 5.25); _ = pad.ended(first: true, left: 0, at: 5.3)
+        #expect(tap(&pad, at: 5.4) == [.click(count: 1)])
+        _ = pad.began([here], at: 9)
+        #expect(pad.ended(first: true, left: 0, at: 9.1, isCancelled: true) == [])
+    }
+
+    @Test func holdingDrags() {
+        var pad = MousePad()
+        _ = pad.began([here], at: 0)
+        #expect(pad.mayHold)
+        #expect(pad.held() == [.hold])
+        #expect(pad.isDragging && pad.isPointing)
+        #expect(pad.moved([Point(110, 100)], at: 1) == [.move(15, 0)])
+        #expect(pad.began([Point(110, 100), Point(200, 100)], at: 1.1) == [], "Another finger changes nothing")
+        #expect(pad.ended(first: false, left: 1, at: 1.2) == [])
+        #expect(pad.ended(first: true, left: 0, at: 1.3) == [.letGo])
+        // Taken away by the system.
+        _ = pad.began([here], at: 5); _ = pad.held()
+        #expect(pad.ended(first: true, left: 0, at: 6, isCancelled: true) == [.letGo])
+        // Already on its way.
+        _ = pad.began([here], at: 8); _ = pad.moved([Point(108, 100)], at: 8.3)
+        #expect(pad.held() == [])
+    }
+
+    @Test func twoFingers() {
+        var pad = MousePad()
+        let two = [here, Point(160, 100)]
+        func down(_ time: Double) -> [MousePad.Act] { pad.began([here], at: time) + pad.began(two, at: time + 0.05) }
+        #expect(down(0) == [])
+        #expect(pad.ended(first: false, left: 1, at: 0.2) == [.rightClick])
+        #expect(pad.ended(first: true, left: 0, at: 0.25) == [], "Only once, and no click after it")
+        _ = down(1)
+        #expect(pad.held() == [])
+        #expect(pad.ended(first: true, left: 0, at: 2) == [], "Rested there")
+        _ = down(3)
+        #expect(pad.moved([Point(100, 110), Point(160, 110)], at: 3.1) == [.startScroll])
+        #expect(pad.moved([Point(100, 115), Point(160, 115)], at: 3.2) == [.scroll(0, 5)])
+        #expect(pad.ended(first: false, left: 1, at: 3.3) == [.endScroll])
+        #expect(pad.moved([Point(180, 180)], at: 3.4) == [], "The other finger doesn't move the pointer")
+        #expect(pad.began([Point(180, 180), here], at: 3.5) == [])
+        #expect(pad.ended(first: true, left: 0, at: 3.6) == [], "Scrolling on is no right click")
+        _ = down(5)
+        #expect(pad.moved([Point(80, 100), Point(180, 100)], at: 5.1) == [])
+        #expect(pad.moved([Point(30, 100), Point(230, 100)], at: 5.2) == [.pinch(2, around: Point(130, 100), 0, 0)])
+        #expect(pad.ended(first: true, left: 0, at: 5.3) == [])
+        _ = down(7)
+        #expect(pad.began(two + [here], at: 7.1) == [])
+        #expect(pad.ended(first: true, left: 0, at: 7.2) == [], "Three fingers are nothing")
+        // The finger that closed the controls stays down, and another one comes.
+        pad.forget()
+        #expect(pad.began(two, at: 9) == [])
+        #expect(pad.moved([Point(100, 150), Point(160, 150)], at: 9.1) == [])
+        #expect(pad.ended(first: true, left: 1, at: 9.2) == [])
+        #expect(pad.began(two, at: 9.3) == [])
+        #expect(pad.ended(first: true, left: 0, at: 9.4) == [])
+        #expect(tap(&pad, at: 10) == [.click(count: 1)])
+    }
+
+    /// Whatever fingers do in whatever order: once all are up, or something came over the picture, nothing is held over there.
+    @Test func nothingStaysPressed() {
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<3000 {
+            var pad = MousePad(), fingers: [Point] = [], time = 0.0, isDown = false
+            func check(_ acts: [MousePad.Act]) {
+                for act in acts {
+                    switch act {
+                    case .hold: #expect(!isDown); isDown = true
+                    case .letGo: #expect(isDown); isDown = false
+                    case .click, .rightClick: #expect(!isDown)
+                    default: break
+                    }
+                }
+                #expect(isDown == pad.isDragging)
+            }
+            for _ in 0..<40 {
+                time += .random(in: 0.005...0.5, using: &random)
+                switch Int.random(in: 0..<12, using: &random) {
+                case 0...3: fingers.append(Point(.random(in: 0...400, using: &random), 100)); check(pad.began(fingers, at: time))
+                case 4...6 where !fingers.isEmpty: fingers[0].x += .random(in: -20...20, using: &random); check(pad.moved(fingers, at: time))
+                case 7: check(pad.held())
+                case 8: pad.forget(); isDown = false; check([]); if fingers.isEmpty { pad = MousePad() }
+                default:
+                    guard let one = fingers.indices.randomElement(using: &random) else { continue }
+                    fingers.remove(at: one)
+                    check(pad.ended(first: one == 0, left: fingers.count, at: time, isCancelled: Bool.random(using: &random)))
+                }
+                if fingers.isEmpty { #expect(!isDown) }
+            }
+        }
+    }
+}
