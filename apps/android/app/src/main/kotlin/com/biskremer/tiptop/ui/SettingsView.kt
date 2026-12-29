@@ -35,9 +35,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.biskremer.tiptop.AppModel
-import com.biskremer.tiptop.OpeningProblem
+import com.biskremer.tiptop.NewPin
 import com.biskremer.tiptop.account.Account
-import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsView(model: AppModel, signingIn: Boolean, signIn: () -> Unit, typesPin: (Boolean) -> Unit, done: () -> Unit) = Backdrop(Modifier.fillMaxSize()) {
@@ -108,37 +107,23 @@ private fun Wide(title: String, note: String = "", control: @Composable () -> Un
 
 // MARK: PIN
 
-private sealed interface Step { data object Idle : Step; data object New : Step; class Again(val first: String) : Step; data object Saving : Step }
-
 @Composable
 private fun PinRow(model: AppModel, typesPin: (Boolean) -> Unit) = Column {
     val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf<Step>(Step.Idle) }
-    var note by remember { mutableStateOf("") }
+    val new = remember(model) { NewPin(scope, model.viewer::changePin, typesPin) }
     val isSet = model.viewer.hasPin
-    fun go(next: Step) { step = next; typesPin(next is Step.New || next is Step.Again) }
 
     val usual = if (isSet) "One PIN for all your devices, if your fingerprint or face can’t be used" else "Not set. Use it when your fingerprint or face can’t be used"
-    SettingRow("Your PIN", note.ifEmpty { usual }) {
-        when (step) {
-            // Someone holding an unlocked phone must not be able to give themselves a PIN.
-            Step.Idle -> LinkButton(if (isSet) "Change" else "Set") { note = ""; scope.launch { if (model.ownerIsHere(if (isSet) "Change your PIN" else "Set your PIN")) go(Step.New) } }
-            Step.Saving -> Busy(Modifier.padding(end = 12.dp))
-            else -> LinkButton("Cancel") { note = ""; go(Step.Idle) }
+    SettingRow("Your PIN", new.note.ifEmpty { usual }) {
+        when (new.step) {
+            NewPin.Step.Idle -> LinkButton(if (isSet) "Change" else "Set", action = new::start)
+            NewPin.Step.Saving -> Busy(Modifier.padding(end = 12.dp))
+            else -> LinkButton("Cancel", action = new::cancel)
         }
     }
-    when (val now = step) {
-        Step.New -> Field("New PIN, 6 numbers") { go(Step.Again(it)) }
-        is Step.Again -> Field("Type it again") { second ->
-            if (second != now.first) { note = "Those didn’t match. Try again."; go(Step.New) }
-            else {
-                go(Step.Saving)
-                scope.launch {
-                    note = try { model.viewer.setPin(second); "Saved. Each computer gets it the next time you open it with your fingerprint or face." } catch (_: Exception) { OpeningProblem.NotSaved.words }
-                    go(Step.Idle)
-                }
-            }
-        }
+    when (new.step) {
+        NewPin.Step.First -> Field("New PIN, 6 numbers", new::typed)
+        NewPin.Step.Again -> Field("Type it again", new::typed)
         else -> {}
     }
 }

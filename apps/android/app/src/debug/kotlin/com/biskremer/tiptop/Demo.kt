@@ -93,7 +93,7 @@ object Demo {
         val art = DeviceArt(context, hasRoom = intent.getStringExtra("room")?.let { it == "much" })
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five" || mode == "eight") FIVE else emptyMap()) }
         wallpapers.whenKept = art::keep
-        return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null) { delay(600); true }.also { model ->
+        return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null).also { model ->
             intent.getStringExtra("notices")?.let { model.notices = PretendNotices.make(it, account!!, context.applicationContext as TiptopApp, scope) }
         }
     }
@@ -163,7 +163,13 @@ private class DemoOpener(private val mode: String, name: String, private val isF
         else if (mode == "eight") hosts.filter { it.id !in setOf("d", "f") }.map { Nearby(it.id, it.name, "", 1, it.look) } + Nearby("h", new, "", 1, "desktop-frame") else listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", new, "", 3, "tower-classic"))
 
     override var hasPin = true; private set
-    override suspend fun setPin(pin: String) { delay(700); hasPin = true }
+    override suspend fun changePin(): Opener.PinChange {
+        delay(600)
+        return object : Opener.PinChange {
+            override suspend fun save(pin: String) { delay(700); hasPin = true }
+            override fun end() {}
+        }
+    }
     private var failures = 0u
     override val isPinLocked get() = failures >= 5u
     override suspend fun isThePin(typed: String): Verdict {
