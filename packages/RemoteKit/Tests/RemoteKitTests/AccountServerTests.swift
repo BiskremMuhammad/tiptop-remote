@@ -82,11 +82,12 @@ struct AccountServerTests {
     let person = "person-\(UUID().uuidString)"
 
     private func until(_ what: String, seconds: Double = 15, _ check: () -> Bool) async throws {
-        let end = Date.now + seconds
-        while !check() {
-            guard Date.now < end else { Issue.record("never happened: \(what)"); throw CancellationError() }
+        // Counted in looks, not by the clock: GitHub's Macs sometimes stand still for 15 seconds, and then the app had no time either.
+        for _ in 0..<Int(seconds * 50) {
+            if check() { return }
             try await Task.sleep(for: .milliseconds(20))
         }
+        guard check() else { Issue.record("never happened: \(what)"); throw CancellationError() }
     }
 
     private func first(_ name: String) async throws -> (Machine, RecoveryCode) {
@@ -888,30 +889,53 @@ struct AccountServerTests {
         try await until("it is back") { mac.account.isConnected }
     }
 
-    /// The live connection stays, and every look is refused.
+    /// The live connection stays, and every look is refused. How long it waits goes by a clock that only this test moves, so a slow machine changes nothing.
     @Test func refusedLooksWaitLongerAndAHintDoesNot() async throws {
         let network = try await LossyNetwork(to: testServer!), mac = try Machine("Studio", through: network.url)
+        var time = ContinuousClock.now
+        mac.account.now = { time }
         await mac.account.signIn(SignIn.test(name: person))
         mac.account.recoveryCodeSaved()
         try await until("it connects") { mac.account.isConnected }
+        let connected = ContinuousClock.now
         try await Task.sleep(for: .milliseconds(500))
+        try await until("it has looked") { !mac.account.isSyncing }
         let list = try mac.list
+        var looks = 0
+        /// One more look, and its no has arrived.
+        func looksAgain(_ why: String) async throws {
+            looks += 1
+            try await until(why) { network.answered >= looks && !mac.account.isSyncing }
+            #expect(network.answered == looks, "\(why)")
+        }
+        /// It asks itself every 2 seconds whether to look. The look of every minute comes in any case.
+        func staysQuiet(_ why: String) async throws {
+            try await Task.sleep(for: .seconds(3))
+            if connected.duration(to: .now) < .seconds(55) { #expect(network.answered == looks, "\(why)") } else { looks = network.answered }
+        }
         network.answer("403 Forbidden")
         mac.account.lookAgain()
-        // The next ones after 4 and 8 seconds. It was every 2.
-        try await Task.sleep(for: .seconds(13))
-        #expect((2...3).contains(network.answered), "\(network.answered)")
-        let before = network.answered
+        try await looksAgain("a hint")
+        time += .milliseconds(3900)
+        try await staysQuiet("4 seconds after the first no")
+        time += .milliseconds(100)
+        try await looksAgain("after 4 seconds")
+        time += .milliseconds(7900)
+        try await staysQuiet("8 seconds after the second")
+        // The clock stands still, so this one doesn't wait.
         mac.account.lookAgain()
-        try await until("it looks at once", seconds: 2) { network.answered == before + 1 }
+        try await looksAgain("a hint in the middle of waiting")
         #expect(try mac.account.phase == .active && mac.account.problem == nil && mac.account.isConnected && mac.list == list)
         // One that works sets it back.
+        let looked = mac.account.lastLooked
         network.answer(nil)
         mac.account.lookAgain()
-        try await Task.sleep(for: .seconds(1))
+        try await until("it works") { mac.account.lastLooked != looked && !mac.account.isSyncing }
         network.answer("403 Forbidden")
         mac.account.lookAgain()
-        try await until("it looks again soon", seconds: 9) { network.answered >= before + 3 }
+        try await looksAgain("a hint after one that worked")
+        time += .seconds(4)
+        try await looksAgain("after 4 seconds again")
     }
 
     @Test func twoFirstDevicesAtTheSameMoment() async throws {

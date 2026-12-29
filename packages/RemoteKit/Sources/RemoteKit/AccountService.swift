@@ -186,13 +186,15 @@ public final class AccountService {
     @ObservationIgnored private var retryDelay = 1.0
     /// Goes up with every sign-out. Work that began before it has no say after it.
     @ObservationIgnored private var era = 0
-    @ObservationIgnored private var isSyncing = false
+    @ObservationIgnored private(set) var isSyncing = false
     @ObservationIgnored private var syncAgain = false
     /// The last look at the server didn't succeed.
     @ObservationIgnored private var isBehind = false
     /// How many looks in a row the server has refused, and when it last did.
     @ObservationIgnored private var refusedLooks = 0
     @ObservationIgnored private var refusedAt: ContinuousClock.Instant?
+    /// For the waiting after a no. A test moves its own.
+    @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
 
     /// Nil when `server` isn't a safe address.
     public init?(server: URL, lists: any Lists, viewerKey: any SigningKey, deviceKey: any SigningKey, name: String, platform: DeviceRecord.Platform, look: String?) throws {
@@ -1098,7 +1100,7 @@ public final class AccountService {
                 try await Task.sleep(for: .seconds(2))
                 guard let self else { return }
                 // The one every minute comes whatever was refused, so that a removal is never heard of later.
-                let mayLook = refusedAt.map { $0.duration(to: .now) >= Self.pause(after: refusedLooks) } ?? true
+                let mayLook = refusedAt.map { $0.duration(to: self.now()) >= Self.pause(after: refusedLooks) } ?? true
                 if tick % 30 == 0 || mayLook && (isBehind || joining != nil || request != nil) { await sync() }
             }
         }
@@ -1134,7 +1136,7 @@ public final class AccountService {
             syncAgain = false
             let era = era, began = Date.now
             var isRefused = false
-            defer { if era == self.era { (refusedLooks, refusedAt) = isRefused ? (refusedLooks + 1, .now) : (0, nil) } }
+            defer { if era == self.era { (refusedLooks, refusedAt) = isRefused ? (refusedLooks + 1, self.now()) : (0, nil) } }
             do {
                 switch phase {
                 case .waiting:
