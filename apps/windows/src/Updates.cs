@@ -49,7 +49,8 @@ sealed class Updates
     {
         get
         {
-            try { return PackageDeploymentManager.GetDefault().IsPackageRegistrationPending(Package.Current.Id.FamilyName); }
+            // Microsoft's page asks for the family's name, but it wants the whole name of the version that runs. Their own test does that too.
+            try { return PackageDeploymentManager.GetDefault().IsPackageRegistrationPending(Package.Current.Id.FullName); }
 #if DEMO
             catch (Exception error) { Demo.Note("updates: " + error); return false; }
 #else
