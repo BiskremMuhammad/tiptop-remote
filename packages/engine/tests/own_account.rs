@@ -133,6 +133,8 @@ impl World {
             name: name.into(),
             platform: DevicePlatform::Windows,
             look: None,
+            version: "0.1".into(),
+            build: 0,
             key: key.clone(),
             device_key: device_key.clone(),
             storage,

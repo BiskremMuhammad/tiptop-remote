@@ -6,6 +6,7 @@ import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.biskremer.tiptop.BuildConfig
 import com.biskremer.tiptop.OpeningProblem
 import com.biskremer.tiptop.engine.AccountEvents
 import com.biskremer.tiptop.engine.AccountPhase
@@ -33,7 +34,7 @@ class EngineAccount(
 ) : Account, NoticeAccount {
     /** The engine may already call while this is still being made, on another thread. */
     @Volatile private var isMade = false
-    private val service: AccountService = tiptop.account(server, DevicePlatform.ANDROID, null, object : AccountEvents {
+    private val service: AccountService = tiptop.account(server, DevicePlatform.ANDROID, null, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toULong(), object : AccountEvents {
         override fun changed() { if (isMade) scope.launch(Dispatchers.Main.immediate) { read() } }
     })
     private var state by mutableStateOf(service.state())

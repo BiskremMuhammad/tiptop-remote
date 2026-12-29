@@ -14,6 +14,14 @@ use super::{
     wire::{Devices, Hint, Standing},
 };
 
+/// How long the next look waits by itself after this many refused ones in a row. A hint from the server never waits.
+fn pause_after(refusals: u32) -> Duration {
+    match refusals {
+        0 => Duration::ZERO,
+        _ => (LOOK_AGAIN * 2u32.saturating_pow(refusals.min(5))).min(SLOWEST_RETRY),
+    }
+}
+
 impl Inner {
     pub(super) fn connect(self: &Arc<Self>, state: &mut State) {
         if state.is_paused || state.connection.is_some() {
@@ -96,8 +104,12 @@ impl Inner {
                 }
                 () = sleep_until(answer_by.unwrap_or_else(Instant::now)), if answer_by.is_some() => return Ok(()),
                 _ = looks.tick(), if greeted => {
-                    let is_waiting = self.change(era, |state| Ok(state.is_behind || state.joining.is_some() || !state.held.is_empty() || state.request.is_some()))?;
-                    if is_waiting || looked.elapsed() > LOOK_ANYWAY {
+                    let is_due = self.change(era, |state| {
+                        let is_waiting = state.is_behind || state.joining.is_some() || !state.held.is_empty() || state.request.is_some();
+                        let may_look = state.refused_at.is_none_or(|at| at.elapsed() >= pause_after(state.refused_looks));
+                        Ok(is_waiting && may_look)
+                    })?;
+                    if is_due || looked.elapsed() > LOOK_ANYWAY {
                         looked = Instant::now();
                         self.wake.notify_one();
                     }
@@ -192,8 +204,17 @@ impl Inner {
                             | AccountProblem::Server { .. }
                     ))
             );
+            let is_refused = matches!(
+                result,
+                Err(Fault::Refused { .. }
+                    | Fault::Problem(AccountProblem::Busy | AccountProblem::Server { .. }))
+            );
             let _ = self.change(era, |state| {
                 state.is_behind = is_passing;
+                (state.refused_looks, state.refused_at) = match is_refused {
+                    true => (state.refused_looks.saturating_add(1), Some(Instant::now())),
+                    false => (0, None),
+                };
                 Ok(())
             });
             match result {
@@ -235,7 +256,10 @@ impl Inner {
         .await;
         match result {
             // Not on the list, says the server. Make sure, because that ends the account here.
-            Err(fault) if fault.is_refusal(403) => self.check_standing(era).await,
+            Err(fault) if fault.is_refusal(403) => {
+                self.check_standing(era).await?;
+                Err(fault)
+            }
             result => result,
         }
     }
@@ -256,5 +280,16 @@ impl Inner {
                 Ok(())
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refused_looks_come_more_and_more_slowly() {
+        let pauses = [0, 1, 2, 3, 4, 5, 6, u32::MAX].map(|count| pause_after(count).as_secs());
+        assert_eq!(pauses, [0, 4, 8, 16, 32, 60, 60, 60]);
     }
 }

@@ -20,6 +20,7 @@ use hyper_util::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use tiptop_account::Platform;
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
     WebSocketStream, client_async_with_config,
@@ -35,6 +36,7 @@ pub(super) type Socket = WebSocketStream<TokioIo<MaybeHttpsStream<TokioIo<TcpStr
 pub(super) const LARGEST_MESSAGE: usize = 64 * 1024;
 /// The list comes in pages of about 64 KiB.
 const LARGEST_REPLY: usize = 1024 * 1024;
+const APP: &str = "tiptop-app";
 const PATIENCE: Duration = Duration::from_secs(15);
 /// Tokens last an hour.
 const TOKEN_LIFE: Duration = Duration::from_secs(45 * 60);
@@ -58,6 +60,8 @@ pub(super) struct Server {
     connector: HttpsConnector<HttpConnector>,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     token: Mutex<Option<(String, Instant)>>,
+    /// What this app says about itself, see [`app_name`].
+    app: Option<HeaderValue>,
 }
 
 /// Whether this address can only be this device or its own network.
@@ -85,7 +89,7 @@ pub(super) fn safe_host(url: &str) -> Option<String> {
 
 impl Server {
     /// `None` if the address isn't safe to use.
-    pub fn new(url: &str) -> Option<Self> {
+    pub fn new(url: &str, app: Option<HeaderValue>) -> Option<Self> {
         let url = url.trim_end_matches('/');
         let host = safe_host(url)?;
         let mut tcp = HttpConnector::new();
@@ -112,6 +116,7 @@ impl Server {
             connector,
             client,
             token: Mutex::new(None),
+            app,
         })
     }
 
@@ -166,6 +171,10 @@ impl Server {
             .uri(format!("{}/v1/{path}", self.url));
         if let Some(token) = token {
             request = request.header(AUTHORIZATION, bearer(&token)?);
+        }
+        // Nowhere else: a token lasts an hour, so the server never needs it more often.
+        if let ("signin" | "token", Some(app)) = (path, &self.app) {
+            request = request.header(APP, app);
         }
         if body.is_some() {
             request = request.header(CONTENT_TYPE, "application/json");
@@ -250,6 +259,25 @@ impl Server {
     }
 }
 
+/// The version of this app, as `ACCOUNT.md` has it: `android 0.26.1229 1061`. `None` if that isn't a version.
+pub(super) fn app_name(platform: Platform, version: &str, build: u64) -> Option<HeaderValue> {
+    let is_version = (1..=20).contains(&version.len())
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.');
+    if !is_version {
+        return None;
+    }
+    let platform = match platform {
+        Platform::Mac => "mac",
+        Platform::Windows => "windows",
+        Platform::Linux => "linux",
+        Platform::Ios => "ios",
+        Platform::Android => "android",
+    };
+    HeaderValue::from_str(&format!("{platform} {version} {build}")).ok()
+}
+
 fn bearer(token: &str) -> Result<HeaderValue, Fault> {
     let mut value =
         HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Fault::server("token"))?;
@@ -296,7 +324,7 @@ mod tests {
             }
             sent
         });
-        let server = Server::new(&url).unwrap();
+        let server = Server::new(&url, None).unwrap();
         let answer = server.call::<Value>(Method::GET, "joins", None, None).await;
         assert_eq!(answer, Err(Fault::server("reply")));
         // What it got rid of beyond that was only on its way, in the system's buffers.
@@ -305,6 +333,15 @@ mod tests {
             .expect("it hung up")
             .unwrap();
         assert!(sent < 16 * LARGEST_REPLY, "{sent}");
+    }
+
+    #[test]
+    fn an_app_says_its_version_and_nothing_else() {
+        let says = |version| app_name(Platform::Android, version, 1061);
+        assert_eq!(says("0.26.1229").unwrap(), "android 0.26.1229 1061");
+        for wrong in ["", "0.26 beta", "0.26\r\nHost: a", "123456789.123456789.1"] {
+            assert_eq!(says(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
