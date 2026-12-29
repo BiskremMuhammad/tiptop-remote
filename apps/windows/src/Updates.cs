@@ -36,7 +36,7 @@ sealed class Updates
             // The quick questions first.
             if (model().IsBusy || Native.Idle() < Away || !IsWaiting || WasTried) return;
             timer.Stop();
-            if (ComeBack(Native.IsWindowVisible(window.Handle))) quit(); else timer.Start();
+            if (ComeBack(Native.GetForegroundWindow() == window.Handle)) quit(); else timer.Start();
         };
         timer.Start();
     }
@@ -64,13 +64,13 @@ sealed class Updates
         && long.TryParse(time, out var then) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - then is >= 0 and < 24 * 60 * 60;
 
     /// Has Windows start this app a few seconds after it ended, which puts the new version in. Returns false if that can't be done.
-    static bool ComeBack(bool isShown)
+    static bool ComeBack(bool wasInFront)
     {
         try
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Notes.Values[Tried] = $"{Version} {now}";
-            Notes.Values[Back] = $"{(isShown ? "shown" : "hidden")} {now}";
+            Notes.Values[Back] = $"{(wasInFront ? "shown" : "hidden")} {now}";
 #if DEMO
             Demo.Keep(Notes);
 #endif
@@ -83,7 +83,7 @@ sealed class Updates
         catch (Exception) { return false; }
     }
 
-    /// Whether this start is the one after a new version, and the window was closed before. Ask only once.
+    /// Whether this start is the one after a new version, and the window wasn't in front before: it mustn't come up over a film. Ask only once.
     public static bool IsBackQuietly()
     {
         if (!Native.IsPackaged) return false;

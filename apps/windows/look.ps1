@@ -90,6 +90,8 @@ if ($Packaged) {
     $old = Start-ThreadJob { param($line) [AsPerson]::Run($line, 240000) } -ArgumentList $line
     Start-Sleep 15
     Add-AppxPackage $Next -AllowUnsigned -DeferRegistrationWhenPackagesAreInUse
+    # So one can see on any PC that a version waits.
+    Get-AppxPackage -AllUsers TiptopTry | ForEach-Object { Add-Content $log "Windows has $($_.Version): $(($_.PackageUserInformation | ForEach-Object { $_.InstallState }) -join ', ')" }
     $code = $old | Wait-Job | Receive-Job
     $end = "$(Get-Content $log -Raw)".Length
     for ($i = 0; $i -lt 60 -and "$(Get-Content $log -Raw)".Substring($end) -notmatch '(?m)^(done|FAILED)'; $i++) { Start-Sleep 1 }

@@ -10,7 +10,7 @@ Accounts need `$env:TiptopServer`, the account server's address, set before the 
 
 People get it from the Microsoft Store, which signs it and updates it. `apps\windows\package.ps1` puts the folder into a package for it (`AppxManifest.xml`, `Logos/`). **Don't install that one by hand:** the first start in it takes over the lists of a plain copy (`moving.rs`). GitHub installs one with pretend computers and a name of its own, and `look-package.ps1` looks at what a package does differently: the start with Windows, notifications, the firewall and a new version.
 
-A new version waits while Tiptop runs. Tiptop restarts itself for it when nobody is connected, nothing is in the middle and nobody touched this PC for ten minutes (`Updates.cs`). `AppModel.IsBusy` says what counts: whatever is new and mustn't be interrupted goes in there.
+The package is only for Windows 11 24H2 and newer: older ones would close Tiptop for a new version, whoever is connected. A new version waits while Tiptop runs. Tiptop restarts itself for it when nobody is connected, nothing is in the middle and nobody touched this PC for ten minutes (`Updates.cs`). `AppModel.IsBusy` says what counts: whatever is new and mustn't be interrupted goes in there.
 
 ## What is where
 

@@ -39,7 +39,10 @@ if ($Try) {
 $identity.SetAttribute('Version', $version)
 $manifest.Save("$folder\AppxManifest.xml")
 
-$tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\makeappx.exe' | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+# It came along with the build, so nobody has to install Microsoft's kit.
+$packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$HOME\.nuget\packages" }
+$tool = Get-ChildItem "$packages\microsoft.windows.sdk.buildtools\*\bin\10.*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+if (-not $tool) { throw 'No makeappx.exe. build.ps1 brings it' }
 & $tool pack /o /d $folder /p $Out | Select-Object -Last 3 | Out-Host
 Remove-Item -Recurse $folder
 Write-Host "Ready: $Out, version $version"
