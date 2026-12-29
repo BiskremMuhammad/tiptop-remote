@@ -1,0 +1,200 @@
+name: Release
+# A dry run, started by hand: builds all four apps under one version, looks at them, and prints what a release would do next. Nothing is signed
+# or sent: there is no step that could, and no key. The apps in it know no server, and are only kept for three days.
+# No cache anywhere: what goes into a release is made new each time.
+on: workflow_dispatch
+permissions: { contents: read }
+# One at a time. While one runs, only the newest waits.
+concurrency: { group: release, cancel-in-progress: false }
+
+# Actions are pinned to exact commits: a tag can be moved, a commit can't.
+jobs:
+  number:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { version: "${{ steps.number.outputs.version }}", build: "${{ steps.number.outputs.build }}", release: "${{ steps.changed.outputs.release }}" }
+    steps:
+      # The build number counts every commit, and the last release is a tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: .github/release/test.sh
+      - id: number
+        run: .github/release/version.sh number | tee -a "$GITHUB_OUTPUT"
+      - name: Whether anything in the apps changed since the last release
+        id: changed
+        run: .github/release/version.sh changed | tee -a "$GITHUB_OUTPUT"
+
+  # The tests run once, in CI and Windows. This only waits for what those two said about exactly this commit on main.
+  tested:
+    needs: number
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: { actions: read }
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # <workflow> <its jobs>: ok, or what is still missing. Stops when one failed. Another check with the same name doesn't count.
+          look() {
+            local file=$1 run jobs name missing=
+            shift
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1" -q '.workflow_runs[0].id // empty') || run=
+            [ -n "$run" ] || { echo "$file"; return; }
+            jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" -q '.jobs[] | [.name, .conclusion // "running"] | @tsv') || jobs=
+            for name; do
+              case "$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' <<<"$jobs")" in
+                success) ;;
+                ""|running) missing="$missing $name";;
+                *) echo "The tests didn't pass or were stopped: $name. So there is no release of this commit." >&2; return 1;;
+              esac
+            done
+            echo "${missing:-ok}"
+          }
+          while :; do
+            ci=$(look ci.yml apple rust android container)
+            windows=$(look windows.yml engine app)
+            [ "$ci $windows" != "ok ok" ] || { echo "All tests passed for $GITHUB_SHA."; exit 0; }
+            echo "$(date +%T) waiting. CI: $ci. Windows: $windows"
+            sleep 30
+          done
+
+  apple:
+    needs: [number, tested]
+    strategy: { matrix: { app: [mac, ios] } }
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs: { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}", mac-sum: "${{ steps.is.outputs.mac-sum }}", ios-sum: "${{ steps.is.outputs.ios-sum }}" }
+    env: { APP: "${{ matrix.app }}", VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: brew install xcodegen
+      - run: .github/release/version.sh stamp "$VERSION"
+      - name: Build it, unsigned
+        run: |
+          [ "$APP" = mac ] && platform=macOS || platform=iOS
+          cd "apps/$APP" && xcodegen generate
+          xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
+            -derivedDataPath "$RUNNER_TEMP/built" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: What the finished app says
+        id: is
+        run: |
+          case "$APP" in
+            mac) made="$RUNNER_TEMP/built/Build/Products/Release/Tiptop Remote.app" info="$made/Contents/Info.plist";;
+            ios) made="$RUNNER_TEMP/built/Build/Products/Release-iphoneos/Tiptop Remote.app" info="$made/Info.plist";;
+          esac
+          mkdir out && ditto -c -k --keepParent "$made" "out/$APP.zip"
+          echo "$APP-sum=$(shasum -a 256 "out/$APP.zip" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+          echo "$APP=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "dry-run-${{ matrix.app }}", path: "out/${{ matrix.app }}.zip", if-no-files-found: error, retention-days: 3 }
+
+  android:
+    needs: [number, tested]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
+    env: { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006" > /dev/null'
+      - run: .github/release/version.sh stamp "$VERSION"
+      - name: Build it, unsigned
+        run: |
+          cd apps/android
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server=https://example.com
+      - name: What the finished app says
+        id: is
+        run: |
+          mkdir out && cp apps/android/app/build/outputs/bundle/release/app-release.aab out/android.aab
+          echo "sum=$(sha256sum out/android.aab | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+          tool=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          says=$("$tool" dump badging apps/android/app/build/outputs/apk/release/app-release-unsigned.apk)
+          echo "is=$(sed -nE "s/^package:.* versionCode='([0-9]+)' versionName='([^']+)'.*/\2 \1/p" <<<"$says")" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dry-run-android, path: out/android.aab, if-no-files-found: error, retention-days: 3 }
+
+  windows:
+    needs: [number, tested]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs: { is: "${{ steps.is.outputs.is }}", sum: "${{ steps.is.outputs.sum }}" }
+    env: { VERSION: "${{ needs.number.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - run: .github/release/version.sh stamp "$VERSION"
+        shell: bash
+      - run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - run: apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$PWD\out\windows.msix"
+      - name: What the finished package says
+        id: is
+        run: |
+          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\out\windows.msix")
+          $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
+          $package = ([xml]$reader.ReadToEnd()).Package.Identity.Version
+          $reader.Dispose(); $zip.Dispose()
+          $app = (Get-Item "dist\app\Tiptop Remote\Tiptop Remote.dll").VersionInfo.ProductVersion
+          "is=$app $package" | Tee-Object -Append $env:GITHUB_OUTPUT
+          "sum=$((Get-FileHash out\windows.msix).Hash.ToLower())" | Tee-Object -Append $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dry-run-windows, path: out/windows.msix, if-no-files-found: error, retention-days: 3 }
+
+  # Everything after this needs it. So a build that fails can't leave the others with half a release.
+  together:
+    needs: [number, apple, android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
+      MAC: ${{ needs.apple.outputs.mac }}
+      IOS: ${{ needs.apple.outputs.ios }}
+      ANDROID: ${{ needs.android.outputs.is }}
+      WINDOWS: ${{ needs.windows.outputs.is }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: .github/release/version.sh same "$VERSION" "$BUILD" "Mac=$MAC" "iPhone=$IOS" "Android=$ANDROID" "Windows=$WINDOWS"
+
+  # Where signing will be. It takes only finished files, and only those whose own build job reported the same SHA-256: another job could have
+  # replaced one. Nothing from the source is fetched or run here, and what happens stands in this file.
+  next:
+    needs: [number, apple, android, windows, together]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
+      RELEASE: ${{ needs.number.outputs.release }}
+      MAC: ${{ needs.apple.outputs.mac-sum }}
+      IOS: ${{ needs.apple.outputs.ios-sum }}
+      ANDROID: ${{ needs.android.outputs.sum }}
+      WINDOWS: ${{ needs.windows.outputs.sum }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: dry-run-*, merge-multiple: true, path: made }
+      - name: The files are the ones that were built
+        run: |
+          cd made
+          for sum in "$MAC" "$IOS" "$ANDROID" "$WINDOWS"; do [[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "A build job didn't report its file."; exit 1; }; done
+          printf '%s  %s\n' "$MAC" mac.zip "$IOS" ios.zip "$ANDROID" android.aab "$WINDOWS" windows.msix | sha256sum --check --strict
+          [ "$(find . -type f | wc -l)" -eq 4 ] || { echo "There are other files too."; exit 1; }
+      - name: What a release would do now
+        run: |
+          {
+            echo "### $VERSION, build $BUILD: all four are tested, built and have the same version"
+            [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so a real run would have stopped at the start."
+            echo "- iPhone: sign it, and send it to TestFlight, only for the group inside the team"
+            echo "- Android: sign it, and send it to the internal test track"
+            echo "- Mac: wait. Signing, Apple's scan and publishing happen outside GitHub, by hand"
+            echo "- Windows: wait. The package is uploaded by hand"
+            echo
+            echo "This was a dry run. Nothing was signed or sent."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
