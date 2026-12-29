@@ -13,9 +13,16 @@ $failed = @()
 function See($name, $options, $steps) {
     Add-Content $log "== $name"
     $start = @('--demo', '--shots', "`"$Pictures`"", '--steps', "`"$steps`"") + $options
+    $began = Get-Date
     $run = Start-Process $App $start -PassThru
     if (-not $run.WaitForExit(90000)) { $run.Kill(); Add-Content $log 'FAILED took too long' }
-    if ($run.ExitCode -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $($run.ExitCode)" }
+    if ($run.ExitCode -ne 0) {
+        $script:failed += $name
+        Add-Content $log "FAILED with $($run.ExitCode) at: $(Get-Content "$Pictures\step.txt" -Encoding utf8)"
+        # What Windows wrote down about it.
+        Start-Sleep 3
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $began; ProviderName = 'Application Error', 'Windows Error Reporting', '.NET Runtime' } -ErrorAction SilentlyContinue | ForEach-Object { Add-Content $log $_.Message }
+    }
 }
 
 # The same as an ordinary person. GitHub's machines start everything as an administrator, and such an app gets no notifications from Windows.
@@ -99,6 +106,11 @@ if ($Packaged) {
     Finish
     return
 }
+
+# For now only this one, to find out why it sometimes ends by itself.
+foreach ($again in 1..14) { See "files-$again" @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500' }
+Finish
+return
 
 foreach ($look in 'light', 'dark') {
     See "home-$look" @('--look', $look) "shot:home-$look press:Change_look wait:900 shot:look-$look press:Graphite wait:700 press:Tablet wait:900 shot:look-changed-$look press:Done press:Settings wait:900 shot:settings-$look press:Security wait:700 shot:security-$look press:Experience wait:700 shot:experience-$look"

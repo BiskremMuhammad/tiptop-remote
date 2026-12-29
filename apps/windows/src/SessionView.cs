@@ -29,6 +29,8 @@ sealed partial class SessionView : Grid
     bool hasDot;
     SessionControls? controls;
     readonly ColumnDefinition captions = new();
+    readonly TextBlock name;
+    readonly StackPanel right;
     /// About files: in the bar, or over the picture while there is no bar.
     readonly Border files = new() { VerticalAlignment = VerticalAlignment.Center };
     object? shownFiles;
@@ -49,9 +51,9 @@ sealed partial class SessionView : Grid
         // Like something pressed, as long as its panel is open.
         tune.PointerExited += (_, _) => ShowIcon();
         dot.With(across: HorizontalAlignment.Right, down: VerticalAlignment.Top);
-        var name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
+        name = Ui.Line(session.Name, 13, null, FontWeights.SemiBold).With(across: HorizontalAlignment.Center);
         var drag = new Border { Background = Theme.Clear };
-        var right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, Ui.Quiet("Leave", session.Leave)).With(down: VerticalAlignment.Center);
+        right = Ui.Across(4, status.With(new Thickness(0, 0, 6, 0)), new Grid { Children = { tune, dot } }, full, Ui.Quiet("Leave", session.Leave)).With(down: VerticalAlignment.Center);
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -64,6 +66,7 @@ sealed partial class SessionView : Grid
         foreach (var part in (UIElement[])[drag, name, right]) bar.Children.Add(part);
         Children.Add(panel);
         Children.Add(bar);
+        foreach (var part in (FrameworkElement[])[bar, right, files]) part.SizeChanged += (_, _) => FitBar();
 
         Loaded += (_, _) =>
         {
@@ -221,6 +224,22 @@ sealed partial class SessionView : Grid
         captions.Width = new GridLength(isFull ? 10 : window.CaptionWidth);
         controls?.Place(captions.Width.Value);
         ShowBar(!isFull || controls != null);
+    }
+
+    /// Without room for all of it, "Full screen" leaves the bar first, because Controls has it too. Then the name gets shorter, and never lies over
+    /// anything else.
+    void FitBar()
+    {
+        if (bar.ActualWidth < 1) return;
+        const double air = 8;
+        var rest = right.ActualWidth - (full.Visibility == Visibility.Visible ? full.ActualWidth + right.Spacing : 0) + captions.Width.Value;
+        var start = files.Parent == bar && files.Visibility == Visibility.Visible ? files.ActualWidth + files.Margin.Left : 0;
+        // The name stands in the middle, so both sides count as much as the wider one.
+        double Room(double end) => Math.Max(bar.ActualWidth - 2 * (Math.Max(start, end) + air), 0);
+        // Its words, and as much around them as `Ui.Quiet` has. A bold name is a little wider than a usual one.
+        var hasRoom = Room(rest + Ui.Width((string)full.Content, Theme.Small) + 26 + right.Spacing) >= Ui.Width(session.Name, Theme.Small) * 1.1;
+        full.Visibility = hasRoom ? Visibility.Visible : Visibility.Collapsed;
+        name.MaxWidth = hasRoom ? double.PositiveInfinity : Room(rest);
     }
 
     void ShowBar(bool show) { bar.Visibility = show ? Visibility.Visible : Visibility.Collapsed; ShowFiles(); }

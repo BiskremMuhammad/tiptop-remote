@@ -118,11 +118,17 @@ static partial class Demo
     public static async void Act(MainWindow window, AppModel model)
     {
         if (Option("--steps") is not { } steps) return;
+        // What is thrown in a callback of Windows ends the app before anybody hears of it.
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (e.Exception is COMException or ArgumentException or InvalidOperationException or NullReferenceException) try { Log($"thrown: {e.Exception}\n{Environment.StackTrace}"); } catch (IOException) { }
+        };
         try
         {
             await Task.Delay(1500);
             foreach (var step in steps.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
+                File.WriteAllText(Path.Combine(Folder, "step.txt"), step);
                 var (name, value) = step.Split(':', 2) is [var a, var b] ? (a, b.Replace('_', ' ')) : (step, "");
                 switch (name)
                 {

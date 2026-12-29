@@ -34,6 +34,7 @@ sealed partial class SessionControls : Grid
         const string command = "Alt works as Command";
         var name = Ui.Text(command, Theme.Body, null, FontWeights.Medium);
         (name.TextAlignment, name.HorizontalAlignment, name.VerticalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left, VerticalAlignment.Center);
+        name.Margin = new Thickness(0, 8, 0, 8);
         var row = Ui.Sides(name, Ui.Switch(command, session.AltIsCommand, session.SetAltIsCommand), 8, 44);
 
         var tiles = new Grid { RowSpacing = 8, ColumnSpacing = 8, Margin = new Thickness(0, 12, 0, 12) };
