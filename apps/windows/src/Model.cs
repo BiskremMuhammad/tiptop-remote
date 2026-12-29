@@ -154,7 +154,14 @@ sealed class AppModel
     }
 
     public const string SetUpHello = "First set up Windows Hello in Windows Settings.";
-    public static async Task<bool> HasHello() => await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
+    public const string HelloFailed = "Windows Hello didn’t work. Try again.";
+    public static async Task<bool> HasHello()
+    {
+#if DEMO
+        if (Demo.IsOn) return !Demo.Has("--no-hello");
+#endif
+        return await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available;
+    }
 
     /// Someone at an unlocked PC must not be able to give themselves a way back in. Null if they are the owner, or what to tell them.
     public async Task<string?> OwnerIsHere(string reason)
@@ -169,6 +176,6 @@ sealed class AppModel
             var answer = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(Window, reason);
             return answer == UserConsentVerificationResult.Verified ? null : refused;
         }
-        catch (Exception) { return "Windows Hello didn’t work. Try again."; }
+        catch (Exception) { return HelloFailed; }
     }
 }

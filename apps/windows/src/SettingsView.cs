@@ -1,4 +1,5 @@
 using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Tiptop.Engine;
@@ -19,6 +20,12 @@ sealed partial class SettingsView : UserControl
     Tab tab;
     PinStep step;
     string first = "", note = "";
+    /// Windows Hello said yes, and the new PIN is being typed.
+    PinChange? change;
+    /// Windows Hello asks, or the new PIN is being saved.
+    bool isBusy;
+    /// The engine takes the PIN no longer than that. Here it only puts the row back.
+    readonly DispatcherTimer timeToType = new() { Interval = TimeSpan.FromMinutes(5) };
     /// The row whose last change couldn't be saved, and how often that happened: each time its control has to go back.
     (string Row, int Times) unsaved = ("", 0);
     enum Tab { Account, ThisPc, Security, Experience }
@@ -33,7 +40,7 @@ sealed partial class SettingsView : UserControl
         }
         tab = account == null ? Tab.ThisPc : Tab.Account;
         (Tab, string)[] all = [(Tab.Account, "Account"), (Tab.ThisPc, "This PC"), (Tab.Security, "Security"), (Tab.Experience, "Experience")];
-        var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; unsaved.Row = ""; Fill(); }).With(across: HorizontalAlignment.Center);
+        var tabs = Ui.Choice("Settings", account == null ? all[1..] : all, tab, now => { tab = now; unsaved.Row = ""; LeavePin(); Fill(); }).With(across: HorizontalAlignment.Center);
         var page = Ui.Column(28, tabs, content);
         (page.Width, page.HorizontalAlignment, page.VerticalAlignment, page.Margin) = (560, HorizontalAlignment.Center, VerticalAlignment.Top, new Thickness(24, 8, 24, 48));
         // Below the bar with Done.
@@ -42,8 +49,14 @@ sealed partial class SettingsView : UserControl
         void Update() { if (IsLoaded) Fill(); }
         // They may have been in Windows Settings.
         void Seen(object sender, WindowActivatedEventArgs e) { if (e.WindowActivationState != WindowActivationState.Deactivated) Update(); }
-        Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; window.Activated += Seen; };
-        Unloaded += (_, _) => { model.Host.Changed -= Update; if (model.Account != null) model.Account.Changed -= Update; window.Activated -= Seen; };
+        // Closed to the icon near the clock.
+        void Hidden(AppWindow sender, AppWindowChangedEventArgs e) { if (e.DidVisibilityChange && !sender.IsVisible) { LeavePin(); Update(); } }
+        Loaded += (_, _) => { model.Host.Changed += Update; if (model.Account != null) model.Account.Changed += Update; window.Activated += Seen; window.AppWindow.Changed += Hidden; };
+        Unloaded += (_, _) => { model.Host.Changed -= Update; if (model.Account != null) model.Account.Changed -= Update; window.Activated -= Seen; window.AppWindow.Changed -= Hidden; LeavePin(); };
+#if DEMO
+        if (Demo.Option("--time-to-type") is { } seconds) timeToType.Interval = TimeSpan.FromSeconds(double.Parse(seconds));
+#endif
+        timeToType.Tick += (_, _) => { timeToType.Stop(); if (step != PinStep.Idle) Go(PinStep.Idle, ""); };
         Fill();
     }
 
@@ -125,7 +138,7 @@ sealed partial class SettingsView : UserControl
     UIElement PinRows(bool hasPin)
     {
         var text = note != "" ? note : hasPin ? "One PIN for all your devices, if Windows Hello can’t be used" : "Not set. Use it when Windows Hello can’t be used";
-        var row = Ui.Row("Your PIN", text, step == PinStep.Idle ? Ui.Link(hasPin ? "Change" : "Set", () => StartPin(hasPin)) : Ui.Link("Cancel", () => Go(PinStep.Idle, "")));
+        var row = Ui.Row("Your PIN", text, step == PinStep.Idle ? Ui.Link(hasPin ? "Change" : "Set", StartPin) : Ui.Link("Cancel", () => Go(PinStep.Idle, "")));
         if (step == PinStep.Idle) return row;
         var title = step == PinStep.New ? "New PIN, 6 numbers" : "Type it again";
         return Ui.Column(0, row, Ui.Column(8, Ui.Text(title, 13, Theme.Soft), new PinField(title, typed => TypedPin(typed))).With(new Thickness(0, 0, 0, 18)));
@@ -134,15 +147,52 @@ sealed partial class SettingsView : UserControl
     void Go(PinStep next, string words)
     {
         if (next != PinStep.Again) first = "";
+        if (next == PinStep.Idle) DropChange();
         (step, note) = (next, words);
         Fill();
     }
 
-    /// Someone at an unlocked PC must not be able to give themselves a PIN.
-    async void StartPin(bool hasPin)
+    /// Nothing is saved, and what was typed is gone. One that is being saved already goes on.
+    void DropChange()
     {
-        var refused = await model.OwnerIsHere(hasPin ? "Change your PIN" : "Set your PIN");
-        Go(refused == null ? PinStep.New : PinStep.Idle, refused ?? "");
+        timeToType.Stop();
+        change?.Cancel();
+        change?.Dispose();
+        change = null;
+    }
+
+    /// They went to another page while they typed.
+    void LeavePin()
+    {
+        if (step == PinStep.Idle) return;
+        DropChange();
+        (step, first, note) = (PinStep.Idle, "", "");
+    }
+
+    /// Someone at an unlocked PC must not be able to give themselves a PIN. The engine asks for Windows Hello, as for opening a computer.
+    async void StartPin()
+    {
+        if (isBusy) return;
+        isBusy = true;
+        var words = "";
+        try
+        {
+            if (!await AppModel.HasHello()) words = AppModel.SetUpHello;
+            else
+            {
+                // Where no computer was ever opened, this makes the key, and Windows Hello asks for that too.
+                await model.Pc.Prepare();
+                // The engine's time runs from here as well.
+                timeToType.Start();
+                change = await model.Core.ChangePin();
+            }
+        }
+        catch (EngineException error) when (error is EngineException.Cancelled or EngineException.TimedOut) { }
+        catch (Exception) { words = AppModel.HelloFailed; }
+        isBusy = false;
+        // They may have left while Windows Hello asked, or the time is over.
+        var canType = change != null && timeToType.IsEnabled && IsLoaded && tab == Tab.Security && window.AppWindow.IsVisible;
+        Go(canType ? PinStep.New : PinStep.Idle, words);
     }
 
     async void TypedPin(string typed)
@@ -155,13 +205,17 @@ sealed partial class SettingsView : UserControl
             return;
         }
         if (typed != first) { Go(PinStep.New, "Those didn’t match. Try again."); return; }
+        if (change is not { } mine) { Go(PinStep.Idle, ""); return; }
+        (change, isBusy) = (null, true);
         Go(PinStep.Idle, "Saving…");
-        try
-        {
-            await model.Core.SetPin(typed);
-            Go(PinStep.Idle, "Saved. Each computer gets it the next time you open it with Windows Hello.");
-        }
-        catch (EngineException) { Go(PinStep.Idle, OpeningProblem.NotSaved.Words()); }
+        var words = "Saved. Each computer gets it the next time you open it with Windows Hello.";
+        try { await mine.Save(typed); }
+        // Too late, so nothing was saved.
+        catch (EngineException.TimedOut) { words = ""; }
+        catch (EngineException) { words = OpeningProblem.NotSaved.Words(); }
+        mine.Dispose();
+        isBusy = false;
+        Go(PinStep.Idle, words);
     }
 
     // MARK: This PC
