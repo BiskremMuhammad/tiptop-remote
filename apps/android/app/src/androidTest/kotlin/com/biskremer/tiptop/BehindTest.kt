@@ -146,6 +146,28 @@ class BehindTest {
         assertNotNull("Back left the computer", model.viewer.session)
     }
 
+    /** The switch in the controls changes what Alt is. What it was when it went down has to come up again. */
+    @Test fun heldAltIsLetGoBeforeItCanBecomeSomethingElse() {
+        val view = computer()
+        val keys = model.viewer.session!!.keys
+        fun alt(action: Int) = test.runOnMainSync { view.key(KeyEvent(0, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_ALT_LEFT, 0, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)) }
+        try {
+            for (isCommand in listOf(true, false)) {
+                test.runOnMainSync { model.settings.altIsCommand = isCommand }
+                alt(KeyEvent.ACTION_DOWN)
+                assertEquals(if (isCommand) 8 else 4, keys.modifiers)
+                choose("Controls")
+                until("The controls aren't there") { "Zoom" in read() }
+                assertEquals("Alt stayed down behind the controls", 0, keys.modifiers)
+                test.runOnMainSync { model.settings.altIsCommand = !isCommand }
+                press(KeyEvent.KEYCODE_ESCAPE)
+                until("Escape didn't close them") { "Zoom" !in read() }
+                alt(KeyEvent.ACTION_UP)
+                assertEquals("Something stayed down", 0, keys.modifiers)
+            }
+        } finally { test.runOnMainSync { model.settings.altIsCommand = false } }
+    }
+
     @Test fun theTipsComeOnceAndAnyKeyClosesThem() {
         test.runOnMainSync { model.settings.sawTouchTips = false }
         val view = computer()
