@@ -1,3 +1,4 @@
+import Carbon
 import RemoteKit
 import SwiftUI
 
@@ -74,7 +75,22 @@ private struct MainWindow: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Closing the window must not cut off a device that is connected to this Mac.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Updates.current?.mayQuit == false ? .terminateCancel : .terminateNow }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if Updates.current?.mayQuit == false { return .terminateCancel }
+        guard let host = HostService.current, host.mustLock, !isMacEnding else { return .terminateNow }
+        // Not `.terminateLater`: whoever quits from a task would then wait for a task that can't run.
+        if !isLocking {
+            isLocking = true
+            Task { await host.quit(); sender.terminate(nil) }
+        }
+        return .terminateCancel
+    }
+    private var isLocking = false
+    /// Logging out, restarting and shutting down close everything themselves, and must not be held up.
+    private var isMacEnding: Bool {
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue
+        return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShowRestartDialog, kAEShutDown, kAEShowShutdownDialog].contains { reason == OSType($0) }
+    }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken address: Data) { SystemNotices.current?.got(address) }
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { SystemNotices.current?.got(nil) }
