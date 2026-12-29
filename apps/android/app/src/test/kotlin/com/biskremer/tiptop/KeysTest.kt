@@ -1,13 +1,16 @@
 package com.biskremer.tiptop
 
+import android.view.KeyEvent
 import android.view.Surface
 import com.biskremer.tiptop.screen.Computer
 import com.biskremer.tiptop.screen.KeySender
 import com.biskremer.tiptop.screen.Point
+import com.biskremer.tiptop.screen.ShortcutKeys
 import com.biskremer.tiptop.screen.TypedKeys
 import com.biskremer.tiptop.screen.Typing
 import com.biskremer.tiptop.screen.Usages
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,6 +82,48 @@ class KeysTest {
         altIsCommand = true
         keys.press(Usages.ALT, false, false); keys.release(Usages.ALT)
         sent("e3+8", "e3-0")
+    }
+
+    /** A Mac's screenshot from a Windows keyboard. */
+    @Test fun `alt, shift and 5 are command, shift and 5, whichever goes down or up first`() {
+        altIsCommand = true
+        fun down(vararg keys: Int) = keys.forEach { this.keys.press(it, false, false) }
+        fun up(vararg keys: Int) = keys.forEach { this.keys.release(it) }
+        val five = 0x22
+        down(Usages.ALT, Usages.SHIFT, five); up(five, Usages.SHIFT, Usages.ALT)
+        sent("e3+8", "e1+9", "22+9", "22-9", "e1-8", "e3-0")
+        down(Usages.SHIFT, Usages.ALT, five); up(five, Usages.ALT, Usages.SHIFT)
+        sent("e1+1", "e3+9", "22+9", "22-9", "e3-1", "e1-0")
+        // The 5 last: letting go of Command lets go of it too.
+        down(Usages.ALT, Usages.SHIFT, five); up(Usages.ALT, Usages.SHIFT, five)
+        sent("e3+8", "e1+9", "22+9", "e3-1", "22-1", "e1-0")
+        assertEquals(0, keys.modifiers)
+    }
+
+    @Test fun `only shortcuts pass the on-screen keyboard, and a key goes up the way it went down`() {
+        val (alt, shift, letter) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_E)
+        val (withAlt, withShift) = listOf(KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+        val shortcuts = ShortcutKeys { altIsCommand }
+        // Plain typing, large letters and AltGr.
+        val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        for ((code, state) in listOf(letter to 0, shift to withShift, letter to withShift, KeyEvent.KEYCODE_ALT_RIGHT to altGr, letter to altGr, KeyEvent.KEYCODE_BACK to 0)) {
+            assertFalse(shortcuts.has(code, true, state)); assertFalse(shortcuts.has(code, false, state))
+        }
+        // Alt first: all of it. Up in any order.
+        assertTrue(shortcuts.has(alt, true, withAlt)); assertTrue(shortcuts.has(shift, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
+        assertTrue(shortcuts.has(alt, false, withShift)); assertTrue(shortcuts.has(letter, false, withShift)); assertTrue(shortcuts.has(shift, false, 0))
+        // Shift first: that one was plain when it went down.
+        assertFalse(shortcuts.has(shift, true, withShift)); assertTrue(shortcuts.has(alt, true, withAlt or withShift)); assertTrue(shortcuts.has(letter, true, withAlt or withShift))
+        assertTrue(shortcuts.has(letter, false, withAlt or withShift)); assertTrue(shortcuts.has(alt, false, withShift)); assertFalse(shortcuts.has(shift, false, 0))
+        // Without a word about what else is down.
+        for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, true, 0))
+        for (code in listOf(alt, shift, letter)) assertTrue(shortcuts.has(code, false, 0))
+        assertFalse(shortcuts.has(letter, true, 0))
+        // The window lost the keyboard while Alt was down.
+        shortcuts.has(alt, true, withAlt); shortcuts.forget()
+        assertFalse(shortcuts.has(letter, true, 0))
+        altIsCommand = true
+        assertTrue(shortcuts.has(KeyEvent.KEYCODE_ALT_RIGHT, true, altGr)); assertTrue(shortcuts.has(letter, true, altGr))
     }
 
     @Test fun `caps lock counts`() { keys.press(0x04, false, capsLock = true); sent("4+16") }
