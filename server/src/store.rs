@@ -28,6 +28,9 @@ const MOST_RINGS: i64 = 10;
 /// How long a ring counts, and how long it is kept.
 const RING_COUNTS_FOR: i64 = 10 * 60 * 1000;
 
+/// For a device that stays connected, how old the time it was last here may get.
+const SEEN_AGAIN_AFTER: i64 = 60 * 60 * 1000;
+
 const SCHEMA: &str = "
 CREATE TABLE accounts (
     id BLOB PRIMARY KEY,
@@ -626,6 +629,17 @@ pub fn seen(db: &Transaction, device: Id) -> Result<()> {
         "UPDATE devices SET seen = ?2 WHERE id = ?1",
         params![device.0, now()],
     )?;
+    Ok(())
+}
+
+/// These are connected right now, some of them for days. Most were noted less than an hour ago, and those aren't written again.
+pub fn still_here(db: &Transaction, devices: &[Id]) -> Result<()> {
+    let now = now();
+    let mut note =
+        db.prepare_cached("UPDATE devices SET seen = ?2 WHERE id = ?1 AND seen <= ?3")?;
+    for device in devices {
+        note.execute(params![device.0, now, now - SEEN_AGAIN_AFTER])?;
+    }
     Ok(())
 }
 

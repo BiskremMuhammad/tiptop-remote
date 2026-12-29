@@ -76,38 +76,44 @@ fn has_key(database: &Path) -> bool {
     db.query_row(query, [], |row| row.get(0)).unwrap()
 }
 
-/// With both, a stranger could make the first account with somebody's address and keep their other sign-in there.
+fn with<'a>(state: &[(&'a str, &'a str)], key: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut settings = state.to_vec();
+    settings.push(("TIPTOP_ADDRESS_KEY", key));
+    settings
+}
+
 #[test]
-fn the_address_key_is_ignored_while_anybody_can_start_an_account() {
+fn the_address_key_counts_whether_anybody_can_start_an_account_or_not() {
     let text = base64([0xA7; 32]);
-    let key = ("TIPTOP_ADDRESS_KEY", text.as_str());
-    let (ignored, matches) = (
-        "TIPTOP_ADDRESS_KEY is ignored",
-        "Apple and Google open the same account",
-    );
+    let matches = "Apple and Google open the same account for the same address";
+    let states = [
+        &[][..],
+        &[NO_NEW],
+        &[("TIPTOP_NO_NEW_ACCOUNTS", "0")],
+        &[("TIPTOP_NO_NEW_ACCOUNTS", "")],
+    ];
     let database = Temporary(new_database());
-    for open in [
-        &[key][..],
-        &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "0")],
-        &[key, ("TIPTOP_NO_NEW_ACCOUNTS", "")],
-    ] {
-        let logged = run(&database, open);
-        assert!(logged.contains(ignored), "{logged}");
+    let odd = &text[1..];
+    for state in states {
+        let logged = run(&database, &with(state, odd));
+        assert!(logged.contains("isn't 32 bytes in base64"), "{logged}");
         assert!(!logged.contains(matches), "{logged}");
-        assert!(!logged.contains(&text), "the key is in the log");
+        assert!(!logged.contains(odd), "the key is in the log");
         assert!(!has_key(&database));
     }
-
-    let logged = run(&database, &[key, NO_NEW]);
-    assert!(logged.contains(matches), "{logged}");
-    assert!(!logged.contains(ignored), "{logged}");
-    assert!(!logged.contains(&text), "the key is in the log");
-    assert!(has_key(&database));
-
-    // Open again for a while, as when a copy was put back. The key is ignored then too, although the database knows it.
-    let logged = run(&database, &[key]);
-    assert!(logged.contains(ignored), "{logged}");
-    assert!(!logged.contains(matches), "{logged}");
+    // One after the other on the same database, as when accounts are opened and closed.
+    for state in states {
+        let logged = run(&database, &with(state, &text));
+        assert!(logged.contains(matches), "{logged}");
+        assert!(!logged.contains("ignored"), "{logged}");
+        assert!(!logged.contains(&text), "the key is in the log");
+        assert_eq!(
+            logged.contains("no new accounts"),
+            state.contains(&NO_NEW),
+            "{logged}"
+        );
+        assert!(has_key(&database));
+    }
 }
 
 /// A key that doesn't work must not keep the server from running.

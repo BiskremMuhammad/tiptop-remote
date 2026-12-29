@@ -47,6 +47,7 @@ sealed partial class App : Application, IXamlMetadataProvider
     AppModel? model;
     Tray? tray;
     SystemNotices? notices;
+    Updates? updates;
 
     public App(AppInstance instance)
     {
@@ -81,7 +82,9 @@ sealed partial class App : Application, IXamlMetadataProvider
         window.Front.Changed += () => { this.model!.Wallpapers.InFront(window.Front.Is); this.model.Notices?.Look(); };
         window.Front.Started(Native.IsLocked());
         Run(model);
-        if (!Environment.GetCommandLineArgs().Contains(LoginItem.Quietly)) window.Activate();
+        var isQuiet = Updates.IsBackQuietly() || Environment.GetCommandLineArgs().Contains(LoginItem.Quietly);
+        if (!isQuiet) window.Activate();
+        if (Native.IsPackaged) updates = new(window, () => this.model!, Quit);
 #if DEMO
         if (Demo.IsOn) Demo.Act(window, model);
 #endif

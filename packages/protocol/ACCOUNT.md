@@ -1,6 +1,6 @@
 # Tiptop accounts, version 1
 
-How devices on one account find and trust each other without pairing. `PROTOCOL.md` still decides how a device is opened: a biometric or the PIN, every time. An account never opens anything by itself.
+How devices on one account find and trust each other without pairing. `PROTOCOL.md` still decides how a device is opened: a biometric, or the PIN if the computer has one, every time. An account never opens anything by itself.
 
 **The server is not trusted.** It stores the list of devices and passes messages. It must not be able to add a device, open one, or read a screen. If a rule here seems to depend on the server being honest, that is a bug.
 
@@ -75,7 +75,7 @@ A device whose viewer key was made anew, for example because Windows Hello was s
 
 Signing out takes a device off the list, but never the last one, because nothing could open the account again. Before each try the device reads the newest list, and when it is the only one left, it stops and stays, and its owner chooses whether to delete the account.
 
-**Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. It still needs its owner's biometric to open anything. When the app can't reach the server, it says so, and when the list was last checked.
+**Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. To open anything it needs its owner's biometric or, on a computer that has one, the PIN, which whoever took the device over can work out (`PROTOCOL.md`). When the app can't reach the server, it says so, and when the list was last checked.
 
 ## Adding a device
 
@@ -87,7 +87,7 @@ Both devices show a six-digit code, made the same way as the pairing code, so th
 2. Approving device, only once its user has chosen to look at the request: `answer` = its own nonce (32) and `head`, the hash of the last entry it has verified.
 3. New device: reveals nonce and record. The approving device checks them against `commit`.
 4. Both show `code` = the first 8 bytes of SHA-256(`"tiptop join code v1"` `|` account id (16) `|` commit `|` answer nonce `|` head `|` new nonce `|` SHA-256(record)) as an integer, mod 1,000,000, as six digits.
-5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric).
+5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric). The comparing is done by the apps. The list itself proves only the signature.
 6. The new device's user says the codes match, and the new device makes sure it is its owner (biometric, a signature that stays there): every device on the account will be able to open it. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
 7. The new device accepts the log only if it holds an entry whose hash is `head`, a later one that adds exactly its own record, and nothing after that which removes it or is a `recover`.
 
@@ -174,7 +174,7 @@ Somebody signs in one way for the first time, and an account that was made the o
 - Only between two providers: a second Apple id, or a second Google account, is never joined.
 - The address is noted when a device gets on the list, once, and never replaced. It is noted at one account only. Accounts that exist already are never joined.
 - Two such devices can wait at once, or a sign-in gets an account of its own while its device waits. Then the device is added as always, but its sign-in isn't joined.
-- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. The server also does without it while it takes new accounts. `THREATS.md` says why.
+- What the server keeps is a fingerprint: HMAC-SHA-256 over `tiptop address v1|` and the address, with a key that isn't in the database. Without that key nothing is matched and no new fingerprint is made, and everybody signs in as before. One from a device that already waited can still be noted at its yes. `THREATS.md` says what is left over.
 
 ### Notifications
 
@@ -183,7 +183,7 @@ When a waiting device asks to be added (`POST /joins`), the server rings the dev
 - **What is sent is the same for everybody.** To Apple: `{"aps":{"alert":{"loc-key":"SOMETHING_NEEDS_YOU"},"sound":"default"}}`. To Google, for the text `something_needs_you` and the channel `requests`: `{"collapse_key":"request","notification":{"body_loc_key":"something_needs_you","channel_id":"requests","sound":"default","tag":"request"},"priority":"HIGH","ttl":"…s"}` as `android`, with the seconds that the request has left. The words are in the app. No name, device, account, request or number. A new one takes the place of the last one, and it ends when the request does.
 - **The app reads nothing from it.** A tap opens the app, through its lock as always, and the app asks `GET /joins`. A server that lies can write any words there, so nothing may depend on them, and the app never asks for the PIN or the recovery code because of one. On Android the app can and must show its own words in place of those that came.
 - The app sends its address at every start, after its owner allowed notifications, and takes it back with `DELETE` when they were turned off. An address belongs to the device that sent it last. The server deletes it when the device leaves the list or the account, and when Apple or Google says that it is gone. Google's word counts only once it has taken a notification since the server started: with the key of a wrong project every address could seem gone.
-- **How often:** every new request rings, also from the same device and right after a no. The only limit is 10 rings per account in any 10 minutes, whichever devices ask. A request rings once: while it waits it never rings again by itself. Over the limit all else is the same, the request is there, and the new device isn't told.
+- **How often:** every new request rings, also from the same device and right after a no. The only limit is 10 rings per account in any 10 minutes, whichever devices ask. A request rings once: while it waits it never rings again by itself. While Apple or Google is slow, at most two requests of an account wait to ring, the newest ones. Over the limit all else is the same, the request is there, and the new device isn't told.
 
 ### Not your account? Start your own
 

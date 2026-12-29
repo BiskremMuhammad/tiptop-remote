@@ -6,7 +6,7 @@ options:
 settings:
   base:
     # MAJOR.YY.MDD, today's date: run `make version`. The rules are in VERSIONING.md.
-    MARKETING_VERSION: "0.26.1228"
+    MARKETING_VERSION: "0.26.1229"
     # Always 1: App Store Connect assigns the real build number.
     CURRENT_PROJECT_VERSION: 1
 packages:
@@ -62,8 +62,9 @@ targets:
         SUAllowsKeyRotationBeforeExtraction: false
         SUSignedFeedFailureExpirationInterval: 0
         SUAllowsPackageUpdates: false
-        # Once a day, without asking first. `Updates.swift` says when one may go in.
+        # Every hour, without asking first. `Updates.swift` looks a little earlier than that, and says when one may go in.
         SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 3600
         SUAutomaticallyUpdate: true
         SUEnableSystemProfiling: false
         SUShowReleaseNotes: false

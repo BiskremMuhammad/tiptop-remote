@@ -46,6 +46,7 @@ async fn host(owner: Arc<Owner>) -> (String, u16, tokio::task::JoinHandle<Result
     let key = SoftwareKey::new();
     let id = id_of(&key.public());
     let host = HostAuthenticator {
+        viewer_key: SoftwareKey::new(),
         key,
         name: "Air".into(),
         look: Some("laptop-pro".into()),
@@ -77,9 +78,16 @@ async fn an_app_pairs_watches_and_leaves() {
     };
     let tiptop = device();
     assert!(tiptop.hosts().is_empty() && !tiptop.has_pin());
-    assert!(tiptop.set_pin("12345".into()).await.is_err());
     assert_eq!(tiptop.is_the_pin("246810".into()).await, Verdict::Locked);
-    tiptop.set_pin("246810".into()).await.unwrap();
+    let change = tiptop.change_pin().await.unwrap();
+    assert!(change.clone().save("12345".into()).await.is_err());
+    change.clone().save("246810".into()).await.unwrap();
+    assert_eq!(key.used(), 1, "one question");
+    let again = change.save("135790".into()).await;
+    assert_eq!(again, Err(Error::TimedOut));
+    let cancelled = tiptop.change_pin().await.unwrap();
+    cancelled.cancel();
+    assert!(cancelled.save("135790".into()).await.is_err());
     let wrong = tiptop.is_the_pin("111111".into()).await;
     assert!(wrong == Verdict::Wrong { left: 4 } && !tiptop.is_pin_locked());
     tiptop.forgive_pin().unwrap();
@@ -235,6 +243,7 @@ async fn a_computer_shows_its_wallpaper_on_the_phone() {
     };
     known(&device_key);
     let hosting = Hosting::new(HostSetup {
+        viewer_key: SoftwareKey::new(),
         key: studio_key.clone(),
         name: "Studio".into(),
         look: None,

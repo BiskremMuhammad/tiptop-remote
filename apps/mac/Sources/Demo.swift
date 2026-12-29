@@ -29,12 +29,12 @@ struct Demo {
         let secret = SymmetricKey(size: .bits256)
         let me = SoftKey(), mine = SoftKey(), usesPIN = Self.mode == "pin"
         pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: secret)
-        try pin.set("246810")
+        try pin.pretend("246810", by: me.key)
         try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))
         if Self.mode != "forgotten", Self.mode != "leaves" { _ = try trusted.trust(key: me.publicKey, name: "This Mac", deviceKey: mine.publicKey) }
-        host = HostService(key: mine, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)),
+        host = HostService(key: mine, ownViewerKey: me, name: "This Mac", devices: try PeerStore(file: folder.appending(path: "own.json")), pin: pin, hosting: HostingSwitch(in: PlainLists(folder)),
                            wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: secret))
 
         account = try AccountSetup.scene.map { try .pretend($0, viewerKey: me, deviceKey: mine, name: "This Mac", platform: .mac) }

@@ -29,6 +29,7 @@ impl Meeting {
         let (host_key, viewer_key) = (SoftwareKey::new(), SoftwareKey::new());
         Self {
             host: HostAuthenticator {
+                viewer_key: SoftwareKey::new(),
                 key: host_key.clone(),
                 name: "Air".into(),
                 look: None,
@@ -44,6 +45,7 @@ impl Meeting {
                 device_key: SoftwareKey::new(),
                 name: "Pro".into(),
                 hosts: no_devices(),
+                devices: no_devices(),
                 pin: no_pin(),
                 prompts: Person::new(Some(true), []),
                 timeout: WAIT,
@@ -433,6 +435,9 @@ async fn cancelling_the_viewer_takes_everything_away() {
     impl SigningKey for Stuck {
         fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
             Ok(self.0.clone())
+        }
+        fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+            self.public_key().map(Some)
         }
         async fn sign(&self, _: Vec<u8>, _: SignReason) -> Result<Vec<u8>, PlatformError> {
             struct Prompt(Arc<std::sync::atomic::AtomicUsize>);

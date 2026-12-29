@@ -35,7 +35,7 @@ import Testing
         return await (h, v)
     }
     /// After any biometric open, both sides hold the same record.
-    func sameAs(_ other: PINStore) throws -> PINStore { let store = try temporaryPINs(); try store.adopt(other.record); return store }
+    func sameAs(_ other: PINStore) throws -> PINStore { let store = try temporaryPINs(); try store.pretend(other.record); return store }
     func isDenied(_ error: Error?, _ reason: DenialReason) -> Bool { if case AuthError.denied(let actual)? = error { actual == reason } else { false } }
 
     @Test func theRightPINOpensAfterTheBiometricIsDismissed() async throws {
@@ -110,19 +110,9 @@ import Testing
         #expect(isDenied(try await open(host: temporaryPINs(), viewer: temporaryPINs("246810"), Answers([.pin("246810")])).viewer, .pinNotSet))
     }
 
-    @Test func aBiometricOpenSpreadsTheNewestPINBothWays() async throws {
-        let old = try temporaryPINs(), new = try temporaryPINs(), empty = try temporaryPINs()
-        try old.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(-60), rounds: 1000))
-        try new.adopt(PINRecord(pin: "222222", rounds: 1000))
-        _ = try await open(host: old, viewer: new, key: viewerKey, Answers([]))
-        #expect(old.record == new.record)
-        _ = try await open(host: old, viewer: empty, key: viewerKey, Answers([]))
-        #expect(empty.record == new.record)
-    }
-
     @Test func aPINOpenNeverSpreadsAPIN() async throws {
         let old = try temporaryPINs(), new = try temporaryPINs("222222")
-        try old.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(-60), rounds: 1000))
+        try old.pretend(.pretend("111111", changed: .now.addingTimeInterval(-60)))
         let before = old.record, answers = Answers([.pin("222222")])
         // The new PIN must not even be proved to a computer that only knows the old one.
         let result = try await open(host: old, viewer: new, answers)
@@ -138,25 +128,14 @@ import Testing
         #expect(try store.check(record.proof("246810", for: message), for: message) == .right)
     }
 
-    @Test func aNewPINBeatsOneFromAClockThatRunsAhead() throws {
-        let store = try temporaryPINs(), ahead = try PINRecord(pin: "111111", changed: .now.addingTimeInterval(200), rounds: 1000)
-        try store.adopt(ahead)
-        try store.set("246810")
-        let mine = store.record
-        try store.adopt(ahead)
-        #expect(store.record == mine && mine != ahead)
-        try store.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(3600), rounds: 1000))
-        #expect(store.record == mine)
-    }
-
     /// A fake computer on the network answers "accepted" with its own PIN before anyone compared codes.
     @Test func aFakeComputerCannotPlantAPIN() async throws {
-        let (near, far) = try await connectedPair(), own = try temporaryPINs(), fake = SoftwareKey()
+        let (near, far) = try await connectedPair(), own = try temporaryPINs(), fake = SoftwareKey(), viewerKey = viewerKey
         let attacker = Task {
             let channel = try await SecureChannel.accept(over: far)
             try channel.send(.hostAuth, json: HostAuth(name: "Air", key: fake.publicKey, signature: await fake.sign(Proof.host(channel), reason: "")))
             _ = try await channel.receive()
-            try channel.send(.accepted, json: Accepted(pin: PINRecord(pin: "666666", rounds: 1000)))
+            try channel.send(.accepted, json: Accepted(pin: .pretend("666666", by: viewerKey.key)))
             _ = try await channel.receive()
         }
         let viewer = ViewerAuthenticator(key: viewerKey, deviceKey: deviceKey, name: "Pro", hosts: hosts, pin: own, wallpapers: nil, timeout: .seconds(5),

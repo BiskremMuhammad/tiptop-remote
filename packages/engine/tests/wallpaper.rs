@@ -49,11 +49,10 @@ impl Studio {
             phone: SoftwareKey::new(),
             phone_device: SoftwareKey::new(),
             devices: Arc::new(PeerStore::devices(files.clone()).unwrap()),
-            pin: Arc::new(PinStore::open(files.clone()).unwrap()),
+            pin: pins(quick_record(PIN, 0.0)),
             files,
             visits: Arc::new(visits),
         };
-        studio.pin.adopt(Some(quick_record(PIN, 0.0))).unwrap();
         studio.trust_phone();
         studio.visits.show(Some(wallpaper()));
         studio
@@ -76,6 +75,7 @@ impl Studio {
 
     fn host(&self) -> HostAuthenticator {
         HostAuthenticator {
+            viewer_key: SoftwareKey::new(),
             key: self.key.clone(),
             name: "Studio".into(),
             look: None,
@@ -317,6 +317,7 @@ async fn the_viewer_takes_no_wallpaper_while_opening() {
             device_key: studio.phone_device.clone(),
             name: "Phone".into(),
             hosts,
+            devices: no_devices(),
             pin: no_pin(),
             prompts: Person::new(Some(true), []),
             timeout: WAIT,
