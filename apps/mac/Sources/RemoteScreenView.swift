@@ -8,7 +8,6 @@ final class RemoteScreenView: NSView {
     private let channel: SecureChannel
     private let video = AVSampleBufferDisplayLayer()
     private var pictureSize = CGSize(width: 16, height: 10)
-    private var heldModifiers: Set<UInt16> = []
     private var keys: Any?
     private var lookedAway: Any?
     /// Takes what is dropped on the picture.
@@ -17,7 +16,6 @@ final class RemoteScreenView: NSView {
     var isCovered = false {
         didSet {
             guard isCovered, !oldValue else { return }
-            // Not `heldModifiers`: those are still down here, and are let go sometime.
             try? channel.send(.releaseAll)
         }
     }
@@ -55,9 +53,7 @@ final class RemoteScreenView: NSView {
             // It says only once that it was pressed.
             if isCovered { return false }
         } else if event.type == .flagsChanged {
-            let down = heldModifiers.insert(event.keyCode).inserted
-            if !down { heldModifiers.remove(event.keyCode) }
-            if isCovered { if down { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }; return false }
+            if isCovered { if isDown(event) { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }; return false }
         } else if isCovered {
             if event.type == .keyDown { otherKeys.insert(event.keyCode) } else { otherKeys.remove(event.keyCode) }
             return false
@@ -155,6 +151,8 @@ final class RemoteScreenView: NSView {
 
     // MARK: Keyboard
 
+    private func isDown(_ modifier: NSEvent) -> Bool { MacKeyCodes.isDown(modifier: modifier.keyCode, flags: modifier.modifierFlags.rawValue) }
+
     private func sendKey(_ event: NSEvent) {
         guard let usage = MacKeyCodes.usage(forKeyCode: event.keyCode).map({ KeySwap.isOn ? KeySwap.swap($0) : $0 }) else { return }
         func send(_ down: Bool, isRepeat: Bool = false) {
@@ -166,13 +164,13 @@ final class RemoteScreenView: NSView {
         case .flagsChanged where event.keyCode == MacKeyCodes.capsLock:
             send(true); send(false)
         case .flagsChanged:
-            send(heldModifiers.contains(event.keyCode))
+            send(isDown(event))
         default: break
         }
     }
 
     private func releaseAll() {
-        heldModifiers = []; otherKeys = []
+        otherKeys = []
         try? channel.send(.releaseAll)
     }
 
