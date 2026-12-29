@@ -3,7 +3,8 @@ import CryptoKit
 
 // For updates.sh. With "keys" it makes a key that is thrown away after the test. Otherwise it is a small app around the real `Updates.swift`,
 // and files in the folder it lies in say what goes on: `busy`, `away`, `manual` (the switch is off), and `late`: somebody comes in while the app
-// is already quitting. With `strict` the new version must be signed by us as in the real app, and otherwise only be this test app. `press` presses the button once. It writes down which build started, and in `state` what the row would say.
+// is already quitting. With `strict` the new version must be signed by us as in the real app, and otherwise only be this test app. `press` presses the button once. `front` brings the app to the front and `wake` wakes the Mac, as far as it can tell.
+// It looks again as in the real app, or with `often` every few seconds, and with `short` it rests only six seconds in between. It writes down which build started, and in `state` what the row would say.
 
 let arguments = CommandLine.arguments
 if arguments.count == 3, arguments[1] == "keys" {
@@ -43,7 +44,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared, delegate = Delegate()
     app.delegate = delegate
     let check = UpdateCheck(app: "Try.app", requirement: has("strict") ? UpdateCheck.ours.requirement : "identifier \"\(Bundle.main.bundleIdentifier!)\"")
-    guard let updates = Updates(wait: 0.5, check: check, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
+    guard let updates = Updates(wait: 0.5, every: has("often") ? 3...4 : 45 * 60...60 * 60, pause: has("real") ? 10 * 60 : has("short") ? 6 : 0, check: check, isBusy: { has("busy") }, isAway: { has("away") }) else { print("NO UPDATES"); exit(1) }
     if has("manual") { updates.isAutomatic = false }
     var last = ""
     Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
@@ -51,6 +52,10 @@ MainActor.assumeIsolated {
             if has("press") {
                 try! FileManager.default.removeItem(at: folder.appending(path: "press"))
                 updates.press()
+            }
+            for (file, center, name) in [("front", NotificationCenter.default, NSApplication.didBecomeActiveNotification), ("wake", NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification)] where has(file) {
+                try! FileManager.default.removeItem(at: folder.appending(path: file))
+                center.post(name: name, object: nil)
             }
             let now = (updates.isWaiting ? "waiting " : "") + "\(updates.state)" + (updates.isOffered ? " dot" : "")
             guard now != last else { return }

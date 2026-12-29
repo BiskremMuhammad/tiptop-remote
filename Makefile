@@ -203,7 +203,7 @@ feed: sparkle
 	codesign --verify --deep --strict -R='anchor apple generic and identifier "com.biskremer.tiptop" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "28ZZZUC7C5"' "$(RELEASE)/feed/Tiptop Remote.app"
 	xcrun stapler validate -q "$(RELEASE)/feed/Tiptop Remote.app"
 	@apps/mac/Scripts/feed.sh dist/Tiptop-mac-release.zip "$(RELEASE)/feed/Tiptop Remote.app" $(FEED) $(UPDATES) \
-		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE) origin
+		"https://github.com/BiskremMuhammad/tiptop-remote/releases/download/mac%2FvVERSION%2BBUILD" $(SPARKLE) origin $(CRITICAL)
 
 # The same for your own iPhone or iPad, connected by cable and unlocked: builds it, signed by your team, and installs it.
 phone:

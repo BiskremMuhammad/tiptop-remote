@@ -51,6 +51,8 @@
 	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 	<key>SUShowReleaseNotes</key>
 	<false/>
 	<key>SUSignedFeedFailureExpirationInterval</key>
