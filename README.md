@@ -1,36 +1,38 @@
+<img src="design/icon/icon-1024.png" width="112" alt="">
+
 # Tiptop Remote
 
-Tap a device, touch the sensor, you're in.
+**Your desktops at your fingertips**
 
-A small, open source remote desktop that does one job well: use your own devices from any of your other devices, with **a biometric check every single time you open one**.
+A small, open source remote desktop that does one job well: use your computers from any of your other devices, with **a biometric check every single time you open one**.
 
-> **Early development.** Nothing is released yet, and there is no public server. The security has not had an outside review yet, so don't expose it to the internet.
+[Website](https://tiptop.biskremer.com) · [Download for Mac](https://tiptop.biskremer.com/mac) · [Support](https://tiptop.biskremer.com/support) · [Privacy](https://tiptop.biskremer.com/privacy)
 
-## What it will do
+## Get it
+
+| | Status | Needs |
+|---|---|---|
+| Mac | [Download](https://tiptop.biskremer.com/mac) | macOS 14 or later |
+| Windows | Soon | Windows 11, version 24H2 or later |
+| iPhone and iPad | Soon. Opens your computers, is never controlled | iOS or iPadOS 17 or later |
+| Android | Soon. Opens your computers, is never controlled | Android 9 or later |
+
+This is the first version. It has not had an outside security review yet. What it protects and what it doesn't is in [the threat model](packages/protocol/THREATS.md).
+
+## What it does
 
 - Screen, mouse and keyboard, with key mapping (Alt as Command)
 - Two-way clipboard and files
 - Face ID, Touch ID, Windows Hello or fingerprint on every open, with your own PIN as fallback
-- Help someone else with a one-time password that disappears when the session ends
+- On the same network without an account, or from anywhere with Google or Apple sign-in
 
-And nothing else. No chat, no meetings, no dashboards.
+Planned: helping someone else with a one-time password that disappears when the session ends, and Linux.
 
-## Roadmap
+And nothing else. No chat, no meetings.
 
-| | Milestone | Status |
-|---|---|---|
-| 1 | Mac to Mac | works, in use |
-| 2 | Accounts and internet connections | works in tests, waits for a public server |
-| 3 | iPhone and iPad (open other devices, are never controlled) | works in the simulator |
-| 4 | Windows | builds and passes its tests, not tried on a real PC yet |
-| 5 | Android (opens other devices, is never controlled) | works in the emulator |
-| 6 | Files | works in tests on Mac, iPhone, iPad, Android and Windows |
-| 7 | Helping someone with a one-time password | planned |
-| 8 | Linux | planned |
+## Build it yourself
 
-## Try it on a Mac
-
-Needs macOS 14 or later, Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+The Mac app needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 1. Copy `apps/mac/Config/Signing.example.xcconfig` to `Signing.local.xcconfig` and set your team ID, certificate and provisioning profile. The file says which.
 2. `make run`
