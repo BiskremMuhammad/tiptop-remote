@@ -1,8 +1,10 @@
 package com.biskremer.tiptop.screen
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.util.Log
 import android.view.Surface
 import com.biskremer.tiptop.engine.FileProblem
@@ -23,7 +25,7 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         surface = null
         painter?.join()
         surface = on ?: return
-        listener.size(WIDTH, HEIGHT)
+        listener.size(still?.width ?: WIDTH, still?.height ?: HEIGHT)
         if (copiesFiles) listener.filesCopied(SharedFiles.Copied(2u, 1, COPIED))
         painter = thread(name = "demo") {
             var time = 0f
@@ -40,7 +42,9 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
     }
 
     private val brush = Paint()
+    private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
     private fun paint(canvas: Canvas, time: Float) {
+        still?.let { return canvas.drawBitmap(it, null, Rect(0, 0, canvas.width, canvas.height), smooth) }
         val lines = 100
         for (line in 0 until lines) {
             val wave = 0.5f + 0.5f * sin(line * 10 / 160f + time)
@@ -85,6 +89,8 @@ class DemoComputer(override val key: ByteArray, override val name: String, overr
         var copiesFiles = false
         /** As if the connection was. */
         var isSlow = false
+        /** Shown instead of the bands. */
+        @Volatile var still: Bitmap? = null
         private const val WIDTH = 1600
         private const val HEIGHT = 1000
         private const val COPIED = "Summer trip.mov"
