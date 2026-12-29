@@ -203,6 +203,13 @@ stop_ready
 touch half; start away
 if until_true fetched .zip && sleep 4 && says "$found dot" && [ "$(installed)" = 5 ]; then say ok "by itself it only says that there is one, and the old one stays"; else say no "by itself it only says that there is one, and the old one stays"; fi
 rm half; stop
+# It stands still until the system gives up, after about a minute. That is no reason to leave this version out until tomorrow.
+twice() { [ "$(grep -c 'GET /[^ ]*\.zip' server.log)" -ge 2 ]; }
+touch slow; start away often
+if until_true twice; then say ok "a download that stands still is tried again"; else say no "a download that stands still is tried again"; fi
+rm slow
+if until_true test -e run/started-6 && [ "$(installed)" = 6 ]; then say ok "and goes in then"; else say no "and goes in then"; fi
+stop
 
 touch broken; start manual
 until_true fetched mac.xml || true; sleep 1; touch run/press

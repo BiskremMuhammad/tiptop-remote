@@ -268,7 +268,7 @@ final class Updates: NSObject {
         func isOurs(_ codes: SUError...) -> Bool { all.contains { one in one.domain == SUSparkleErrorDomain && codes.contains { Int($0.rawValue) == one.code } } }
         if isOurs(.runningFromDiskImageError, .runningTranslocated) { return .misplaced }
         if isOurs(.signatureError, .validationError) { return .unsafe }
-        let offline = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff]
+        let offline = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff]
         return all.contains { $0.domain == NSURLErrorDomain && offline.contains($0.code) } ? .offline : .failed
     }
 
@@ -369,7 +369,7 @@ extension Updates: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         defer { (wasRefused, wasPutOff, loading) = (false, false, nil) }
         gaveUp()
-        // A lost connection may be back in an hour.
+        // A lost connection may be back in an hour, and one that stood still may move again.
         if let loading, !wasPutOff, problem(error) != .offline { leaveOut(loading) }
         if case .ready(let version) = state { show(.found(version)) }
         if wasTold { return wasTold = false }
