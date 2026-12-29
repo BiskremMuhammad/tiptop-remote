@@ -82,6 +82,8 @@ class LockKeeperTest {
         phone.pin = Pin(hasPin = false)
         keeper.update()
         assertTrue(phone.questions.size == 1 && phone.offered == false)
+        phone.answer(Answer.Yes)
+        assertFalse(keeper.isLocked)
     }
 
     @Test fun `leaving takes the question away and asks a new one`() {

@@ -3,6 +3,7 @@ package com.biskremer.tiptop
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -28,6 +29,7 @@ import com.biskremer.tiptop.engine.WallpaperEvents
 import com.biskremer.tiptop.engine.WallpapersInterface
 import com.biskremer.tiptop.security.AppLock
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -42,7 +44,7 @@ import kotlinx.coroutines.launch
  *
  * | Extra | |
  * |---|---|
- * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new |
+ * | `demo` | `1`: pretend computers. `pin`: as if the fingerprint was dismissed; the PIN is 246810. `forgotten`: they don't know this device any more. `gone`: the same, and they leave the network. `leaves`: a new computer says no and leaves the network. `empty`: none. `five`: five computers, four with a wallpaper of their own. `eight`: eight, of which two are away and one is new. `store`: the four of the pictures in the stores, and the last one is away |
  * | `account` | `signin`, `waiting`, `code`, `agreed`, `ended`, `unsure`, `request`, `approve`, `recovery`, `unsaved`, `only` or `devices` |
  * | `asks` | with `account devices`: after how many seconds a new iPhone asks to be added, whatever is on the screen then |
  * | `computer` | `10.0.2.2:47110:<id>:laptop-pro`: the real app and keys, with only this computer, as if it was found on the network |
@@ -50,7 +52,8 @@ import kotlinx.coroutines.launch
  * | `files` | `1`: a file was copied on the pretend computer |
  * | `lock` | locks the demo too, which it otherwise isn't. How the owner answers: `yes`, `cancel`, `error`, `nolock`, or `real` to ask the system |
  * | `time` | `1`: measures how long lighting the screens takes for one turn. `adb logcat -s tiptop-time` shows it |
- * | `pictures` | `1`: screenshots work everywhere |
+ * | `pictures` | `1`, with `demo`: screenshots work everywhere. Never with `computer`: what that one shows is no pretend picture |
+ * | `still` | with `demo` and without `computer`: an open computer shows this picture file, still and in its own size, instead of the bands. For the pictures in the stores. Put it in the app's own folder first, with `run-as com.biskremer.tiptop cp` |
  * | `notices` | with `account devices`: `offer` for the card that offers notifications, `allowed` or `refused` for the row in Settings, `moment`, `nothing` or `offline` for the card after a tap, `rings`: a real notification after 5 seconds, if Android allows them |
  * | `calls` | what a new computer calls itself, instead of the name on the page |
  * | `far` | the first computer is only there over the internet, with `account devices`. After how many seconds the account is connected again when the app comes back |
@@ -67,6 +70,8 @@ object Demo {
     fun isAsked(intent: Intent) = intent.hasExtra("demo")
 
     private var isOn = false
+    /** The one with pretend computers. */
+    private var made: WeakReference<AppModel>? = null
     private var owner: String? = null
     /** Before anything is shown, and only then. */
     fun prepare(intent: Intent) { isOn = isAsked(intent); owner = intent.getStringExtra("lock") }
@@ -94,6 +99,7 @@ object Demo {
         val wallpapers = RealWallpapers(art.hasScreens, scope, { opener.hosts.map { it.id } }) { PretendWallpapers(it, if (mode == "five" || mode == "eight") FIVE else emptyMap()) }
         wallpapers.whenKept = art::keep
         return AppModel(settings, art, viewer, wallpapers, account, scope, opener, null).also { model ->
+            made = WeakReference(model)
             intent.getStringExtra("notices")?.let { model.notices = PretendNotices.make(it, account!!, context.applicationContext as TiptopApp, scope) }
         }
     }
@@ -101,8 +107,12 @@ object Demo {
     fun show(model: AppModel, intent: Intent) {
         DemoComputer.copiesFiles = intent.hasExtra("files")
         DemoComputer.isSlow = intent.hasExtra("slow")
-        RemoteScreenView.showsInPictures = intent.getStringExtra("pictures") != null
-        val computer = intent.getStringExtra("computer") ?: return
+        val computer = intent.getStringExtra("computer")
+        // Said every time, so that nothing stays on from the start before. The app may also run already, with real computers.
+        val isPretend = isAsked(intent) && computer == null && made?.get() === model
+        RemoteScreenView.showsInPictures = isPretend && intent.hasExtra("pictures")
+        DemoComputer.still = if (isPretend) intent.getStringExtra("still")?.let { BitmapFactory.decodeFile(it) ?: error("No picture at $it") } else null
+        if (computer == null) return
         // First, so that a mistake in the address never leads to a real computer nearby.
         model.looksAround = false
         val parts = computer.split(":")
@@ -157,9 +167,10 @@ private class DemoOpener(private val mode: String, name: String, private val isF
             host("a", name, "laptop-slim"), host("b", "Office PC", "desktop-curved", HostSystem.WINDOWS), host("c", "Linux tent", "laptop-tent", HostSystem.LINUX), host("d", "Studio Mac", "desktop-studio"),
             host("e", "Workshop PC", "tower-showcase", HostSystem.WINDOWS), host("f", "Travel laptop", "laptop-pro"), host("g", "Home server", "tower-mini"),
         )
+        "store" -> listOf(host("a", "Studio", "desktop-studio"), host("b", "Office PC", "desktop-curved", HostSystem.WINDOWS), host("c", "Travel", "laptop-slim"), host("d", "Workshop", "tower-classic"))
         else -> listOf(host("a", name, "laptop-slim"), host("b", "Studio Mac", "desktop-studio"), host("d", "Old iMac", "desktop-frame"))
     }; private set
-    val found = if (mode == "five") hosts.map { Nearby(it.id, it.name, "", 1, it.look) }
+    val found = if (mode == "five" || mode == "store") hosts.filter { mode != "store" || it.id != "d" }.map { Nearby(it.id, it.name, "", 1, it.look) }
         else if (mode == "eight") hosts.filter { it.id !in setOf("d", "f") }.map { Nearby(it.id, it.name, "", 1, it.look) } + Nearby("h", new, "", 1, "desktop-frame") else listOf(Nearby("a", "MacBook Air", "", 1, "laptop-slim"), Nearby("b", "Studio Mac", "", 2, "desktop-studio"), Nearby("c", new, "", 3, "tower-classic"))
 
     override var hasPin = true; private set
