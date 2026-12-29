@@ -8,7 +8,9 @@ Opens your other computers with Windows Hello, and can be opened by them. Window
 
 Accounts need `$env:TiptopServer`, the account server's address, set before the build. Google sign-in also needs `$env:TiptopGoogleClient` and `$env:TiptopGoogleSecret`, from a Google OAuth client of the type "Desktop app". `$env:TiptopAppleSignIn = 'YES'` adds Apple, for a server with `TIPTOP_APPLE_SERVICES_ID`. Both open in the person's own browser. `dotnet run --project apps\windows\tests` tries that with a pretend Google and a pretend browser.
 
-People get it from the Microsoft Store, which signs it and updates it. `apps\windows\package.ps1` puts the folder into a package for it (`AppxManifest.xml`, `Logos/`). **Don't install that one by hand:** the first start in it takes over the lists of a plain copy (`moving.rs`). GitHub installs one with pretend computers and a name of its own, and `look-package.ps1` looks at what a package does differently: the start with Windows, notifications and the firewall.
+People get it from the Microsoft Store, which signs it and updates it. `apps\windows\package.ps1` puts the folder into a package for it (`AppxManifest.xml`, `Logos/`). **Don't install that one by hand:** the first start in it takes over the lists of a plain copy (`moving.rs`). GitHub installs one with pretend computers and a name of its own, and `look-package.ps1` looks at what a package does differently: the start with Windows, notifications, the firewall and a new version.
+
+A new version waits while Tiptop runs. Tiptop restarts itself for it when nobody is connected, nothing is in the middle and nobody touched this PC for ten minutes (`Updates.cs`). `AppModel.IsBusy` says what counts: whatever is new and mustn't be interrupted goes in there.
 
 ## What is where
 

@@ -127,10 +127,8 @@ static class LoginItem
     public const string Quietly = "--in-background";
     static string Command => $"\"{Environment.ProcessPath}\" {Quietly}";
 
-    /// Null in a plain copy, or when Windows doesn't say.
+    /// Null in a plain copy, or when Windows doesn't say. What was turned off in Windows itself can only be turned on again there.
     public static StartupTaskState? Packaged => Native.IsPackaged ? Ask(own => Task.FromResult(own.State)) : null;
-    /// Turned off in Windows itself, and only there it can be turned on again.
-    public static bool IsOffInWindows => Packaged is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy;
 
     /// Not on the window's own thread, which would wait for itself.
     static StartupTaskState? Ask(Func<StartupTask, Task<StartupTaskState>> what)

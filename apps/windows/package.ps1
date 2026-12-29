@@ -2,7 +2,7 @@
 #   apps\windows\package.ps1 -App "dist\windows\Tiptop Remote" -Out dist\tiptop.msix
 #   -Try    under a name of its own, for `build.ps1 -Demo` and test machines only. It has to be installed with -AllowUnsigned.
 # Nobody installs the real one by hand: the first start in it takes over the lists of a plain copy.
-param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Out, [switch]$Try)
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Out, [switch]$Try, [string]$TryVersion = '1.0.0.0')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -21,7 +21,7 @@ if ($Try) {
     # The odd number marks a package without a certificate.
     $identity.SetAttribute('Name', 'TiptopTry')
     $identity.SetAttribute('Publisher', 'CN=Tiptop Try, OID.2.25.311729368913984317654407730594956997722=1')
-    $version = '1.0.0.0'
+    $version = $TryVersion
     $manifest.Package.Properties.DisplayName = 'Tiptop Try'
     $application = $manifest.Package.Applications.Application
     $application.VisualElements.SetAttribute('DisplayName', 'Tiptop Try')
