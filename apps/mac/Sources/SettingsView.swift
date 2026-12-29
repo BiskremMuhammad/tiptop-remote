@@ -124,12 +124,17 @@ private struct ThisMacPage: View {
 private struct PairedRow: View {
     let device: Peer, host: HostService
     @State private var editing = false
+    @State private var removing: Peer?
     var body: some View {
         Beside(spacing: 24, alignment: .leading) {
             EditableName(device.name, "Rename \(device.name)", size: Theme.body, isTitle: false, editing: $editing) { host.rename(device, to: $0) }.comesIntoView()
             if !Theme.isHuge { Spacer(minLength: 0) }
-            Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()).fixedSize().comesIntoView()
+            // What was typed isn't kept.
+            Button("Remove") { editing = false; removing = device }.buttonStyle(LinkButton()).fixedSize().comesIntoView()
         }
         .padding(.vertical, 10).frame(maxWidth: Theme.isHuge ? .infinity : nil, minHeight: 54, alignment: .leading)
+        .asksIfSure("Remove \(device.name)?", $removing) { device in
+            Button("Remove", role: .destructive) { host.remove(device) }
+        } note: { _ in Text("It can’t open this Mac any more.") }
     }
 }

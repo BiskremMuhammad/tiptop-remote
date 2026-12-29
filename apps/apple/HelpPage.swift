@@ -4,6 +4,7 @@ import SwiftUI
 enum Web {
     static let support = URL(string: "https://wa.me/201550799688")!
     static let privacy = URL(string: "https://tiptop.biskremer.com/privacy")!
+    static let developer = URL(string: "https://biskremer.com")!
 }
 
 /// Which version this is, and where to turn.
@@ -47,7 +48,7 @@ struct HelpPage<Version: View>: View {
                         WayRow("Licences", staysHere: true) { showsLicences = true }
                         Line()
                     }
-                    Row("Developer") { Text("biskremer").font(.system(size: Theme.small)).foregroundStyle(Theme.soft) }.accessibilityElement(children: .combine)
+                    WayRow("Developer", "biskremer", says: "Opens in your browser") { open(Web.developer) }
                 }
             }
             .frame(maxWidth: 560).padding(.horizontal, edge)
