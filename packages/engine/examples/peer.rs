@@ -27,6 +27,9 @@ struct Scenario {
     id: Option<String>,
     /// Who this side already trusts.
     peers: Vec<Peer>,
+    /// The viewer keys of the devices on the account's list, as base64. May be some of `peers`, or others.
+    #[serde(default)]
+    account: Vec<String>,
     pin: Option<PinRecord>,
     /// The person dismisses the biometric prompt and types these.
     typed: Option<Vec<String>>,
@@ -105,6 +108,19 @@ async fn main() {
     {
         peers.trust(&key, name, device_key, look).unwrap();
     }
+    // Who may open this side, and whose PIN it takes over.
+    let mut devices = peers.all();
+    for key in &scenario.account {
+        let key = STANDARD.decode(key).unwrap();
+        if !devices.iter().any(|peer| peer.key == key) {
+            let listed = no_devices().trust(&key, "Listed".into(), None, None);
+            devices.push(listed.unwrap());
+        }
+        for peer in devices.iter_mut().filter(|peer| peer.key == key) {
+            peer.from_account = true;
+        }
+    }
+    let devices = stored_devices(&devices);
     let pin = Arc::new(PinStore::open(stored(scenario.pin)).unwrap());
     let person = Person::new(
         Some(scenario.agrees),
@@ -140,7 +156,7 @@ async fn main() {
             device_key,
             name: "Rust".into(),
             hosts: peers.clone(),
-            devices: no_devices(),
+            devices: devices.clone(),
             pin: pin.clone(),
             prompts: person.clone(),
             timeout,
@@ -159,7 +175,7 @@ async fn main() {
             name: "Rust".into(),
             look: Some("desktop".into()),
             system: HostSystem::here(),
-            devices: peers.clone(),
+            devices: devices.clone(),
             pin: pin.clone(),
             prompts: owner.clone(),
             visits: None,
@@ -173,7 +189,13 @@ async fn main() {
         owner.codes.lock().unwrap().clone(),
     ]
     .concat();
-    let mut report = json!({ "code": codes.first(), "asked": person.questions().len(), "pin": pin.record(), "peers": peers.all() });
+    // The viewer learns computers, and the host learns devices.
+    let trusted = if scenario.port.is_some() {
+        &peers
+    } else {
+        &devices
+    };
+    let mut report = json!({ "code": codes.first(), "asked": person.questions().len(), "pin": pin.record(), "peers": trusted.all() });
     match result {
         Err(error) => report["error"] = format!("{error:?}").into(),
         Ok(opened) => {

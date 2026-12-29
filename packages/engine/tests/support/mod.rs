@@ -147,13 +147,17 @@ pub fn listed(devices: &[(&SoftwareKey, &SoftwareKey)]) -> Arc<PeerStore> {
             .trust(&key.public(), "Listed".into(), device_key, None)
             .unwrap();
     }
-    let peers: Vec<Peer> = store.all();
-    let peers = peers.into_iter().map(|peer| Peer {
-        from_account: true,
-        ..peer
-    });
+    let mut peers = store.all();
+    for peer in &mut peers {
+        peer.from_account = true;
+    }
+    stored_devices(&peers)
+}
+
+/// As if they were there before.
+pub fn stored_devices(peers: &[Peer]) -> Arc<PeerStore> {
     let storage = Arc::new(Memory::default());
-    let saved = serde_json::to_vec(&peers.collect::<Vec<_>>()).unwrap();
+    let saved = serde_json::to_vec(peers).unwrap();
     storage.save("devices".into(), saved).unwrap();
     Arc::new(PeerStore::devices(storage).unwrap())
 }
