@@ -1,12 +1,14 @@
 #!/bin/bash
 # The Mac download for the website: a disk image with the app, a shortcut to Applications and a picture behind them.
 # Builds and changes nothing in the app: it comes out of the zip that is already released, and is compared with it at the end.
-# Uses only what macOS has, never controls Finder, uploads nothing. The updates keep using the zip.
+# Uses only what macOS has, never controls Finder, publishes nothing. The updates keep using the zip.
 #
 #   dmg.sh make <zip> <picture folder> <new .dmg>   the image, not signed. The folder has background.png,
 #                                                   background@2x.png and layout.txt with one line: width height icon app-x app-y applications-x applications-y
-#   dmg.sh sign <.dmg>                              signs it with our Developer ID. Apple's clock gets a checksum of it.
-#   dmg.sh send <.dmg> <keychain profile>           sends it to Apple for the scan and attaches the answer
+#   dmg.sh finish <.dmg> <zip> <finished .dmg> [<key file> <key id> [<issuer>]]
+#                                                   signs a copy with our Developer ID, sends it to Apple for the scan, attaches the
+#                                                   answer and checks it. Without a key it asks for the Apple ID and an app-specific
+#                                                   password. Stores neither. With a key from App Store Connect it needs no password.
 #   dmg.sh check <.dmg> <zip>                       looks at a finished one: signature, Apple's answer, and the app inside
 set -euo pipefail
 name="Tiptop Remote" team=28ZZZUC7C5 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,6 +78,12 @@ same_app() {
     echo "The app inside is the released one: $(wc -l <"$work/inside" | tr -d ' ') files and folders, all the same."
 }
 
+finished() {
+    codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1" || stop "The image isn't signed by us."
+    xcrun stapler validate -q "$1" || stop "Apple's answer isn't attached."
+    spctl --assess --type open --context context:primary-signature -v "$1" || stop "macOS would warn about it."
+}
+
 case "${1:-}" in
 make)
     [ $# = 4 ] || stop "dmg.sh make <zip> <picture folder> <new .dmg>"
@@ -110,24 +118,32 @@ S
     mount "$work/done.dmg" "-readonly"; same_app; unmount
     mv "$work/done.dmg" "$out"
     echo "$out: $(stat -f %z "$out") bytes. Not signed yet.";;
-sign)
-    [ $# = 2 ] || stop "dmg.sh sign <.dmg>"
+finish)
+    [ $# -ge 4 ] && [ $# != 5 ] && [ $# -le 7 ] || stop "dmg.sh finish <.dmg> <zip> <finished .dmg> [<key file> <key id> [<issuer>]]"
+    [ ! -e "$4" ] || stop "$4 is already there."
     ours=$(security find-identity -v -p codesigning | sed -nE "s/.*\"(Developer ID Application: .*\($team\))\"/\1/p" | head -1)
     [ -n "$ours" ] || stop "Our Developer ID isn't on this Mac."
-    codesign --sign "$ours" --identifier com.biskremer.tiptop.download --timestamp "$2"
-    codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$2"
-    echo "Signed. Apple hasn't looked at it yet.";;
-send)
-    [ $# = 3 ] || stop "dmg.sh send <.dmg> <keychain profile>"
-    codesign --verify --strict "$2" || stop "Sign it first."
-    xcrun notarytool submit "$2" --keychain-profile "$3" --wait --timeout 30m | tee "$work/answer"
-    grep -q "status: Accepted" "$work/answer" || stop "Apple didn't accept it."
-    xcrun stapler staple "$2";;
+    if [ $# -ge 6 ]; then
+        [ -f "$5" ] || stop "There is no key file $5."
+        login=(--key "$5" --key-id "$6"); [ $# = 6 ] || login+=(--issuer "$7")
+    else
+        [ -t 0 ] || stop "Run this in Terminal, it asks for the Apple ID."
+        read -rp "Apple ID of the developer account: " id; [ -n "$id" ] || stop "No Apple ID."
+        login=(--apple-id "$id" --team-id "$team")
+        echo "Next it asks for an app-specific password, made at account.apple.com. Not the normal one."
+    fi
+    unpack "$3"; mount "$2" "-readonly"; same_app; unmount
+    copy=$work/copy.dmg; cp "$2" "$copy"
+    codesign --sign "$ours" --identifier com.biskremer.tiptop.download --timestamp "$copy"
+    xcrun notarytool submit "$copy" "${login[@]}" --wait --timeout 30m | tee "$work/answer" || stop "It didn't get through to Apple. Nothing has changed, run it again."
+    grep -q "status: Accepted" "$work/answer" || stop "Apple didn't accept it. Nothing has changed."
+    xcrun stapler staple -q "$copy"
+    finished "$copy"
+    mv "$copy" "$4"
+    echo "Ready: $4, $(stat -f %z "$4") bytes. Nothing is uploaded.";;
 check)
     [ $# = 3 ] || stop "dmg.sh check <.dmg> <zip>"
     unpack "$3"; mount "$2" "-readonly"; same_app; unmount
-    codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$2" || stop "The image isn't signed by us."
-    xcrun stapler validate -q "$2" || stop "Apple's answer isn't attached."
-    spctl --assess --type open --context context:primary-signature -v "$2";;
-*) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;;
+    finished "$2";;
+*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 1;;
 esac
