@@ -24,6 +24,7 @@ class FirstStartTest {
         assertEquals(TiptopLink.ADDRESS, "https://" + TiptopLink.SHOWN)
         assertEquals("https://wa.me/201550799688", TiptopLink.SUPPORT)
         assertEquals("https://tiptop.biskremer.com/privacy", TiptopLink.PRIVACY)
+        assertEquals("https://biskremer.com", TiptopLink.DEVELOPER)
     }
 
     @Test fun `only our own sentences are shown when signing in fails`() {

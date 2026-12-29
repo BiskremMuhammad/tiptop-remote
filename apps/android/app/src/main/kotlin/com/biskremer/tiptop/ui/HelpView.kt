@@ -68,7 +68,7 @@ internal fun HelpView(licences: () -> Unit, done: () -> Unit) = Backdrop(Modifie
                 Line()
                 HelpLink("Licences", action = licences)
                 Line()
-                HelpRow("Developer") { EndWords("biskremer") }
+                HelpLink("Developer", "biskremer", "Opens in your browser", "Developer, biskremer") { open(TiptopLink.DEVELOPER) }
             }
             if (hasNoBrowser) Text("This $thisDevice has no browser.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, size = Theme.small, color = Theme.colors.accent, align = TextAlign.Center)
         }
@@ -92,13 +92,13 @@ private fun HelpRow(title: String, modifier: Modifier = Modifier, end: @Composab
 @Composable
 private fun EndWords(words: String) = Text(words, size = Theme.small, color = Theme.colors.soft)
 
-/** All of the row can be pressed. `leads`: out of the app, in the words for a screen reader, and with an arrow. Null: to a page in it, with a chevron. */
+/** All of the row can be pressed. `leads`: out of the app, in the words for a screen reader, and with an arrow. Null: to a page in it, with a chevron. `named`: the row in those words. */
 @Composable
-private fun HelpLink(title: String, end: String = "", leads: String? = null, action: () -> Unit) {
+private fun HelpLink(title: String, end: String = "", leads: String? = null, named: String = title, action: () -> Unit) {
     val taps = remember { MutableInteractionSource() }
     val pressed by taps.collectIsPressedAsState()
     val turned = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-    HelpRow(title, Modifier.alpha(if (pressed) 0.6f else 1f).tap(label = leads?.let { "$title. $it" }, source = taps, action = action)) {
+    HelpRow(title, Modifier.alpha(if (pressed) 0.6f else 1f).tap(label = leads?.let { "$named. $it" }, source = taps, action = action)) {
         if (end.isNotEmpty()) EndWords(end)
         Box(Modifier.scale(turned, 1f)) { Icon(if (leads != null) Icon.Out else Icon.Chevron, 16.dp, Theme.colors.soft) }
     }
