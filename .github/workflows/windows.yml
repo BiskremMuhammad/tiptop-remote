@@ -87,7 +87,7 @@ jobs:
       # Only whether it can be made. It has no server, and it is neither installed nor kept.
       - name: The package for the Store
         run: |
-          git fetch --quiet --unshallow --filter=tree:0
+          git fetch --quiet --unshallow
           apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\store.msix"
       - name: Nothing is missing on a new PC, which has no C++ runtime
         run: |
