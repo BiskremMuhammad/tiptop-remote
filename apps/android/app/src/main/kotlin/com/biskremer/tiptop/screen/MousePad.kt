@@ -159,8 +159,12 @@ class MousePad {
         private fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
         private fun apart(fingers: List<Point>) = distance(fingers[0], fingers[1])
 
-        /** How much further than the finger the pointer goes. `speed` is the finger's, in dp a second. */
-        fun gain(speed: Float) = if (speed.isFinite()) 1.5f + 1.5f * ((speed - 300) / 1200).coerceIn(0f, 1f) else 1.5f
+        /** How much further than the finger the pointer goes: up to the slow speed, and from the fast one on. In dp a second. */
+        private const val LEAST = 1.5f
+        private const val MOST = 3f
+        private const val SLOW = 300f
+        private const val FAST = 1500f
+        fun gain(speed: Float) = if (speed.isFinite()) LEAST + (MOST - LEAST) * ((speed - SLOW) / (FAST - SLOW)).coerceIn(0f, 1f) else LEAST
 
         /** How fast the pointer pushes a picture that is larger than its room, in dp a second along one side of it. Below zero towards its start. */
         fun push(at: Float, length: Float): Float {
