@@ -2777,3 +2777,92 @@ async fn a_name_from_the_server_is_only_a_name() {
     assert_eq!(mac.names(), ["Fake"], "no device appears that isn't signed");
     assert_eq!(mac.sees(&mac).unwrap().own_name, "Studio");
 }
+
+/// The server hands the approving device another record than the one the new device committed to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_swapped_reveal_adds_nobody() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    laptop.sign_in("me").await;
+    // It never gets to reveal its own.
+    laptop.account.pause();
+    until("the request arrives", || mac.state().request.is_some()).await;
+    mac.account.look(mac.state().request.unwrap().id).await;
+    let keys = (SoftwareKey::new(), SoftwareKey::new());
+    let record = Record {
+        viewer_key: public(&keys.0),
+        device_key: public(&keys.1),
+        name: "Laptop".into(),
+        platform: Platform::Windows,
+        look: None,
+    }
+    .write()
+    .unwrap();
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+    let [id, ..] = server.join_of(&laptop);
+    let id = hex(&id.unwrap());
+    server.sql(&format!(
+        "UPDATE joins SET reveal_nonce = X'{}', reveal_device = X'{}' WHERE id = X'{id}'",
+        hex(&[7; 32]),
+        hex(&record)
+    ));
+    until("the Mac drops the request", || mac.state().request.is_none()).await;
+    let declined = || {
+        let database = rusqlite::Connection::open(&server.database).unwrap();
+        let sql = format!("SELECT declined FROM joins WHERE id = X'{id}'");
+        database.query_row(&sql, [], |row| row.get::<_, bool>(0)).unwrap()
+    };
+    until("and says no to it", declined).await;
+    mac.account.approve().await;
+    assert_eq!(server.count_entries(), 1, "nobody was added");
+    assert_eq!(mac.names(), ["Studio"]);
+    laptop.account.resume();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(laptop.phase() != AccountPhase::Active && laptop.trusted.all().is_empty());
+    assert!(mac.trusted.all().is_empty());
+}
+
+/// The server goes back to the list from before a removal. Devices that have the newer one keep it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_list_does_not_bring_a_removed_device_back() {
+    let server = Server::start().await;
+    let (mac, _) = first(&server, "Studio").await;
+    let laptop = Machine::new(&server, "Laptop", DevicePlatform::Windows);
+    let phone = Machine::new(&server, "Phone", DevicePlatform::Android);
+    add(&laptop, &mac).await;
+    add(&phone, &mac).await;
+    until("the laptop knows the phone", || {
+        laptop.names().contains(&"Phone".into())
+    })
+    .await;
+    mac.account.remove(phone.id()).await;
+    until("the laptop hears", || !laptop.names().contains(&"Phone".into())).await;
+    until("the phone is out", || phone.is_out()).await;
+
+    let newer = mac.list();
+    let entries = newer.entries();
+    let older = AccountLog::read(newer.account(), entries[..entries.len() - 1].to_vec()).unwrap();
+    assert!(older.device(Id::of(&public(&phone.device_key))).is_some());
+    server.shows(&older);
+    let (viewer, device) = (phone.viewer_key.public(), phone.device_key.public());
+    let (mac, laptop) = (mac.restarted(&server), laptop.restarted(&server));
+    for machine in [&mac, &laptop] {
+        machine.account.start();
+        until("it connects", || machine.state().is_connected).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for machine in [&mac, &laptop] {
+        assert_eq!(machine.phase(), AccountPhase::Active, "{}", machine.name);
+        assert!(!machine.names().contains(&"Phone".into()), "{}", machine.name);
+        assert!(machine.trusted.peer(&viewer).is_none(), "{}", machine.name);
+        assert!(machine.hosts.peer(&device).is_none(), "{}", machine.name);
+    }
+
+    // A change on top of what it has: the server knows nothing newer. It gives up and says so.
+    let changing = tokio::time::timeout(Duration::from_secs(60), mac.account.new_recovery_code());
+    assert!(changing.await.is_ok(), "it doesn't try for ever");
+    assert!(mac.state().problem.is_some());
+    assert!(!mac.names().contains(&"Phone".into()));
+    assert!(mac.trusted.peer(&viewer).is_none());
+}
