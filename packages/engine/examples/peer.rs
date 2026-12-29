@@ -105,8 +105,7 @@ async fn main() {
     {
         peers.trust(&key, name, device_key, look).unwrap();
     }
-    let pin = no_pin();
-    pin.adopt(scenario.pin).unwrap();
+    let pin = Arc::new(PinStore::open(stored(scenario.pin)).unwrap());
     let person = Person::new(
         Some(scenario.agrees),
         scenario
@@ -141,6 +140,7 @@ async fn main() {
             device_key,
             name: "Rust".into(),
             hosts: peers.clone(),
+            devices: no_devices(),
             pin: pin.clone(),
             prompts: person.clone(),
             timeout,
@@ -154,6 +154,7 @@ async fn main() {
         let stream = listener.accept().await.unwrap().0;
         tcp::prepare(&stream).unwrap();
         let host = HostAuthenticator {
+            viewer_key: SoftwareKey::new(),
             key,
             name: "Rust".into(),
             look: Some("desktop".into()),

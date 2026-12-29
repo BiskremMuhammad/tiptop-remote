@@ -1,6 +1,6 @@
 # Tiptop accounts, version 1
 
-How devices on one account find and trust each other without pairing. `PROTOCOL.md` still decides how a device is opened: a biometric or the PIN, every time. An account never opens anything by itself.
+How devices on one account find and trust each other without pairing. `PROTOCOL.md` still decides how a device is opened: a biometric, or the PIN if the computer has one, every time. An account never opens anything by itself.
 
 **The server is not trusted.** It stores the list of devices and passes messages. It must not be able to add a device, open one, or read a screen. If a rule here seems to depend on the server being honest, that is a bug.
 
@@ -75,7 +75,7 @@ A device whose viewer key was made anew, for example because Windows Hello was s
 
 Signing out takes a device off the list, but never the last one, because nothing could open the account again. Before each try the device reads the newest list, and when it is the only one left, it stops and stays, and its owner chooses whether to delete the account.
 
-**Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. It still needs its owner's biometric to open anything. When the app can't reach the server, it says so, and when the list was last checked.
+**Known limit:** the server can hide new entries, so a removed device stays trusted by a device that hasn't heard yet. To open anything it needs its owner's biometric or, on a computer that has one, the PIN, which whoever took the device over can work out (`PROTOCOL.md`). When the app can't reach the server, it says so, and when the list was last checked.
 
 ## Adding a device
 
@@ -87,7 +87,7 @@ Both devices show a six-digit code, made the same way as the pairing code, so th
 2. Approving device, only once its user has chosen to look at the request: `answer` = its own nonce (32) and `head`, the hash of the last entry it has verified.
 3. New device: reveals nonce and record. The approving device checks them against `commit`.
 4. Both show `code` = the first 8 bytes of SHA-256(`"tiptop join code v1"` `|` account id (16) `|` commit `|` answer nonce `|` head `|` new nonce `|` SHA-256(record)) as an integer, mod 1,000,000, as six digits.
-5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric).
+5. The approving device's user says the codes match, and it signs `add` with its viewer key (biometric). The comparing is done by the apps. The list itself proves only the signature.
 6. The new device's user says the codes match, and the new device makes sure it is its owner (biometric, a signature that stays there): every device on the account will be able to open it. **Both** answers are needed: without this one, a dishonest server could hand the new device a made-up list.
 7. The new device accepts the log only if it holds an entry whose hash is `head`, a later one that adds exactly its own record, and nothing after that which removes it or is a `recover`.
 

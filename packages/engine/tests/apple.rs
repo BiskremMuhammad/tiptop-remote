@@ -386,6 +386,9 @@ async fn whoever_changes_their_mind_sees_no_page_and_is_not_signed_in() {
         fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
             self.key.public_key()
         }
+        fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+            self.key.existing_public_key()
+        }
         async fn sign(
             &self,
             message: Vec<u8>,

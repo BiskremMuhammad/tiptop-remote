@@ -63,6 +63,9 @@ impl SigningKey for SoftwareKey {
     fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
         Ok(self.public())
     }
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+        Ok(Some(self.public()))
+    }
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>, PlatformError> {
         self.used.fetch_add(1, Ordering::SeqCst);
         if let SignReason::Open { device } | SignReason::Pair { device } = reason {
@@ -92,6 +95,9 @@ pub struct FakeKey<F>(pub Vec<u8>, pub F);
 impl<F: Fn(Vec<u8>) -> Result<Vec<u8>, PlatformError> + Send + Sync> SigningKey for FakeKey<F> {
     fn public_key(&self) -> Result<Vec<u8>, PlatformError> {
         Ok(self.0.clone())
+    }
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>, PlatformError> {
+        Ok(Some(self.0.clone()))
     }
     async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>, PlatformError> {
         (self.1)(message)
@@ -132,19 +138,61 @@ pub fn no_devices() -> Arc<PeerStore> {
     Arc::new(PeerStore::devices(Arc::new(Memory::default())).unwrap())
 }
 
+/// The account's list has these devices: their viewer keys and device keys.
+pub fn listed(devices: &[(&SoftwareKey, &SoftwareKey)]) -> Arc<PeerStore> {
+    let store = no_devices();
+    for (key, device_key) in devices {
+        let device_key = Some(device_key.public());
+        store
+            .trust(&key.public(), "Listed".into(), device_key, None)
+            .unwrap();
+    }
+    let peers: Vec<Peer> = store.all();
+    let peers = peers.into_iter().map(|peer| Peer {
+        from_account: true,
+        ..peer
+    });
+    let storage = Arc::new(Memory::default());
+    let saved = serde_json::to_vec(&peers.collect::<Vec<_>>()).unwrap();
+    storage.save("devices".into(), saved).unwrap();
+    Arc::new(PeerStore::devices(storage).unwrap())
+}
+
 pub fn no_pin() -> Arc<PinStore> {
     Arc::new(PinStore::open(Arc::new(Memory::default())).unwrap())
 }
 
-/// Few rounds: tests check the logic, not the slowness.
+/// Set on a device with this viewer key. Few rounds: tests check the logic, not the slowness.
+pub fn record_by(signer: &SoftwareKey, pin: &str, seconds_ago: f64) -> PinRecord {
+    let once = SoftwareKey::new();
+    let changed = PinRecord::now() - seconds_ago;
+    let (key, change_key, started) = (signer.public(), once.public(), changed - 10.0);
+    let change_signature = signer.signature(&proof::pin_change(&key, &change_key, started));
+    let go_ahead = PinGoAhead {
+        signer: key,
+        started,
+        change_key,
+        change_signature,
+    };
+    PinRecord::new(pin, 1000, changed, go_ahead, &once.key).unwrap()
+}
+
+/// Set on some device.
 pub fn quick_record(pin: &str, seconds_ago: f64) -> PinRecord {
-    PinRecord::new(pin, PinRecord::now() - seconds_ago, 1000).unwrap()
+    record_by(&SoftwareKey::new(), pin, seconds_ago)
+}
+
+/// As if it was there before.
+pub fn stored(record: Option<PinRecord>) -> Arc<Memory> {
+    let storage = Arc::new(Memory::default());
+    let state = serde_json::json!({ "record": record, "failures": 0 });
+    let bytes = serde_json::to_vec(&state).unwrap();
+    storage.save("pin".into(), bytes).unwrap();
+    storage
 }
 
 pub fn pins(record: PinRecord) -> Arc<PinStore> {
-    let store = no_pin();
-    store.adopt(Some(record)).unwrap();
-    store
+    Arc::new(PinStore::open(stored(Some(record))).unwrap())
 }
 
 /// Doesn't care.
