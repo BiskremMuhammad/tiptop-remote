@@ -191,6 +191,12 @@ pub struct AccountState {
     /// `set_push` then. Only for as long as the app runs: each start begins anew.
     #[cfg_attr(feature = "uniffi", uniffi(default = 0))]
     pub stay: u64,
+    /// `apple` or `google`: ask the person whether they already use Tiptop on another device, signed in with that. Show nothing else
+    /// meanwhile, and never say that an account was found. `phase` is `Working`, and `sign_in` has returned. Then `answer_same_address`,
+    /// only when they press Yes or No. Stays until the result is there. With the `problem` `Offline` their answer wasn't sent, and they can
+    /// press again. `cancel_joining` works all the time: they are signed out, as after a restart, and nothing is sent any more.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub same_address: Option<String>,
 }
 
 /// What became of `set_push` or `unset_push`.
@@ -491,6 +497,32 @@ impl AccountService {
     pub async fn sign_in_with_apple(&self, way: AppleWay, browser: Arc<dyn AppleBrowser>) {
         self.sign_in_with(Asking::Apple { way, browser }, None)
             .await;
+    }
+
+    /// The person's answer while `same_address` asks. Yes: this device waits to be added there. No: it gets an account of its own. Goes on
+    /// like `sign_in`, without another look at Apple's or Google's page. While one answer is on its way, another press does nothing. When
+    /// it comes too late, or nobody knows whether it arrived, they are signed out, and the next time they may be asked again.
+    pub async fn answer_same_address(&self, waits: bool) {
+        let inner = self.0.clone();
+        // At once, so that of two presses the first one counts.
+        let (era, body) = {
+            let mut state = inner.lock();
+            let question = state.question.as_mut();
+            let Some(question) = question.filter(|question| !question.is_answered) else {
+                return;
+            };
+            question.is_answered = true;
+            let body = question.body.clone();
+            state.problem = None;
+            inner.publish(&state);
+            (state.era, body)
+        };
+        self.finish(async move {
+            if let Err(fault) = inner.answer(era, body, waits).await {
+                inner.fail(era, fault);
+            }
+        })
+        .await;
     }
 
     /// "Not your account? Start your own", while `can_start_own`. The person signs in once more. The request to the other account ends at

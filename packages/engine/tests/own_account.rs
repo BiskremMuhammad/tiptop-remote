@@ -7,6 +7,7 @@ mod support;
 mod keys;
 
 use std::{
+    net::SocketAddr,
     path::PathBuf,
     pin::Pin,
     sync::{
@@ -53,6 +54,12 @@ enum Road {
     KeepsLists,
     /// This refusal answers `insteadOf`.
     Says(&'static str),
+    /// The server asks whether they use the app already, whoever it is.
+    Asks,
+    /// The same, and their answer comes too late.
+    AsksTooLate,
+    /// Their answer doesn't get on until the road is another one.
+    HoldsAnswer,
 }
 
 struct World {
@@ -60,6 +67,11 @@ struct World {
     key: Arc<EncodingKey>,
     database: PathBuf,
     road: Arc<Mutex<Road>>,
+    /// Everything that the apps sent.
+    sent: Arc<Mutex<Vec<String>>>,
+    /// The real server.
+    address: SocketAddr,
+    front: Mutex<Option<tokio::task::JoinHandle<()>>>,
     stop: Option<oneshot::Sender<()>>,
 }
 
@@ -95,20 +107,36 @@ impl World {
         let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", front.local_addr().unwrap());
         let road = Arc::new(Mutex::new(Road::Clear));
-        let own = road.clone();
-        tokio::spawn(async move {
-            while let Ok((app, _)) = front.accept().await {
-                let server = TcpStream::connect(address).await.unwrap();
-                tokio::spawn(pass(app, server, own.clone()));
-            }
-        });
-        World {
+        let world = World {
             url,
             key: Arc::new(key),
             database,
             road,
+            sent: Arc::default(),
+            address,
+            front: Mutex::default(),
             stop: Some(stop),
-        }
+        };
+        world.open(front);
+        world
+    }
+
+    fn open(&self, front: TcpListener) {
+        let (address, road, sent) = (self.address, self.road.clone(), self.sent.clone());
+        let front = tokio::spawn(async move {
+            while let Ok((app, _)) = front.accept().await {
+                let server = TcpStream::connect(address).await.unwrap();
+                tokio::spawn(pass(app, server, road.clone(), sent.clone()));
+            }
+        });
+        *self.front.lock().unwrap() = Some(front);
+    }
+
+    /// Nobody can connect any more, until `open`.
+    async fn close(&self) {
+        let front = self.front.lock().unwrap().take().unwrap();
+        front.abort();
+        let _ = front.await;
     }
 
     fn road(&self, road: Road) {
@@ -125,7 +153,16 @@ impl World {
         key: Arc<SoftwareKey>,
         device_key: Arc<SoftwareKey>,
     ) -> Arc<Device> {
-        let storage = Arc::new(Memory::default());
+        self.device_on(name, key, device_key, Arc::new(Memory::default()))
+    }
+
+    fn device_on(
+        &self,
+        name: &str,
+        key: Arc<SoftwareKey>,
+        device_key: Arc<SoftwareKey>,
+        storage: Arc<Memory>,
+    ) -> Arc<Device> {
         let hosts = Arc::new(PeerStore::hosts(storage.clone()).unwrap());
         let trusted = Arc::new(PeerStore::devices(storage.clone()).unwrap());
         let account = AccountService::new(AccountSetup {
@@ -152,9 +189,14 @@ impl World {
     }
 
     fn person(&self, who: (&'static str, &'static str)) -> Arc<Signs> {
+        self.person_at("sam@gmail.com", who)
+    }
+
+    fn person_at(&self, address: &'static str, who: (&'static str, &'static str)) -> Arc<Signs> {
         Arc::new(Signs {
             key: self.key.clone(),
             who,
+            address,
             meanwhile: Mutex::default(),
             asked: AtomicU32::new(0),
             says_no: false,
@@ -271,6 +313,15 @@ impl World {
         database.execute(sql, []).unwrap();
     }
 
+    /// What was sent to sign in, oldest first.
+    fn sign_ins(&self) -> Vec<serde_json::Value> {
+        let sent = self.sent.lock().unwrap();
+        let bodies = sent.iter().filter(|text| text.contains("\"idToken\""));
+        bodies
+            .map(|text| serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap())
+            .collect()
+    }
+
     fn count(&self, what: &str) -> i64 {
         let database = rusqlite::Connection::open(&self.database).unwrap();
         let sql = format!("SELECT count(*) FROM {what}");
@@ -287,7 +338,12 @@ impl Drop for World {
     }
 }
 
-async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>) {
+async fn pass(
+    mut app: TcpStream,
+    mut server: TcpStream,
+    road: Arc<Mutex<Road>>,
+    sent: Arc<Mutex<Vec<String>>>,
+) {
     let (mut from_app, mut from_server) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
     let mut is_lost = false;
     loop {
@@ -296,12 +352,15 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                 let Ok(count @ 1..) = count else { return };
                 let mut bytes = from_app[..count].to_vec();
                 let text = String::from_utf8_lossy(&bytes).into_owned();
+                sent.lock().unwrap().push(text.clone());
                 let is_own = text.contains("\"insteadOf\"");
+                let is_first = text.contains("\"sameAddress\":\"ask\"");
+                let is_answer = text.contains("\"sameAddress\"") && !is_first;
                 let now = *road.lock().unwrap();
                 match now {
                     Road::Old if is_own => bytes = text.replace("insteadOf", "unknownOf").into(),
                     Road::Old => bytes = replace(&bytes, b"/v1/signins", b"/v1/unknown"),
-                    Road::LosesAnswer => is_lost = is_own || text.starts_with("DELETE "),
+                    Road::LosesAnswer => is_lost = is_own || is_answer || text.starts_with("DELETE "),
                     Road::HidesLists if text.starts_with("GET /v1/entries") => {
                         let page = "HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
                         let _ = app.write_all(page.as_bytes()).await;
@@ -325,6 +384,21 @@ async fn pass(mut app: TcpStream, mut server: TcpStream, road: Arc<Mutex<Road>>)
                     Road::Says(code) if is_own => {
                         let body = format!("{{\"error\":\"{code}\"}}");
                         let page = format!("HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
+                    Road::Asks | Road::AsksTooLate if is_first => {
+                        let page = "HTTP/1.1 409 Conflict\r\ncontent-length: 23\r\nconnection: close\r\n\r\n{\"error\":\"sameAddress\"}";
+                        let _ = app.write_all(page.as_bytes()).await;
+                        return;
+                    }
+                    Road::HoldsAnswer if is_answer => {
+                        while road.lock().map(|road| *road == Road::HoldsAnswer).unwrap() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    }
+                    Road::AsksTooLate if is_answer => {
+                        let page = "HTTP/1.1 400 Bad Request\r\ncontent-length: 17\r\nconnection: close\r\n\r\n{\"error\":\"nonce\"}";
                         let _ = app.write_all(page.as_bytes()).await;
                         return;
                     }
@@ -369,8 +443,26 @@ impl Device {
         let devices = self.state().devices.into_iter();
         devices.map(|device| device.name).collect()
     }
+    /// They say yes if they are asked.
     async fn sign_in(&self, person: Arc<Signs>) {
         self.account.sign_in(person.who.0.into(), person).await;
+        self.account.answer_same_address(true).await;
+    }
+    /// Up to the question.
+    async fn is_asked(&self, person: Arc<Signs>, other_way: &str) {
+        self.account.sign_in(person.who.0.into(), person).await;
+        let question = AccountState {
+            phase: AccountPhase::Working,
+            same_address: Some(other_way.into()),
+            ..self.nothing()
+        };
+        assert_eq!(self.state(), question, "nothing else is shown");
+    }
+    fn nothing(&self) -> AccountState {
+        AccountState {
+            stay: self.state().stay,
+            ..AccountState::default()
+        }
     }
     async fn start_own(&self, person: Arc<Signs>) {
         self.account.start_own(person.who.0.into(), person).await;
@@ -405,6 +497,7 @@ type Work = Pin<Box<dyn Future<Output = ()> + Send>>;
 struct Signs {
     key: Arc<EncodingKey>,
     who: (&'static str, &'static str),
+    address: &'static str,
     /// Happens once, while they do.
     meanwhile: Mutex<Option<Work>>,
     asked: AtomicU32,
@@ -428,7 +521,7 @@ impl IdTokens for Signs {
         };
         let claims = serde_json::json!({
             "iss": issuer, "aud": "our-app", "sub": self.who.1, "nonce": nonce,
-            "exp": get_current_timestamp() + 3600, "email": "sam@gmail.com", "email_verified": true,
+            "exp": get_current_timestamp() + 3600, "email": self.address, "email_verified": true,
         });
         Ok(encode(&keys::header(Algorithm::RS256, "a"), &claims, &self.key).unwrap())
     }
@@ -1137,13 +1230,221 @@ async fn cancel_in_the_middle_ends_both() {
     let (person, own) = (world.person(APPLE), phone.clone());
     *person.meanwhile.lock().unwrap() = Some(Box::pin(async move { own.account.cancel_joining() }));
     phone.start_own(person).await;
-    let state = phone.state();
-    let nothing = AccountState {
-        stay: state.stay,
-        ..AccountState::default()
-    };
-    assert_eq!(state, nothing);
+    assert_eq!(phone.state(), phone.nothing());
     assert_eq!(world.count("accounts"), 1);
+}
+
+// MARK: The question before it
+
+/// The same but for the answer.
+fn is_answered(sign_ins: &[serde_json::Value], answer: &str) {
+    let [asked, answered] = sign_ins else {
+        panic!("{} instead of two", sign_ins.len())
+    };
+    assert_eq!(asked["sameAddress"], "ask");
+    let mut wanted = asked.clone();
+    wanted["sameAddress"] = answer.into();
+    assert_eq!(answered, &wanted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_before_the_answer_and_a_yes_waits() {
+    let world = World::start().await;
+    let (mac, phone) = (world.device("Studio"), world.device("Phone"));
+    mac.sign_in(world.person(GOOGLE)).await;
+    mac.account.pause();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    world.sent.lock().unwrap().clear();
+    world.road(Road::Asks);
+    let person = world.person(APPLE);
+    phone.is_asked(person.clone(), "google").await;
+    let sent = world.sent.lock().unwrap().len();
+    // Whatever else the app does meanwhile.
+    let again = world.person(APPLE);
+    phone.account.sign_in("apple".into(), again.clone()).await;
+    assert_eq!(again.asked.load(Ordering::SeqCst), 0);
+    phone.account.pause();
+    phone.account.resume();
+    phone.account.look_again();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(world.sent.lock().unwrap().len(), sent);
+    assert_eq!(world.count("devices"), 1);
+
+    phone.account.answer_same_address(true).await;
+    let state = phone.state();
+    assert_eq!((state.phase, state.problem), (WAITING, None));
+    assert!(state.same_address.is_none() && state.can_start_own);
+    is_answered(&world.sign_ins(), "wait");
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
+    mac.account.resume();
+    compare(&phone, &mac).await;
+}
+
+/// The server decides what the address means, so here it is another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_starts_an_account_and_a_double_press_counts_once() {
+    let world = World::start().await;
+    let phone = world.device("Phone");
+    world.road(Road::Asks);
+    let person = world.person_at("kim@gmail.com", GOOGLE);
+    phone.is_asked(person.clone(), "apple").await;
+    let account = &phone.account;
+    tokio::join!(
+        account.answer_same_address(false),
+        account.answer_same_address(true),
+        account.answer_same_address(false),
+    );
+    phone.is_on_its_own();
+    is_answered(&world.sign_ins(), "own");
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(world.count("accounts"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_question_or_the_app_sends_nothing() {
+    let world = World::start().await;
+    world.road(Road::Asks);
+    let phone = world.device("Phone");
+    let ways: [fn(&AccountService); 2] = [
+        |account| account.cancel_joining(),
+        |account| {
+            account.pause();
+            account.cancel_joining();
+            account.resume();
+        },
+    ];
+    for close in ways {
+        world.sent.lock().unwrap().clear();
+        phone.is_asked(world.person(APPLE), "google").await;
+        let sent = world.sent.lock().unwrap().len();
+        close(&phone.account);
+        assert_eq!(phone.state(), phone.nothing());
+        // Too late.
+        phone.account.answer_same_address(true).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(phone.state(), phone.nothing());
+        assert_eq!(world.sent.lock().unwrap().len(), sent);
+    }
+
+    let (key, device_key) = (SoftwareKey::new(), SoftwareKey::new());
+    let storage = Arc::new(Memory::default());
+    let start = || world.device_on("Phone", key.clone(), device_key.clone(), storage.clone());
+    let phone = start();
+    phone.is_asked(world.person(APPLE), "google").await;
+    let sent = world.sent.lock().unwrap().len();
+    drop(phone);
+    let phone = start();
+    phone.account.start();
+    phone.account.answer_same_address(true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(phone.state(), phone.nothing());
+    assert_eq!(world.sent.lock().unwrap().len(), sent);
+    assert_eq!(world.count("devices"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_answer_that_came_too_late_they_are_asked_again() {
+    let world = World::start().await;
+    let phone = world.device("Phone");
+    for waits in [true, false] {
+        world.road(Road::AsksTooLate);
+        world.sent.lock().unwrap().clear();
+        phone.is_asked(world.person(APPLE), "google").await;
+        phone.account.answer_same_address(waits).await;
+        let failed = AccountState {
+            problem: Some(AccountProblem::SignInFailed),
+            ..phone.nothing()
+        };
+        assert_eq!(phone.state(), failed);
+        is_answered(&world.sign_ins(), if waits { "wait" } else { "own" });
+    }
+    world.sent.lock().unwrap().clear();
+    phone.is_asked(world.person(APPLE), "google").await;
+    assert_eq!(world.sign_ins().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_never_left_can_be_given_again() {
+    let world = World::start().await;
+    let phone = world.device("Phone");
+    world.road(Road::Asks);
+    let person = world.person_at("kim@gmail.com", GOOGLE);
+    phone.is_asked(person.clone(), "apple").await;
+    let asked = phone.state();
+    world.close().await;
+    for _ in 0..2 {
+        phone.account.answer_same_address(true).await;
+        let offline = AccountState {
+            problem: Some(AccountProblem::Offline),
+            ..asked.clone()
+        };
+        assert_eq!(phone.state(), offline);
+    }
+    let address = world.url.trim_start_matches("http://");
+    world.open(TcpListener::bind(address).await.unwrap());
+    phone.account.answer_same_address(false).await;
+    phone.is_on_its_own();
+    is_answered(&world.sign_ins(), "own");
+    assert_eq!(person.asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_reply_got_lost_signs_out() {
+    let world = World::start().await;
+    let phone = world.device("Phone");
+    world.road(Road::Asks);
+    phone.is_asked(world.person(GOOGLE), "apple").await;
+    world.road(Road::LosesAnswer);
+    phone.account.answer_same_address(false).await;
+    let lost = AccountState {
+        problem: Some(AccountProblem::Offline),
+        ..phone.nothing()
+    };
+    assert_eq!(phone.state(), lost);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_stays_until_the_result_and_can_be_left() {
+    let world = World::start().await;
+    let phone = world.device("Phone");
+    world.road(Road::Asks);
+    phone.is_asked(world.person(GOOGLE), "apple").await;
+    let asked = phone.state();
+    world.road(Road::HoldsAnswer);
+    let own = phone.clone();
+    let answer = tokio::spawn(async move { own.account.answer_same_address(false).await });
+    until("the answer is on its way", || world.sign_ins().len() == 2).await;
+    assert_eq!(phone.state(), asked);
+    phone.account.answer_same_address(true).await;
+    assert_eq!(world.sign_ins().len(), 2);
+
+    phone.account.cancel_joining();
+    assert_eq!(phone.state(), phone.nothing());
+    world.road(Road::Clear);
+    answer.await.unwrap();
+    assert_eq!(phone.state(), phone.nothing(), "the result comes too late");
+    assert_eq!(world.count("entries"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_of_ones_own_is_never_asked_about() {
+    let world = World::start().await;
+    let (_mac, phone) = world.two().await;
+    world.sent.lock().unwrap().clear();
+    world.road(Road::Asks);
+    phone.start_own(world.person(APPLE)).await;
+    phone.is_on_its_own();
+    let new = world.device("Phone");
+    let theirs = world.first_account();
+    let person = world.person_at("kim@gmail.com", ("apple", "a-2"));
+    new.start_own_as_new(&theirs, person).await;
+    new.is_on_its_own();
+    let sent = world.sign_ins();
+    assert_eq!(sent.len(), 2);
+    for body in sent {
+        assert_eq!(body["insteadOf"], theirs);
+        assert!(body.get("sameAddress").is_none());
+    }
 }
 
 // MARK: Taking a sign-in off

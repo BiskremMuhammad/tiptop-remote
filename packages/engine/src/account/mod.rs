@@ -36,6 +36,7 @@ use profile::{Introduction, Profile};
 pub use relay::RelayStream;
 use server::Server;
 pub use service::*;
+use signin::Person;
 use wire::*;
 
 use crate::{
@@ -218,6 +219,16 @@ struct Revealed {
     code: String,
 }
 
+/// Whether the person already uses the app with the other way to sign in.
+struct Question {
+    other_way: &'static str,
+    /// What was sent. It goes out once more, with their answer in it.
+    body: Value,
+    person: Person,
+    /// Their answer is on its way, so another press does nothing.
+    is_answered: bool,
+}
+
 struct State {
     /// Goes up with every sign-out. Work that began before it has no say after it.
     era: u64,
@@ -250,6 +261,8 @@ struct State {
     warning: Option<AccountProblem>,
     /// Which way they signed in.
     provider: Option<String>,
+    /// The server wants the person's answer before it does anything. Never saved, and never used for another sign-in.
+    question: Option<Question>,
     is_owner_asked: bool,
     /// While the account is being recovered it doesn't matter what others say to the request to join.
     is_recovering: bool,
@@ -301,6 +314,7 @@ impl Default for State {
             was_listed: false,
             warning: None,
             provider: None,
+            question: None,
             is_owner_asked: false,
             is_recovering: false,
             held: vec![],
@@ -463,6 +477,7 @@ impl Inner {
             needs_new_keys: (state.account)
                 .filter(|_| state.wants_new_keys && !state.may_be_listed)
                 .map(|account| account.to_string()),
+            same_address: (state.question.as_ref()).map(|question| question.other_way.into()),
         }
     }
 

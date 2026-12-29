@@ -15,7 +15,7 @@ use tokio::time::{Instant, sleep};
 
 use super::{
     AccountPhase, AccountProblem, AppleBrowser, AppleWay, Asking, Claims, Fault, Held, Inner,
-    Introduction, Joining, SLOWEST_LEAVING, State, new_code, now, random, sign, text,
+    Introduction, Joining, Question, SLOWEST_LEAVING, State, new_code, now, random, sign, text,
     wire::{Asked, Collected, Head, Nothing, SignIns, SignedIn, Standing},
 };
 use crate::{error::PlatformError, keys::SignReason};
@@ -24,10 +24,19 @@ use crate::{error::PlatformError, keys::SignReason};
 const SERVICES_ID: &str = "com.biskremer.tiptop.web";
 
 /// Who signed in, as the provider named them.
-struct Person {
+pub(super) struct Person {
     provider: String,
     name: Option<String>,
     introduction: Introduction,
+}
+
+/// The one that they didn't use.
+fn other_way(provider: &str) -> Option<&'static str> {
+    match provider {
+        "apple" => Some("google"),
+        "google" => Some("apple"),
+        _ => None,
+    }
 }
 
 fn unanswered(error: PlatformError) -> Fault {
@@ -45,15 +54,77 @@ impl Inner {
         asking: &Asking,
         instead_of: Option<Id>,
     ) -> Result<(), Fault> {
-        let (body, person) = self.identify(era, asking, instead_of).await?;
-        let reply: SignedIn = (self.server)
-            .call(Method::POST, "signin", Some(&body), None)
-            .await?;
-        let (account, standing) = (reply.account, reply.state);
-        if Some(account) == instead_of {
+        let (mut body, person) = self.identify(era, asking, instead_of).await?;
+        if instead_of.is_none() {
+            body["sameAddress"] = json!("ask");
+        }
+        let reply = (self.server)
+            .call::<SignedIn>(Method::POST, "signin", Some(&body), None)
+            .await;
+        let reply = match (reply, other_way(&person.provider)) {
+            (Err(Fault::Refused { status: 409, code }), Some(other_way))
+                if code == "sameAddress" && instead_of.is_none() =>
+            {
+                return self.change(era, |state| {
+                    state.question = Some(Question {
+                        other_way,
+                        body,
+                        person,
+                        is_answered: false,
+                    });
+                    Ok(())
+                });
+            }
+            (reply, _) => reply?,
+        };
+        if Some(reply.account) == instead_of {
             // An older server. Nobody there gets to see these keys.
             return Err(Fault::Problem(AccountProblem::SameAccount));
         }
+        self.go_in(era, reply, person).await
+    }
+
+    /// Sends the same once more, with the person's answer.
+    pub(super) async fn answer(
+        self: &Arc<Self>,
+        era: u64,
+        mut body: Value,
+        waits: bool,
+    ) -> Result<(), Fault> {
+        body["sameAddress"] = json!(if waits { "wait" } else { "own" });
+        self.is_still(era)?;
+        let reply = (self.server)
+            .call::<SignedIn>(Method::POST, "signin", Some(&body), None)
+            .await;
+        let reply = match reply {
+            // It never left, so they can answer once more, also differently.
+            Err(Fault::OFFLINE) => {
+                return self.change(era, |state| {
+                    if let Some(question) = &mut state.question {
+                        question.is_answered = false;
+                    }
+                    state.problem = Some(AccountProblem::Offline);
+                    Ok(())
+                });
+            }
+            // They thought about it for longer than the server remembers.
+            Err(Fault::Refused { status: 400, code }) if code == "nonce" => {
+                return Err(Fault::Problem(AccountProblem::SignInFailed));
+            }
+            reply => reply?,
+        };
+        let question = self.change(era, |state| Ok(state.question.take()))?;
+        let person = question.ok_or(Fault::Outdated)?.person;
+        self.go_in(era, reply, person).await
+    }
+
+    async fn go_in(
+        self: &Arc<Self>,
+        era: u64,
+        reply: SignedIn,
+        person: Person,
+    ) -> Result<(), Fault> {
+        let (account, standing) = (reply.account, reply.state);
         self.change(era, |state| {
             self.enter(state, reply, person);
             Ok(())
