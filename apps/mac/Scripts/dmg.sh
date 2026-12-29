@@ -3,18 +3,19 @@
 # Builds and changes nothing in the app: it comes out of the zip that is already released, and is compared with it at the end.
 # Uses only what macOS has, never controls Finder, uploads nothing. The updates keep using the zip.
 #
-#   dmg.sh make <zip> <picture folder> <new .dmg>   the image, not signed. The folder has background.png and background@2x.png
+#   dmg.sh make <zip> <picture folder> <new .dmg>   the image, not signed. The folder has background.png,
+#                                                   background@2x.png and layout.txt with one line: width height icon app-x app-y applications-x applications-y
 #   dmg.sh sign <.dmg>                              signs it with our Developer ID. Apple's clock gets a checksum of it.
 #   dmg.sh send <.dmg> <keychain profile>           sends it to Apple for the scan and attaches the answer
 #   dmg.sh check <.dmg> <zip>                       looks at a finished one: signature, Apple's answer, and the app inside
 set -euo pipefail
 name="Tiptop Remote" team=28ZZZUC7C5 here=$(cd "$(dirname "$0")" && pwd)
-# From the designer, in points. The title bar comes on top of the height. The picture starts at the top left of the window
+# Points. The title bar comes on top of the height (32 on macOS 27). The picture starts at the top left of the window
 # and is larger, so that a window somebody pulls bigger has no white edge.
-width=640 height=400 bar=28 icon=128 app_at=170,190 applications_at=470,190
+bar=32
 # The picture is the only hidden file that Finder shows to people who look at hidden files. It must be inside the window, or the
 # window scrolls. Its icon is empty, and it is behind the app with its name on the middle of the app's icon.
-picture=.background.tiff picture_at=${app_at%,*},$((${app_at#*,} - icon / 2 - 10))
+picture=.background.tiff
 stop() { echo "$1" >&2; exit 1; }
 
 # Not in the home folder: the link to the picture also notes where the image was, and that goes out with it.
@@ -80,6 +81,9 @@ make)
     [ $# = 4 ] || stop "dmg.sh make <zip> <picture folder> <new .dmg>"
     zip=$2 pictures=$3 out=$4
     [ ! -e "$out" ] || stop "$out is already there."
+    [[ "$(cat "$pictures/layout.txt")" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || stop "layout.txt needs seven numbers in one line."
+    width=${BASH_REMATCH[1]} height=${BASH_REMATCH[2]} icon=${BASH_REMATCH[3]} app_x=${BASH_REMATCH[4]} app_y=${BASH_REMATCH[5]}
+    applications_at=${BASH_REMATCH[6]},${BASH_REMATCH[7]}
     wide() { sips -g "pixel$2" "$1" | awk '/pixel/ {print $2}'; }
     one=$pictures/background.png two=$pictures/background@2x.png
     w=$(wide "$one" Width) h=$(wide "$one" Height)
@@ -99,7 +103,7 @@ let empty = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { _ i
 exit(NSWorkspace.shared.setIcon(empty, forFile: CommandLine.arguments[1]) ? 0 : 1)
 S
     /usr/bin/python3 -I "$here/dmg-window.py" write "$mounted" "$mounted/$picture" \
-        $width $((height + bar)) $icon "$name.app=$app_at" "Applications=$applications_at" "$picture=$picture_at"
+        $width $((height + bar)) $icon "$name.app=$app_x,$app_y" "Applications=$applications_at" "$picture=$app_x,$((app_y - icon / 2 - 10))"
     rm -rf "$mounted/.fseventsd" "$mounted/.Trashes"
     sync; unmount
     hdiutil convert -quiet "$work/open.dmg" -format ULFO -o "$work/done.dmg"
@@ -125,5 +129,5 @@ check)
     codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$2" || stop "The image isn't signed by us."
     xcrun stapler validate -q "$2" || stop "Apple's answer isn't attached."
     spctl --assess --type open --context context:primary-signature -v "$2";;
-*) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1;;
+*) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;;
 esac
