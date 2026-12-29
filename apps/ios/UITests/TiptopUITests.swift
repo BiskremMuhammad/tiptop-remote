@@ -14,10 +14,10 @@ final class TiptopUITests: XCTestCase {
     /// TEST_RUNNER_TIPTOP_LOOK=dark, without changing the simulator.
     private var look = ProcessInfo.processInfo.environment["TIPTOP_LOOK"]
 
-    private func start(_ environment: [String: String]) {
+    private func start(_ environment: [String: String], small: Bool = false) {
         // The app remembers the list from one test to the next.
         app.launchEnvironment = ["TIPTOP_LIST": "0"].merging(environment) { $1 }
-        app.launchArguments = (size.map { ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + $0] } ?? []) + (look.map { ["-appearance", $0] } ?? [])
+        app.launchArguments = (size.map { ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + $0] } ?? []) + (look.map { ["-appearance", $0] } ?? []) + (small ? ["-smallControls", "YES"] : [])
         app.launch()
     }
     private func press(_ button: String) {
@@ -800,6 +800,43 @@ final class TiptopUITests: XCTestCase {
         press("Touch")
         XCTAssert(app.staticTexts["Tap where you want to click"].waitForExistence(timeout: 5))
         app.terminate()
+    }
+
+    /// One round button instead of the bar: pictures, and that dragging it opens nothing.
+    func testSmallControls() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (side, turned) in [("upright", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
+            XCUIDevice.shared.orientation = turned
+            start(["TIPTOP_DEMO": "1", "TIPTOP_TIPS": "1"], small: true)
+            press("Open")
+            let begin = app.buttons["Tap anywhere to start"], round = app.buttons["Controls"], keyboard = app.buttons["Keyboard"]
+            XCTAssert(begin.waitForExistence(timeout: 30))
+            sleep(1)
+            picture("small-tips-\(side)")
+            begin.tap()
+            XCTAssert(begin.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Leave"].exists, "The bar is gone")
+            sleep(1)
+            picture("small-\(side)")
+            let middle = round.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), before = round.frame.midX
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: side == "side" ? 300 : 90, dy: 30)))
+            XCTAssert(round.frame.midX > before + 50, "It goes along")
+            XCTAssertFalse(keyboard.exists, "Dragging opens nothing")
+            sleep(1)
+            picture("small-moved-\(side)")
+            round.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssert(keyboard.waitForExistence(timeout: 5))
+            sleep(1)
+            picture("small-controls-\(side)")
+            press("Get files, from MacBook Air")
+            sleep(1)
+            picture("small-how-to-\(side)")
+            press("Close")
+            round.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            press("Leave")
+            XCTAssert(app.buttons["Open"].waitForExistence(timeout: 20))
+            app.terminate()
+        }
     }
 
     /// On an upright phone it stands below the name, and the bar stays as high as it was.

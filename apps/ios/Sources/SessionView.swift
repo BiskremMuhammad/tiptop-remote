@@ -15,43 +15,51 @@ struct SessionView: View {
     private var controls: SessionControls { session.controls }
     @AppStorage(ClipboardSync.setting) private var clipboard = true
     @AppStorage(SessionControls.mouse) private var isMouse = false
+    @AppStorage(SmallControls.setting) private var isSmall = false
+    /// Where the words below the one button end.
+    @State private var below: CGFloat = 0
 
     var body: some View {
         GeometryReader { space in
             // A phone on its side has no height to spare, but black at both ends of the picture.
             let onSide = space.size.height < 500 && space.size.width > space.size.height, tips = isCovered ? nil : controls.tips
+            // Without the bar a tablet's picture begins at the very top. A phone has its camera there.
+            let isWide = space.size.width > 600, edges: Edge.Set = isSmall && isWide && !onSide ? [.top, .bottom] : .bottom
             ZStack {
                 Color.black.ignoresSafeArea()
                 RemoteScreen(session: session, isCovered: isCovered, isMouse: isMouse).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
                 VStack(spacing: 0) {
-                    if !onSide { bar(wide: space.size.width > 600) }
+                    if !onSide, !isSmall { bar(wide: isWide) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
-                        .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : space.size.width > 600 ? 2 : 1) { controls.closeTips() }.transition(.opacity) } }
+                        .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : isWide ? 2 : 1, top: isSmall ? max(below, icon.maxY) - full.minY : 0) { controls.closeTips() }.transition(.opacity) } }
                 }
-                .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: edges)
                 VStack(spacing: 0) {
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { free = $0; place() }
                     if isTyping { KeyRow(session: session, sharesClipboard: clipboard) { setTyping(false) }.transition(.move(edge: .bottom).combined(with: .opacity)) }
                 }
-                .ignoresSafeArea(.container, edges: isTyping ? [] : .bottom)
-                if onSide, !isTyping {
+                .ignoresSafeArea(.container, edges: isTyping ? edges.subtracting(.bottom) : edges)
+                if onSide, !isTyping, !isSmall {
                     HStack(alignment: .bottom) {
                         round("Leave", "xmark") { session.leave() }
                         Spacer()
                         VStack(spacing: 4) {
-                            ControlsButton(session: session, frame: $icon) { disc("slider.horizontal.3").overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Color(hex: 0x241C18)).padding(3) } }
+                            ControlsButton(session: session, frame: $icon) { disc("slider.horizontal.3").overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.raised, size: 10).offset(x: 1, y: -1) } }
                                 .modifier(SendsFiles(files: session.files, chooses: $sends))
                             round("Keyboard", "keyboard") { setTyping(true) }
                         }
                     }
                     .padding(.horizontal, 6).frame(maxHeight: .infinity, alignment: .bottom)
                 }
-                if !session.files.isQuiet {
+                if isSmall {
+                    SmallMessages(session: session, icon: icon).ignoresSafeArea(.keyboard)
+                    SmallButton(session: session, isOnSide: onSide, frame: $icon, below: $below, sends: $sends).ignoresSafeArea(.keyboard)
+                } else if !session.files.isQuiet {
                     FileStatus(files: session.files).padding(.horizontal, 16).frame(minHeight: 36).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
                         .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top).transition(.opacity.combined(with: .offset(y: -8)))
                 }
                 if !isCovered {
-                    ControlsLayer(session: session, icon: icon, bar: full.minY, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
+                    ControlsLayer(session: session, icon: icon, bar: isSmall ? icon.maxY : full.minY, name: isSmall && !onSide ? session.name : nil, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
                                   tiles: Tile.files(session) { sends = true } + [
                                     Tile(name: "Keyboard", icon: "keyboard") { controls.close(); setTyping(true) },
                                     Tile(name: "Tips", icon: "lightbulb") { controls.show(isMouse ? .mouse : .touch) }])
@@ -110,10 +118,9 @@ struct SessionView: View {
         Button(action: action) { disc(icon) }.buttonStyle(.plain).accessibilityLabel(label)
     }
     private func disc(_ icon: String) -> some View {
-        // On the light cover of the tips white would be lost. A press at a corner is still for the button, not for the other computer.
+        // A press at a corner is still for the button, not for the other computer.
         let isOnTips = controls.tips != nil && !isCovered
-        return Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(isOnTips ? Theme.text : .white.opacity(0.85)).frame(width: 40, height: 40)
-            .background(isOnTips ? Theme.panel.opacity(0.8) : .white.opacity(0.14), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
+        return RoundSign(icon: icon, look: isOnTips ? .onTips : .usual).frame(width: SmallControls.tap, height: SmallControls.tap).contentShape(.rect)
     }
 }
 
