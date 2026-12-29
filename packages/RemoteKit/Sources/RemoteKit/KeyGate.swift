@@ -5,8 +5,7 @@ import Foundation
 public struct KeyGate: Sendable {
     public enum Event: Sendable, Equatable {
         case down(UInt16, isRepeat: Bool), up(UInt16)
-        /// The system says only that it changed.
-        case modifier(UInt16)
+        case modifier(UInt16, down: Bool)
         /// It says only once that it was pressed.
         case capsLock
     }
@@ -26,8 +25,6 @@ public struct KeyGate: Sendable {
         case nothing, closeTips, openControls
     }
 
-    /// Down on this keyboard right now, whoever they are for.
-    private var modifiers: Set<UInt16> = []
     /// Pressed for Tiptop, and not let go yet. Until then they mean nothing to the other computer.
     private var own: Set<UInt16> = []
     /// Of the shortcut, while it is held. Nobody wants its repeats.
@@ -38,11 +35,10 @@ public struct KeyGate: Sendable {
     public mutating func take(_ event: Event, cover: Cover, isShortcut: Bool = false) -> Answer {
         switch event {
         case .capsLock: return cover == .none ? .sendCapsLock : .window
-        case .modifier(let key):
-            let isDown = modifiers.insert(key).inserted
-            if !isDown { modifiers.remove(key) }
+        case .modifier(let key, let isDown):
             if cover != .none { if isDown { own.insert(key) } else { own.remove(key) }; return .window }
-            if own.remove(key) != nil { return .nothing }
+            // Pressed anew it is for the other computer, also when nobody heard that it was let go.
+            if own.remove(key) != nil, !isDown { return .nothing }
             return .send(down: isDown)
         case .down(let key, let isRepeat):
             if isRepeat, ofShortcut == key { return .nothing }
@@ -86,4 +82,17 @@ public struct ButtonGate: Sendable {
     }
     /// The other computer was told to let go of everything.
     public mutating func forget() { down = [] }
+}
+
+/// The ring in the controls: what the next Return presses. `stops` in the order they stand there, only those one can press.
+public struct FocusRing<Stop: Hashable & Sendable>: Sendable {
+    /// Nil: none, as after a press with the mouse. Then Return does nothing.
+    public private(set) var now: Stop?
+    public init(_ now: Stop? = nil) { self.now = now }
+    /// Tab, and with shift back. From nowhere, or from one that can't be pressed any more, it begins at the end it comes from.
+    public mutating func move(back: Bool, through stops: [Stop]) {
+        guard !stops.isEmpty else { return }
+        let next = stops.firstIndex { $0 == now }.map { ($0 + (back ? stops.count - 1 : 1)) % stops.count }
+        now = stops[next ?? (back ? stops.count - 1 : 0)]
+    }
 }

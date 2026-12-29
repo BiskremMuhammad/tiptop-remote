@@ -58,6 +58,8 @@ final class RemoteSession {
         idle?.stop()
         clipboard.stop()
         files.close()
+        // Open ones hold this session.
+        controls.closeAll()
         screen.stop()
         channel.close()
         reader?.cancel()

@@ -6,11 +6,18 @@ import Testing
     /// What the other computer believes is pressed.
     private struct Other {
         var gate = KeyGate(), down: Set<UInt16> = [], cover = KeyGate.Cover.none
+        /// On this keyboard.
+        var held: Set<UInt16> = []
+        @discardableResult mutating func change(_ modifier: UInt16) -> KeyGate.Answer {
+            let isDown = held.insert(modifier).inserted
+            if !isDown { held.remove(modifier) }
+            return take(.modifier(modifier, down: isDown))
+        }
         mutating func cover(_ now: KeyGate.Cover) { if cover == .none, now != .none { down = [] }; cover = now }
         @discardableResult mutating func take(_ event: KeyGate.Event, isShortcut: Bool = false) -> KeyGate.Answer {
             let answer = gate.take(event, cover: cover, isShortcut: isShortcut)
             switch (answer, event) {
-            case (.send(let isDown, _), .down(let key, _)), (.send(let isDown, _), .up(let key)), (.send(let isDown, _), .modifier(let key)): if isDown { down.insert(key) } else { down.remove(key) }
+            case (.send(let isDown, _), .down(let key, _)), (.send(let isDown, _), .up(let key)), (.send(let isDown, _), .modifier(let key, _)): if isDown { down.insert(key) } else { down.remove(key) }
             case (.openControls, _): cover(.asks)
             case (.closeTips, _): cover(.none)
             default: break
@@ -26,8 +33,8 @@ import Testing
             #expect(other.take(.down(key, isRepeat: false)) == .send(down: true))
             #expect(other.take(.down(key, isRepeat: true)) == .send(down: true, isRepeat: true))
             #expect(other.take(.up(key)) == .send(down: false))
-            #expect(other.take(.modifier(key)) == .send(down: true))
-            #expect(other.take(.modifier(key)) == .send(down: false))
+            #expect(other.change(key) == .send(down: true))
+            #expect(other.change(key) == .send(down: false))
         }
         #expect(other.take(.capsLock) == .sendCapsLock)
         #expect(other.down.isEmpty)
@@ -35,7 +42,7 @@ import Testing
 
     @Test func theShortcutLeavesNothingPressed() {
         var other = Other()
-        for key in [control, option, shift] { other.take(.modifier(key)) }
+        for key in [control, option, shift] { other.change(key) }
         #expect(other.down.count == 3)
         #expect(other.take(.down(t, isRepeat: false), isShortcut: true) == .openControls)
         #expect(other.down.isEmpty && other.cover == .asks)
@@ -44,7 +51,7 @@ import Testing
         other.cover(.none)
         #expect(other.take(.down(t, isRepeat: true), isShortcut: true) == .nothing)
         #expect(other.take(.up(t)) == .nothing)
-        for key in [control, option, shift] { other.take(.modifier(key)) }
+        for key in [control, option, shift] { other.change(key) }
         #expect(other.down.isEmpty)
         #expect(other.take(.down(t, isRepeat: false)) == .send(down: true), "Without the others it is a letter again")
     }
@@ -58,12 +65,12 @@ import Testing
         #expect(other.take(.up(escape)) == .nothing)
         other.cover(.tips)
         // ⌘ alone doesn't close them, or the Q after it would quit something over there.
-        #expect(other.take(.modifier(command)) == .window)
+        #expect(other.change(command) == .window)
         #expect(other.cover == .tips)
         #expect(other.take(.down(12, isRepeat: false)) == .closeTips)
         #expect(other.cover == .none)
         #expect(other.take(.up(12)) == .nothing)
-        #expect(other.take(.modifier(command)) == .nothing)
+        #expect(other.change(command) == .nothing)
         #expect(other.down.isEmpty)
         #expect(other.take(.down(12, isRepeat: false)) == .send(down: true))
     }
@@ -80,14 +87,14 @@ import Testing
                 case 1...3:
                     let key = [control, option, shift, command].randomElement(using: &random)!
                     if held.insert(key).inserted == false { held.remove(key) }
-                    other.take(.modifier(key))
+                    other.change(key)
                 case 4...6: let key = [t, escape, 0, 1].randomElement(using: &random)!; other.take(.down(key, isRepeat: !keys.insert(key).inserted), isShortcut: key == t && held.count == 3)
                 default: if let key = keys.randomElement(using: &random) { keys.remove(key); other.take(.up(key)) }
                 }
                 check()
             }
             for key in keys { other.take(.up(key)) }
-            for key in held { other.take(.modifier(key)) }
+            for key in held { other.change(key) }
             #expect(other.down.isEmpty)
         }
     }
@@ -166,5 +173,34 @@ import Testing
         #expect(EdgePush.speed(at: 16, length: 1000) == -700 && EdgePush.speed(at: 984, length: 1000) == 700)
         #expect(EdgePush.speed(at: -300, length: 1000) == -1200 && EdgePush.speed(at: 1300, length: 1000) == 1200)
         #expect(EdgePush.speed(at: 31.9, length: 1000) < -200 && EdgePush.speed(at: 31.9, length: 1000) > -210)
+    }
+
+    /// Another app was in front in between, and nobody heard what was let go or pressed there.
+    @Test func modifiersAreNeverTheWrongWayRound() {
+        var gate = KeyGate()
+        #expect(gate.take(.modifier(command, down: true), cover: .none) == .send(down: true))
+        gate.forget()
+        #expect(gate.take(.modifier(command, down: false), cover: .none) == .send(down: false))
+        #expect(gate.take(.modifier(command, down: true), cover: .none) == .send(down: true))
+        #expect(gate.take(.modifier(control, down: true), cover: .asks) == .window)
+        #expect(gate.take(.modifier(control, down: true), cover: .none) == .send(down: true), "Its end was lost")
+        #expect(gate.take(.modifier(control, down: false), cover: .none) == .send(down: false))
+    }
+
+    @Test func tabGoesRound() {
+        var ring = FocusRing<Int>()
+        ring.move(back: false, through: [])
+        #expect(ring.now == nil)
+        var way: [Int?] = []
+        for _ in 0..<4 { ring.move(back: false, through: [1, 2, 3]); way.append(ring.now) }
+        #expect(way == [1, 2, 3, 1])
+        ring.move(back: true, through: [1, 2, 3])
+        #expect(ring.now == 3)
+        // Files are on their way, and their tile is off.
+        ring.move(back: true, through: [1, 2])
+        #expect(ring.now == 2)
+        ring = FocusRing()
+        ring.move(back: true, through: [1, 2, 3])
+        #expect(ring.now == 3)
     }
 }

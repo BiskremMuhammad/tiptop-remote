@@ -893,9 +893,7 @@ async fn the_settings_for_apple_in_a_browser_arrive() {
         assert!(error.contains(reason), "{error}");
     }
 
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = free.local_addr().unwrap().to_string();
-    drop(free);
+    let address = free_address().to_string();
     let _server = Running::start(&[], &address, settings("web", &"ab".repeat(32)));
     let get = async |path: &str| {
         for _ in 0..200 {
