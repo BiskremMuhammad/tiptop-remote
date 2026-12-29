@@ -8,6 +8,10 @@ final class SessionControls {
     private(set) var tips: Tips.Kind?
     /// 1 shows all of the picture. The screen says so whenever it changes.
     var zoom: Double = 1
+    /// Nothing of the picture is hidden above. Only then the pointer pushes the bar and not the picture.
+    var isAtTop = true
+    /// In full screen, while the bar lies over the picture.
+    @ObservationIgnored var hasBarAbove = false
     /// The screen hears it at once, before the next key or press comes.
     @ObservationIgnored var changed: (() -> Void)?
 
@@ -309,13 +313,14 @@ struct Tile: View {
 /// What fingers do, on a card over the picture, which one still recognises. The first press starts, and says nothing to the other computer.
 struct Tips: View {
     enum Kind {
-        case touch
+        case touch, zoom
         /// Whether they were shown on this device.
-        var setting: String { switch self { case .touch: "tips.touch" } }
-        fileprivate var title: String { switch self { case .touch: "Touch" } }
+        var setting: String { switch self { case .touch: "tips.touch"; case .zoom: "tips.zoom" } }
+        fileprivate var title: String { switch self { case .touch: "Touch"; case .zoom: "Zoom" } }
         fileprivate var all: [(sign: TipSign, does: String, what: String)] {
             switch self {
             case .touch: [(.tap, "Tap", "Click"), (.hold, "Hold", "Right click"), (.slide, "Slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
+            case .zoom: [(.pinch, "Pinch on the trackpad", "Zoom"), (.controlOption, "Hold and scroll", "Zoom"), (.edge, "Push against an edge", "Move the picture")]
             }
         }
     }
@@ -383,16 +388,21 @@ struct Tips: View {
 
 /// Fingertips and arrows, on a ground of 72 x 52. They don't turn round from right to left, because fingers don't.
 struct TipSign: View {
-    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]) }
+    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]), key(String, CGFloat), frame(CGRect), pointer(CGPoint) }
     private let parts: [Part]
     private init(_ parts: Part...) { self.parts = parts }
     private static func points(_ all: (CGFloat, CGFloat)...) -> [CGPoint] { all.map { CGPoint(x: $0.0, y: $0.1) } }
+
+    /// The usual arrow, 20 high.
+    static let arrow = Path { $0.addLines(points((0, 0), (0, 15.5), (3.7, 12.2), (6.2, 17.9), (8.9, 16.7), (6.4, 11.2), (11.4, 10.9))); $0.closeSubpath() }
 
     static let tap = TipSign(.ring(36, 26, 14), .finger(36, 26))
     static let hold = TipSign(.ring(36, 26, 20), .ring(36, 26, 14), .finger(36, 26))
     static let slide = TipSign(.finger(20, 26), .line([points((33, 26), (53, 26)), points((47, 20), (53, 26), (47, 32))]))
     static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
     static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
+    static let controlOption = TipSign(.key("⌃", 0), .key("⌥", 38))
+    static let edge = TipSign(.frame(CGRect(x: 8, y: 6, width: 56, height: 40)), .line([points((44, 26), (54, 26)), points((50, 22), (54, 26), (50, 30))]), .pointer(CGPoint(x: 28, y: 18)))
 
     var body: some View {
         Canvas { canvas, _ in
@@ -403,6 +413,15 @@ struct TipSign: View {
                     canvas.fill(circle(x, y, 8), with: .color(Theme.accent))
                     canvas.fill(circle(x, y, 3.4), with: .color(Theme.panel))
                 case .ring(let x, let y, let radius): canvas.stroke(circle(x, y, radius), with: .color(Theme.accent.opacity(0.55)), lineWidth: 1.6)
+                case .key(let name, let x):
+                    let cap = CGRect(x: x, y: 12, width: 34, height: 28)
+                    canvas.stroke(Path(roundedRect: cap.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 7.25), with: .color(Theme.text), lineWidth: 1.5)
+                    canvas.draw(Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text), at: CGPoint(x: cap.midX, y: cap.midY))
+                case .frame(let frame): canvas.stroke(Path(roundedRect: frame, cornerRadius: 6), with: .color(Theme.text), lineWidth: 1.7)
+                case .pointer(let at):
+                    let arrow = Self.arrow.offsetBy(dx: at.x, dy: at.y)
+                    canvas.stroke(arrow, with: .color(.white), style: .init(lineWidth: 3, lineJoin: .round))
+                    canvas.fill(arrow, with: .color(Color(hex: 0x241D19)))
                 case .line(let lines): for line in lines { canvas.stroke(Path { $0.addLines(line) }, with: .color(Theme.text), style: .init(lineWidth: 1.7, lineCap: .round, lineJoin: .round)) }
                 }
             }
