@@ -554,6 +554,7 @@ sealed partial class Prop : Button
     /// When something else is on its screen, the picture with that comes in on top.
     readonly Image next = new() { Stretch = Stretch.Uniform, Opacity = 0 };
     readonly Ellipse shadow = new() { Fill = Theme.Shadow };
+    readonly Border ring = new() { BorderBrush = Theme.Accent, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly CompositeTransform place;
     WriteableBitmap[] frames = [];
     DeviceLook? look;
@@ -573,10 +574,12 @@ sealed partial class Prop : Button
     {
         // No press effect: the picture itself moves.
         Style = null;
-        Template = Ui.UncutTemplate;
-        (Background, Padding, FocusVisualPrimaryBrush, FocusVisualSecondaryBrush) = (Theme.Clear, new Thickness(0), Theme.Accent, Theme.Clear);
+        Template = Ui.PlainTemplate;
+        // Windows' own ring has square corners when it is further in than the button's edge.
+        (Background, Padding, UseSystemFocusVisuals) = (Theme.Clear, new Thickness(0), false);
+        RegisterPropertyChangedCallback(FocusStateProperty, (_, _) => ring.Visibility = FocusState == FocusState.Keyboard ? Visibility.Visible : Visibility.Collapsed);
         (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
-        Content = new Canvas { Children = { shadow, image, next } };
+        Content = new Canvas { Children = { shadow, image, next, ring } };
         place = Motion.Transform(this);
         Click += (_, _) => pressed();
     }
@@ -597,10 +600,11 @@ sealed partial class Prop : Button
     void Ring()
     {
         if (double.IsNaN(Height) || moved is not { } at) return;
-        FocusVisualPrimaryThickness = new Thickness(2 / at.Scale);
-        FocusVisualMargin = new Thickness(Width * outline.X - 3 / at.Scale, Height * (outline.Y + shift) - 3 / at.Scale,
-            Width * (1 - outline.X - outline.Width) - 3 / at.Scale, Height * (1 - outline.Y - shift - outline.Height) - 3 / at.Scale);
-        CornerRadius = new CornerRadius(20 / at.Scale);
+        var space = 3 / at.Scale;
+        (ring.Width, ring.Height) = (Width * outline.Width + 2 * space, Height * outline.Height + 2 * space);
+        (ring.BorderThickness, ring.CornerRadius) = (new Thickness(2 / at.Scale), new CornerRadius(Theme.Corner.Inner / at.Scale));
+        Canvas.SetLeft(ring, Width * outline.X - space);
+        Canvas.SetTop(ring, Height * (outline.Y + shift) - space);
     }
 
     /// Both belong to the picture that shows, so they move along with the turn.

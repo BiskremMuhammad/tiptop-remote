@@ -109,7 +109,7 @@ foreach ($look in 'light', 'dark') {
 # The keyboard's ring around a computer, one step to the right and in another shape.
 foreach ($look in 'light', 'dark') { See "ring-$look" @('--look', $look) "focus:Studio_Mac shot:ring-$look press:Studio_Mac wait:900 focus:MacBook_Air shot:ring-laptop-$look" }
 # For the page in the Store: Office PC, Studio and Travel, with Studio in the middle.
-See 'store' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 write:Travel wait:700 press:Studio_Mac wait:900 press:Rename_Studio_Mac wait:700 write:Studio wait:700 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 press:Rename_Tower_PC wait:700 write:Office_PC wait:700 press:Studio wait:1500 store:store-home'
+See 'store' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 write:Travel wait:700 press:Studio_Mac wait:900 press:Rename_Studio_Mac wait:700 write:Studio wait:700 press:Travel wait:900 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 press:Rename_Tower_PC wait:700 write:Office_PC wait:700 press:Studio wait:1500 store:store-home'
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 # The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
 See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
