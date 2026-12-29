@@ -53,6 +53,38 @@ async fn find(server: &Server, app: &App, other: &App) -> Option<serde_json::Val
 }
 
 #[tokio::test]
+async fn a_device_that_stays_connected_is_noted_again() {
+    let server = Server::start().await;
+    let (mut phone, pc, _pc_live) = pair(&server).await;
+    let mut mac = App::new("Mac", Platform::Mac);
+    phone.add(&server, &mut mac, "sam").await;
+    let _mac_live = mac.host(&server).await;
+    let seen = async |app: &App| find(&server, &phone, app).await.unwrap()["lastSeen"].as_i64();
+    // The PC was noted two hours ago and the Mac half an hour ago. The phone isn't connected.
+    let started = seen(&pc).await.unwrap();
+    let minute = 60_000;
+    let (old, recent) = (started - 120 * minute, started - 30 * minute);
+    server.sql(&format!("UPDATE devices SET seen = {old}"));
+    server.sql(&format!(
+        "UPDATE devices SET seen = {recent} WHERE id = x'{}'",
+        mac.id()
+    ));
+
+    // The next time it cleans up.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    let noted = async {
+        while seen(&pc).await.unwrap() < started {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(Duration::from_secs(60), noted).await.unwrap();
+    assert_eq!(seen(&mac).await, Some(recent));
+    assert_eq!(seen(&phone).await, Some(old));
+}
+
+#[tokio::test]
 async fn the_relay_passes_bytes_both_ways_untouched() {
     let server = Server::start().await;
     let (phone, pc, mut pc_live) = pair(&server).await;

@@ -381,6 +381,11 @@ async fn clean(app: Arc<App>) {
         }
         app.limits.clean();
         app.traffic.clean();
-        let _ = app.store.run(store::clean).await;
+        let connected = app.hub.connected();
+        let cleaned = app.store.run(move |db| {
+            store::still_here(db, &connected)?;
+            store::clean(db)
+        });
+        let _ = cleaned.await;
     }
 }
