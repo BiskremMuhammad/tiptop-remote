@@ -75,7 +75,9 @@ struct SwitchRow: View {
 
 struct PINRow: View {
     enum Step: Equatable { case idle, new, again(String) }
-    let pin: PINStore
+    let pin: PINStore, viewer: ViewerService
+    /// The owner said yes, and is typing.
+    @State private var change: PINChange?
     @State private var step = Step.idle
     @State private var note = ""
 
@@ -83,13 +85,18 @@ struct PINRow: View {
         VStack(spacing: 0) {
             Row("Your PIN", note.isEmpty ? (pin.isSet ? "One PIN for all your devices, if \(Biometric.name) can’t be used" : "Not set. Use it when \(Biometric.name) can’t be used") : note) {
                 if step == .idle { Button(pin.isSet ? "Change" : "Set") { Task { await start() } }.buttonStyle(LinkButton(inRow: true)) }
-                else { Button("Cancel") { step = .idle; note = "" }.buttonStyle(LinkButton(inRow: true)) }
+                else { Button("Cancel", action: goBack).buttonStyle(LinkButton(inRow: true)) }
             }
             switch step {
             case .idle: EmptyView()
             case .new: field("New PIN, 6 numbers") { step = .again($0) }.id(1)
             case .again(let first): field("Type it again") { finish(first, $0) }.id(2)
             }
+        }
+        .onDisappear(perform: goBack)
+        .task(id: change?.until) {
+            guard let until = change?.until, (try? await Task.sleep(until: until, clock: .continuous)) != nil else { return }
+            goBack()
         }
     }
 
@@ -100,13 +107,23 @@ struct PINRow: View {
     /// Someone at an unlocked device must not be able to give themselves a PIN.
     private func start() async {
         note = ""
-        if await ThisDevice.ownerIsHere(pin.isSet ? "change your PIN" : "set your PIN") { step = .new }
+        do { change = try await viewer.changePIN() } catch IdentityError.cancelled { return } catch { note = error.localizedDescription; return }
+        step = .new
+    }
+
+    /// As if nobody had pressed the button. Also when the time is up.
+    private func goBack() {
+        change?.cancel()
+        (change, step, note) = (nil, .idle, "")
     }
 
     private func finish(_ first: String, _ second: String) {
         guard first == second else { note = "Those didn’t match. Try again."; step = .new; return }
-        do { try pin.set(first); note = "Saved. Each computer gets it the next time you open it with \(Biometric.name)." } catch { note = error.localizedDescription }
-        step = .idle
+        do {
+            guard try change?.finish(first) == true else { return goBack() }
+            note = "Saved. Each computer gets it the next time you open it with \(Biometric.name)."
+        } catch { note = error.localizedDescription }
+        (change, step) = (nil, .idle)
     }
 }
 

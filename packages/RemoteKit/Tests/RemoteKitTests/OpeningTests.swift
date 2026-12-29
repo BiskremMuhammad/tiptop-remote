@@ -110,7 +110,7 @@ import Testing
     @Test func removedAfterTheAnswerWasSentItsPINIsNotTaken() async throws {
         _ = try hosts.trust(key: hostKey.publicKey, name: "Studio")
         let own = try temporaryPINs()
-        let outcome = try await open(.known(hostKey.publicKey, name: "Studio"), pin: own, answer: try PINRecord(pin: "666666", rounds: 1000)) { [hosts, hostKey] in try hosts.remove(key: hostKey.publicKey) }
+        let outcome = try await open(.known(hostKey.publicKey, name: "Studio"), pin: own, answer: try PINRecord.pretend("666666", by: viewerKey.key)) { [hosts, hostKey] in try hosts.remove(key: hostKey.publicKey) }
         #expect(outcome.heard == [.unlock] && outcome.error != nil && !own.isSet)
     }
 }

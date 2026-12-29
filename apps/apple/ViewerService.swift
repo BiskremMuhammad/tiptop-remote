@@ -54,6 +54,7 @@ final class ViewerService {
     @ObservationIgnored private let key: any SigningKey
     @ObservationIgnored private let deviceKey: any SigningKey
     @ObservationIgnored private let pin: PINStore
+    @ObservationIgnored private let accountKeys = AccountKeys()
     @ObservationIgnored private let name: String
     @ObservationIgnored private let store: PeerStore
     @ObservationIgnored private var openKey: Data?
@@ -156,13 +157,17 @@ final class ViewerService {
     }
 
     /// The account's list of devices, or which of them are online, changed.
-    func trust(_ peers: [Peer]) {
-        do { try store.matchAccount(peers) } catch ListError.notYet {} catch { say(.notSaved) }
+    func trust(_ records: [DeviceRecord]) {
+        accountKeys.become(records.map(\.viewerKey))
+        do { try store.matchAccount(records.compactMap(\.computer)) } catch ListError.notYet {} catch { say(.notSaved) }
         leaveUntrusted()
         wallpapers?.listChanged()
         refresh()
     }
     func accountChanged() { refresh() }
+
+    /// Asks its owner first. See `PINStore.change`.
+    func changePIN() async throws -> PINChange { try await pin.change(with: key) }
 
     /// A computer that was removed gets nothing more from this device, also when it is open right now.
     private func leaveUntrusted() {
@@ -210,7 +215,7 @@ final class ViewerService {
         attempt = Task { [self] in
             defer { questions.end(isOpen: session != nil); attempt = nil; wallpapers?.isBusy = session != nil; refresh(); pictures.look() }
             do {
-                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
+                let authenticator = ViewerAuthenticator(key: key, deviceKey: deviceKey, name: name, hosts: store, accountKeys: accountKeys, pin: pin, prompt: prompt, wallpapers: wallpapers?.store,
                                                         asks: { await self.questions.asks($0) },
                                                         askPIN: { _, question in await self.questions.askPIN(question) },
                                                         confirmCode: { host, code in await self.questions.confirm(host: host, code: code) })

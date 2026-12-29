@@ -59,7 +59,7 @@ final class AppModel {
         }
         #endif
         pin = try PINStore(ListName.pin, in: lists, sealingKey: sealingKey)
-        host = HostService(key: own.device, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists),
+        host = HostService(key: own.device, ownViewerKey: own.viewer, name: name, devices: try PeerStore(ListName.devices, in: lists), pin: pin, hosting: HostingSwitch(in: lists),
                            wallpaper: OwnWallpaperStore(file: folder.appending(path: "OwnWallpaper"), sealingKey: sealingKey), port: port)
         let hosts = try PeerStore(ListName.hosts, in: lists)
         viewer = ViewerService(key: own.viewer, deviceKey: own.device, name: name, hosts: hosts, pin: pin,
@@ -105,7 +105,7 @@ final class AppModel {
         account.left = { [host] in left?(); host.signedOut() }
         account.trust = { [host, viewer] records in
             host.trust(records.map { Peer(key: $0.viewerKey, name: $0.name, deviceKey: $0.deviceKey) })
-            viewer.trust(records.compactMap(\.computer))
+            viewer.trust(records)
         }
         account.makeNewKeys = { [host, viewer] in
             // Also when it fails: the keys may be new by then.

@@ -17,7 +17,7 @@ struct SettingsView: View {
                 Text("Settings").font(.system(size: Theme.text(30), weight: .semibold))
                 if let account = model.account { AccountPage(account: account, viewer: model.viewer, signingIn: signingIn, signIn: signIn) }
                 Panel("Security") {
-                    PINRow(pin: model.pin)
+                    PINRow(pin: model.pin, viewer: model.viewer)
                     if let account = model.account, account.phase == .active { Line(); RecoveryRow(account: account) }
                     if let notices = model.notices, notices.isOffered { Line(); NoticesRow(notices: notices) }
                     Line()

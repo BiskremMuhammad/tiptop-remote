@@ -23,7 +23,7 @@ import Testing
         _ = try devices.trust(key: laptop.publicKey, name: "Laptop")
         _ = try PeerStore(ListName.hosts, in: lists).trust(key: SoftwareKey().publicKey, name: "Studio")
         let pin = try PINStore(ListName.pin, in: lists, sealingKey: secret)
-        try pin.adopt(PINRecord(pin: "246810", rounds: 1000))
+        try pin.pretend("246810")
         _ = try pin.check(Data(count: 32), for: Data())
         return lists
     }
@@ -46,11 +46,12 @@ import Testing
             #expect(throws: ListError.refused) { try PeerStore(ListName.devices, in: lists) }
             return
         }
-        let host = SoftwareKey(), pin = try temporaryPINs("246810"), stolen = try temporaryPINs(), hosts = try temporaryStore()
+        let host = SoftwareKey(), owner = SoftwareKey(), known = AccountKeys(), pin = try temporaryPINs("246810", by: owner), stolen = try temporaryPINs(), hosts = try temporaryStore()
         _ = try hosts.trust(key: host.publicKey, name: "Mac")
+        known.become([owner.publicKey])
         let (near, far) = try await connectedPair()
         let mac = HostAuthenticator(key: host, name: "Mac", devices: try PeerStore(ListName.devices, in: PlainLists(folder)), pin: pin, timeout: .seconds(10)) { _ in nil }
-        let viewer = ViewerAuthenticator(key: evil, deviceKey: SoftwareKey(), name: "Evil", hosts: hosts, pin: stolen, wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
+        let viewer = ViewerAuthenticator(key: evil, deviceKey: SoftwareKey(), name: "Evil", hosts: hosts, accountKeys: known, pin: stolen, wallpapers: nil, timeout: .seconds(10), askPIN: { _, _ in .cancel }, confirmCode: { _, _ in false })
         async let opened = mac.authenticate(far)
         async let inside = viewer.authenticate(near, picked: .known(host.publicKey, name: "Air"))
         _ = try await (opened, inside)
