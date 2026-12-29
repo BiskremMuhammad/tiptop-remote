@@ -1,6 +1,7 @@
 package com.biskremer.tiptop
 
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -90,6 +91,8 @@ class BehindTest {
             (node.contentDescription ?: node.text)?.let { found.putIfAbsent(it.toString(), node) }
             for (index in 0 until node.childCount) node.getChild(index)?.let(::look)
         }
+        // It may still know a name from before.
+        if (Build.VERSION.SDK_INT >= 34) test.uiAutomation.clearCache()
         test.uiAutomation.rootInActiveWindow?.let(::look)
         return found
     }
@@ -166,7 +169,7 @@ class BehindTest {
         test.runOnMainSync { files.copied(SharedFiles.Copied(2u, 3, "Report.pdf")) }
         until("No button to save them") { read().keys.any { it.startsWith("Save ") && it.endsWith(" and 2 more") } }
         assertFalse(files.isAwaited)
-        assertTrue("Controls, files to save" in read())
+        until("The icon doesn't say so") { "Controls, files to save" in read() }
         test.runOnMainSync { files.save(files.copied!!); files.copied(SharedFiles.Copied(4u, 3, "Report.pdf")) }
         assertTrue("The same ones are no news", files.copied != null && !files.isNew && !files.isSaid)
         test.runOnMainSync { files.copied(SharedFiles.Copied(6u, 1, "Other.pdf")) }

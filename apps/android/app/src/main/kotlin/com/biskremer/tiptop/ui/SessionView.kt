@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,9 +86,9 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
     }
     BackHandler(isReachable && covered, ::uncover)
 
-    // The person can also put the keyboard away with the phone's own button.
+    // It also comes and goes by itself: with the phone's own button, or with a connected keyboard.
     val isUp = WindowInsets.isImeVisible
-    LaunchedEffect(isUp) { if (!isUp) isTyping = false }
+    LaunchedEffect(isUp) { isTyping = isUp }
     LaunchedEffect(view, full, free) { view?.setRoom(full, Area(full.left, full.top, full.width, (minOf(full.bottom, free.bottom) - full.top).coerceAtLeast(80f))) }
     LaunchedEffect(view, session.size) { session.size?.let { (width, height) -> view?.setPictureSize(width, height) } }
     DisposableEffect(view) { screen(view); onDispose { screen(null) } }
@@ -117,9 +118,11 @@ fun SessionView(session: RemoteSession, settings: Settings, send: () -> Unit, sa
         }
         if (onSide && !isUp) {
             val edges = buttons.windowInsetsPadding(WindowInsets.displayCutout).padding(6.dp)
-            RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart)) { session.leave() }
-            RoundButton(controlsName(session.files), Icon.Controls, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), session.files.isNew, ::control)
-            RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd)) { type(true) }
+            // Over the tips like their card.
+            val ground = if (tips) Theme.colors.panel else Theme.colors.raised
+            RoundButton("Leave", Icon.Close, edges.align(Alignment.BottomStart), ground) { session.leave() }
+            RoundButton(controlsName(session.files), Icon.Controls, edges.align(Alignment.BottomEnd).padding(bottom = 52.dp), ground, session.files.isNew, ::control)
+            RoundButton("Keyboard", Icon.Keyboard, edges.align(Alignment.BottomEnd), ground) { type(true) }
         }
     }
 }
@@ -150,15 +153,16 @@ private fun Bar(session: RemoteSession, isTyping: Boolean, control: () -> Unit, 
     }
 }
 
+/** Over the picture, solid, so that nothing shows through it. */
 @Composable
-private fun RoundButton(label: String, icon: Icon, modifier: Modifier, hasDot: Boolean = false, action: () -> Unit) = Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action)) {
-    Box(Modifier.fillMaxSize().padding(3.dp).background(Color(0x59000000), CircleShape).background(Color.White.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon, 20.dp, Color.White.copy(alpha = 0.88f)) }
-    if (hasDot) Dot(Modifier.align(Alignment.TopEnd).padding(3.dp))
+private fun RoundButton(label: String, icon: Icon, modifier: Modifier, ground: Color, hasDot: Boolean = false, action: () -> Unit) = Box(modifier.size(48.dp).tap(CircleShape, label = label, action = action), Alignment.Center) {
+    Box(Modifier.size(36.dp).floats(CircleShape).background(ground, CircleShape).border(1.dp, Theme.colors.line, CircleShape), Alignment.Center) { Icon(icon, 20.dp) }
+    if (hasDot) Dot(Modifier.align(Alignment.TopEnd).padding(4.dp), ground)
 }
 
 /** Something waits behind the icon it is on. */
 @Composable
-private fun Dot(modifier: Modifier) = Box(modifier.background(Theme.colors.base, CircleShape).padding(2.dp).size(8.dp).background(Theme.colors.accent, CircleShape))
+private fun Dot(modifier: Modifier, ring: Color = Theme.colors.base) = Box(modifier.background(ring, CircleShape).padding(2.dp).size(8.dp).background(Theme.colors.accent, CircleShape))
 
 private fun controlsName(files: SharedFiles) = if (files.isNew) "Controls, files to save" else "Controls"
 

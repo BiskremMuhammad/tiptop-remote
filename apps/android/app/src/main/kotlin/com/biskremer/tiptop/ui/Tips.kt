@@ -69,7 +69,7 @@ fun Tips(title: String, tips: List<Tip>, isLow: Boolean, close: () -> Unit) {
         val gap = if (isLow) 12.dp else 24.dp
         val shape = RoundedCornerShape(26.dp)
         Column(
-            Modifier.heightIn(max = maxHeight).floats(shape).background(Theme.colors.panel.copy(alpha = if (isClear) 1f else 0.9f), shape).padding(24.dp),
+            Modifier.heightIn(max = maxHeight).floats(shape).background(Theme.colors.panel.copy(alpha = if (isClear) 1f else 0.9f), shape).padding(if (isLow) 16.dp else 24.dp),
             Arrangement.spacedBy(gap), Alignment.CenterHorizontally,
         ) {
             Column(Modifier.weight(1f, fill = false).scrolls(rememberScrollState()), Arrangement.spacedBy(gap), Alignment.CenterHorizontally) {

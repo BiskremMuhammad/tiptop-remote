@@ -31,7 +31,7 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
     var isSaid by mutableStateOf(false); private set
     /** The person wants files and was told to copy them over there. */
     var isAwaited by mutableStateOf(false)
-    /** Asked for last. The other computer offers it again at once, and that is no news. */
+    /** Asked for last. The other computer offers the same again at once, and that is no news. The same rule as `FileOffers.swift`. */
     private var saved: Copied? = null
     private var lastMoved = 0L
 
@@ -69,7 +69,7 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
 
     fun copied(now: Copied) {
         val isAgain = saved?.let { it.count == now.count && it.name == now.name } == true
-        saved = null
+        if (!isAgain) saved = null
         copied = now.takeIf { it.count > 0 }
         isNew = copied != null && !isAgain
         isSaid = isNew
@@ -83,7 +83,6 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
         val others = moving.filter { it.id != now.id }
         val state = now.state
         moving = if (state is FileState.Moving) (others + now).sortedBy { it.id } else others
-        if (!now.isSending && state is FileState.Stopped) saved = null
         // Whoever pressed Stop knows.
         if (state is FileState.Moving || (state is FileState.Stopped && state.why in listOf(FileProblem.CANCELLED, FileProblem.DISCONNECTED))) return
         ended = now

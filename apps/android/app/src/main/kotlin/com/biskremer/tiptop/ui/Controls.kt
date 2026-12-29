@@ -75,7 +75,7 @@ fun Controls(
     val shape = RoundedCornerShape(26.dp)
     val hasLargeText = LocalDensity.current.fontScale > 1.3f
     Column(
-        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(8.dp).widthIn(max = if (isLow) 580.dp else 320.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape)
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 12.dp).widthIn(max = if (isLow) 580.dp else 320.dp).fillMaxWidth().lifted(shape).background(Theme.colors.panel, shape).border(1.dp, Theme.colors.line, shape)
             // A press between the buttons isn't one outside.
             .pointerInput(Unit) {}.takesKeys { if (it.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_ESCAPE) false else { if (it.isDown) close(); true } }
             .semantics { paneTitle = "Controls"; dismiss { close(); true } }.padding(16.dp),
