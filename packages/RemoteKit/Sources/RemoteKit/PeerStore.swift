@@ -72,6 +72,14 @@ public final class PeerStore: @unchecked Sendable {
     public var all: [Peer] { lock.withLock { peers } }
     public func peer(withKey key: Data) -> Peer? { all.first { $0.key == key } }
 
+    /// Whether this computer takes over a PIN that `signer` signed: a device on the account's list. Only while none is, also `byHand`, the device that is
+    /// opening it right now.
+    func vouchesForPIN(_ signer: Data, byHand: Data) -> Bool {
+        let peers = all
+        guard let signer = peers.first(where: { $0.key == signer }) else { return false }
+        return signer.fromAccount == true || signer.key == byHand && !peers.contains { $0.fromAccount == true }
+    }
+
     public func trust(key: Data, name: String, deviceKey: Data? = nil, look: String? = nil, system: HostSystem? = nil) throws -> Peer {
         let peer = Peer(key: key, name: name, added: .now, deviceKey: deviceKey, look: look, system: system)
         try update { $0.removeAll { $0.key == key }; $0.append(peer) }

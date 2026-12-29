@@ -22,7 +22,7 @@ struct RustInteropTests {
     }
 
     @Test func swiftPairsWithRust() async throws {
-        let hosts = try temporaryStore(), codes = Codes(), pin = try temporaryPINs("246810")
+        let hosts = try temporaryStore(), codes = Codes(), pin = try temporaryPINs("246810", by: mine)
         let rust = try RustPeer(scenario(agrees: true))
         let (channel, peer) = try await open(rust, hosts: hosts, pin: pin, confirmCode: { codes.add($1); return true })
         try await exchangeEverything(channel)
@@ -74,7 +74,8 @@ struct RustInteropTests {
     }
 
     @Test func rustPairsWithSwift() async throws {
-        let devices = try temporaryStore(), codes = Codes(), pin = try temporaryPINs("246810")
+        // Rust set it, and gets it back: it takes over nobody else's from a computer paired by hand.
+        let devices = try temporaryStore(), codes = Codes(), pin = try temporaryPINs("246810", by: theirs)
         let (rust, channel, peer) = try await opened(by: scenario(agrees: true), devices: devices, pin: pin) { codes.add($0.code); return true }
         #expect(peer.name == "Rust" && devices.peer(withKey: theirs.publicKey)?.deviceKey == theirDevice.publicKey)
         try await exchangeEverything(channel)
@@ -99,11 +100,40 @@ struct RustInteropTests {
 
     /// Rust's PIN, made there, must open Swift too: the biometric carries it over, then Rust types it.
     @Test func aNewerPINFromRustReplacesSwifts() async throws {
-        let old = try temporaryPINs(), new = try PINRecord(pin: "222222", rounds: 1000)
-        try old.adopt(PINRecord(pin: "111111", changed: .now.addingTimeInterval(-60), rounds: 1000))
+        let old = try temporaryPINs(), new = try PINRecord.pretend("222222", by: theirs.key)
+        try old.pretend(.pretend("111111", changed: .now.addingTimeInterval(-60)))
         let (rust, channel, _) = try await opened(by: scenario(knowsMe: true, pin: new), devices: knowingRust(), pin: old)
         try await exchangeEverything(channel)
         #expect(try await rust.report().pin == new && old.record == new)
+    }
+
+    /// A third device set the PIN. Whoever has that one on the account's list takes it over from the other side.
+    @Test(arguments: [true, false]) func aPINFromAThirdDeviceCrossesOnlyWithTheAccount(isListed: Bool) async throws {
+        let third = SoftwareKey(), record = try PINRecord.pretend("246810", by: third.key)
+        let account = [mine.publicKey, theirs.publicKey] + (isListed ? [third.publicKey] : [])
+        func listed(_ change: (inout RustPeer.Scenario) -> Void = { _ in }) -> RustPeer.Scenario { var one = scenario(knowsMe: true); one.account = account; change(&one); return one }
+
+        // From Swift's viewer to Rust's host, and from Rust's host to Swift's viewer.
+        let host = try RustPeer(listed()), full = try temporaryPINs()
+        try full.pretend(record)
+        let (first, _) = try await open(host, hosts: knowingRust(), pin: full)
+        try await exchangeEverything(first)
+        #expect(try await host.report().pin == (isListed ? record : nil))
+        let from = try RustPeer(listed { $0.pin = record }), empty = try temporaryPINs(), known = AccountKeys()
+        known.become(account)
+        let (second, _) = try await open(from, hosts: knowingRust(), accountKeys: known, pin: empty)
+        try await exchangeEverything(second)
+        #expect(try await from.report().opened == "Swift" && empty.record == (isListed ? record : nil))
+
+        // From Rust's viewer to Swift's host, and back the other way.
+        let devices = try temporaryStore(), onSwift = try temporaryPINs()
+        try devices.matchAccount(account.map { Peer(key: $0, name: "Listed") })
+        let (viewer, channel, _) = try await opened(by: listed { $0.pin = record }, devices: devices, pin: onSwift)
+        try await exchangeEverything(channel)
+        #expect(try await viewer.report().opened == "Swift" && onSwift.record == (isListed ? record : nil))
+        let (taker, fourth, _) = try await opened(by: listed(), devices: devices, pin: full)
+        try await exchangeEverything(fourth)
+        #expect(try await taker.report().pin == (isListed ? record : nil))
     }
 
     /// Real HEVC from the Mac's encoder into the Rust viewer session. Its confirmations must keep the pictures coming.
@@ -242,12 +272,12 @@ struct RustInteropTests {
         return store
     }
 
-    func open(_ rust: RustPeer, key: (any SigningKey)? = nil, hosts: PeerStore, pin: PINStore? = nil,
+    func open(_ rust: RustPeer, key: (any SigningKey)? = nil, hosts: PeerStore, accountKeys: AccountKeys = .init(), pin: PINStore? = nil,
               askPIN: @escaping @Sendable (String, PINQuestion) async -> PINAnswer = { _, _ in .cancel },
               confirmCode: (@Sendable (String, String) async -> Bool)? = nil) async throws -> (SecureChannel, Peer) {
         let stream = NetworkStream(localCall(try await rust.port()))
         try await stream.start()
-        let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, pin: try pin ?? temporaryPINs(),
+        let viewer = ViewerAuthenticator(key: key ?? mine, deviceKey: myDevice, name: "Swift", hosts: hosts, accountKeys: accountKeys, pin: try pin ?? temporaryPINs(),
                                          wallpapers: nil, timeout: .seconds(10), askPIN: askPIN, confirmCode: confirmCode ?? { _, _ in false })
         return try await viewer.authenticate(stream, picked: confirmCode == nil ? .known(theirs.publicKey, name: "Known") : .new(id: Peer.id(of: theirs.publicKey)))
     }
@@ -303,6 +333,8 @@ final class RustPeer: @unchecked Sendable {
     struct Scenario: Encodable {
         var port: UInt16?
         var secret: Data, deviceSecret: Data, id: String, peers: [Known], pin: PINRecord?, typed: [String]?, agrees: Bool, pictures: Int?, files: Files?
+        /// The viewer keys on Rust's account list.
+        var account: [Data] = []
     }
     /// `send` goes to Swift by itself. `copied` can be fetched there, when Rust is the host.
     struct Files: Encodable { var inbox: URL, send: URL, copied: URL

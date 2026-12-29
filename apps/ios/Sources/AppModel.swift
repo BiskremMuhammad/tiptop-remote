@@ -78,7 +78,7 @@ final class AppModel {
         viewer.account = account
         account.makeNewKeys = { [viewer] in try keys.renew { try viewer.forgetAll() } }
         account.hasPairings = { [viewer] in viewer.knowsAnybody }
-        account.trust = { [viewer] records in viewer.trust(records.compactMap(\.computer)) }
+        account.trust = { [viewer] records in viewer.trust(records) }
         watch(account)
         notices = SystemNotices.start(account)
         account.start()

@@ -25,7 +25,7 @@ struct Demo {
         let secret = SymmetricKey(size: .bits256)
         let me = SoftKey(), mine = SoftKey(), mode = Self.environment["TIPTOP_DEMO"]
         pin = try PINStore(file: folder.appending(path: "pin"), sealingKey: secret)
-        try pin.set("246810")
+        try pin.pretend("246810", by: me.key)
         try FileManager.default.copyItem(at: folder.appending(path: "pin"), to: folder.appending(path: "their-pin"))
         let theirPIN = try PINStore(file: folder.appending(path: "their-pin"), sealingKey: secret)
         let hosts = try PeerStore(file: folder.appending(path: "hosts.json")), trusted = try PeerStore(file: folder.appending(path: "devices.json"))

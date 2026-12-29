@@ -46,6 +46,8 @@ pub trait HostPrompts: Send + Sync {
 pub struct HostAuthenticator {
     /// Signs unattended, and proves this is the same computer as before.
     pub key: Arc<dyn SigningKey>,
+    /// The one with which this computer opens others. Only asked for its public half, to know a PIN that was set here.
+    pub viewer_key: Arc<dyn SigningKey>,
     pub name: String,
     pub look: Option<String>,
     /// So that others can draw it with the right bar. Normally [`HostSystem::here`].
@@ -180,7 +182,8 @@ impl HostAuthenticator {
     ) -> Result<Opened, Error> {
         self.check_trust(&channel, &peer)?;
         self.pin.forgive()?;
-        self.pin.adopt(theirs)?;
+        self.pin
+            .adopt(theirs, &self.devices, &*self.viewer_key, Some(&peer.key))?;
         channel.allow_large_frames();
         channel.sender.send_json(
             MessageType::Accepted,

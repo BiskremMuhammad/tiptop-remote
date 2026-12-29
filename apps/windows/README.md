@@ -28,19 +28,21 @@ Windows Hello can't make the kind of key the protocol needs (P-256; it answers "
 
 So it is Windows and the chip that ask, not the app. What this doesn't stop: a program that already runs as you and reads Tiptop's memory in the moment of signing could keep the secret and use the key on this PC without asking. The key itself still can't leave the PC. If the protocol accepted RSA keys from Windows, the key of Windows Hello could sign by itself, and this gap would close.
 
-The first key is made when somebody first signs in or opens a computer, not when the app starts. Is the key gone, such as after Windows Hello was set up again, then the app doesn't know the account until somebody signs in, and until then this PC doesn't listen if any device of the account is saved. With a new key it has to be added again, and until then it listens only if a device was paired without an account. `FirstStart.cs` says which page the first start shows.
+The first key is made when somebody first signs in, opens a computer or sets the PIN, not when the app starts. Is the key gone, such as after Windows Hello was set up again, then the app doesn't know the account until somebody signs in, and until then this PC doesn't listen if any device of the account is saved. With a new key it has to be added again, and until then it listens only if a device was paired without an account. `FirstStart.cs` says which page the first start shows.
 
 Adding a device has one page for each step (`AccountCards.cs`, `StepPage.cs`). While a page or a card asks something, `Cover.cs` keeps the keyboard and screen readers away from what is behind it.
 
 When another device asks to be added and nobody has the window in front of them, Windows shows "Are you trying to sign in on a new device?" (`Notices.cs` decides, `SystemNotices.cs` asks Windows). It is Windows' own notification, made on this PC: nothing goes through a server of Microsoft's, and it comes only while Tiptop runs. It says no more than that, and a click only opens the window. For it, Windows keeps a plain copy's name, icon and place under `HKEY_CURRENT_USER\Software\Classes`; a package has them in `AppxManifest.xml`. Started as an administrator, the app gets no notifications.
 
-Turning on "Let my devices open this PC", adding a device and setting the PIN ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
+Setting or changing the PIN uses the key that opens computers, so Windows Hello asks for it in the same way. Then there are five minutes to type the new one.
+
+Turning on "Let my devices open this PC" and adding a device ask with Windows' `UserConsentVerifier`. That is a question by the app, not a lock on a key, like `LAContext` on the Mac.
 
 ## Known limits
 
 - Windows shows its lock screen, its administrator questions and Ctrl+Alt+Del only to itself. A viewer sees nothing there and can't click it. That needs a Windows service.
 - Windows Hello's window can't be closed by the app. To use the Tiptop PIN, close that window.
-- The very first opening on a PC makes the key, and Windows Hello asks for that too. The engine doesn't say so, and the page says "Connecting…" meanwhile.
+- The very first opening on a PC makes the key, and Windows Hello asks for that too. The engine doesn't say so, and the page says "Connecting…" meanwhile. Setting the PIN makes it too, if that comes first.
 - While the PIN is typed, other programs of the same person could read the keyboard. Windows has nothing like macOS' secure keyboard entry.
 - The first picture tells whether a PC can really make or show HEVC. Where that fails, both sides go on with H.264.
 - The "N" editions of Windows need Microsoft's free Media Feature Pack.

@@ -369,7 +369,7 @@ private final class Phone {
             func remove(_ name: String) throws {}
         }
         let lists = Full(), store = try PINStore("pin", in: lists, sealingKey: SymmetricKey(size: .bits256))
-        try store.adopt(PINRecord(pin: "246810", rounds: 1000))
+        try store.pretend("246810")
         lists.fill()
         #expect(await store.isThePIN("246810") == .wrong(left: 5))
     }

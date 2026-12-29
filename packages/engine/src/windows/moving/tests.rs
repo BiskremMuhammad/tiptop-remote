@@ -296,8 +296,11 @@ fn forgetting_the_keys_goes_on_in_the_package() {
         .unwrap();
     // The app itself starts here, so it has to be a real one.
     plain.remove("pin".into()).unwrap();
-    let store = crate::PinStore::open(plain.clone()).unwrap();
-    store.set("246810").unwrap();
+    let store = Arc::new(crate::PinStore::open(plain.clone()).unwrap());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let signer = key("viewer");
+    let change = runtime.block_on(store.change(&signer)).unwrap();
+    change.finish("246810").unwrap();
     let pin = plain.load("pin".into()).unwrap();
 
     pc.start().unwrap();

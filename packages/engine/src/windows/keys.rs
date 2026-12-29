@@ -399,6 +399,10 @@ impl SigningKey for DeviceKey {
         Ok(self.0.public.clone())
     }
 
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>> {
+        self.public_key().map(Some)
+    }
+
     async fn sign(&self, message: Vec<u8>, _: SignReason) -> Result<Vec<u8>> {
         // The chip is slow, and strangers can make it work. That mustn't hold up the picture.
         let own = self.0.clone();
@@ -581,6 +585,10 @@ impl SigningKey for ViewerKey {
         self.0.public_or(|| self.0.create())
     }
 
+    fn existing_public_key(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.stored()?.map(|(public, _)| public))
+    }
+
     async fn sign(&self, message: Vec<u8>, reason: SignReason) -> Result<Vec<u8>> {
         let why = match reason {
             SignReason::Open { device } => format!("Open {device}"),
@@ -600,6 +608,8 @@ impl SigningKey for ViewerKey {
                 };
                 format!("Take {name} off your account")
             }
+            SignReason::SetPin => "Set your PIN".into(),
+            SignReason::ChangePin => "Change your PIN".into(),
             SignReason::Unattended => {
                 return Err(failed_because("The viewer key never signs unattended"));
             }

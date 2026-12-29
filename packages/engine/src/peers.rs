@@ -140,6 +140,14 @@ impl PeerStore {
         self.lock().iter().find(|peer| peer.key == key).cloned()
     }
 
+    /// Whether this device takes over a PIN that `signer` signed. `by_hand`: see [`crate::PinStore::adopt`].
+    pub(crate) fn vouches_for_pin(&self, signer: &[u8], by_hand: Option<&[u8]>) -> bool {
+        let peers = self.lock();
+        let is_listed = peers.iter().any(|peer| peer.from_account);
+        let mut own = peers.iter().filter(|peer| peer.key == signer);
+        own.any(|peer| peer.from_account || (!is_listed && by_hand == Some(signer)))
+    }
+
     pub fn trust(
         &self,
         key: &[u8],

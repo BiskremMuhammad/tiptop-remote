@@ -26,10 +26,11 @@ func temporaryStore() throws -> PeerStore {
     try PeerStore(file: FileManager.default.temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).json"))
 }
 
-func temporaryPINs(_ pin: String? = nil, key: SymmetricKey = SymmetricKey(size: .bits256), file: URL? = nil) throws -> PINStore {
+/// `signer`: the viewer key of the device where it was set. Otherwise of one that nobody knows.
+func temporaryPINs(_ pin: String? = nil, by signer: SoftwareKey = SoftwareKey(), key: SymmetricKey = SymmetricKey(size: .bits256), file: URL? = nil) throws -> PINStore {
     let store = try PINStore(file: file ?? .temporaryDirectory.appending(path: "tiptop-tests/\(UUID().uuidString).pin"), sealingKey: key)
     // Few rounds: tests check the logic, not the slowness.
-    if let pin { try store.adopt(PINRecord(pin: pin, rounds: 1000)) }
+    if let pin { try store.pretend(.pretend(pin, by: signer.key)) }
     return store
 }
 
