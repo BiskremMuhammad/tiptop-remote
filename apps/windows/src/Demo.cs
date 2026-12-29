@@ -245,6 +245,10 @@ static partial class Demo
                         break;
                     // Only what is inside the window, in this size, as the Store wants it.
                     case "store":
+                        // Square corners, and no line around it.
+                        var (square, none) = (1, unchecked((int)0xFFFFFFFE));
+                        DwmSetWindowAttribute(window.Handle, 33, ref square, 4);
+                        DwmSetWindowAttribute(window.Handle, 34, ref none, 4);
                         window.AppWindow.Move(new(60, 40));
                         window.AppWindow.ResizeClient(new(1440, 900));
                         window.ComeForward();
@@ -1235,6 +1239,7 @@ static partial class Demo
     }
 
     struct Corner { public int X, Y; }
+    [LibraryImport("dwmapi.dll")] private static partial int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
     [LibraryImport("user32.dll")] private static partial int ClientToScreen(nint window, ref Corner corner);
 
     static byte[] Copy(int x, int y, int width, int height)

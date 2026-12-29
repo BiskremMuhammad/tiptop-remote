@@ -107,6 +107,15 @@ static class Ui
 
     public static ControlTemplate PlainTemplate => plain.Value;
 
+    /// Its corner is only the focus ring's. In the other one it would cut off a shadow that goes past the button.
+    static readonly Lazy<ControlTemplate> uncut = new(() => Template("Button", """
+        <Grid Background="{TemplateBinding Background}">
+          <ContentPresenter Content="{TemplateBinding Content}" />
+        </Grid>
+        """));
+
+    public static ControlTemplate UncutTemplate => uncut.Value;
+
     /// Nothing but what is inside, with a radius for the background and the focus ring.
     public static Button Bare(object content, Action pressed, double radius = 0) => Bare(new Button(), content, pressed, radius);
 
@@ -431,7 +440,7 @@ static class Ui
             (text.TextAlignment, text.HorizontalAlignment) = (TextAlignment.Left, HorizontalAlignment.Left);
             words.Children.Add(text);
         }
-        else words.Margin = new Thickness(0, 12, 0, 12);
+        words.Margin = new Thickness(0, 12, 0, 12);
         return Sides(words, control, 24, note == "" ? 56 : 64);
     }
 

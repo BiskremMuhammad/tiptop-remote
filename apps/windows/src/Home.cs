@@ -573,7 +573,7 @@ sealed partial class Prop : Button
     {
         // No press effect: the picture itself moves.
         Style = null;
-        Template = Ui.PlainTemplate;
+        Template = Ui.UncutTemplate;
         (Background, Padding, FocusVisualPrimaryBrush, FocusVisualSecondaryBrush) = (Theme.Clear, new Thickness(0), Theme.Accent, Theme.Clear);
         (HorizontalContentAlignment, VerticalContentAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
         Content = new Canvas { Children = { shadow, image, next } };
