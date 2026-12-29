@@ -1097,8 +1097,9 @@ public final class AccountService {
             for tick in 1... {
                 try await Task.sleep(for: .seconds(2))
                 guard let self else { return }
-                if let refusedAt, refusedAt.duration(to: .now) < Self.pause(after: refusedLooks) { continue }
-                if isBehind || joining != nil || request != nil || tick % 30 == 0 { await sync() }
+                // The one every minute comes whatever was refused, so that a removal is never heard of later.
+                let mayLook = refusedAt.map { $0.duration(to: .now) >= Self.pause(after: refusedLooks) } ?? true
+                if tick % 30 == 0 || mayLook && (isBehind || joining != nil || request != nil) { await sync() }
             }
         }
         defer { pulse.cancel(); backup.cancel() }
