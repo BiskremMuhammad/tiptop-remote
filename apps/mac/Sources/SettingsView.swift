@@ -106,7 +106,7 @@ private struct ThisMacPage: View {
             }
             if host.control.isChosen, !hasAccount || !paired.isEmpty {
                 Panel("Paired without an account") {
-                    ForEach(paired) { device in Row(device.name) { Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()) }; if device != paired.last || !hasAccount { Line() } }
+                    ForEach(paired) { device in PairedRow(device: device, host: host); if device != paired.last || !hasAccount { Line() } }
                     if !hasAccount {
                         if host.isPairing { Row("Now click Pair on your other device") { Button("Cancel", action: host.closePairing).buttonStyle(LinkButton()) } }
                         else { Row(paired.isEmpty ? "No devices added yet" : "Another device") { Button("Add a device", action: host.openPairing).buttonStyle(LinkButton()) } }
@@ -117,5 +117,19 @@ private struct ThisMacPage: View {
         .animation(.easeOut(duration: 0.2), value: host.control.isChosen)
         .onChange(of: host.control.isChosen) { opensAtLogin = LoginItem.isOn }
         .onChange(of: staysAwake) { host.settingsChanged() }
+    }
+}
+
+/// As a `Row`, with a name that can be changed as in the account's list. It is only the name here: the device doesn't hear of it.
+private struct PairedRow: View {
+    let device: Peer, host: HostService
+    @State private var editing = false
+    var body: some View {
+        Beside(spacing: 24, alignment: .leading) {
+            EditableName(device.name, "Rename \(device.name)", size: Theme.body, isTitle: false, editing: $editing) { host.rename(device, to: $0) }.comesIntoView()
+            if !Theme.isHuge { Spacer(minLength: 0) }
+            Button("Remove") { host.remove(device) }.buttonStyle(LinkButton()).fixedSize().comesIntoView()
+        }
+        .padding(.vertical, 10).frame(maxWidth: Theme.isHuge ? .infinity : nil, minHeight: 54, alignment: .leading)
     }
 }
