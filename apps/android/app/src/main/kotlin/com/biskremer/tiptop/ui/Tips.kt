@@ -2,6 +2,7 @@ package com.biskremer.tiptop.ui
 
 import android.app.UiModeManager
 import android.os.Build
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -75,8 +76,8 @@ fun Tips(title: String, tips: List<Tip>, isLow: Boolean, close: () -> Unit) {
     val isClear = wantsContrast()
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Theme.colors.base.copy(alpha = if (isClear) 0.94f else 0.8f)).closes(close)
-            // The phone's own keys go on doing what they do.
-            .takesKeys { if (it.nativeKeyEvent.isSystem) false else { if (it.isDown) close(); true } }
+            // The phone's own keys go on doing what they do. Ctrl alone closes nothing, or the rest of the shortcut would reach the computer without it.
+            .takesKeys { if (it.nativeKeyEvent.isSystem) false else { if (it.isDown && !KeyEvent.isModifierKey(it.nativeKeyEvent.keyCode)) close(); true } }
             .semantics { paneTitle = title }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(if (isLow) 8.dp else 24.dp),
         Alignment.Center,
     ) {
