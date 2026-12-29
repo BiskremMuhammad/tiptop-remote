@@ -688,6 +688,85 @@ struct OwnAccountTests {
         #expect(mine.account.problem == words && mine.account.ways?.last?.role == role)
     }
 
+    // MARK: A no that this app doesn't know
+
+    /// A server that is newer than this app, or one that is protecting itself, may refuse for a reason that this app has never heard of.
+    @Test(arguments: ["POST challenge", "POST token", "GET live", "GET entries", "GET relay", ""]) func anUnknownNoTakesNothingAway(call: String) async throws {
+        let mine = try await added(), id = mine.id, viewer = mine.viewerKey.publicKey, file = try Data(contentsOf: mine.file), list = server.list(server.leadsTo)
+        server.set { $0.refuses = (call, "403 blocked") }
+        try mine.open()
+        mine.account.lookAgain()
+        _ = try? await mine.account.relay(to: "other").receive(exactly: 1)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(mine.account.phase == .active && mine.account.problem == nil && mine.trusted?.count == 1)
+        #expect(try mine.id == id && mine.viewerKey.publicKey == viewer && Data(contentsOf: mine.file) == file && server.list(server.leadsTo) == list)
+    }
+
+    @Test func anUnknownNoLeavesARequestWaiting() async throws {
+        let mine = try await waiting(), id = mine.id, phase = mine.account.phase
+        server.set { $0.refuses = ("GET ", "403 blocked") }
+        mine.account.lookAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mine.account.phase == phase && mine.account.problem == nil && mine.id == id)
+    }
+
+    /// Nobody was let through to the computer, so nothing is said about who it is.
+    @Test(arguments: ["403 blocked", "404 notFound", "429 slowDown", "503 busy"]) func aRefusedRelayIsAComputerThatDidNotAnswer(answer: String) async throws {
+        let mine = try await added(), other = Peer(key: other.deviceKey.publicKey, name: "Other"), account = mine.account!
+        _ = try await account.relay(to: other.id)
+        server.set { $0.refuses = ("GET relay", answer) }
+        for _ in 0..<10 {
+            do {
+                _ = try await Ways(direct: nil, relay: { try await account.relay(to: other.id) }).prove(.known(other.key, name: other.name), hosts: nil, patience: .seconds(10))
+                Issue.record("It went on")
+            } catch { #expect(OpeningProblem(error) == .noAnswer, "\(error)") }
+        }
+    }
+
+    @Test func aRefusedTokenBeforeTheRelayIsTheSame() async throws {
+        let mine = try await added()
+        func problem() async -> OpeningProblem? { do { _ = try await mine.account.relay(to: "other"); return nil } catch { return OpeningProblem(error) } }
+        for (answer, words) in [("403 blocked", OpeningProblem.noAnswer), ("503 busy", .noAnswer), ("429 slowDown", .tooManyTries)] {
+            server.set { $0.refuses = ("POST ", answer) }
+            try mine.open()
+            #expect(await problem() == words, "\(answer)")
+        }
+        server.set { $0.refuses = nil; $0.drops = "POST challenge" }
+        try mine.open()
+        #expect(await problem() == .noInternet)
+    }
+
+    @Test func refusedLooksComeMoreAndMoreSlowly() {
+        #expect([0, 1, 2, 3, 4, 5, 6, .max].map { AccountService.pause(after: $0) } == [0, 4, 8, 16, 32, 60, 60, 60].map { .seconds($0) })
+    }
+
+    // MARK: What the app says about itself
+
+    @Test func onlySigningInAndTokensSayTheVersion() async throws {
+        let api = try #require(AccountServer(url: server.url, app: "ios 0.26.1229 1")), some = Data([1])
+        api.use("token")
+        _ = try? await api.challenge()
+        _ = try? await api.signIn(provider: "google", idToken: "{}", nonce: some, device: some, signature: some)
+        _ = try? await api.renew(device: "a", nonce: some, signature: some)
+        _ = try? await api.collect(code: "a", secret: some)
+        _ = try? await api.entries(after: -1)
+        _ = try? await api.ask(commit: some)
+        _ = try? await api.joins()
+        _ = try? await api.signIns()
+        _ = try? await api.setPush(address: some, sandbox: false)
+        _ = try? await RelayStream(api.socket("relay?to=a")).receive(exactly: 1)
+        let asked = server.asked
+        #expect(asked.count == 10)
+        for (call, app) in asked { #expect(app == (["POST signin", "POST token"].contains(call) ? "ios 0.26.1229 1" : nil), "\(call)") }
+    }
+
+    @Test func theVersionIsAVersionAndNothingElse() {
+        func says(_ version: String?, _ build: String? = "1") -> String? { AccountServer.appName(.ios, version: version, build: build) }
+        #expect(says("0.26.1229") == "ios 0.26.1229 1" && AccountServer.appName(.mac, version: "0.26.1229", build: "12") == "mac 0.26.1229 12")
+        for build in [nil, "", "1.2", "a", "\u{0661}", "99999999999999999999999"] { #expect(says("0.26.1229", build) == "ios 0.26.1229 0") }
+        for wrong in [nil, "", "0.26 beta", "0.26\r\nHost: a", "123456789.123456789.1", "\u{0661}.2"] { #expect(says(wrong) == nil) }
+    }
+
     // MARK: A viewer key that was made anew
 
     /// On the other's account, and approved there.
@@ -757,11 +836,14 @@ final class PretendServer: @unchecked Sendable {
         var leadsTo = PretendServer.newAccount(), lists: [String: AccountLog] = [:], refusal: String?, takeOffRefusal: String?
         var canLeave = false, ignoresInsteadOf = false
         var ways: [(String, Bool)]?
+        /// What every call that begins like this is told instead.
+        var refuses: (call: String, answer: String)?
         /// The answer to this call gets lost.
         var drops: String?
         /// The answer to this one waits for `release`.
         var holds: String?
         fileprivate var held: (() -> Void)?
+        fileprivate var asked: [(call: String, app: String?)] = []
         fileprivate var signIns: [SignIn] = [], takenOff: [TakenOff] = [], joins: Set<String> = [], home = "", device = ""
     }
     struct SignIn: Decodable { var provider: String; var device: Data; var insteadOf: String? }
@@ -771,6 +853,8 @@ final class PretendServer: @unchecked Sendable {
     private var state = State()
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
     var leadsTo: String { lock.withLock { state.leadsTo } }
+    /// Every call, and what the app said about itself.
+    var asked: [(call: String, app: String?)] { lock.withLock { state.asked } }
     var signIns: [SignIn] { lock.withLock { state.signIns } }
     var takenOff: [TakenOff] { lock.withLock { state.takenOff } }
     var joins: Set<String> { lock.withLock { state.joins } }
@@ -800,7 +884,12 @@ final class PretendServer: @unchecked Sendable {
             guard body.count >= length else { return isComplete || error != nil ? app.cancel() : read(app, all) }
             let line = head[0].split(separator: " ")
             let call = "\(line[0]) \(line[1].dropFirst(4))"
-            let (status, answer) = lock.withLock { self.answer(call, Data(body)) }
+            let version = head.first { $0.lowercased().hasPrefix("tiptop-app:") }?.dropFirst(11).trimmingCharacters(in: .whitespaces)
+            let (status, answer) = lock.withLock {
+                state.asked.append((call, version))
+                if let refuses = state.refuses, call.hasPrefix(refuses.call) { return no(refuses.answer) }
+                return self.answer(call, Data(body))
+            }
             if lock.withLock({ state.drops }) == call { return app.forceCancel() }
             let text = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
             let send = { app.send(content: Data("HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(text.count)\r\nConnection: close\r\n\r\n".utf8) + text,
