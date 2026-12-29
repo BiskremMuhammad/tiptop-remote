@@ -161,6 +161,7 @@ static partial class Demo
                     case "pressonce":
                         window.ComeForward();
                         await Task.Delay(700);
+                        window.UsesKeyboard = true;
                         Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Key(window, Windows.System.VirtualKey.Enter);
                         Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is StepPage && model.Viewer.Opening == null, "the keyboard stays on the page, on none of its buttons, and nothing behind it was pressed");
@@ -212,6 +213,8 @@ static partial class Demo
                         Must($"{number.Major}.0.0.0" == value && !Updates.IsWaiting, $"it came back as version {number.Major}");
                         Must(!Native.IsWindowVisible(window.Handle), "and its window stayed closed");
                         window.ComeForward();
+                        await Task.Delay(700);
+                        Must(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content.XamlRoot) is not Control { FocusState: FocusState.Keyboard }, "no ring before somebody uses the keyboard");
                         break;
                     case "never": throw new InvalidOperationException("It should have restarted before this");
                     case "starts": Must(LoginItem.Packaged?.ToString() == value, $"starting with Windows: {value} ({LoginItem.Packaged?.ToString() ?? "no answer"})"); break;
@@ -235,7 +238,21 @@ static partial class Demo
                     case "helps": Helps(window); break;
                     case "narrow": await Narrow(window, value); break;
                     // As with the Tab key, so that the ring shows.
-                    case "focus": Find<Button>(window).Single(button => NameOf(button) == value).Focus(FocusState.Keyboard); await Task.Delay(300); break;
+                    case "focus":
+                        window.UsesKeyboard = true;
+                        Find<Button>(window).First(button => button.IsTabStop && NameOf(button) == value).Focus(FocusState.Keyboard);
+                        await Task.Delay(300);
+                        break;
+                    // Only what is inside the window, in this size, as the Store wants it.
+                    case "store":
+                        window.AppWindow.Move(new(60, 40));
+                        window.AppWindow.ResizeClient(new(1440, 900));
+                        window.ComeForward();
+                        await Task.Delay(1500);
+                        var corner = new Corner();
+                        ClientToScreen(window.Handle, ref corner);
+                        await Save(value, window.AppWindow.ClientSize, Copy(corner.X, corner.Y, window.AppWindow.ClientSize.Width, window.AppWindow.ClientSize.Height));
+                        break;
                     case "escape":
                         window.ComeForward();
                         await Task.Delay(700);
@@ -916,6 +933,7 @@ static partial class Demo
         window.ComeForward();
         await Task.Delay(700);
         // The keyboard is on a button that would open a computer.
+        window.UsesKeyboard = true;
         Find<Button>(window).First(button => NameOf(button) == "Open").Focus(FocusState.Keyboard);
         window.Confirm("Remove Studio PC?", "To open it again, pair with it again.", "Remove", () => isDone = true);
         await Task.Delay(700);
@@ -1215,6 +1233,9 @@ static partial class Demo
         await png.FlushAsync();
         Log($"shot {name} {size.Width}x{size.Height}");
     }
+
+    struct Corner { public int X, Y; }
+    [LibraryImport("user32.dll")] private static partial int ClientToScreen(nint window, ref Corner corner);
 
     static byte[] Copy(int x, int y, int width, int height)
     {

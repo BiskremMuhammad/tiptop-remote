@@ -566,7 +566,8 @@ sealed partial class Prop : Button
     double floor = Floor.Shadow(null);
     /// How much lower everything is drawn, in the same measure.
     double shift;
-    (double, double, double, double)? moved;
+    (double X, double Y, double Scale, double Opacity)? moved;
+    Bounds outline = Bounds.Usual;
 
     public Prop(Action pressed)
     {
@@ -589,6 +590,17 @@ sealed partial class Prop : Button
         Ground();
         Canvas.SetLeft(this, center.X - box.Width / 2);
         Canvas.SetTop(this, center.Y - box.Height / 2);
+        Ring();
+    }
+
+    /// The keyboard's ring goes around the computer, not around its whole picture. It gets smaller together with the picture, so here it is larger.
+    void Ring()
+    {
+        if (double.IsNaN(Height) || moved is not { } at) return;
+        FocusVisualPrimaryThickness = new Thickness(2 / at.Scale);
+        FocusVisualMargin = new Thickness(Width * outline.X - 3 / at.Scale, Height * (outline.Y + shift) - 3 / at.Scale,
+            Width * (1 - outline.X - outline.Width) - 3 / at.Scale, Height * (1 - outline.Y - shift - outline.Height) - 3 / at.Scale);
+        CornerRadius = new CornerRadius(20 / at.Scale);
     }
 
     /// Both belong to the picture that shows, so they move along with the turn.
@@ -618,6 +630,7 @@ sealed partial class Prop : Button
         if (moved == to && start == null) return;
         still |= moved == null && start == null;
         moved = to;
+        Ring();
         var way = curve ?? Motion.Settle;
         Motion.To(place, "TranslateX", to.X, way, still, start?.X);
         Motion.To(place, "TranslateY", to.Y, way, still, start?.Y);
@@ -649,6 +662,9 @@ sealed partial class Prop : Button
         if (fades) next.Source = picture;
         Motion.To(next, "Opacity", fades ? 1 : 0, Motion.Light, !fades, start: 0);
         resting = picture;
+        if (await DeviceArt.Thumbnail(now, shows) is not { } small || now != look) return;
+        outline = DeviceArt.Outline(now, small);
+        Ring();
     }
 
     public async Task Face(DeviceLook now)

@@ -106,6 +106,10 @@ foreach ($look in 'light', 'dark') {
     # Esc goes back one page at a time, and Done too.
     See "help-$look" @('--look', $look) "press:Help wait:900 shot:help-$look helps focus:Privacy shot:help-focus-$look press:Licences wait:900 shot:licences-$look scroll:9000 wait:700 shot:licences-far-$look escape says:Contact_support shot:help-back-$look press:Licences wait:700 press:Done wait:700 says:Contact_support escape silent:Contact_support press:Settings wait:700 press:Experience wait:700 silent:Licences press:Done wait:700 narrow:bar-narrow-$look"
 }
+# The keyboard's ring around a computer, one step to the right and in another shape.
+foreach ($look in 'light', 'dark') { See "ring-$look" @('--look', $look) "focus:Studio_Mac shot:ring-$look press:Studio_Mac wait:900 focus:MacBook_Air shot:ring-laptop-$look" }
+# For the page in the Store: Office PC, Studio and Travel, with Studio in the middle.
+See 'store' @('--look', 'light') 'press:Rename_MacBook_Air wait:700 write:Travel wait:700 press:Studio_Mac wait:900 press:Rename_Studio_Mac wait:700 write:Studio wait:700 press:Tower_PC wait:900 press:Pair wait:1500 press:Yes,_pair open press:Leave wait:2500 press:Rename_Tower_PC wait:700 write:Office_PC wait:700 press:Studio wait:1500 store:store-home'
 See 'full' @('--look', 'light') 'press:Open open full wait:1500 shot:full full wait:1000 shot:full-left press:Leave wait:1500'
 # The highest and the lowest shadow, at rest and facing you. The first computer is a laptop already.
 See 'shadow-high' @('--look', 'light') 'press:Change_look wait:900 press:Tent wait:900 shot:shadow-high-look press:Done wait:900 shot:shadow-high press:Open wait:1300 shot:shadow-high-turned open press:Leave wait:1500'
