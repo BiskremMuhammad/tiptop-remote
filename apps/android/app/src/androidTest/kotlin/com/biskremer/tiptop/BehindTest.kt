@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.biskremer.tiptop.account.Account
+import com.biskremer.tiptop.engine.FileProgress
+import com.biskremer.tiptop.engine.FileState
 import com.biskremer.tiptop.screen.RemoteScreenView
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.screen.Usages
@@ -173,6 +175,8 @@ class BehindTest {
         val view = computer()
         until("The tips aren't there") { "Tap anywhere to start" in read() }
         assertFalse(view.isInFront)
+        press(KeyEvent.KEYCODE_CTRL_LEFT)
+        assertTrue("Ctrl alone closed them, and the rest of the shortcut would be typed", "Tap anywhere to start" in read() && !view.isInFront)
         press(KeyEvent.KEYCODE_A)
         until("The key didn't close them") { "Tap anywhere to start" !in read() }
         assertTrue(view.isInFront && view.hasFocus())
@@ -186,6 +190,8 @@ class BehindTest {
     @Test fun filesToGetAreOfferedOnceAndStayInTheControls() {
         computer()
         val files = model.viewer.session!!.files
+        test.runOnMainSync { files.moved(FileProgress(1u, false, "Old.pdf", 1u, 1uL, 1uL, 0u, FileState.Done(emptyList()))) }
+        until("Nothing says how the last one ended") { read().keys.any { "Old.pdf" in it } }
         choose("Controls"); choose("Get files")
         until("Nothing says how") { "Now hold a file, then tap Copy" in read() }
         test.runOnMainSync { files.copied(SharedFiles.Copied(2u, 3, "Report.pdf")) }

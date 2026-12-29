@@ -96,7 +96,7 @@ fun Controls(
             val tiles = listOf<@Composable (Modifier) -> Unit>(
                 { Tile(Icon.Send, "Send files", it, "to $name", enabled = files.isFree) { close(); send() } },
                 {
-                    if (copied == null) Tile(Icon.Get, "Get files", it, "from $name", enabled = files.isFree) { close(); files.isAwaited = true }
+                    if (copied == null) Tile(Icon.Get, "Get files", it, "from $name", enabled = files.isFree) { close(); files.ask() }
                     else {
                         val many = if (copied.count > 1) "Get ${copied.count} files" else "Get 1 file"
                         Tile(Icon.Get, many, it, isolated(copied.name) + if (copied.count > 1) " …" else "", "$many, ${name(copied)}", isOffer = true, enabled = files.isFree) { close(); save(copied) }

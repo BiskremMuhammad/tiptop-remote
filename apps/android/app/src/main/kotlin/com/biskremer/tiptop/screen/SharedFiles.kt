@@ -30,7 +30,7 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
     /** The offer is new enough to be said over the picture. */
     var isSaid by mutableStateOf(false); private set
     /** The person wants files and was told to copy them over there. */
-    var isAwaited by mutableStateOf(false)
+    var isAwaited by mutableStateOf(false); private set
     /** Asked for last. The other computer offers the same again at once, and that is no news. The same rule as `FileOffers.swift`. */
     private var saved: Copied? = null
     private var lastMoved = 0L
@@ -53,6 +53,10 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
             if (session.isOver) ready.forEach { it.content.finished() } else if (ready.isNotEmpty()) session.computer.send(ready)
         }
     }
+
+    /** What was said about the last ones would hide how to do it. */
+    fun ask() { ended = null; note = null; isAwaited = true }
+    fun dontAsk() { isAwaited = false }
 
     /** `what`: as the button said. Something else may have been copied since. */
     fun save(what: Copied) {
