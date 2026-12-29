@@ -77,7 +77,7 @@ sealed class AccountModel : Observable, AccountEvents, IWaysAccount, INoticeAcco
         HasGoogle = Built("TiptopGoogleClient") != null;
         HasApple = Built("TiptopAppleSignIn") == "YES";
         HasTestSignIn = !HasGoogle && EngineTools.IsLocalServer(server);
-        make = () => app.Core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, this);
+        make = () => app.Core.Account(server, DevicePlatform.Windows, DeviceLook.ThisPc, HelpView.Version, 0, this);
         // Making the account would make the key too, and Windows Hello would ask before anybody pressed anything.
         if (!pc.HasKey()) return;
         try

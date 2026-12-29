@@ -12,7 +12,7 @@ namespace Tiptop;
 /// Which version this is, and where to turn.
 sealed partial class HelpView : UserControl
 {
-    static string Version => typeof(HelpView).Assembly.GetName().Version is { } own ? $"{own.Major}.{own.Minor}.{own.Build}" : "";
+    internal static string Version => typeof(HelpView).Assembly.GetName().Version is { } own ? $"{own.Major}.{own.Minor}.{own.Build}" : "";
 
     public HelpView(Action licences)
     {
