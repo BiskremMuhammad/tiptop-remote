@@ -950,6 +950,80 @@ struct AccountServerTests {
         try await until("it is out") { laptop.account.phase == .signedOut && laptop.trusted.all.isEmpty && laptop.hosts.all.isEmpty }
     }
 
+    /// It answers in the approving device's place, and then passes its answer on with another list.
+    @Test(.enabled(if: testDatabase != nil)) func aDishonestServerIsCaught() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop", .windows)
+        await laptop.account.signIn(SignIn.test(name: person))
+        try await until("the request arrives") { mac.account.request != nil }
+        try change("UPDATE joins SET answer_nonce = zeroblob(32), answer_head = zeroblob(32) WHERE device = X'\(laptop.id)';")
+        try await until("the laptop shows a code") { laptop.account.phase != .waiting(code: nil) }
+        try await until("the Mac leaves it to whoever answered") { mac.account.request == nil }
+        laptop.account.cancelJoining()
+
+        await laptop.account.signIn(SignIn.test(name: person))
+        laptop.account.pause()
+        try await until("the request arrives") { mac.account.request != nil }
+        await mac.account.look(at: mac.account.request!.id)
+        try change("UPDATE joins SET answer_head = zeroblob(32) WHERE device = X'\(laptop.id)';")
+        laptop.account.resume()
+        try await until("both show a code") { laptop.account.phase != .waiting(code: nil) && mac.account.request?.code != nil }
+        #expect(laptop.account.phase != .waiting(code: mac.account.request?.code))
+        // Even if the person doesn't compare anything, the list must go on from what the other device showed.
+        await mac.account.approve()
+        #expect(await laptop.account.codesMatch())
+        try await until("the laptop refuses") { laptop.account.phase == .signedOut }
+        #expect(laptop.account.problem == AccountError.untrustedList.localizedDescription)
+        #expect(laptop.hosts.all.isEmpty && laptop.trusted.all.isEmpty)
+    }
+
+    /// The server hands the approving device another record than the one the new device committed to.
+    @Test(.enabled(if: testDatabase != nil)) func aSwappedRevealAddsNobody() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop", .windows)
+        await laptop.account.signIn(SignIn.test(name: person))
+        // It never gets to reveal its own.
+        laptop.account.pause()
+        try await until("the request arrives") { mac.account.request != nil }
+        await mac.account.look(at: mac.account.request!.id)
+        func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+        let other = try JSONEncoder().encode(DeviceRecord(viewerKey: SoftwareKey().publicKey, deviceKey: SoftwareKey().publicKey, name: "Laptop", platform: .windows))
+        try change("UPDATE joins SET reveal_nonce = X'\(hex(Data(repeating: 7, count: 32)))', reveal_device = X'\(hex(other))' WHERE device = X'\(laptop.id)';")
+        try await until("the Mac drops the request") { mac.account.request == nil }
+        await mac.account.approve()
+        laptop.account.resume()
+        try await Task.sleep(for: .seconds(1))
+        #expect(try mac.list.devices.count == 1 && mac.account.devices.map(\.name) == ["Studio"], "nobody was added")
+        #expect(laptop.account.phase != .active && laptop.trusted.all.isEmpty && mac.trusted.all.isEmpty)
+    }
+
+    /// The server goes back to the list from before a removal. Devices that have the newer one keep it.
+    @Test(.enabled(if: testDatabase != nil)) func anOlderListDoesNotBringARemovedDeviceBack() async throws {
+        let (mac, _) = try await first("Studio"), laptop = try Machine("Laptop", .windows), phone = try Machine("Phone", .ios)
+        try await add(laptop, by: mac)
+        try await add(phone, by: mac)
+        try await until("the laptop knows the phone") { laptop.account.devices.contains { $0.id == phone.id } }
+        await mac.account.remove(try #require(mac.account.devices.first { $0.id == phone.id }))
+        try await until("the laptop hears") { !laptop.account.devices.contains { $0.id == phone.id } }
+
+        let newer = try mac.list
+        let older = try AccountLog(account: newer.account, entries: Array(newer.entries.dropLast()))
+        #expect(older.devices.contains { $0.id == phone.id })
+        try show(older)
+        try mac.restart()
+        try laptop.restart()
+        try await until("both connect") { mac.account.isConnected && laptop.account.isConnected }
+        try await Task.sleep(for: .seconds(2))
+        for machine in [mac, laptop] {
+            #expect(machine.account.phase == .active, "\(machine.name)")
+            #expect(!machine.account.devices.contains { $0.id == phone.id }, "\(machine.name)")
+            #expect(machine.trusted.peer(withKey: phone.viewerKey.publicKey) == nil, "\(machine.name)")
+        }
+
+        // A change on top of what it has: the server knows nothing newer. It gives up and says so. The suite's time limit catches one that never does.
+        await mac.account.newRecoveryCode()
+        #expect(mac.account.problem != nil)
+        #expect(!mac.account.devices.contains { $0.id == phone.id } && mac.trusted.peer(withKey: phone.viewerKey.publicKey) == nil)
+    }
+
     /// From now on the server has this list for the account, whatever it was before.
     private func show(_ log: AccountLog) throws {
         func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
