@@ -33,6 +33,7 @@ mod files;
 mod host;
 mod hosting;
 mod keys;
+mod line;
 pub mod message;
 mod peers;
 mod pin;

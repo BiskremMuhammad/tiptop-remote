@@ -194,16 +194,20 @@ impl changeover::Running for Running {
     type Picture = Screenshot;
 
     fn aim(&mut self, bits_per_second: u32) {
-        self.bits_per_second = bits_per_second;
+        self.aimed = bits_per_second;
+        self.is_relay |= bits_per_second < MOST_BITS;
     }
 
     fn adapts(&self) -> bool {
-        self.quality.is_some()
+        self.quality.is_some() || self.varies
     }
 
     fn encode(&mut self, picture: &Screenshot, keyframe: bool) -> Option<EncodedPicture> {
         let is_new = self.last.replace(picture.number) != Some(picture.number);
         self.choose_quality(is_new || keyframe);
+        if is_new {
+            self.follow();
+        }
         let made = self.make(&picture.texture, keyframe).ok()??;
         if let Some(quality) = &mut self.quality {
             quality.made(made.data.len());
@@ -283,11 +287,50 @@ fn takes_mode(options: &ICodecAPI, mode: u32) -> bool {
     }
 }
 
+/// The usual rate and the highest one are the same: small pictures may be as small as they like.
+/// The highest one must never be below the usual one, not even for a moment. If one is refused, both stay at `before`, what it was until
+/// now.
+fn limit(
+    bits_per_second: u32,
+    before: Option<u32>,
+    mut set: impl FnMut(&GUID, u32) -> Result<()>,
+) -> Result<()> {
+    let mut order = [
+        &CODECAPI_AVEncCommonMaxBitRate,
+        &CODECAPI_AVEncCommonMeanBitRate,
+    ];
+    if before.is_some_and(|before| bits_per_second < before) {
+        order.reverse();
+    }
+    let [first, second] = order;
+    set(first, bits_per_second)?;
+    set(second, bits_per_second).inspect_err(|_| {
+        if let Some(before) = before {
+            let _ = set(first, before);
+        }
+    })
+}
+
+fn set(options: &ICodecAPI, option: &GUID, value: u32) -> Result<()> {
+    unsafe { options.SetValue(option, &VARIANT::from(value)) }
+}
+
 /// For the next picture. Windows' own encoder can change it at any time.
 fn set_quality(options: &ICodecAPI, qp: u32) -> Result<()> {
     // The same for all kinds of pictures.
     let all = (0..4).fold(0, |all, place| all | u64::from(qp) << (16 * place));
     unsafe { options.SetValue(&CODECAPI_AVEncVideoEncodeQP, &VARIANT::from(all)) }
+}
+
+/// How much a card's encoder may save up, or owe: a tenth of a second. Windows' own says yes and doesn't do it.
+///
+/// Only for H.264, where it counts bytes. For other kinds of video it can be bits, and nothing says which for HEVC.
+fn hold(options: &ICodecAPI, codec: &str, bits_per_second: u32) -> Result<()> {
+    if codec != H264 {
+        return Ok(());
+    }
+    let bytes = bits_per_second / 8 / 10;
+    unsafe { options.SetValue(&CODECAPI_AVEncCommonBufferSize, &VARIANT::from(bytes)) }
 }
 
 struct Running {
@@ -313,10 +356,18 @@ struct Running {
     hardware: bool,
     /// It has made a picture.
     has_begun: bool,
+    /// Its pictures are small when little changes, and the limit can change.
+    varies: bool,
+    /// The limit that it has, and the one that it should have.
     bits_per_second: u32,
-    /// It didn't take another quality. Only noted once.
-    refused: bool,
-    /// Chooses it for each picture. `None`: the encoder does, at a constant rate.
+    aimed: u32,
+    /// The last one that it was asked to take.
+    asked: u32,
+    /// The line may be narrow. Set by the first limit below the highest.
+    is_relay: bool,
+    /// Another limit, or a quality that it didn't take, is written down. Only once.
+    noted: bool,
+    /// Chooses it for each picture. `None`: the encoder does.
     quality: Option<Quality>,
     /// The number of the last picture.
     last: Option<u64>,
@@ -428,7 +479,7 @@ impl Running {
             };
 
             // Not every encoder knows all of these, and it works without them.
-            let mut quality = None;
+            let (mut varies, mut quality) = (false, None);
             if let Ok(options) = transform.cast::<ICodecAPI>() {
                 // Windows' own makes huge pictures after a rest, whatever the limit.
                 if !hardware && takes_mode(&options, eAVEncCommonRateControlMode_Quality.0 as u32) {
@@ -436,7 +487,29 @@ impl Running {
                     step(&format!("{name}: own quality: {}", answer(&first)));
                     quality = first.is_ok().then(Quality::new);
                 }
+                // At a constant rate a card fills every picture up to its share, however little changed. Only a card may take the
+                // variable one, and only with a limit that holds.
+                if hardware
+                    && takes_mode(
+                        &options,
+                        eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
+                    )
+                {
+                    let limited = limit(MOST_BITS, None, |option, value| {
+                        set(&options, option, value)
+                    });
+                    varies = limited.is_ok();
+                    step(&format!("{name}: limit: {}", answer(&limited)));
+                    if varies {
+                        let held = hold(&options, codec, MOST_BITS);
+                        step(&format!("{name}: buffer: {}", answer(&held)));
+                    }
+                }
                 if quality.is_none() {
+                    let kind = if varies { "variable" } else { "constant" };
+                    step(&format!("{name}: {kind} rate"));
+                }
+                if quality.is_none() && !varies {
                     for (option, value) in [
                         (
                             &CODECAPI_AVEncCommonRateControlMode,
@@ -503,8 +576,12 @@ impl Running {
                 patience: PATIENCE,
                 hardware,
                 has_begun: false,
+                varies,
                 bits_per_second: MOST_BITS,
-                refused: false,
+                aimed: MOST_BITS,
+                asked: MOST_BITS,
+                is_relay: false,
+                noted: false,
                 quality,
                 last: None,
             })
@@ -515,14 +592,50 @@ impl Running {
         name(self.codec, self.hardware)
     }
 
+    /// Gives a card the limit of the line. Some cards may begin a whole new picture then, so repeats keep the limit of the moving ones, and
+    /// it only grows in big steps. On a line that has enough it is set once. One that is refused isn't asked for with every picture.
+    fn follow(&mut self) {
+        let (before, wanted) = (self.bits_per_second, self.aimed);
+        let is_asked = std::mem::replace(&mut self.asked, wanted) == wanted;
+        if !self.varies || is_asked || (before..before / 4 * 5).contains(&wanted) {
+            return;
+        }
+        let Ok(options) = self.transform.cast::<ICodecAPI>() else {
+            return;
+        };
+        let limited = limit(wanted, Some(before), |option, value| {
+            set(&options, option, value)
+        });
+        let mut held = Ok(());
+        if limited.is_ok() {
+            held = hold(&options, self.codec, wanted);
+            self.bits_per_second = wanted;
+        }
+        if !std::mem::replace(&mut self.noted, true) {
+            let now = |option: &GUID| {
+                let value = unsafe { options.GetValue(option) };
+                let value = value.and_then(|value| u32::try_from(&value));
+                value.map_or_else(|error| answer::<()>(&Err(error)), |value| value.to_string())
+            };
+            step(&format!(
+                "{}: limit {wanted}: {}, now {}; buffer: {}, now {}",
+                self.name(),
+                answer(&limited),
+                now(&CODECAPI_AVEncCommonMaxBitRate),
+                answer(&held),
+                now(&CODECAPI_AVEncCommonBufferSize),
+            ));
+        }
+    }
+
     fn choose_quality(&mut self, is_new: bool) {
         let Some(quality) = &mut self.quality else {
             return;
         };
-        let qp = quality.next(is_new, self.bits_per_second, Instant::now());
+        let qp = quality.next(is_new, self.aimed, Instant::now());
         let set =
             (self.transform.cast::<ICodecAPI>()).and_then(|options| set_quality(&options, qp));
-        if set.is_err() && !std::mem::replace(&mut self.refused, true) {
+        if set.is_err() && !std::mem::replace(&mut self.noted, true) {
             step(&format!(
                 "{}: another quality: {}",
                 self.name(),
@@ -558,8 +671,10 @@ impl Running {
     ) -> Result<Option<EncodedPicture>> {
         unsafe {
             let sample = self.draw(screen)?;
-            // The real time, as on the Mac. An encoder that keeps to a constant rate counts the pictures instead.
-            if self.quality.is_some() {
+            // The real time, as on the Mac. The limit is for each second, and after a fast movement the encoder has to know that a pause
+            // went by. One that keeps to a constant rate counts the pictures instead. So does every card through the relay: it would save
+            // up bits while a narrow line lets few pictures through, and make them huge.
+            if self.quality.is_some() || self.varies && !self.is_relay {
                 self.time = self.time.max(self.began.elapsed().as_nanos() as i64 / 100);
             }
             sample.SetSampleTime(self.time)?;
@@ -783,16 +898,21 @@ impl Pieces {
             data: Vec::with_capacity(stream.len()),
         };
         for unit in units(stream) {
-            let (is_set, is_key, is_marker) = if codec == "h264" {
+            // Filler has nothing to show either. Some encoders add it to reach their rate.
+            let (is_set, is_key, is_idle) = if codec == "h264" {
                 let kind = unit[0] & 0x1F;
-                (matches!(kind, 7 | 8), kind == 5, kind == 9)
+                (matches!(kind, 7 | 8), kind == 5, matches!(kind, 9 | 12))
             } else {
                 let kind = unit[0] >> 1 & 0x3F;
-                (matches!(kind, 32..=34), matches!(kind, 16..=21), kind == 35)
+                (
+                    matches!(kind, 32..=34),
+                    matches!(kind, 16..=21),
+                    matches!(kind, 35 | 38),
+                )
             };
             if is_set {
                 found.sets.push(unit.to_vec());
-            } else if !is_marker {
+            } else if !is_idle {
                 found.is_keyframe |= is_key;
                 found
                     .data
@@ -833,6 +953,35 @@ fn units(stream: &[u8]) -> Vec<&[u8]> {
 mod tests {
     use super::*;
 
+    /// Whatever a card refuses, and whenever, both rates stay the same and the highest is never below the usual one.
+    #[test]
+    fn a_refused_limit_leaves_the_one_before() {
+        let both = [
+            CODECAPI_AVEncCommonMaxBitRate,
+            CODECAPI_AVEncCommonMeanBitRate,
+        ];
+        for refused in both {
+            // A card may refuse all values, or only some.
+            for values in [&[4, 16, 40][..], &[4], &[16], &[40], &[]] {
+                let (mut rates, mut taken) = ([40, 40], 40);
+                for wanted in [16, 4, 16, 4, 40, 4] {
+                    let limited = limit(wanted, Some(taken), |option, value| {
+                        if *option == refused && values.contains(&value) {
+                            return Err(MF_E_TOPO_CODEC_NOT_FOUND.into());
+                        }
+                        rates[usize::from(*option == both[1])] = value;
+                        assert!(rates[0] >= rates[1], "{rates:?}");
+                        Ok(())
+                    });
+                    if limited.is_ok() {
+                        taken = wanted;
+                    }
+                    assert_eq!(rates, [taken; 2]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_stream_is_sorted_for_the_protocol() {
         let stream = [
@@ -851,6 +1000,11 @@ mod tests {
             [0, 0, 0, 6, 0x65, 4, 0, 0, 3, 5, 0, 0, 0, 2, 0x65, 6]
         );
         assert!(!Pieces::of("h264", &[0, 0, 1, 0x41, 9]).is_keyframe);
+        // Filler, in both.
+        let filled = [0, 0, 1, 0x41, 9, 0, 0, 1, 0x0C, 0xFF, 0xFF, 0x80];
+        assert_eq!(Pieces::of("h264", &filled).data, [0, 0, 0, 2, 0x41, 9]);
+        let filled = [0, 0, 1, 0x02, 1, 9, 0, 0, 1, 0x4C, 1, 0xFF, 0xFF, 0x80];
+        assert_eq!(Pieces::of("hevc", &filled).data, [0, 0, 0, 3, 2, 1, 9]);
         assert!(units(&[0, 0, 1]).is_empty() && units(b"").is_empty());
     }
 

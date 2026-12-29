@@ -1359,3 +1359,95 @@ async fn repeats_never_take_the_last_place() {
     until(|| made().len() == 3).await;
     assert_eq!(made()[2], (5, RELAY_BITS));
 }
+
+/// Passes everything on, but only `bits` a second, and each piece `delay` later.
+fn narrow(
+    mut from: impl AsyncReadExt + Unpin + Send + 'static,
+    mut to: impl AsyncWriteExt + Unpin + Send + 'static,
+    bits: f64,
+    delay: Duration,
+) {
+    let (pieces, mut coming) = mpsc::channel::<(tokio::time::Instant, Vec<u8>)>(1000);
+    tokio::spawn(async move {
+        let (mut piece, mut free) = ([0; 1024], tokio::time::Instant::now());
+        while let Ok(count @ 1..) = from.read(&mut piece).await {
+            free = free.max(tokio::time::Instant::now())
+                + Duration::from_secs_f64(count as f64 * 8.0 / bits);
+            let sent = pieces.send((free + delay, piece[..count].to_vec())).await;
+            if sent.is_err() {
+                return;
+            }
+            tokio::time::sleep_until(free).await;
+        }
+    });
+    tokio::spawn(async move {
+        while let Some((at, piece)) = coming.recv().await {
+            tokio::time::sleep_until(at).await;
+            if to.write_all(&piece).await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// The real sender on a narrow line, as through the relay: moving pictures get smaller, nothing piles up, and once the screen stands
+/// still all of it arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn on_a_narrow_line_pictures_get_smaller_and_a_still_one_gets_everything() {
+    let pipe = || tokio::io::duplex(2048);
+    let ((near, near_end), (far_end, far)) = (pipe(), pipe());
+    let (from_viewer, to_viewer) = tokio::io::split(near_end);
+    let (from_host, to_host) = tokio::io::split(far_end);
+    let delay = Duration::from_millis(15);
+    narrow(from_viewer, to_host, 50e6, delay);
+    narrow(from_host, to_viewer, 3e6, delay);
+    let (viewer, host, ..) = opened_over(near, far).await;
+    let host = HostSession::new(host);
+    host.sender().set_relayed();
+    let made = Arc::<Mutex<Vec<_>>>::default();
+    let encoder = Fitting {
+        adapts: true,
+        bits: 0,
+        last: 0,
+        left: 0,
+        made: Arc::clone(&made),
+    };
+    let video = Arc::new(VideoSender::start(encoder, host.sender()).unwrap());
+    let running = video.clone();
+    tokio::spawn(async move { host.run(&running, &mut Inputs::default()).await });
+    let session = ViewerSession::start(viewer, Events::new().0);
+    let arrived = AtomicUsize::new(0);
+    let taking = async {
+        while let Some(picture) = session.next_picture().await {
+            arrived.fetch_add(picture.data.len(), Ordering::Relaxed);
+        }
+    };
+    let watching = async {
+        for picture in 0..300 {
+            video.submit(200_000 + picture);
+            tokio::time::sleep(Duration::from_millis(16)).await;
+        }
+        let bits = made.lock().unwrap().last().unwrap().1;
+        assert_eq!(bits, 4_000_000);
+        // All of the last one, piece by piece.
+        let share = |one: &(u32, u32)| (one.0 == 200_299).then_some(one.1 as usize / 8 / 60);
+        until(|| {
+            let made = made.lock().unwrap();
+            made.iter().filter_map(share).sum::<usize>() >= 200_299
+        })
+        .await;
+        // Something new doesn't wait behind a pile of them.
+        let (before, first) = (arrived.load(Ordering::Relaxed), made.lock().unwrap().len());
+        video.submit(7);
+        until(|| made.lock().unwrap().iter().any(|one| one.0 == 7)).await;
+        let at = made.lock().unwrap().iter().position(|one| one.0 == 7);
+        // At most one that was already being made, and one just before `submit`.
+        assert!(at.unwrap() <= first + 2, "{at:?} {first}");
+        until(|| arrived.load(Ordering::Relaxed) > before).await;
+    };
+    tokio::select! {
+        () = taking => panic!("the session ended"),
+        () = watching => {}
+    }
+    assert_eq!(session.problem(), None);
+}
