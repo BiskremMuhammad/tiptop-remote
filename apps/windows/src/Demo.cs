@@ -243,6 +243,8 @@ static partial class Demo
                         Find<Button>(window).First(button => button.IsTabStop && NameOf(button) == value).Focus(FocusState.Keyboard);
                         await Task.Delay(300);
                         break;
+                    // Whether an update may restart the app now.
+                    case "busy": Must(model.IsBusy == (value == "yes"), value == "yes" ? "no update restarts the app now" : "an update may restart the app"); break;
                     // Only what is inside the window, in this size, as the Store wants it.
                     case "store":
                         // Square corners, and no line around it.

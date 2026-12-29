@@ -33,6 +33,7 @@ sealed partial class SettingsView : UserControl
     public SettingsView(AppModel model, MainWindow window)
     {
         (this.model, this.window) = (model, window);
+        model.IsSettingPin = () => isBusy || step != PinStep.Idle;
         if (model.Account is { } mine)
         {
             ways = new(mine, Fill, words => { if (IsLoaded) Ui.Say(this, words); });
