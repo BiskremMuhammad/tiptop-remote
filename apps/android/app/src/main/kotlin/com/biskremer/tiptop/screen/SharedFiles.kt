@@ -25,6 +25,14 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
     var preparing by mutableStateOf(0); private set
     /** Files copied over there that can be saved here. */
     var copied by mutableStateOf<Copied?>(null); private set
+    /** That offer was neither saved nor replaced yet. */
+    var isNew by mutableStateOf(false); private set
+    /** The offer is new enough to be said over the picture. */
+    var isSaid by mutableStateOf(false); private set
+    /** The person wants files and was told to copy them over there. */
+    var isAwaited by mutableStateOf(false)
+    /** Asked for last. The other computer offers it again at once, and that is no news. */
+    private var saved: Copied? = null
     private var lastMoved = 0L
 
     /** `name`: of the first. */
@@ -47,7 +55,11 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
     }
 
     /** `what`: as the button said. Something else may have been copied since. */
-    fun save(what: Copied) { if (copied == what) copied = null; session.computer.fetchFiles(what.id) }
+    fun save(what: Copied) {
+        if (copied == what) { copied = null; isNew = false; isSaid = false }
+        saved = what
+        session.computer.fetchFiles(what.id)
+    }
     fun stop(id: UInt) = session.computer.stopFiles(id)
 
     private fun say(text: String) {
@@ -55,13 +67,23 @@ class SharedFiles(private val session: RemoteSession, private val scope: Corouti
         scope.launch { delay(SHOWN_FOR); if (note == text) note = null }
     }
 
-    fun copied(now: Copied) { copied = now.takeIf { it.count > 0 } }
+    fun copied(now: Copied) {
+        val isAgain = saved?.let { it.count == now.count && it.name == now.name } == true
+        saved = null
+        copied = now.takeIf { it.count > 0 }
+        isNew = copied != null && !isAgain
+        isSaid = isNew
+        if (!isNew) return
+        isAwaited = false
+        scope.launch { delay(SHOWN_FOR); if (copied == now) isSaid = false }
+    }
 
     fun moved(now: FileProgress) {
         lastMoved = SystemClock.elapsedRealtime()
         val others = moving.filter { it.id != now.id }
         val state = now.state
         moving = if (state is FileState.Moving) (others + now).sortedBy { it.id } else others
+        if (!now.isSending && state is FileState.Stopped) saved = null
         // Whoever pressed Stop knows.
         if (state is FileState.Moving || (state is FileState.Stopped && state.why in listOf(FileProblem.CANCELLED, FileProblem.DISCONNECTED))) return
         ended = now

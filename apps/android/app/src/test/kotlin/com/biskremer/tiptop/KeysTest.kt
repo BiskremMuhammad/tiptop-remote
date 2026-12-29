@@ -39,6 +39,13 @@ class KeysTest {
         sent("“aB?é”", "2c+0", "2c-0", "“مرحبا”", "2c+0", "2c-0", "“👩‍👩‍👧”", "28+0", "28-0")
     }
 
+    @Test fun `a key held since something else was in front stays out, until it is pressed again`() {
+        for (key in listOf(Usages.ESCAPE, Usages.SHIFT)) { keys.press(key, isRepeat = true, capsLock = false); keys.release(key) }
+        sent()
+        keys.press(Usages.ESCAPE, false, false); keys.press(Usages.ESCAPE, true, false); keys.release(Usages.ESCAPE)
+        sent("29+0", "29*0", "29-0")
+    }
+
     @Test fun `a shortcut is keys`() {
         keys.toggle(Usages.COMMAND)
         keys.type("C")

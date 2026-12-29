@@ -21,6 +21,8 @@ class KeySender(private val computer: Computer, private val altIsCommand: () -> 
         this.capsLock = capsLock
         if (key == Usages.CAPS_LOCK) { if (!isRepeat) { send(key, true); send(key, false) }; return }
         val usage = if (altIsCommand()) Usages.altAsCommand(key) else key
+        // Its beginning was for something else, such as closing what was in front.
+        if (isRepeat && usage !in down) return
         if (usage in down) { if (isRepeat && Usages.modifier(usage) == 0) send(usage, true, isRepeat = true); return }
         down += usage
         send(usage, true)

@@ -15,13 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.biskremer.tiptop.isolated
 import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.engine.FileProgress
 import com.biskremer.tiptop.engine.FileState
 
-/** One line about files: what is moving, how it ended, or what can be saved. Nothing when there is nothing to say. */
+/** One line about files: what is moving, how it ended, what can be saved, or how to copy it. Nothing when there is nothing to say. */
 @Composable
 fun FileLine(files: SharedFiles, modifier: Modifier, save: (SharedFiles.Copied) -> Unit) {
     val now = files.moving.firstOrNull()
@@ -46,12 +49,21 @@ fun FileLine(files: SharedFiles, modifier: Modifier, save: (SharedFiles.Copied) 
             }
         }
         note != null -> Pill(modifier) { Said(note, isProblem = true) }
-        copied != null -> Pill(modifier.tap(CircleShape) { save(copied) }) { Said("Save ${if (copied.count > 1) "${copied.count} copied files" else "“${copied.name}”"} here", isProblem = true) }
+        copied != null && files.isSaid -> Pill(modifier.said().tap(CircleShape) { save(copied) }) { Said("Save ${name(copied)}", isProblem = true) }
+        files.isAwaited -> Pill(modifier.said(), hasButton = true) {
+            Said("Now hold a file, then tap Copy", Modifier.weight(1f, fill = false))
+            Box(Modifier.size(48.dp).tap(CircleShape, label = "Close") { files.isAwaited = false }, Alignment.Center) { Icon(Icon.Close, 16.dp, Theme.colors.soft) }
+        }
     }
 }
 
 /** Some sentences begin with it. */
 internal fun name(progress: FileProgress) = if (progress.count > 1u) "${progress.count} items" else "“${isolated(progress.name)}”"
+
+/** The first by its name, and how many more. */
+internal fun name(copied: SharedFiles.Copied) = "“${isolated(copied.name)}”" + if (copied.count > 1) " and ${copied.count - 1} more" else ""
+
+private fun Modifier.said() = semantics { liveRegion = LiveRegionMode.Polite }
 
 @Composable
 private fun Said(text: String, modifier: Modifier = Modifier, isProblem: Boolean = false) =

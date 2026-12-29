@@ -113,6 +113,21 @@ class GesturesTest {
         assertEquals(listOf("point 0.25 0.25", "scroll 0 3 lines"), heard)
     }
 
+    /** Android tells every view below the mouse about its buttons, also when something lies over that view. The press itself comes only to the one in front. */
+    @Test fun aMouseButtonOnSomethingElseStaysThere() = onScreen {
+        fun button(action: Int, time: Long) = view.button(MotionEvent.BUTTON_PRIMARY, action == MotionEvent.ACTION_BUTTON_PRESS, Point(200 * unit, 125 * unit), time)
+        fun press(action: Int, time: Long) { view.onTouchEvent(fingers(action, time, 200 to 125, source = InputDevice.SOURCE_MOUSE)) }
+        button(MotionEvent.ACTION_BUTTON_PRESS, 0); button(MotionEvent.ACTION_BUTTON_RELEASE, 10)
+        assertEquals(emptyList<String>(), heard)
+        press(MotionEvent.ACTION_DOWN, 1000); button(MotionEvent.ACTION_BUTTON_PRESS, 1000); button(MotionEvent.ACTION_BUTTON_RELEASE, 1050); press(MotionEvent.ACTION_UP, 1050)
+        assertEquals(listOf("0 down 0.25 0.25 x1", "0 up 0.25 0.25 x1"), heard)
+        heard.clear()
+        view.isInFront = false
+        press(MotionEvent.ACTION_DOWN, 2000); button(MotionEvent.ACTION_BUTTON_PRESS, 2000); button(MotionEvent.ACTION_BUTTON_RELEASE, 2050); press(MotionEvent.ACTION_UP, 2050)
+        view.onGenericMotionEvent(fingers(MotionEvent.ACTION_HOVER_MOVE, 2100, 300 to 125, source = InputDevice.SOURCE_MOUSE))
+        assertEquals(emptyList<String>(), heard)
+    }
+
     @Test fun keysBelongToTheOtherComputer() = onScreen {
         // A real keyboard's Q: Linux's number 16, whatever the layout says it is.
         assertTrue(view.key(KeyEvent(start, start, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0, 1, 16)))

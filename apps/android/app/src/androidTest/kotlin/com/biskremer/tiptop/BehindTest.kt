@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.biskremer.tiptop.account.Account
 import com.biskremer.tiptop.screen.RemoteScreenView
+import com.biskremer.tiptop.screen.SharedFiles
 import com.biskremer.tiptop.screen.Usages
 import com.biskremer.tiptop.ui.MainView
 import com.biskremer.tiptop.ui.TiptopTheme
@@ -43,6 +44,7 @@ class BehindTest {
         window = test.startActivitySync(Intent(test.targetContext, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
         test.runOnMainSync {
             model = Demo.model(test.targetContext, Intent().putExtra("demo", "1").putExtra("account", "devices"), scope)!!
+            model.settings.sawTouchTips = true
             window.setContent { TiptopTheme(false) { MainView(model, {}, {}, {}, {}, {}, {}) { screen = it } } }
         }
         settle()
@@ -115,11 +117,62 @@ class BehindTest {
         choose("Done")
         open("a")
         until("Not opened") { model.viewer.session != null && "Leave" in read() }
-        val computer = setOf("Leave", "Keyboard", "Send files", model.viewer.session!!.computer.name)
+        val computer = setOf("Leave", "Keyboard", "Controls", model.viewer.session!!.computer.name)
         until("Not found in front") { read().keys.containsAll(computer) }
         requestArrives()
         until("The request isn't there") { "No" in read() }
         assertEquals("Behind the request", emptySet<String>(), read().keys intersect computer)
+    }
+
+    private fun computer(): RemoteScreenView { open("a"); until("Not opened") { model.viewer.session?.hasPicture == true && screen != null }; return screen!! }
+
+    @Test fun nothingReachesTheComputerBehindTheControls() {
+        val view = computer()
+        test.runOnMainSync { model.viewer.session!!.keys.press(Usages.SHIFT, false, false) }
+        choose("Controls")
+        until("The controls aren't there") { read().keys.containsAll(setOf("Zoom", "Send files", "Get files", "Tips")) }
+        assertEquals("A key stayed down", 0, model.viewer.session!!.keys.modifiers)
+        assertFalse(view.isInFront)
+        press(KeyEvent.KEYCODE_ESCAPE)
+        until("Escape didn't close them") { "Zoom" !in read() }
+        assertTrue("The keys belong to the computer again", view.isInFront && view.hasFocus())
+        choose("Controls")
+        until("The controls aren't there") { "Zoom" in read() }
+        press(KeyEvent.KEYCODE_BACK)
+        until("Back didn't close them") { "Zoom" !in read() }
+        assertNotNull("Back left the computer", model.viewer.session)
+    }
+
+    @Test fun theTipsComeOnceAndAnyKeyClosesThem() {
+        test.runOnMainSync { model.settings.sawTouchTips = false }
+        val view = computer()
+        until("The tips aren't there") { "Tap anywhere to start" in read() }
+        assertFalse(view.isInFront)
+        press(KeyEvent.KEYCODE_A)
+        until("The key didn't close them") { "Tap anywhere to start" !in read() }
+        assertTrue(view.isInFront && view.hasFocus())
+        assertTrue(model.settings.sawTouchTips)
+        choose("Controls"); choose("Tips")
+        until("The tips aren't there again") { "Tap anywhere to start" in read() }
+        requestArrives()
+        assertFalse("The tips lie beside a request", "Tap anywhere to start" in read())
+    }
+
+    @Test fun filesToGetAreOfferedOnceAndStayInTheControls() {
+        computer()
+        val files = model.viewer.session!!.files
+        choose("Controls"); choose("Get files")
+        until("Nothing says how") { "Now hold a file, then tap Copy" in read() }
+        test.runOnMainSync { files.copied(SharedFiles.Copied(2u, 3, "Report.pdf")) }
+        until("No button to save them") { read().keys.any { it.startsWith("Save ") && it.endsWith(" and 2 more") } }
+        assertFalse(files.isAwaited)
+        assertTrue("Controls, files to save" in read())
+        test.runOnMainSync { files.save(files.copied!!); files.copied(SharedFiles.Copied(4u, 3, "Report.pdf")) }
+        assertTrue("The same ones are no news", files.copied != null && !files.isNew && !files.isSaid)
+        test.runOnMainSync { files.copied(SharedFiles.Copied(6u, 1, "Other.pdf")) }
+        assertTrue(files.isNew && files.isSaid)
+        test.runOnMainSync { files.copied(SharedFiles.Copied(8u, 0, "")) }
+        assertTrue("Something else was copied", files.copied == null && !files.isNew && !files.isSaid)
     }
 
     @Test fun noKeyReachesTheComputerBehindARequest() {
