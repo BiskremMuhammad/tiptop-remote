@@ -40,7 +40,7 @@ class KeySender(private val computer: Computer, val altIsCommand: () -> Boolean)
     // MARK: On screen
 
     fun tap(usage: Int, shift: Boolean = false) {
-        if (shift) { held += Usages.SHIFT; send(Usages.SHIFT, true) }
+        if (shift && modifiers and 1 == 0) { held += Usages.SHIFT; send(Usages.SHIFT, true) }
         send(usage, true)
         send(usage, false)
         letGo()

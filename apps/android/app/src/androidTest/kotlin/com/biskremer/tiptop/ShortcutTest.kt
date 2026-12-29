@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,20 +51,17 @@ class ShortcutTest {
         SystemClock.sleep(80)
     }
 
-    private val keyboard = test.targetContext.getSystemService(InputMethodManager::class.java)
-
     @Test fun shortcutsGetToTheComputerWithoutTheOnScreenKeyboard() {
         val (alt, shift, five) = listOf(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_5)
-        for (keys in listOf(listOf(alt, shift), listOf(shift, alt), listOf(alt, shift, five), listOf(shift, alt, five))) for (up in listOf(keys, keys.reversed())) {
+        for (keys in listOf(listOf(shift), listOf(alt, shift), listOf(shift, alt), listOf(alt, shift, five), listOf(shift, alt, five))) for (up in listOf(keys, keys.reversed())) {
             assertFalse("It was there before", isKeyboardUp)
             for (code in keys) send(KeyEvent.ACTION_DOWN, code)
-            assertEquals("Not all of $keys got to the computer", 5, viewer.session!!.keys.modifiers)
+            assertEquals("Not all of $keys got to the computer", if (alt in keys) 5 else 1, viewer.session!!.keys.modifiers)
             for (code in up) send(KeyEvent.ACTION_UP, code)
             assertEquals("Something of $keys stayed down, up $up", 0, viewer.session!!.keys.modifiers)
-            // It takes seconds to show. With Shift first it may: until then that is plain typing, which belongs to it.
+            // It takes seconds to show.
             val end = SystemClock.uptimeMillis() + 7000
-            while (keys[0] == alt && SystemClock.uptimeMillis() < end) { assertFalse("The on-screen keyboard came after $keys, up $up", isKeyboardUp); SystemClock.sleep(50) }
-            if (keys[0] == shift) { SystemClock.sleep(3000); test.runOnMainSync { keyboard.hideSoftInputFromWindow(window.window.decorView.windowToken, 0) }; until("It didn't go away") { !isKeyboardUp }; SystemClock.sleep(1000) }
+            while (SystemClock.uptimeMillis() < end) { assertFalse("The on-screen keyboard came after $keys, up $up", isKeyboardUp); SystemClock.sleep(50) }
         }
     }
 }
