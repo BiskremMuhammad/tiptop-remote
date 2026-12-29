@@ -2861,11 +2861,16 @@ async fn a_swapped_reveal_adds_nobody() {
         hex(&[7; 32]),
         hex(&record)
     ));
-    until("the Mac drops the request", || mac.state().request.is_none()).await;
+    until("the Mac drops the request", || {
+        mac.state().request.is_none()
+    })
+    .await;
     let declined = || {
         let database = rusqlite::Connection::open(&server.database).unwrap();
         let sql = format!("SELECT declined FROM joins WHERE id = X'{id}'");
-        database.query_row(&sql, [], |row| row.get::<_, bool>(0)).unwrap()
+        database
+            .query_row(&sql, [], |row| row.get::<_, bool>(0))
+            .unwrap()
     };
     until("and says no to it", declined).await;
     mac.account.approve().await;
@@ -2891,7 +2896,10 @@ async fn an_older_list_does_not_bring_a_removed_device_back() {
     })
     .await;
     mac.account.remove(phone.id()).await;
-    until("the laptop hears", || !laptop.names().contains(&"Phone".into())).await;
+    until("the laptop hears", || {
+        !laptop.names().contains(&"Phone".into())
+    })
+    .await;
     until("the phone is out", || phone.is_out()).await;
 
     let newer = mac.list();
@@ -2908,7 +2916,11 @@ async fn an_older_list_does_not_bring_a_removed_device_back() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     for machine in [&mac, &laptop] {
         assert_eq!(machine.phase(), AccountPhase::Active, "{}", machine.name);
-        assert!(!machine.names().contains(&"Phone".into()), "{}", machine.name);
+        assert!(
+            !machine.names().contains(&"Phone".into()),
+            "{}",
+            machine.name
+        );
         assert!(machine.trusted.peer(&viewer).is_none(), "{}", machine.name);
         assert!(machine.hosts.peer(&device).is_none(), "{}", machine.name);
     }
