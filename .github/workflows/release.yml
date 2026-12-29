@@ -1,0 +1,152 @@
+name: Release
+# A dry run, started by hand: builds all four apps under one version, looks at them, and says what is missing. Nothing is signed, kept or sent:
+# there is no step that could, and no key. Those steps come once it is decided which keys may be here.
+on: workflow_dispatch
+permissions: { contents: read }
+# One at a time. While one runs, only the newest waits.
+concurrency: { group: release, cancel-in-progress: false }
+
+# Actions are pinned to exact commits: a tag can be moved, a commit can't.
+jobs:
+  number:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { version: "${{ steps.number.outputs.version }}", build: "${{ steps.number.outputs.build }}", release: "${{ steps.changed.outputs.release }}" }
+    steps:
+      # The build number counts every commit, and the last release is a tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: .github/release/test.sh
+      - id: number
+        run: .github/release/version.sh number | tee -a "$GITHUB_OUTPUT"
+      - name: Whether anything in the apps changed since the last release
+        id: changed
+        run: .github/release/version.sh changed | tee -a "$GITHUB_OUTPUT"
+
+  # The tests run once, in CI and Windows. This only waits for what they say about exactly this commit.
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: { checks: read }
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          wanted="apple rust android container engine app"
+          while :; do
+            # Only GitHub's own runs count. Of a job that ran twice, the newest.
+            all=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=latest&per_page=100" \
+              -q '.check_runs[] | select(.app.slug == "github-actions") | [.started_at, .name, .conclusion // "running"] | @tsv' | sort) || all=
+            waiting=
+            for name in $wanted; do
+              case "$(awk -F '\t' -v name="$name" '$2 == name { last = $3 } END { print last }' <<<"$all")" in
+                success) ;;
+                ""|running) waiting="$waiting $name";;
+                *) echo "The tests didn't pass or were stopped: $name. So there is no release of this commit."; exit 1;;
+              esac
+            done
+            [ -n "$waiting" ] || { echo "All tests passed for $GITHUB_SHA."; exit 0; }
+            echo "$(date +%T) waiting for:$waiting"
+            sleep 30
+          done
+
+  apple:
+    needs: number
+    strategy: { matrix: { app: [mac, ios] } }
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs: { mac: "${{ steps.is.outputs.mac }}", ios: "${{ steps.is.outputs.ios }}" }
+    env: { APP: "${{ matrix.app }}", VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: brew install xcodegen
+      - run: .github/release/version.sh stamp "$VERSION"
+      - name: Build it, unsigned
+        run: |
+          [ "$APP" = mac ] && platform=macOS || platform=iOS
+          cd "apps/$APP" && xcodegen generate
+          xcodebuild -project Tiptop.xcodeproj -scheme Tiptop -configuration Release -destination "generic/platform=$platform" \
+            -derivedDataPath "$RUNNER_TEMP/built" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: What the finished app says
+        id: is
+        run: |
+          case "$APP" in
+            mac) info="$RUNNER_TEMP/built/Build/Products/Release/Tiptop Remote.app/Contents/Info.plist";;
+            ios) info="$RUNNER_TEMP/built/Build/Products/Release-iphoneos/Tiptop Remote.app/Info.plist";;
+          esac
+          echo "$APP=$(plutil -extract CFBundleShortVersionString raw "$info") $(plutil -extract CFBundleVersion raw "$info")" | tee -a "$GITHUB_OUTPUT"
+
+  android:
+    needs: number
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs: { is: "${{ steps.is.outputs.is }}" }
+    env: { VERSION: "${{ needs.number.outputs.version }}", BUILD: "${{ needs.number.outputs.build }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006" > /dev/null'
+      - run: .github/release/version.sh stamp "$VERSION"
+      - name: Build it, unsigned
+        run: |
+          cd apps/android
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease -Ptiptop.build="$BUILD" -Ptiptop.apple=YES -Ptiptop.server=https://example.com
+      - name: What the finished app says
+        id: is
+        run: |
+          test -f apps/android/app/build/outputs/bundle/release/app-release.aab
+          tool=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          says=$("$tool" dump badging apps/android/app/build/outputs/apk/release/app-release-unsigned.apk)
+          echo "is=$(sed -nE "s/^package:.* versionCode='([0-9]+)' versionName='([^']+)'.*/\2 \1/p" <<<"$says")" | tee -a "$GITHUB_OUTPUT"
+
+  windows:
+    needs: number
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs: { is: "${{ steps.is.outputs.is }}" }
+    env: { VERSION: "${{ needs.number.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - run: .github/release/version.sh stamp "$VERSION"
+        shell: bash
+      - run: apps\windows\build.ps1 -Out "dist\app\Tiptop Remote"
+      - run: apps\windows\package.ps1 -App "dist\app\Tiptop Remote" -Out "$env:RUNNER_TEMP\store.msix"
+      - name: What the finished package says
+        id: is
+        run: |
+          $zip = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP\store.msix")
+          $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
+          $package = ([xml]$reader.ReadToEnd()).Package.Identity.Version
+          $reader.Dispose(); $zip.Dispose()
+          $app = (Get-Item "dist\app\Tiptop Remote\Tiptop Remote.dll").VersionInfo.ProductVersion
+          "is=$app $package" | Tee-Object -Append $env:GITHUB_OUTPUT
+
+  # Signing and sending will need all of this first. So a build that fails can't leave the others with half a release.
+  together:
+    needs: [number, tested, apple, android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.number.outputs.version }}
+      BUILD: ${{ needs.number.outputs.build }}
+      RELEASE: ${{ needs.number.outputs.release }}
+      MAC: ${{ needs.apple.outputs.mac }}
+      IOS: ${{ needs.apple.outputs.ios }}
+      ANDROID: ${{ needs.android.outputs.is }}
+      WINDOWS: ${{ needs.windows.outputs.is }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: .github/release/version.sh same "$VERSION" "$BUILD" "Mac=$MAC" "iPhone=$IOS" "Android=$ANDROID" "Windows=$WINDOWS"
+      - name: Stop here, because there are no keys
+        run: |
+          {
+            echo "### $VERSION, build $BUILD: all four are built, tested and have the same version"
+            [ "$RELEASE" = yes ] || echo "Nothing in the apps changed since the last release, so a real run would have stopped at the start."
+            echo "This was a dry run. Nothing was signed, kept or sent."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
