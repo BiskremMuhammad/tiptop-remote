@@ -8,11 +8,11 @@ A date version, stamped with the day the release is cut.
 
 | Part | What it is | Example (2026-12-23) |
 |---|---|---|
-| `MAJOR` | The marketing version. `0` until the first public release. Moves only on the owner's explicit word | `0` |
+| `MAJOR` | The marketing version. `0` until the first public release, `1` since then (29 December 2026). Moves only on the owner's explicit word | `1` |
 | `YY` | Two-digit year | `26` |
 | `MDD` | Month × 100 + day: no leading zero on the month, always two digits for the day | `1223` |
 
-So 2026-12-23 is `0.26.1223`, and 2027-01-05 is `0.27.105`.
+So 2026-12-29 is `1.26.1229`, and 2027-01-05 is `1.27.105`.
 
 Three parts, because Apple rejects a fourth. Each new date compares higher than the last, which the stores require.
 
@@ -40,14 +40,14 @@ A separate count for each store. They never need to match across platforms.
 - **Mac:** `make release` counts the commits, so every release from `main` has a higher number, also the second one of a day. In `project.yml` it stays `1`. Updates go by this number, so with the update key in it a release takes no number from anywhere else.
 - **From a branch `release/…`** (`make release BRANCH=release/…`): merge it into `main` afterwards, before the next release and never squashed. Otherwise `main` could reach the same number with other code, and a Mac would never take that one. Such a branch has a pull request with green checks before a release is made from it.
 - **Android:** `make android-release` counts the commits and makes that the `versionCode`. Only from `main`, never by hand. Android takes no lower one, and Play takes each only once, so a second upload needs a new commit.
-- **Windows:** the Store takes no version that begins with `0` and keeps the fourth part for itself. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `0.26.1229`. The app itself always says `0.26.1229`.
+- **Windows:** the Store keeps the fourth part for itself, and the number of commits has to be in it. So `package.ps1` makes `YY.MDD.<commits>.0` out of the same version, such as `26.1229.1061.0` for `1.26.1229`. The app itself always says `1.26.1229`.
 
 ## Tags
 
 Tag every store submission as `<platform>/v<version>+<build>`. Where the build number isn't known yet, use the first 8 characters of the commit. Never for the Mac: `make feed` counts only tags that end in a build number.
 
 ```
-mac/v0.26.1229+1050    android/v0.27.105+12
+mac/v1.26.1229+1050    android/v1.27.105+12
 ```
 
 The release jobs will create the tags. Nobody does it by hand.
