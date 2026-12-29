@@ -1,23 +1,31 @@
+import GameController
 import SwiftUI
 
 /// Inside a computer: its picture, a way out, and a keyboard.
 struct SessionView: View {
     let session: RemoteSession, isCovered: Bool
+    /// The picture is there, and the way into it is over.
+    let isThere: Bool
     @State private var isTyping = false
     @State private var full = CGRect.zero
     @State private var free = CGRect.zero
+    @State private var icon = CGRect.zero
+    @State private var sends = false
+    @State private var hasKeyboard = false
+    private var controls: SessionControls { session.controls }
     @AppStorage(ClipboardSync.setting) private var clipboard = true
 
     var body: some View {
         GeometryReader { space in
             // A phone on its side has no height to spare, but black at both ends of the picture.
-            let onSide = space.size.height < 500 && space.size.width > space.size.height
+            let onSide = space.size.height < 500 && space.size.width > space.size.height, tips = isCovered ? nil : controls.tips
             ZStack {
                 Color.black.ignoresSafeArea()
-                RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).ignoresSafeArea()
+                RemoteScreen(session: session, isCovered: isCovered).environment(\.isEnabled, true).ignoresSafeArea().blur(radius: tips == nil ? 0 : Tips.blur, opaque: true)
                 VStack(spacing: 0) {
                     if !onSide { bar(wide: space.size.width > 600) }
                     Color.clear.allowsHitTesting(false).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { full = $0; place() }
+                        .overlay { if let tips { Tips(kind: tips, columns: onSide ? 3 : space.size.width > 600 ? 2 : 1) { controls.closeTips() }.transition(.opacity) } }
                 }
                 .ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .bottom)
                 VStack(spacing: 0) {
@@ -30,7 +38,8 @@ struct SessionView: View {
                         round("Leave", "xmark") { session.leave() }
                         Spacer()
                         VStack(spacing: 4) {
-                            SendFiles(files: session.files) { disc("square.and.arrow.up") }
+                            ControlsButton(session: session, frame: $icon) { disc("slider.horizontal.3").overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Color(hex: 0x241C18)).padding(3) } }
+                                .modifier(SendsFiles(files: session.files, chooses: $sends))
                             round("Keyboard", "keyboard") { setTyping(true) }
                         }
                     }
@@ -40,11 +49,25 @@ struct SessionView: View {
                     FileStatus(files: session.files).padding(.horizontal, 16).frame(minHeight: 36).background(Theme.panel, in: .capsule).shadow(color: Theme.shadow, radius: 18, y: 8)
                         .padding(.horizontal, 16).padding(.top, onSide ? 8 : 56).frame(maxHeight: .infinity, alignment: .top).transition(.opacity.combined(with: .offset(y: -8)))
                 }
+                if !isCovered {
+                    ControlsLayer(session: session, icon: icon, bar: full.minY, isOnSide: onSide, setZoom: { session.screen.setZoom($0) }, showsAlt: hasKeyboard,
+                                  tiles: ControlTile.files(session) { sends = true } + [
+                                    ControlTile(name: "Keyboard", icon: "keyboard") { controls.close(); setTyping(true) },
+                                    ControlTile(name: "Tips", icon: "lightbulb") { controls.show(.touch) }])
+                }
             }
+            .animation(Theme.quick, value: tips)
         }
         .animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         // The app switcher closes the keyboard.
         .onChange(of: TypingPause.now.isOn) { _, isOn in if isOn, isTyping { setTyping(false) } }
+        // What lies over the picture takes the room, and the keys.
+        .onChange(of: controls.cover) { if controls.cover != .none, isTyping { setTyping(false) } }
+        .onChange(of: isCovered) { if isCovered { controls.close() } }
+        .task(id: isThere && !isCovered) { if isThere, !isCovered { controls.showOnce(.touch) } }
+        .onAppear { hasKeyboard = GCKeyboard.coalesced != nil }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in hasKeyboard = GCKeyboard.coalesced != nil }
         .statusBarHidden().persistentSystemOverlays(.hidden)
         // The other computer's Dock and menu bar are at the edges too.
         .defersSystemGestures(on: .all)
@@ -72,12 +95,13 @@ struct SessionView: View {
                 Button("Leave") { session.leave() }
                 Spacer()
                 if wide { SlowConnection(session: session).padding(.trailing, 8) }
-                SendFiles(files: session.files) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
+                ControlsButton(session: session, frame: $icon) { ControlsSign(session: session) }.modifier(SendsFiles(files: session.files, chooses: $sends))
                 Button { setTyping(!isTyping) } label: { Image(systemName: isTyping ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 18)) }.accessibilityLabel("Keyboard")
             }
             .buttonStyle(QuietButton(inBar: true))
         }
-        .padding(.horizontal, 6).frame(minHeight: 48).background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]) }
+        .padding(.horizontal, 6).frame(minHeight: 48)
+        .background { Theme.base.ignoresSafeArea(edges: [.top, .horizontal]).onTapGesture { controls.closeAll() } }
     }
 
     private func round(_ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {

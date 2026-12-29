@@ -1,0 +1,362 @@
+import RemoteKit
+import SwiftUI
+
+/// What lies over the open computer's picture, and how close that is. While something does, all presses and keys are for Tiptop.
+@MainActor @Observable
+final class SessionControls {
+    private(set) var isOpen = false
+    private(set) var tips: Tips.Kind?
+    /// 1 shows all of the picture. The screen says so whenever it changes.
+    var zoom: Double = 1
+    /// The screen hears it at once, before the next key or press comes.
+    @ObservationIgnored var changed: (() -> Void)?
+
+    var cover: KeyGate.Cover { tips != nil ? .tips : isOpen ? .asks : .none }
+
+    private func set(_ open: Bool, _ kind: Tips.Kind?) {
+        guard open != isOpen || kind != tips else { return }
+        (isOpen, tips) = (open, kind)
+        changed?()
+    }
+    func open() { set(true, nil) }
+    func close() { set(false, tips) }
+    func closeTips() { set(isOpen, nil) }
+    func closeAll() { set(false, nil) }
+    func toggle() { isOpen ? close() : open() }
+
+    func show(_ kind: Tips.Kind) { UserDefaults.standard.set(true, forKey: kind.setting); set(false, kind) }
+    /// The first time on this device.
+    func showOnce(_ kind: Tips.Kind) {
+        #if DEBUG
+        // Not in the pictures of the demo. TIPTOP_TIPS=1 shows them there too.
+        let demo = ProcessInfo.processInfo.environment
+        if demo["TIPTOP_DEMO"] != nil { if demo["TIPTOP_TIPS"] != nil { show(kind) }; return }
+        #endif
+        guard cover == .none, !UserDefaults.standard.bool(forKey: kind.setting) else { return }
+        show(kind)
+    }
+}
+
+// MARK: The icon
+
+/// Opens the controls, and says where it stands so that they can hang from it.
+struct ControlsButton<Sign: View>: View {
+    let session: RemoteSession
+    @Binding var frame: CGRect
+    @ViewBuilder let sign: Sign
+    @AccessibilityFocusState private var isRead: Bool
+
+    var body: some View {
+        Button { session.controls.toggle() } label: { sign }
+            .buttonStyle(.plain).accessibilityLabel(session.files.offers.isNew ? "Controls, files to save" : "Controls").accessibilityFocused($isRead)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .onChange(of: session.controls.isOpen) { if !session.controls.isOpen { isRead = true } }
+    }
+}
+
+/// The icon as it stands in the bar.
+struct ControlsSign: View {
+    let session: RemoteSession
+    @State private var over = false
+    #if os(macOS)
+    private static let size: CGFloat = 15, side: CGFloat = 28
+    #else
+    private static let size: CGFloat = 18, side = Theme.tap
+    #endif
+    var body: some View {
+        let isOpen = session.controls.isOpen
+        Image(systemName: "slider.horizontal.3").font(.system(size: Self.size)).foregroundStyle(isOpen || over ? Theme.text : Theme.soft).padding(.horizontal, 8).frame(minWidth: Self.side, minHeight: Self.side)
+            .background(isOpen || over ? Theme.fill : .clear, in: .rect(cornerRadius: Theme.corner.inner))
+            .overlay(alignment: .topTrailing) { FilesDot(session: session, ring: Theme.base).padding(4) }
+            .contentShape(.rect).onHover { over = $0 }
+    }
+}
+
+/// On the icon while there are files that nobody saved yet.
+struct FilesDot: View {
+    let session: RemoteSession, ring: Color
+    var body: some View {
+        ZStack { if session.files.offers.isNew { Circle().fill(Theme.accent).frame(width: 8, height: 8).background { Circle().fill(ring).padding(-2) }.transition(.opacity) } }
+            .animation(Theme.quick, value: session.files.offers.isNew)
+    }
+}
+
+// MARK: The controls
+
+/// The controls over the picture, while they are open.
+struct ControlsLayer: View {
+    let session: RemoteSession
+    /// Of the icon, in the window.
+    let icon: CGRect
+    /// Where the bar ends, in the window.
+    let bar: CGFloat
+    /// On a phone on its side: beside the icon, and wide instead of high.
+    var isOnSide = false
+    var setZoom: ((Double) -> Void)?
+    var showsAlt = true
+    let tiles: [ControlTile]
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        GeometryReader { space in
+            if session.controls.isOpen {
+                let room = space.frame(in: .global)
+                Hanging(icon: icon.offsetBy(dx: -room.minX, dy: -room.minY), bar: bar - room.minY, width: isOnSide ? 580 : ControlsPanel.width, isBeside: isOnSide) {
+                    ControlsPanel(session: session, setZoom: setZoom, showsAlt: showsAlt, tiles: tiles, columns: Theme.isHuge ? 1 : isOnSide ? 4 : 2).environment(\.layoutDirection, direction)
+                }
+                // Where the icon stands is measured from the left.
+                .environment(\.layoutDirection, .leftToRight).transition(.opacity)
+            }
+        }
+        .animation(Theme.quick, value: session.controls.isOpen)
+    }
+}
+
+/// Hangs the controls 8 below the bar with their icon, or puts them beside it, and never beyond the edges of the room there is.
+private struct Hanging: Layout {
+    let icon: CGRect, bar: CGFloat, width: CGFloat, isBeside: Bool
+    private static let margin: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let margin = Self.margin, isOnRight = icon.midX > bounds.width / 2
+        let wide = min(width, isBeside ? (isOnRight ? icon.minX : bounds.width - icon.maxX) - 8 - margin : bounds.width - 2 * margin)
+        let top = isBeside ? margin : bar + 8, most = max(0, bounds.height - top - margin)
+        for subview in subviews {
+            let high = min(most, subview.sizeThatFits(.init(width: wide, height: most)).height)
+            let x: CGFloat = if isBeside { isOnRight ? icon.minX - 8 - wide : icon.maxX + 8 }
+                // On a phone in the middle.
+                else if bounds.width < 500 { (bounds.width - wide) / 2 }
+                else { max(margin, min(bounds.width - margin - wide, isOnRight ? bounds.width : 0)) }
+            let y = isBeside ? max(top, min(bounds.height - margin - high, icon.midY - high / 2)) : top
+            subview.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .init(width: wide, height: high))
+        }
+    }
+}
+
+/// Everything one can do with an open computer besides using it.
+private struct ControlsPanel: View {
+    let session: RemoteSession, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [ControlTile], columns: Int
+    @AppStorage(KeySwap.setting) private var altIsCommand = false
+    @AccessibilityFocusState private var isRead: Bool
+
+    #if os(macOS)
+    static let width: CGFloat = 300, row: CGFloat = 44
+    #else
+    static let width: CGFloat = 320, row: CGFloat = 52
+    #endif
+
+    var body: some View {
+        VStack(spacing: 0) {
+            FadingScroll {
+                VStack(spacing: 0) {
+                    if let setZoom { ZoomRow(zoom: session.controls.zoom, set: setZoom); Line() }
+                    if showsAlt { alt; Line() }
+                    VStack(spacing: 8) {
+                        ForEach(Array(stride(from: 0, to: tiles.count, by: columns)), id: \.self) { first in
+                            // As high as the highest beside it.
+                            HStack(spacing: 8) { ForEach(first..<min(first + columns, tiles.count), id: \.self) { tiles[$0] } }.fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                }
+                .font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
+            }
+            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+        .background { RoundedRectangle(cornerRadius: Theme.corner.card).fill(Theme.panel).shadow(color: Theme.shadow, radius: 45, y: 20) }
+        .overlay { RoundedRectangle(cornerRadius: Theme.corner.card).strokeBorder(Theme.line).allowsHitTesting(false) }
+        // A press between two things in it isn't one outside.
+        .contentShape(.rect(cornerRadius: Theme.corner.card)).onTapGesture {}
+        .accessibilityElement(children: .contain).accessibilityLabel("Controls").accessibilityAddTraits(.isModal).accessibilityAction(.escape) { session.controls.close() }
+        .onAppear { isRead = true }
+    }
+
+    private var alt: some View {
+        Beside(spacing: 8, alignment: .leading) {
+            Text("Alt works as Command").frame(maxWidth: Theme.isHuge ? nil : .infinity, alignment: .leading)
+            Switch("Alt works as Command", $altIsCommand)
+        }
+        .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: Self.row, alignment: .leading)
+        .accessibilityRepresentation { Toggle("Alt works as Command", isOn: $altIsCommand) }
+    }
+}
+
+private struct ZoomRow: View {
+    let zoom: Double, set: (Double) -> Void
+    private var isFit: Bool { ZoomSteps.isFit(zoom) }
+    private var percent: Int { ZoomSteps.percent(zoom) }
+    #if os(macOS)
+    private static let side: CGFloat = 28
+    #else
+    private static let side = Theme.tap
+    #endif
+
+    var body: some View {
+        Beside(spacing: 8, alignment: .leading) {
+            Text("Zoom").frame(maxWidth: Theme.isHuge ? nil : .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                step("minus", ZoomSteps.further(than: zoom))
+                Button { set(1) } label: { Text(isFit ? "Fit" : "\(percent)\u{A0}%").monospacedDigit().fontWeight(.medium).lineLimit(1).frame(minWidth: 66, minHeight: Self.side).contentShape(.rect) }.buttonStyle(.plain)
+                step("plus", ZoomSteps.closer(than: zoom))
+            }
+        }
+        .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: ControlsPanel.row, alignment: .leading)
+        .accessibilityElement(children: .ignore).accessibilityLabel("Zoom").accessibilityValue(isFit ? "Fit" : "\(percent) percent")
+        .accessibilityAdjustableAction { way in
+            if let next = way == .increment ? ZoomSteps.closer(than: zoom) : ZoomSteps.further(than: zoom) { set(next) }
+        }
+    }
+    private func step(_ icon: String, _ next: Double?) -> some View {
+        Button { if let next { set(next) } } label: {
+            Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: Self.side, height: Self.side).background(Theme.fill, in: .rect(cornerRadius: Theme.corner.field)).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(next == nil).opacity(next == nil ? 0.35 : 1).buttonRepeatBehavior(.enabled)
+    }
+}
+
+/// One of the things at the bottom of the controls.
+struct ControlTile: View {
+    let name: String, icon: String
+    var note = "", spoken: String?, hasNews = false, isOff = false
+    let action: () -> Void
+    #if os(macOS)
+    private static let height: CGFloat = 52
+    #else
+    private static let height: CGFloat = 60
+    #endif
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 17)).frame(height: 20)
+                VStack(spacing: 1) {
+                    Text(name).fontWeight(hasNews ? .semibold : .medium)
+                    if !note.isEmpty { Text(note).foregroundStyle(hasNews ? Theme.accent : Theme.soft).truncationMode(.middle) }
+                }
+                .font(.system(size: Theme.small)).lineLimit(Theme.isHuge ? 2 : 1).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(hasNews ? Theme.accent : Theme.text).padding(8).frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: .infinity)
+            .background(Theme.fill, in: .rect(cornerRadius: Theme.corner.field)).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(isOff).opacity(isOff ? 0.35 : 1).accessibilityLabel(spoken ?? (note.isEmpty ? name : "\(name), \(note)"))
+    }
+
+    /// Both ways for files. `send` lets the person choose.
+    @MainActor static func files(_ session: RemoteSession, send: @escaping () -> Void) -> [ControlTile] {
+        let files = session.files, controls = session.controls
+        let get: ControlTile = if let copied = files.offers.now {
+            ControlTile(name: copied.count > 1 ? "Get \(copied.count) files" : "Get 1 file", icon: "square.and.arrow.down", note: copied.count > 1 ? "\(copied.name) …" : copied.name,
+                        spoken: "Get \(copied.count) file\(copied.count > 1 ? "s" : ""), \(copied.name)" + (copied.count > 1 ? " and \(copied.count - 1) more" : ""), hasNews: true, isOff: files.isSaving) { controls.close(); files.get() }
+        } else {
+            ControlTile(name: "Get files", icon: "square.and.arrow.down", note: "from \(files.computer)", isOff: files.isSaving) { controls.close(); files.get() }
+        }
+        return [ControlTile(name: "Send files", icon: "square.and.arrow.up", note: "to \(files.computer)", isOff: files.isSending) { controls.close(); send() }, get]
+    }
+}
+
+// MARK: Tips
+
+/// What fingers do, on a card over the picture, which one still recognises. The first press starts, and says nothing to the other computer.
+struct Tips: View {
+    enum Kind {
+        case touch
+        /// Whether they were shown on this device.
+        var setting: String { switch self { case .touch: "tips.touch" } }
+        fileprivate var title: String { switch self { case .touch: "Touch" } }
+        fileprivate var all: [(sign: TipSign, does: String, what: String)] {
+            switch self {
+            case .touch: [(.tap, "Tap", "Click"), (.hold, "Hold", "Right click"), (.slide, "Slide", "Drag"), (.slideTwo, "Slide two fingers", "Scroll"), (.pinch, "Pinch", "Zoom")]
+            }
+        }
+    }
+    /// Of the picture below them.
+    static let blur: CGFloat = 3
+    let kind: Kind, columns: Int, close: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var isSolid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AccessibilityFocusState private var isRead: Bool
+
+    #if os(macOS)
+    private static let gap: CGFloat = 32, between: CGFloat = 20, start = "Click anywhere to start"
+    #else
+    private static let gap: CGFloat = 28, between: CGFloat = 14, start = "Tap anywhere to start"
+    #endif
+
+    var body: some View {
+        let isSolid = isSolid || contrast == .increased, shape = RoundedRectangle(cornerRadius: Theme.corner.card), gap = columns > 2 ? 12 : Self.gap
+        ZStack {
+            // A press on it goes to the screen below, which closes the tips and keeps the press for itself.
+            Theme.base.opacity(isSolid ? 0.94 : 0.76).ignoresSafeArea().allowsHitTesting(false)
+            ViewThatFits(in: .horizontal) { card(gap).fixedSize(horizontal: true, vertical: false); card(gap) }
+                .padding(columns > 2 ? 16 : 24)
+                .background {
+                    // Around the card only: it is see-through.
+                    shape.fill(.black).shadow(color: Theme.shadow, radius: 18, y: 8).mask { Rectangle().padding(-80).overlay { shape.blendMode(.destinationOut) }.compositingGroup() }
+                    shape.fill(Theme.panel.opacity(isSolid ? 1 : 0.8))
+                }
+                .contentShape(shape).onTapGesture(perform: close).padding(12)
+        }
+        .foregroundStyle(Theme.text)
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal).accessibilityAction(.escape, close)
+        .onAppear { isRead = true }
+    }
+
+    private func card(_ gap: CGFloat) -> some View {
+        VStack(spacing: gap) {
+            FadingScroll {
+                VStack(spacing: gap) {
+                    Text(kind.title).font(.system(size: Theme.title, weight: .semibold)).accessibilityAddTraits(.isHeader).accessibilityFocused($isRead)
+                    Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: Self.between) {
+                        let all = kind.all, columns = Theme.isHuge ? 1 : columns
+                        ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { first in
+                            GridRow { ForEach(first..<min(first + columns, all.count), id: \.self) { tip(all[$0]) } }
+                        }
+                    }
+                }
+            }
+            Button(Self.start, action: close).buttonStyle(MainButton())
+        }
+    }
+    private func tip(_ tip: (sign: TipSign, does: String, what: String)) -> some View {
+        HStack(spacing: 16) {
+            tip.sign.frame(width: 72, height: 52).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tip.does).fontWeight(.semibold)
+                Text(tip.what)
+            }
+            .font(.system(size: Theme.body))
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Fingertips and arrows, on a ground of 72 x 52. They don't turn round from right to left, because fingers don't.
+struct TipSign: View {
+    private enum Part { case finger(CGFloat, CGFloat), ring(CGFloat, CGFloat, CGFloat), line([[CGPoint]]) }
+    private let parts: [Part]
+    private init(_ parts: Part...) { self.parts = parts }
+    private static func points(_ all: (CGFloat, CGFloat)...) -> [CGPoint] { all.map { CGPoint(x: $0.0, y: $0.1) } }
+
+    static let tap = TipSign(.ring(36, 26, 14), .finger(36, 26))
+    static let hold = TipSign(.ring(36, 26, 20), .ring(36, 26, 14), .finger(36, 26))
+    static let slide = TipSign(.finger(20, 26), .line([points((33, 26), (53, 26)), points((47, 20), (53, 26), (47, 32))]))
+    static let slideTwo = TipSign(.finger(27, 26), .finger(45, 26), .line([points((36, 15), (36, 5)), points((32.5, 8.5), (36, 5), (39.5, 8.5)), points((36, 37), (36, 47)), points((32.5, 43.5), (36, 47), (39.5, 43.5))]))
+    static let pinch = TipSign(.finger(24, 36), .finger(48, 16), .line([points((15, 43), (9, 48)), points((9, 42), (9, 48), (15, 48)), points((57, 9), (63, 4)), points((57, 4), (63, 4), (63, 10))]))
+
+    var body: some View {
+        Canvas { canvas, _ in
+            func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> Path { Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)) }
+            for part in parts {
+                switch part {
+                case .finger(let x, let y):
+                    canvas.fill(circle(x, y, 8), with: .color(Theme.accent))
+                    canvas.fill(circle(x, y, 3.4), with: .color(Theme.panel))
+                case .ring(let x, let y, let radius): canvas.stroke(circle(x, y, radius), with: .color(Theme.accent.opacity(0.55)), lineWidth: 1.6)
+                case .line(let lines): for line in lines { canvas.stroke(Path { $0.addLines(line) }, with: .color(Theme.text), style: .init(lineWidth: 1.7, lineCap: .round, lineJoin: .round)) }
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}

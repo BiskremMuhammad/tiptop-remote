@@ -13,6 +13,7 @@ final class RemoteSession {
     let screen: RemoteScreenView
     let clipboard: ClipboardSync
     let files: SharedFiles
+    let controls = SessionControls()
 
     @ObservationIgnored var onEnd: ((OpeningProblem?) -> Void)?
     @ObservationIgnored private let channel: SecureChannel
@@ -28,7 +29,7 @@ final class RemoteSession {
 
     init(channel: SecureChannel, name: String) {
         self.channel = channel; self.name = name
-        screen = RemoteScreenView(channel: channel)
+        screen = RemoteScreenView(channel: channel, controls: controls)
         clipboard = ClipboardSync(channel: channel, sendsCurrent: true)
         files = SharedFiles(channel: channel, computer: name)
         screen.start(clipboard)

@@ -102,6 +102,12 @@ Everything one can press is at least 44 high on iPhone and iPad, 48 on Android, 
 
 **Choice.** `fill`, corner 14, 4 inside; the chosen one `raised`, corner 10. If the words don't fit side by side, the choices stand one below the other, as wide as the row. Words are never made smaller or cut.
 
+**Controls.** Everything one can do with an open computer, behind one icon of two sliders. It hangs 8 below the icon, or below the bar the icon is in, 12 from the window's edges, on an upright phone in the middle: width 300 with a mouse, 320 to touch, 16 inside, `panel`, corner `card`, `lift`, rows 44 and 52 with a `line` between them. At its foot tiles, `fill`, corner `field`, 8 apart, two by two, each an icon, its name in `small` and what it is for in `soft`; below them "Leave", the main button, which never scrolls away. On a phone sideways it stands beside the icon, 580 wide, with the tiles in one row. The picture isn't dimmed. A press beside it, Esc or Back closes it and never reaches the other computer. The icon is `fill`, corner `inner`, while it is open. Files to save put the dot on it and turn their tile `accent`; a screen reader says "Controls, files to save".
+
+**Round icon.** The same icon without a bar: a circle, seen 32 with a mouse and 36 to touch, `raised`, the sign in `text`, around it 1 in `line` and `float`. Always solid. Its place to press is as large as any other.
+
+**Tips.** What fingers or the mouse do, once per device and kind over the first picture, and again from Controls. `base` at 76 % over a blur of 3 (80 % where the system can't blur), so that one recognises the picture. In the middle a card as wide as its lines: `panel` at 80 % (90 % without blur), corner `card`, `float`, 24 inside, with `title`, the lines and the main button. A line is a sign of 72 x 52 with fingertips in `accent`, what one does in semibold and what happens below it. One column upright, two on tablets, three on a phone sideways. With less transparency or more contrast switched on: 94 % and a solid card. Any press or key closes them and isn't sent.
+
 **Field.** `fill`, corner 14, as high as the main button. With the keyboard in it: a 1.5 `accent` ring.
 
 **PIN.** Six dots, 12 wide, 16 apart. On phones our own number keys, 88 x 52, 8 apart. They look the same while pressed.

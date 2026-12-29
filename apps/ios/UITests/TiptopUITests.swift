@@ -728,6 +728,41 @@ final class TiptopUITests: XCTestCase {
         }
     }
 
+    /// Every part of the controls, and a press beside them or on the tips closes them.
+    func testControls() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (side, turned) in [("upright", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
+            XCUIDevice.shared.orientation = turned
+            start(["TIPTOP_DEMO": "1", "TIPTOP_TIPS": "1"])
+            press("Open")
+            let begin = app.buttons["Tap anywhere to start"]
+            XCTAssert(begin.waitForExistence(timeout: 30))
+            sleep(1)
+            picture("tips-\(side)")
+            XCTAssert(begin.isHittable)
+            at(0.5, 0.97).tap()
+            XCTAssert(begin.waitForNonExistence(timeout: 5), "A press anywhere starts")
+            press("Controls")
+            for name in ["Send files, to MacBook Air", "Get files, from MacBook Air", "Keyboard", "Tips"] { XCTAssert(app.buttons[name].waitForExistence(timeout: 5), name) }
+            sleep(1)
+            picture("controls-\(side)")
+            press("Get files, from MacBook Air")
+            XCTAssert(app.staticTexts["Now hold a file, then tap Copy"].waitForExistence(timeout: 5))
+            picture("how-to-\(side)")
+            press("Close")
+            press("Controls")
+            press("Tips")
+            XCTAssert(begin.waitForExistence(timeout: 5))
+            at(0.5, 0.97).tap()
+            press("Controls")
+            let tips = app.buttons["Tips"]
+            XCTAssert(tips.waitForExistence(timeout: 5))
+            at(0.5, 0.97).tap()
+            XCTAssert(tips.waitForNonExistence(timeout: 5), "A press beside them closes them")
+            app.terminate()
+        }
+    }
+
     /// On an upright phone it stands below the name, and the bar stays as high as it was.
     func testSlowConnection() {
         start(["TIPTOP_DEMO": "1", "TIPTOP_LATE": "400"])
@@ -1200,10 +1235,11 @@ final class TiptopUITests: XCTestCase {
         press("Open")
         XCTAssert(screen.waitForExistence(timeout: 30))
         sleep(2)
-        press("Save “Holiday plan.txt” here")
+        press("Save “Holiday plan.txt”")
         XCTAssert(app.staticTexts["“Holiday plan.txt” is in the Files app"].waitForExistence(timeout: 20))
         picture("saved")
-        press("Send")
+        press("Controls")
+        press("Send files, to MacBook Air")
         XCTAssert(app.buttons["Photos"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "The keyboard stays away")
         picture("menu")

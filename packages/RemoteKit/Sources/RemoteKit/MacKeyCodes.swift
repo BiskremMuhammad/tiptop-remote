@@ -3,7 +3,7 @@ public enum MacKeyCodes {
     public static func usage(forKeyCode code: UInt16) -> UInt16? { toUsage[code] }
     public static func keyCode(forUsage usage: UInt16) -> UInt16? { toKeyCode[usage] }
 
-    public static let capsLock: UInt16 = 0x39
+    public static let capsLock: UInt16 = 0x39, escape: UInt16 = 0x35
 
     private static let toKeyCode = Dictionary(uniqueKeysWithValues: toUsage.map { ($1, $0) })
     private static let toUsage: [UInt16: UInt16] = [
