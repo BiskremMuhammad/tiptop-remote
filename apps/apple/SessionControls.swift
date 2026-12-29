@@ -13,12 +13,30 @@ final class SessionControls {
 
     var cover: KeyGate.Cover { tips != nil ? .tips : isOpen ? .asks : .none }
 
-    private func set(_ open: Bool, _ kind: Tips.Kind?) {
+    /// What a keyboard can reach in the controls, in the order they stand there.
+    enum Stop: Hashable { case zoomOut, fit, zoomIn, alt, tile(Int), leave }
+    /// The one with the ring. Ours and not the system's, which reaches buttons only where somebody switched that on.
+    private(set) var focus: Stop?
+    /// What a press on each does. The controls say so while they are there.
+    @ObservationIgnored var stops: [(stop: Stop, press: () -> Void)] = []
+
+    private func set(_ open: Bool, _ kind: Tips.Kind?, _ stop: Stop? = nil) {
         guard open != isOpen || kind != tips else { return }
-        (isOpen, tips) = (open, kind)
+        (isOpen, tips, focus) = (open, kind, stop)
+        if !open { stops = [] }
         changed?()
     }
     func open() { set(true, nil) }
+    /// So that Return is the way out. The ring says it.
+    func openByKeyboard() { set(true, nil, .leave) }
+    /// Tab, and with shift back.
+    func moveFocus(back: Bool) {
+        guard !stops.isEmpty else { return }
+        let now = stops.firstIndex { $0.stop == focus }
+        focus = stops[now.map { ($0 + (back ? stops.count - 1 : 1)) % stops.count } ?? (back ? stops.count - 1 : 0)].stop
+    }
+    /// Return or the space bar. Nothing without a ring.
+    func pressFocus() { stops.first { $0.stop == focus }?.press() }
     func close() { set(false, tips) }
     func closeTips() { set(isOpen, nil) }
     func closeAll() { set(false, nil) }
@@ -134,10 +152,26 @@ private struct Hanging: Layout {
     }
 }
 
+private extension View {
+    /// 2 wide and 3 outside, on what the next Return presses.
+    /// Without a corner it is a capsule.
+    func ring(_ isOn: Bool, _ corner: CGFloat? = nil) -> some View {
+        overlay {
+            if isOn {
+                ZStack {
+                    if let corner { RoundedRectangle(cornerRadius: corner + 5).strokeBorder(Theme.accent, lineWidth: 2) } else { Capsule(style: .circular).strokeBorder(Theme.accent, lineWidth: 2) }
+                }
+                .padding(-5).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 /// Everything one can do with an open computer besides using it.
 private struct Controls: View {
     let session: RemoteSession, setZoom: ((Double) -> Void)?, showsAlt: Bool, tiles: [Tile], columns: Int
     @AppStorage(KeySwap.setting) private var altIsCommand = false
+    private var controls: SessionControls { session.controls }
     @AccessibilityFocusState private var isRead: Bool
 
     #if os(macOS)
@@ -147,37 +181,51 @@ private struct Controls: View {
     #endif
 
     var body: some View {
+        // Always as it stands now. Closing takes it away again.
+        let _ = { if controls.isOpen { controls.stops = stops } }()
         VStack(spacing: 0) {
             FadingScroll {
                 VStack(spacing: 0) {
-                    if let setZoom { ZoomRow(zoom: session.controls.zoom, set: setZoom); Line() }
+                    if let setZoom { ZoomRow(zoom: controls.zoom, focus: controls.focus, set: setZoom); Line() }
                     if showsAlt { alt; Line() }
                     VStack(spacing: 8) {
                         ForEach(Array(stride(from: 0, to: tiles.count, by: columns)), id: \.self) { first in
                             // As high as the highest beside it.
-                            HStack(spacing: 8) { ForEach(first..<min(first + columns, tiles.count), id: \.self) { tiles[$0] } }.fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) { ForEach(first..<min(first + columns, tiles.count), id: \.self) { tiles[$0].ring(controls.focus == .tile($0), Theme.corner.field) } }.fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .padding(.vertical, 12)
                 }
-                .font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
+                .padding(.horizontal, 16).font(.system(size: Theme.body)).foregroundStyle(Theme.text).accessibilityFocused($isRead)
             }
             // Not with Return: somebody who didn't see the controls open may still be typing for the other computer.
-            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton())
+            Button { session.leave() } label: { Text("Leave").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).ring(controls.focus == .leave).padding(.horizontal, 16)
         }
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+        .padding(.top, 8).padding(.bottom, 16)
         .background { RoundedRectangle(cornerRadius: Theme.corner.card).fill(Theme.panel).shadow(color: Theme.shadow, radius: 45, y: 20) }
         .overlay { RoundedRectangle(cornerRadius: Theme.corner.card).strokeBorder(Theme.line).allowsHitTesting(false) }
         // A press between two things in it isn't one outside.
         .contentShape(.rect(cornerRadius: Theme.corner.card)).onTapGesture {}
-        .accessibilityElement(children: .contain).accessibilityLabel("Controls").accessibilityAddTraits(.isModal).accessibilityAction(.escape) { session.controls.close() }
+        .accessibilityElement(children: .contain).accessibilityLabel("Controls").accessibilityAddTraits(.isModal).accessibilityAction(.escape) { controls.close() }
         .onAppear { isRead = true }
+    }
+
+    private var stops: [(stop: SessionControls.Stop, press: () -> Void)] {
+        var all: [(stop: SessionControls.Stop, press: () -> Void)] = []
+        if let setZoom {
+            if let less = ZoomSteps.further(than: controls.zoom) { all.append((.zoomOut, { setZoom(less) })) }
+            all.append((.fit, { setZoom(1) }))
+            if let more = ZoomSteps.closer(than: controls.zoom) { all.append((.zoomIn, { setZoom(more) })) }
+        }
+        if showsAlt { all.append((.alt, { altIsCommand.toggle() })) }
+        for (place, tile) in tiles.enumerated() where !tile.isOff { all.append((.tile(place), tile.action)) }
+        return all + [(.leave, session.leave)]
     }
 
     private var alt: some View {
         Beside(spacing: 8, alignment: .leading) {
             Text("Alt works as Command").frame(maxWidth: Theme.isHuge ? nil : .infinity, alignment: .leading)
-            Switch("Alt works as Command", $altIsCommand)
+            Switch("Alt works as Command", $altIsCommand).ring(controls.focus == .alt)
         }
         .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: Self.row, alignment: .leading)
         .accessibilityRepresentation { Toggle("Alt works as Command", isOn: $altIsCommand) }
@@ -185,7 +233,7 @@ private struct Controls: View {
 }
 
 private struct ZoomRow: View {
-    let zoom: Double, set: (Double) -> Void
+    let zoom: Double, focus: SessionControls.Stop?, set: (Double) -> Void
     private var isFit: Bool { ZoomSteps.isFit(zoom) }
     private var percent: Int { ZoomSteps.percent(zoom) }
     #if os(macOS)
@@ -198,9 +246,9 @@ private struct ZoomRow: View {
         Beside(spacing: 8, alignment: .leading) {
             Text("Zoom").frame(maxWidth: Theme.isHuge ? nil : .infinity, alignment: .leading)
             HStack(spacing: 0) {
-                step("minus", ZoomSteps.further(than: zoom))
-                Button { set(1) } label: { Text(isFit ? "Fit" : "\(percent)\u{A0}%").monospacedDigit().fontWeight(.medium).lineLimit(1).frame(minWidth: 66, minHeight: Self.side).contentShape(.rect) }.buttonStyle(.plain)
-                step("plus", ZoomSteps.closer(than: zoom))
+                step("minus", ZoomSteps.further(than: zoom)).ring(focus == .zoomOut, Theme.corner.field)
+                Button { set(1) } label: { Text(isFit ? "Fit" : "\(percent)\u{A0}%").monospacedDigit().fontWeight(.medium).lineLimit(1).frame(minWidth: 66, minHeight: Self.side).contentShape(.rect) }.buttonStyle(.plain).ring(focus == .fit, Theme.corner.field)
+                step("plus", ZoomSteps.closer(than: zoom)).ring(focus == .zoomIn, Theme.corner.field)
             }
         }
         .padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: Controls.row, alignment: .leading)

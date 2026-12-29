@@ -68,12 +68,20 @@ final class RemoteScreenView: NSView {
             if event.type == .keyDown, event.modifierFlags.contains(.command) { clipboard.check() }
             sendKey(event, down: isDown, isRepeat: isRepeat)
         case .sendCapsLock: sendKey(event, down: true); sendKey(event, down: false)
-        case .openControls: controls.open()
+        case .openControls: controls.openByKeyboard()
         case .closeTips: controls.closeTips()
         case .nothing: break
         case .window:
-            guard event.type == .keyDown, key == MacKeyCodes.escape, !isAsked, controls.isOpen else { return false }
-            controls.close()
+            // ⌘ with a key is for the menu bar.
+            guard event.type == .keyDown, !isAsked, controls.isOpen, !event.modifierFlags.contains(.command) else { return false }
+            // One that was down already when they opened only repeats.
+            guard !event.isARepeat else { return true }
+            switch key {
+            case MacKeyCodes.escape: controls.close()
+            case MacKeyCodes.tab: controls.moveFocus(back: event.modifierFlags.contains(.shift))
+            case MacKeyCodes.enter, MacKeyCodes.padEnter, MacKeyCodes.space: controls.pressFocus()
+            default: break
+            }
         }
         return true
     }

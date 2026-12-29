@@ -379,6 +379,8 @@ private struct SessionView: View {
     @State private var isFull = false
     @State private var showsBar = false
     @State private var icon = CGRect.zero
+    /// The system's window for choosing files, while it is up.
+    @State private var chooser: NSOpenPanel?
     private var controls: SessionControls { session.controls }
 
     var body: some View {
@@ -399,6 +401,8 @@ private struct SessionView: View {
         }
         .animation(.easeOut(duration: 0.2), value: controls.isOpen)
         .onChange(of: isCovered) { if isCovered { controls.close() } }
+        // The computer is gone, so there is nobody to send them to.
+        .onDisappear { chooser?.cancel(nil) }
         .animation(.easeOut(duration: 0.2), value: session.files.isDropping).animation(.easeOut(duration: 0.25), value: session.files.isQuiet)
         .onContinuousHover { phase in
             guard isFull, case .active(let point) = phase else { return }
@@ -417,7 +421,8 @@ private struct SessionView: View {
         let panel = NSOpenPanel(), files = session.files
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.beginSheetModal(for: window) { if $0 == .OK { files.send(panel.urls) } }
+        chooser = panel
+        panel.beginSheetModal(for: window) { chooser = nil; if $0 == .OK { files.send(panel.urls) } }
     }
 
     private var dropHint: some View {
