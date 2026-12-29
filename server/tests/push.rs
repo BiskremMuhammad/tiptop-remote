@@ -1001,8 +1001,10 @@ async fn one_account_takes_two_places_at_most_while_apple_is_slow() {
     }
     apple.go.send_replace(true);
     // Only the two newest of Sam's are left, so Kim's is before them.
-    let rang = [hex(&[3; 32]), hex(&[2; 32]), hex(&[2; 32])];
-    assert_eq!(apple.all(&server).await, rang);
+    for address in [[3; 32], [2; 32], [2; 32]] {
+        assert_eq!(apple.next().await.address, hex(&address));
+    }
+    assert!(apple.is_quiet(&server).await);
 }
 
 #[tokio::test]
