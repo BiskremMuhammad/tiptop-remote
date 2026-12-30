@@ -187,12 +187,21 @@ final class RemoteScreenView: NSView {
             return
         }
         // A drag that ended beyond the edge pushes no longer.
-        if !down, !bounds.contains(convert(event.locationInWindow, from: nil)) { pointer = nil; stopPushing() }
+        if !down, !isOver(event) { pointer = nil; stopPushing() }
         let p = position(event)
         try? channel.send(.button, json: Button(x: p.x, y: p.y, button: event.buttonNumber, down: down, clicks: event.clickCount, modifiers: modifiers(event)))
     }
 
-    override func mouseMoved(with event: NSEvent) { move(event) }
+    /// The very edges belong to it: the pointer stops there in full screen.
+    private func isOver(_ event: NSEvent) -> Bool {
+        let at = convert(event.locationInWindow, from: nil)
+        return at.x >= bounds.minX && at.x <= bounds.maxX && at.y >= bounds.minY && at.y <= bounds.maxY
+    }
+    override func mouseMoved(with event: NSEvent) {
+        move(event)
+        // Having the keys, it hears of the pointer everywhere in the window. Only a drag pushes from outside.
+        if !isOver(event) { pointer = nil; stopPushing() }
+    }
     override func mouseDragged(with event: NSEvent) { move(event) }
     override func rightMouseDragged(with event: NSEvent) { move(event) }
     override func otherMouseDragged(with event: NSEvent) { move(event) }
@@ -203,11 +212,11 @@ final class RemoteScreenView: NSView {
     override func otherMouseDown(with event: NSEvent) { press(event, down: true) }
     override func otherMouseUp(with event: NSEvent) { press(event, down: false) }
     override func scrollWheel(with event: NSEvent) {
-        guard cover == .none else { return }
-        // One of a trackpad has a beginning. A wheel just turns.
+        // One of a trackpad has a beginning. A wheel just turns. Also under the controls: they may close before it ends.
         if event.phase.isEmpty && event.momentumPhase.isEmpty || !event.phase.isDisjoint(with: [.mayBegin, .began]) {
             scrollZooms = event.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option]
         }
+        guard cover == .none else { return }
         if scrollZooms {
             // It doesn't run on by itself.
             guard event.momentumPhase.isEmpty else { return }
