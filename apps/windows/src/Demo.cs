@@ -840,7 +840,7 @@ static partial class Demo
         await Still();
         await Mouse(window, half + 1, 0);
         await Task.Delay(300);
-        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, $"then the bar ({session.Spot(0, 0).Y:0.000})");
         Press(window, "Exit full screen");
         await Task.Delay(1000);
     }
@@ -989,7 +989,7 @@ static partial class Demo
         await Mouse(window, wide / 4 + 5, 2);
         Must(!HasBar() && session.Spot(0, 0).Y > 0.01, "zoomed in, the picture comes first");
         for (var i = 0; !HasBar() && i < 40; i++) await Task.Delay(100);
-        Must(HasBar() && session.Spot(0, 0).Y < 0.002, "then the bar");
+        Must(HasBar() && session.Spot(0, 0).Y < 0.002, $"then the bar ({session.Spot(0, 0).Y:0.000})");
         await Mouse(window, wide / 2, high / 2);
         session.ZoomTo(1, 0, 0);
         await Task.Delay(500);

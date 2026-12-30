@@ -175,6 +175,8 @@ static partial class Demo
         Desk("1");
         await Until(model.Viewer, () => Pill().ActualWidth == 32, "With one display it never became round again");
         Must(Math.Abs(Pill().Middle - at) < 1, "and its middle stays where it is");
+        // The other computer waits a moment, in case it comes again.
+        await Until(model.Viewer, () => session.Size.Width == 1600, "The main one never came by itself");
         Desk("1,2");
         await Until(model.Viewer, () => Pill().ActualWidth == 72, "It never became a pill again");
         Must(Math.Abs(Pill().Middle - at) < 1, "also the other way round");
