@@ -62,12 +62,12 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use crate::FileContent;
 use crate::{
     AccountEvents, AccountPhase, AccountService, AccountSetup, Busy, DevicePlatform, Error, H264,
-    HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, Met, OPEN_TIMEOUT,
+    HEVC, HostPlatform, HostSession, HostSetup, Hosting, KeptWallpaper, Met, Newest, OPEN_TIMEOUT,
     Outgoing, Peer, PeerStore, Picked, Picture, PinChange, PinStore, PlatformError, RELAY,
     RelayStream, SessionEvents, SigningKey, Storage, Verdict, ViewerAuthenticator, ViewerPrompts,
     ViewerSession, WallpaperNews, WallpaperRounds, WallpaperStore, WallpaperVisitor, WallpaperWays,
     message::{Button, DenialReason, Key, Scroll},
-    reach, remove_leftovers, tcp,
+    newest, reach, remove_leftovers, tcp,
 };
 
 /// Lives as long as the app. Two threads, so that a slow callback can't hold up the network.
@@ -119,6 +119,15 @@ pub(crate) async fn blocking<T: Send + 'static>(
             })?
     })
     .await
+}
+
+/// The newest version of the app for this system, as our website says. It learns nothing about this device. It takes up to ten
+/// seconds. Whatever isn't `Known` says nothing about whether this one is up to date.
+#[uniffi::export]
+pub async fn newest_version(platform: DevicePlatform) -> Newest {
+    run(async move { Ok(newest(platform).await) })
+        .await
+        .unwrap_or(Newest::Unclear)
 }
 
 /// This device. Make one and keep it.
