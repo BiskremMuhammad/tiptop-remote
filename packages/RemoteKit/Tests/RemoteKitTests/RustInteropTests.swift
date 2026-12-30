@@ -181,7 +181,7 @@ struct RustInteropTests {
         }
         #expect(heard == ["from Rust", "stamp"])
         channel.close()
-        #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0 }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "typed é مرحبا 🙂", "ReleaseAll"])
+        #expect(try await rust.report().input == ["Pointer { x: 0.5, y: 1.0, display: None }", "Key { usage: 4, down: true, is_repeat: false, modifiers: 8 }", "typed é مرحبا 🙂", "ReleaseAll"])
     }
 
     // MARK: Files
@@ -318,6 +318,13 @@ struct RustInteropTests {
         try await trip(.pointer, Pointer(x: 0.1 + 0.2, y: 1))
         try await trip(.button, Button(x: 0, y: 0.5, button: 2, down: true, clicks: 2, modifiers: [.shift, .command]))
         try await trip(.scroll, Scroll(dx: -0.25, dy: 1e-9, precise: true, modifiers: []))
+        let second = try #require(DisplayID(.max))
+        try await trip(.videoConfig, VideoConfig(codec: "hevc", width: 2, height: 2, parameterSets: [Data([1])], display: second))
+        try await trip(.pointer, Pointer(x: 0, y: 1, display: second))
+        try await trip(.button, Button(x: 0, y: 0.5, button: 0, down: false, clicks: 1, modifiers: [], display: second))
+        try await trip(.scroll, Scroll(dx: 0, dy: 1, precise: false, modifiers: [], display: second))
+        try await trip(.displays, Displays(displays: [Display(id: second, x: -5, y: 0, width: 2, height: 3)]))
+        try await trip(.showDisplay, ShowDisplay(id: second))
         try await trip(.key, Key(usage: 0xE3, down: false, isRepeat: true, modifiers: [.function, .capsLock]))
         try await trip(.clipboard, Clipboard(text: "héllo \"/\\\n 👋 \u{0}\u{2028}"))
         // Far over the limit for strangers, so both sides must have raised it.

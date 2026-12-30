@@ -116,6 +116,7 @@ async fn an_app_pairs_watches_and_leaves() {
         width: 64,
         height: 32,
         parameter_sets: vec![vec![1], vec![2]],
+        display: None,
     };
     host.sender
         .send_json(MessageType::VideoConfig, &config)

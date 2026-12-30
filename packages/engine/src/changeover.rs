@@ -409,6 +409,7 @@ mod tests {
                     width: SIZE.0,
                     height: SIZE.1,
                     parameter_sets: vec![vec![1]],
+                    display: None,
                 },
                 data: vec![],
             })

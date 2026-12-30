@@ -6,6 +6,7 @@ public enum MessageType: UInt8, Sendable {
     case hostAuth = 1, pairRequest = 2, pairConfirm = 3, unlock = 4, accepted = 5, denied = 6
     case pinRequest = 7, pinChallenge = 8, pinProof = 9, pinWrong = 10
     case videoConfig = 16, videoFrame = 17, videoAck = 18, keyframeRequest = 19, videoRequest = 20, noPicture = 21
+    case displays = 22, showDisplay = 23
     case pointer = 32, button = 33, scroll = 34, key = 35, releaseAll = 36, clipboard = 37, text = 38
     case ping = 48, pong = 49
     case filesCopied = 64, fileRequest = 65, fileOffer = 66, fileAck = 67, fileData = 68, fileStop = 69
@@ -71,6 +72,8 @@ public struct VideoConfig: Codable, Sendable, Equatable {
     public var width: Int
     public var height: Int
     public var parameterSets: [Data]
+    /// The one that the pictures from here on show.
+    public var display: DisplayID?
 }
 
 /// Binary, not JSON: seq u32 | flags u8 (bit 0 = keyframe) | length-prefixed NAL units.
@@ -105,24 +108,82 @@ public struct VideoAck: Codable, Sendable {
     public init(sequence: UInt32) { self.sequence = sequence }
 }
 
-/// Positions are fractions of the shared display, origin top left.
+/// One display of the host. `id` means something only in this session. The place is seen from the main one's top left corner.
+public struct Display: Codable, Sendable, Equatable {
+    public var id: DisplayID, x: Int, y: Int, width: Int, height: Int
+    public init(id: DisplayID, x: Int, y: Int, width: Int, height: Int) {
+        self.id = id; self.x = x; self.y = y; self.width = width; self.height = height
+    }
+}
+
+/// From 1 to the largest `UInt32`. In JSON it is only the number.
+public struct DisplayID: Codable, Sendable, Hashable {
+    public let number: UInt32
+    public init?(_ number: UInt32) {
+        guard number > 0 else { return nil }
+        self.number = number
+    }
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        number = try value.decode(UInt32.self)
+        guard number > 0 else { throw DecodingError.dataCorruptedError(in: value, debugDescription: "no display") }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(number)
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// Swift's own takes `null` for missing. One that is there but can't be read never counts as missing.
+    func decodeIfPresent(_ type: DisplayID.Type, forKey key: Key) throws -> DisplayID? { contains(key) ? try decode(type, forKey: key) : nil }
+}
+
+/// All displays that are on, the main one first.
+public struct Displays: Codable, Sendable, Equatable {
+    public static let most = 16, limit = 4096
+    private static let farthest = 1_000_000
+    public var displays: [Display]
+    public init(displays: [Display]) { self.displays = displays }
+
+    /// Nil: ignore it, and keep the list from before.
+    public static func read(_ payload: Data) -> Displays? {
+        guard payload.count <= limit, let list = try? payload.decoded(as: Displays.self) else { return nil }
+        let places = -farthest...farthest, sides = 1...farthest, all = list.displays
+        guard (1...most).contains(all.count), Set(all.map(\.id)).count == all.count,
+              all.allSatisfy({ places.contains($0.x) && places.contains($0.y) && sides.contains($0.width) && sides.contains($0.height) }) else { return nil }
+        return list
+    }
+}
+
+/// The viewer wants to see this one of `Displays`.
+public struct ShowDisplay: Codable, Sendable, Equatable {
+    public static let limit = 4096
+    public var id: DisplayID
+    public init(id: DisplayID) { self.id = id }
+
+    /// Nil: ignore it.
+    public static func read(_ payload: Data) -> ShowDisplay? { payload.count <= limit ? try? payload.decoded() : nil }
+}
+
+/// Positions are fractions of `display`, origin top left. It is the one in the picture that the person sees.
 public struct Pointer: Codable, Sendable {
-    public var x: Double, y: Double
-    public init(x: Double, y: Double) { self.x = x; self.y = y }
+    public var x: Double, y: Double, display: DisplayID?
+    public init(x: Double, y: Double, display: DisplayID? = nil) { self.x = x; self.y = y; self.display = display }
 }
 
 /// button: 0 left, 1 right, 2 middle, then extra buttons.
 public struct Button: Codable, Sendable {
-    public var x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers
-    public init(x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers) {
-        self.x = x; self.y = y; self.button = button; self.down = down; self.clicks = clicks; self.modifiers = modifiers
+    public var x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers, display: DisplayID?
+    public init(x: Double, y: Double, button: Int, down: Bool, clicks: Int, modifiers: Modifiers, display: DisplayID? = nil) {
+        self.x = x; self.y = y; self.button = button; self.down = down; self.clicks = clicks; self.modifiers = modifiers; self.display = display
     }
 }
 
 public struct Scroll: Codable, Sendable {
-    public var dx: Double, dy: Double, precise: Bool, modifiers: Modifiers
-    public init(dx: Double, dy: Double, precise: Bool, modifiers: Modifiers) {
-        self.dx = dx; self.dy = dy; self.precise = precise; self.modifiers = modifiers
+    public var dx: Double, dy: Double, precise: Bool, modifiers: Modifiers, display: DisplayID?
+    public init(dx: Double, dy: Double, precise: Bool, modifiers: Modifiers, display: DisplayID? = nil) {
+        self.dx = dx; self.dy = dy; self.precise = precise; self.modifiers = modifiers; self.display = display
     }
 }
 
