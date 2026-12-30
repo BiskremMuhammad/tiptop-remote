@@ -61,6 +61,7 @@ final class RemoteSession {
         files.close()
         // Open ones hold this session.
         controls.closeAll()
+        controls.shortcuts = nil
         screen.stop()
         channel.close()
         reader?.cancel()

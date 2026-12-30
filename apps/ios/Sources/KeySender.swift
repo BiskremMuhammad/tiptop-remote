@@ -31,11 +31,11 @@ final class KeySender {
 
     // MARK: A connected keyboard
 
-    func press(_ key: UInt16, capsLock: Bool) {
+    func press(_ key: UInt16, capsLock: Bool? = nil) {
         guard !isCovered else { return }
         IdleClose.touched()
         interrupts?()
-        hasCapsLock = capsLock
+        if let capsLock { hasCapsLock = capsLock }
         if key == Self.capsLock { send(key, down: true); send(key, down: false); return }
         let usage = KeySwap.isOn ? KeySwap.swap(key) : key
         guard !down.contains(usage) else { return }
