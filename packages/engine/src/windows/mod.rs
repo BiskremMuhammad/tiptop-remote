@@ -491,6 +491,13 @@ pub trait ScreenEvents: Send + Sync {
     fn failed(&self, why: String) -> Result<(), PlatformError>;
 }
 
+/// On the other computer's screen from 0 to 1, as `Session.pointer` and `Session.button` take it, or in the panel in the app's own pixels.
+#[derive(uniffi::Record)]
+pub struct PicturePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// The other computer's screen on a `SwapChainPanel`, and this PC's keyboard going there. It lives as long as the session.
 #[derive(uniffi::Object)]
 pub struct RemoteScreen {
@@ -578,6 +585,31 @@ impl RemoteScreen {
             height,
             scale,
         });
+    }
+
+    /// 1 is as big as fits, 5 the most. What is under `x`, `y` stays there. Returns the zoom it has now: on a very large panel the most is a
+    /// little less. This and the next three measure in the app's own pixels, from the panel's top left.
+    pub fn zoom(&self, to: f64, x: f64, y: f64) -> f64 {
+        self.glass.zoom(to, (x, y))
+    }
+
+    /// Moves a zoomed picture right and down. Returns how far it really went: 0 where its edge is there already.
+    pub fn move_picture(&self, dx: f64, dy: f64) -> PicturePoint {
+        let (x, y) = self.glass.move_by(dx, dy);
+        PicturePoint { x, y }
+    }
+
+    /// The way back from `spot`: where that place of the other screen is in the panel, for a pointer drawn over the picture. It may be
+    /// outside of the panel.
+    pub fn point(&self, x: f64, y: f64) -> PicturePoint {
+        let (x, y) = self.glass.point((x, y));
+        PicturePoint { x, y }
+    }
+
+    /// The place on the other screen that is drawn here, from 0 to 1, for the pointer. Beside the picture it is the nearest one.
+    pub fn spot(&self, x: f64, y: f64) -> PicturePoint {
+        let (x, y) = self.glass.spot((x, y));
+        PicturePoint { x, y }
     }
 
     /// The window lost the keyboard: nothing may stay pressed there.
