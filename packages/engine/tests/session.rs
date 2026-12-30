@@ -1811,6 +1811,34 @@ async fn a_small_picture_that_fails_is_none() {
     }
 }
 
+/// Another viewer's picture is being made, then it isn't this display's turn yet, then a slow one is being made. Nothing hangs.
+#[tokio::test]
+async fn a_small_picture_that_waits_twice_still_comes() {
+    let painted = Painted::default();
+    let own = painted.clone();
+    let previews = Previews::new(move |handle| {
+        (own.lock().unwrap()).push((handle.into(), std::time::Instant::now()));
+        let takes = if handle == "handle a" { 300 } else { 2600 };
+        std::thread::sleep(Duration::from_millis(takes));
+        Some(Pixels::plain([1, 2, 3]))
+    });
+    let two = || vec![seen("a", 0), seen("b", 640)];
+    let desk = Desk::painted(two(), Some(previews.clone())).await;
+    let mut other = Desk::painted(two(), Some(previews)).await;
+    desk.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+    until(|| painted.lock().unwrap().len() == 1).await;
+    let start = tokio::time::Instant::now();
+    other.say(MessageType::PreviewRequest, r#"{"id":1}"#);
+    // Before the same display may be painted again, and it takes until long after that.
+    tokio::time::sleep_until(start + Duration::from_millis(1100)).await;
+    desk.say(MessageType::PreviewRequest, r#"{"id":2}"#);
+    let (id, bytes) = small(&mut other).await;
+    assert!(id == 1 && bytes > 0, "{id} {bytes}");
+    let painted = painted.lock().unwrap();
+    let names: Vec<_> = painted.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["handle a", "handle b", "handle a"]);
+}
+
 /// Both real sides.
 #[tokio::test]
 async fn a_viewer_gets_small_pictures_while_the_choice_is_open() {

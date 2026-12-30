@@ -164,6 +164,31 @@ public final class PreviewMaker: Sendable {
     }
 }
 
+/// What one viewer's wish does after each try: wait a little, or be answered.
+struct PreviewPatience {
+    enum Step: Equatable { case pause(Double), answer(Data?) }
+    static let looks = 0.05
+    private var stuckSince: Double?
+
+    mutating func after(_ made: PreviewMaker.Made, at now: Double) -> Step {
+        switch made {
+        case .picture(let picture):
+            stuckSince = nil
+            return .answer(picture)
+        case .wait(let until):
+            // The one before is done, so nothing hangs.
+            stuckSince = nil
+            return .pause(max(0.001, until - now))
+        case .busy:
+            let since = stuckSince ?? now
+            stuckSince = since
+            guard now - since >= PreviewPace.stuck else { return .pause(Self.looks) }
+            stuckSince = nil
+            return .answer(nil)
+        }
+    }
+}
+
 /// Answers one viewer, one picture after the other. Of its wishes only the last one waits.
 public final class PreviewAnswers: Sendable {
     private struct State { var wish: DisplayID?, isRunning = false, isOver = false }
@@ -171,7 +196,6 @@ public final class PreviewAnswers: Sendable {
     private let maker: PreviewMaker, video: VideoSender, channel: SecureChannel
     private let look: @Sendable (DisplayID) -> (key: String?, isChanging: Bool)
     static var now: Double { ProcessInfo.processInfo.systemUptime }
-    private static let looks = 0.05
 
     /// `look`: how the system calls this display now, nil when it is gone, and whether another display is about to be shown. That comes first.
     public init(maker: PreviewMaker, video: VideoSender, channel: SecureChannel, look: @escaping @Sendable (DisplayID) -> (key: String?, isChanging: Bool)) {
@@ -193,26 +217,16 @@ public final class PreviewAnswers: Sendable {
     private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
     private func run() async {
-        var stuckSince: Double?
+        var patience = PreviewPatience()
         while let id = state.withLock({ state in if state.wish == nil { state.isRunning = false }; return state.wish }) {
             let (key, isChanging) = look(id)
-            if isChanging { await pause(Self.looks); continue }
-            var picture: Data?
-            if let key {
-                switch await maker.make(key, atMost: video.mostForPreview) {
-                case .picture(let made): picture = made
-                case .wait(let until):
-                    // The one before is done, so nothing hangs.
-                    stuckSince = nil
-                    await pause(max(0.001, until - Self.now))
-                    continue
-                case .busy:
-                    let since = stuckSince ?? Self.now
-                    stuckSince = since
-                    if Self.now - since < PreviewPace.stuck { await pause(Self.looks); continue }
-                }
+            if isChanging { await pause(PreviewPatience.looks); continue }
+            let made = if let key { await maker.make(key, atMost: video.mostForPreview) } else { PreviewMaker.Made.picture(nil) }
+            let picture: Data?
+            switch patience.after(made, at: Self.now) {
+            case .pause(let seconds): await pause(seconds); continue
+            case .answer(let made): picture = made
             }
-            stuckSince = nil
             let isWanted = state.withLock { state in
                 if state.wish == id { state.wish = nil }
                 return !state.isOver

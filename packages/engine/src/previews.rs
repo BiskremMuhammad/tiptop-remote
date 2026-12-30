@@ -126,6 +126,8 @@ impl Previews {
                 Some(handle) => match self.turn(&handle) {
                     Ok(turn) => self.clone().make(turn, handle, most).await,
                     Err(Some(due)) => {
+                        // Nothing hangs: the one before is done.
+                        stuck = None;
                         sleep_until(due).await;
                         continue;
                     }
