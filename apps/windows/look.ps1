@@ -13,9 +13,16 @@ $failed = @()
 function See($name, $options, $steps) {
     Add-Content $log "== $name"
     $start = @('--demo', '--shots', "`"$Pictures`"", '--steps', "`"$steps`"") + $options
+    $began = Get-Date
     $run = Start-Process $App $start -PassThru
     if (-not $run.WaitForExit(90000)) { $run.Kill(); Add-Content $log 'FAILED took too long' }
-    if ($run.ExitCode -ne 0) { $script:failed += $name; Add-Content $log "FAILED with $($run.ExitCode)" }
+    if ($run.ExitCode -ne 0) {
+        $script:failed += $name
+        Add-Content $log "FAILED with $($run.ExitCode) at: $(Get-Content "$Pictures\step.txt" -Encoding utf8)"
+        # What Windows wrote down about it.
+        Start-Sleep 3
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $began; ProviderName = 'Application Error', 'Windows Error Reporting', '.NET Runtime' } -ErrorAction SilentlyContinue | ForEach-Object { Add-Content $log $_.Message }
+    }
 }
 
 # The same as an ordinary person. GitHub's machines start everything as an administrator, and such an app gets no notifications from Windows.
@@ -154,7 +161,17 @@ foreach ($look in 'light', 'dark') { See "held-$look" @('--look', $look, '--acco
 foreach ($look in 'light', 'dark') { See "left-out-$look" @('--look', $look, '--account', 'leftout') "press:Settings wait:700 press:This_PC wait:700 shot:left-out-$look held" }
 See 'front' @('--look', 'light') 'front'
 See 'keys' @('--look', 'light') 'press:Open open keys press:Leave wait:1500'
-See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:8000 shot:files-copied press:Save_“Notes_from_there.txt”_here saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:1500'
+# Controls: its panel, what it says about files in each state, and in a small window and a full screen.
+See 'controls-keys' @('--look', 'light') 'press:Open open controls wait:1500'
+foreach ($look in 'light', 'dark') {
+    See "controls-$look" @('--look', $look) "over press:Open open press:Controls wait:700 shot:controls-$look press:Get_files_from_MacBook_Air wait:700 silent:Get_files shot:controls-hint-$look report:3 shot:controls-offer-$look wait:8500 shot:controls-dot-$look press:Controls,_files_to_save wait:700 shot:controls-files-$look press:Get_3_files,_Report.pdf_and_2_more wait:2500 shot:controls-saved-$look press:Controls wait:700 shot:controls-again-$look press:Full_screen wait:1500 shot:controls-full-$look press:Exit_full_screen wait:1000 press:Leave wait:2500 press:Open open shortcut shot:controls-keyboard-$look press:Leave wait:1500"
+}
+See 'controls-small' @('--look', 'light') 'over small wait:700 press:Open open report:1 press:Controls,_files_to_save wait:700 shot:controls-small press:Leave wait:1500'
+# Whoever leaves while something about files is on the screen or under way: all of it goes away later, on a page that is gone.
+See 'leaving' @('--look', 'light') 'press:Open open moving:there press:Leave wait:9000 press:Open open moving:here press:Leave wait:9000'
+See 'leaving-words' @('--look', 'light') 'press:Open open say press:Leave wait:9000 press:Open open copy press:Controls,_files_to_save wait:300 press:Leave wait:9000'
+# At the end what was said about the file goes away, after they left.
+See 'files' @('--look', 'light') 'press:Open open send shot:files-sent copy wait:700 shot:files-copied press:Save_“Notes_from_there.txt” saved shot:files-saved full wait:1500 shot:files-full full wait:1000 press:Leave wait:8000'
 See 'pin' @('--look', 'light', '--pin') 'press:Open wait:3000 type:123 shot:pin type:456 wait:3000 shot:pin-wrong type:246810 open press:Leave wait:1500'
 # The longest name there can be, and one from right to left. Each on its own, because three wrong PINs are the last.
 foreach ($look in 'light', 'dark') {
@@ -211,6 +228,7 @@ if ($env:GITHUB_ACTIONS) {
 try {
     foreach ($look in 'light', 'dark') {
         See "code-large-$look" @('--look', $look) "small wait:700 press:Studio_Mac wait:900 press:Tower_PC wait:900 picked:The_quiet_Windows_PC_on_the_desk_in_the_big_hall called:The_other_Windows_PC_on_the_desk_in_the_big_hall wait:700 press:Pair wait:1500 large:code-large-$look"
+        See "controls-large-$look" @('--look', $look) "over small wait:700 press:Open open report:3 press:Controls,_files_to_save wait:700 shot:controls-large-$look press:Leave wait:1500"
         See "help-large-$look" @('--look', $look) "small wait:700 shot:home-large-$look press:Help wait:900 shot:help-large-$look scroll:9000 wait:700 shot:help-large-end-$look"
     }
 }

@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../src/AppleSignIn.cs" />
     <Compile Include="../src/CaptionRoom.cs" />
+    <Compile Include="../src/FileWords.cs" />
     <Compile Include="../src/FirstStart.cs" />
     <Compile Include="../src/Floor.cs" />
     <Compile Include="../src/Front.cs" />

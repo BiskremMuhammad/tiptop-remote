@@ -489,6 +489,8 @@ pub trait ScreenEvents: Send + Sync {
     fn sized(&self, width: u32, height: u32) -> Result<(), PlatformError>;
     /// This PC can't show the pictures.
     fn failed(&self, why: String) -> Result<(), PlatformError>;
+    /// Somebody pressed Ctrl+Alt+Shift+T. Nothing is held at the other computer any more. All typing on this PC waits for the answer.
+    fn controls(&self) -> Result<(), PlatformError>;
 }
 
 /// On the other computer's screen from 0 to 1, as `Session.pointer` and `Session.button` take it, or in the panel in the app's own pixels.
@@ -535,13 +537,16 @@ impl RemoteScreen {
         let glass = Arc::new(Glass::new(shape).map_err(problem)?);
         unsafe { glass.connect(panel as isize) }.map_err(problem)?;
 
-        let typed = session.clone();
+        let (typed, asked) = (session.clone(), events.clone());
         let hook = KeyboardHook::start(
             window as isize,
             alt_is_command,
             move |pressed| match pressed {
                 Pressed::Key(key) => typed.key(key.usage, key.down, key.is_repeat, key.modifiers),
                 Pressed::LostTrack => typed.release_all(),
+                Pressed::Controls => {
+                    let _ = asked.controls();
+                }
             },
         )
         .ok_or_else(|| Error::Platform {
@@ -625,6 +630,14 @@ impl RemoteScreen {
         // After `close` there may be another screen, and this one has no say about its keys.
         if hook.is_some() {
             KeyboardHook::take_keys(on);
+        }
+    }
+
+    /// Alt as Command and the Windows key as Option, from now on.
+    pub fn set_alt_is_command(&self, on: bool) {
+        let hook = self.hook.lock().unwrap_or_else(PoisonError::into_inner);
+        if hook.is_some() {
+            KeyboardHook::set_alt_is_command(on);
         }
     }
 
