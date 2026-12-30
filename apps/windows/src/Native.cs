@@ -124,6 +124,8 @@ static partial class Native
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyMenu(nint menu);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetCursorPos(out Place place);
 
+    [LibraryImport("user32.dll")] public static partial int ClientToScreen(nint window, ref Place place);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct Place { public int X, Y; }
 

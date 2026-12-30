@@ -133,7 +133,8 @@ sealed partial class SettingsView : UserControl
         return Ui.Panel("", Ui.ThemePicker(settings.Appearance, model.SetAppearance),
             wallpapers.HasSwitches ? Ui.Row("Real wallpapers", "Of each computer", Ui.Switch("Real wallpapers", wallpapers.IsOn, wallpapers.Set)) : null,
             Ui.Row(clipboard, model.Host.ClipboardNote ?? Note(clipboard, "Copy on one computer, paste on the other"), Ui.Switch(clipboard, settings.ShareClipboard, on => Keep(clipboard, model.Host.ShareClipboard(on)))),
-            Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on))));
+            Ui.Row("Alt works as Command", "For opening a Mac from this keyboard", Ui.Switch("Alt works as Command", settings.AltIsCommand, on => Save(() => settings.AltIsCommand = on))),
+            Ui.Row("Small controls", "One icon instead of the bar", Ui.Switch("Small controls", settings.SmallControls, on => Save(() => settings.SmallControls = on))));
     }
 
     // MARK: PIN

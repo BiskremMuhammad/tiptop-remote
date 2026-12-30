@@ -20,6 +20,20 @@ sealed partial class SessionTips : Grid
     const double Around = 32;
 
     public TipsKind Kind { get; }
+    readonly Border card;
+    readonly Grid lifted;
+    double top;
+
+    /// The card stays below this, where the one round button stands. In the middle as long as there is room.
+    public void Below(double top) { if (this.top == top) return; this.top = top; Fit(); }
+
+    void Fit()
+    {
+        card.MaxHeight = Math.Max(ActualHeight - Math.Max(top, Around) - Around, 160);
+        if (top == 0) return;
+        lifted.VerticalAlignment = VerticalAlignment.Top;
+        lifted.Margin = new Thickness(Around, Math.Max(top, (ActualHeight - card.ActualHeight) / 2), Around, 0);
+    }
 
     /// `isWide`: there is room for two beside each other.
     public SessionTips(TipsKind kind, bool isWide, Action close)
@@ -80,9 +94,11 @@ sealed partial class SessionTips : Grid
         var inside = new Grid { Children = { above, start } };
         inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
-        Children.Add(Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
-        SizeChanged += (_, _) => card.MaxHeight = Math.Max(ActualHeight - 2 * Around, 160);
+        card = new Border { Background = Theme.Quiet, CornerRadius = new CornerRadius(Theme.Corner.Card), Padding = new Thickness(24), Child = inside };
+        Children.Add(lifted = Ui.Lift(card, down: 8, blur: 36).With(new Thickness(Around, 0, Around, 0), HorizontalAlignment.Center, VerticalAlignment.Center));
+        SizeChanged += (_, _) => Fit();
+
+        card.SizeChanged += (_, _) => Fit();
 
         // Not before the button is up again, or its release would be the other computer's.
         var isDown = false;

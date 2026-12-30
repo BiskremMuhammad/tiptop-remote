@@ -631,6 +631,26 @@ await Test("The pointer of a finger: always in sight, and it reaches every place
     Same(true, pointer.There.To(was) < 1e-9);
     return Task.CompletedTask;
 });
+await Test("The round button: inside the corners, at its place, and a drag is no press", () =>
+{
+    Same("30 360 195 30 360", string.Join(' ', ((double[])[0, 1, 0.5, -3, 9]).Select(place => TopEdge.Middle(place, 36, 390))));
+    Same(20.0, TopEdge.Middle(0, 36, 40));
+    foreach (var place in (double[])[0, 0.2, 0.5, 0.93, 1]) Same(place, Math.Round(TopEdge.Place(TopEdge.Middle(place, 32, 1100), 32, 1100), 9));
+    Same("0 1 0.5", string.Join(' ', TopEdge.Place(-50, 32, 1100), TopEdge.Place(5000, 32, 1100), TopEdge.Place(20, 36, 40)));
+    Same("0 0.5 1", string.Join(' ', ((double[])[0.1, 0.6, 0.9]).Select(TopEdge.Step)));
+    // What hangs below it: in its middle, 12 inside the window, and in one that is too narrow from the start.
+    Same("400 12 788 12", string.Join(' ', TopEdge.Below(550, 300, 1100), TopEdge.Below(30, 300, 1100), TopEdge.Below(1070, 300, 1100), TopEdge.Below(100, 300, 200)));
+    var press = new PressOrDrag(TopEdge.StillToTouch);
+    Same(null, press.Moved(5, 5));
+    Same(false, press.IsDrag);
+    Same(8.0, press.Moved(8, 0)!.Value);
+    Same(0.0, press.Moved(0, 0)!.Value);
+    Same(true, press.IsDrag);
+    var down = new PressOrDrag(TopEdge.StillWithMouse);
+    Same(0.0, down.Moved(0, 40)!.Value);
+    Same(true, down.IsDrag);
+    return Task.CompletedTask;
+});
 await Test("Files: what waits on the other computer, and long names cut in the middle", () =>
 {
     static bool All(string words) => true;

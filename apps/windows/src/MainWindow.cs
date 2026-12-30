@@ -77,6 +77,7 @@ sealed partial class MainWindow : Window
 
         root.Background = Theme.Base;
         root.Children.Add(new Rectangle { Fill = Theme.Glow });
+        root.Children.Add(Nowhere);
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(captions);
@@ -84,7 +85,7 @@ sealed partial class MainWindow : Window
         bar.Children.Add(handle);
         bar.Children.Add(buttons);
         Content = root;
-        DragBy(null);
+        Drag();
         Theme.Changed += Colour;
         Colour();
     }
@@ -152,8 +153,24 @@ sealed partial class MainWindow : Window
     public void Confirm(string title, string note, string yes, Action act) { question = (title, note, yes, act); Layout(); }
 
     /// How much of the bar belongs to Windows' own buttons.
-    public double CaptionWidth => IsFull ? 0 : captionRoom.Look(IsSeen, AppWindow.TitleBar.RightInset, root.XamlRoot?.RasterizationScale ?? 1);
+    public double CaptionWidth => IsFull ? 0 : kept is { } width && AppWindow.TitleBar.RightInset == 0 ? width : captionRoom.Look(IsSeen, AppWindow.TitleBar.RightInset, root.XamlRoot?.RasterizationScale ?? 1);
     readonly CaptionRoom captionRoom = new();
+    /// As it was before Windows' buttons went. Without them it says there is no room.
+    double? kept;
+    bool hasCaptions = true;
+    /// Moves nothing: the picture has all of the window. One point in the corner, because for less than that Windows keeps the last part.
+    public readonly Border Nowhere = new() { Width = 1, Height = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+
+    /// Windows' own buttons, which draw over everything.
+    public void ShowCaptions(bool on)
+    {
+        if (hasCaptions == on) return;
+        if (!on && !IsFull) kept = CaptionWidth;
+        hasCaptions = on;
+        // In full screen there are none, and there is no title bar of our own. It counts again after that.
+        if (ExtendsContentIntoTitleBar) AppWindow.TitleBar.PreferredHeightOption = CaptionHeight;
+    }
+    TitleBarHeightOption CaptionHeight => hasCaptions ? TitleBarHeightOption.Tall : TitleBarHeightOption.Collapsed;
     /// Not minimised, and not closed to the icon near the clock.
     bool IsSeen => Native.IsWindowVisible(Handle) && !Native.IsIconic(Handle);
 
@@ -271,7 +288,7 @@ sealed partial class MainWindow : Window
     }
 
     /// The part of the screen that moves the window. Null: the bar of the window itself.
-    public void DragBy(UIElement? part) { drag = part; Drag(); }
+    public void DragBy(UIElement? part) { if (drag == part) return; drag = part; if (!IsFull) Drag(); }
     void Drag() => SetTitleBar(pageDrag ?? drag ?? handle);
 
     public void ToggleFullScreen()
@@ -281,7 +298,7 @@ sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = !goesFull;
         if (!goesFull)
         {
-            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            AppWindow.TitleBar.PreferredHeightOption = CaptionHeight;
             Drag();
             Colour();
         }
