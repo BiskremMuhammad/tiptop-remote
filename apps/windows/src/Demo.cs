@@ -852,7 +852,7 @@ static partial class Demo
         EngineTools.DemoCopy([Sample("Report.pdf", 3)]);
         await Task.Delay(900);
         await Picture(window, "small-files-" + look);
-        Must(NameOf(Button()!) == "Controls, files to save", "it says that files wait");
+        Must(Find<ButtonBase>(Button()!).Any(button => NameOf(button) == "Controls, files to save"), "it says that files wait");
         await Click(window, At(), y);
         Press(window, "Tips");
         await Task.Delay(700);
