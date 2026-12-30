@@ -31,10 +31,14 @@ class EngineComputerTest {
         val end = CountDownLatch(1)
         private val pictures = LinkedBlockingQueue<PictureInfo>()
 
-        fun send(whole: Boolean) { pictures.put(PictureInfo(1u, whole, if (whole) PictureFormat(codec, 5120u, 2880u, byteArrayOf(1)) else null)) }
+        /** What the engine and the app are told, in this order. */
+        val told = CopyOnWriteArrayList<String>()
+        fun send(whole: Boolean, display: UInt? = null, width: UInt = 5120u) { pictures.put(PictureInfo(1u, whole, if (whole) PictureFormat(codec, width, 2880u, byteArrayOf(1)) else null, display)) }
 
         private val session = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SessionInterface::class.java)) { _, method, _ ->
-            when (method.name) {
+            // Kotlin puts something behind the name of what takes a UInt.
+            when (method.name.substringBefore('-')) {
+                "seen" -> { told += "seen"; null }
                 "host" -> Peer(byteArrayOf(1), "Studio", 0, null, null, null, false)
                 "nextPicture" -> pictures.poll(5, TimeUnit.SECONDS)
                 "readPicture" -> byteArrayOf(1)
@@ -45,6 +49,8 @@ class EngineComputerTest {
         } as SessionInterface
 
         private val listener = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Computer.Listener::class.java)) { _, method, others ->
+            if (method.name == "size") told += "size ${others[0]}"
+            if (method.name.startsWith("sees")) told += "sees"
             if (method.name == "ended") { ends += others[0] as OpeningProblem; end.countDown() }
             null
         } as Computer.Listener
@@ -114,5 +120,23 @@ class EngineComputerTest {
             assertEquals(listOf("h264"), pair.asked)
             pair.computer.leave()
         }
+    }
+
+    @Test fun `another display has a decoder of its own, and its size counts only once it is seen`() {
+        val pair = Pair("h264", hevc = Can.Show, h264 = Can.Show)
+        pair.send(true, 1u, 1600u)
+        pair.computer.draw(Surface(null))
+        pair.sees("h264")
+        pair.send(true, 1u, 1600u)
+        pair.sees("h264")
+        assertEquals("size 1600", pair.told.first())
+        assertEquals("Said once", 1, pair.told.count { it == "seen" })
+        pair.told.clear()
+        pair.made.clear()
+        pair.send(true, 2u, 1920u)
+        pair.sees("h264")
+        assertEquals(listOf("seen", "size 1920", "sees"), pair.told.toList())
+        assertEquals(1, pair.made.size)
+        pair.computer.leave()
     }
 }
